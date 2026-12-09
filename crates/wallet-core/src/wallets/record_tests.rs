@@ -158,6 +158,7 @@ fn a_phrase_wallet_without_secrets_keeps_its_key_number_and_not_its_words() {
         SchemeId::Xmss,
         super::vector::PROGRAM_ID,
         phrase,
+        super::vector::PhraseDerivation::NEW,
         true,
     )
     .unwrap();
@@ -166,11 +167,54 @@ fn a_phrase_wallet_without_secrets_keeps_its_key_number_and_not_its_words() {
     let kept = listed.vector_phrase().unwrap();
     assert!(kept.words.0.is_empty());
     assert_eq!((kept.index, kept.restored), (0, true));
+    assert_eq!(kept.derivation, super::vector::PhraseDerivation::Slip0174);
     assert!(!format!("{wallet:?}").contains("legal"));
     // Stored and read back whole.
     let json = serde_json::to_string(&wallet).unwrap();
     let back: WalletRecord = serde_json::from_str(&json).unwrap();
     assert_eq!(back, wallet);
+}
+
+#[test]
+fn a_phrase_wallet_stored_before_derivations_were_named_keeps_its_keys() {
+    use super::vector::PhraseDerivation;
+    let phrase = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    let old = WalletRecord::vector_from_phrase(
+        "Tree",
+        SchemeId::Xmss,
+        super::vector::PROGRAM_ID,
+        phrase,
+        PhraseDerivation::NodeKey,
+        false,
+    )
+    .unwrap();
+    // Airlock 0.4.0 wrote no derivation, and this still writes none for it.
+    let json = serde_json::to_string(&old).unwrap();
+    assert!(!json.contains("derivation"));
+    let back: WalletRecord = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, old);
+    assert_eq!(
+        back.vector_phrase().unwrap().derivation,
+        PhraseDerivation::NodeKey
+    );
+
+    // A wallet made now names its own, and is another account.
+    let new = WalletRecord::vector_from_phrase(
+        "Tree",
+        SchemeId::Xmss,
+        super::vector::PROGRAM_ID,
+        phrase,
+        PhraseDerivation::NEW,
+        false,
+    )
+    .unwrap();
+    assert!(serde_json::to_string(&new)
+        .unwrap()
+        .contains(r#""derivation":"slip0174""#));
+    assert_ne!(
+        new.kind.vector_settings().unwrap().key,
+        old.kind.vector_settings().unwrap().key
+    );
 }
 
 #[test]

@@ -12,8 +12,8 @@ use wallet_core::relay::{
     accept_signature_in, vector_signature_objects, AuthContext, VectorContext,
 };
 use wallet_core::vector::{
-    address, initialize, keys_to_sign_with, local_vector_keys, FloorsFrom, LeafMarks, SchemeId,
-    VectorAccount, XmssRetryCache, PROGRAM_ID,
+    address, initialize, keys_to_sign_with, local_vector_keys, FloorsFrom, LeafMarks,
+    PhraseDerivation, SchemeId, VectorAccount, XmssRetryCache, PROGRAM_ID,
 };
 use wallet_core::{
     decode_v1_transaction, Authority, ComputeBudgetSpec, Instruction, KeypairSigner, MemoryStore,
@@ -197,9 +197,15 @@ impl Desk {
 
     /// An XMSS Vector wallet whose keys are made from `phrase`.
     pub fn add_xmss_phrase(&mut self, label: &str, phrase: &str) -> SecpAccount {
-        let mut wallet =
-            WalletRecord::vector_from_phrase(label, SchemeId::Xmss, PROGRAM_ID, phrase, false)
-                .unwrap();
+        let mut wallet = WalletRecord::vector_from_phrase(
+            label,
+            SchemeId::Xmss,
+            PROGRAM_ID,
+            phrase,
+            PhraseDerivation::NEW,
+            false,
+        )
+        .unwrap();
         wallet.kind.set_fee_payer(Some(self.wallets[0].id));
         let key = wallet.kind.vector_settings().unwrap().key.to_vec();
         let (account, address) = self.init_vector(SchemeId::Xmss, &key);
@@ -217,9 +223,15 @@ impl Desk {
     pub fn restore_from_phrase(&mut self, wallet: WalletId, phrase: &str) {
         let at = self.wallets.iter().position(|w| w.id == wallet).unwrap();
         let label = self.wallets[at].label.clone();
-        let mut restored =
-            WalletRecord::vector_from_phrase(label, SchemeId::Xmss, PROGRAM_ID, phrase, true)
-                .unwrap();
+        let mut restored = WalletRecord::vector_from_phrase(
+            label,
+            SchemeId::Xmss,
+            PROGRAM_ID,
+            phrase,
+            PhraseDerivation::NEW,
+            true,
+        )
+        .unwrap();
         restored.id = wallet;
         restored.kind.set_fee_payer(Some(self.wallets[0].id));
         self.wallets[at] = restored;

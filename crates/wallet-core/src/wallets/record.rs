@@ -2,7 +2,7 @@ use crate::ids::WalletId;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use crate::wallets::hardware::{DeviceSeen, HardwareVendor};
 use crate::wallets::squads::{Squad, SquadsProgram};
-use crate::wallets::vector::SchemeId;
+use crate::wallets::vector::{PhraseDerivation, SchemeId};
 use base64::Engine;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use solana_pubkey::Pubkey;
@@ -208,6 +208,10 @@ pub struct KeyPhrase {
     pub words: SecretString,
     /// The number of the key that signs now.
     pub index: u32,
+    /// How a key's seed is made from the phrase. A record written by Airlock
+    /// 0.4.0 or earlier names none, and has that version's.
+    #[serde(default, skip_serializing_if = "PhraseDerivation::is_node_key")]
+    pub derivation: PhraseDerivation,
     /// Made again from the phrase on this device. A lost copy may have
     /// signed with leaves of the key the account holds that the chain has
     /// not seen, so nothing is signed with it but a move to the next key,

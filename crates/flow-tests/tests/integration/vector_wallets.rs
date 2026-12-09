@@ -12,8 +12,8 @@ use wallet_core::relay::{
     PASSTHROUGH_CU,
 };
 use wallet_core::vector::{
-    parse_passthrough, passthrough, withdraw, SchemeId, VectorAccount, ADVANCE_DISCRIMINATOR,
-    PROGRAM_ID,
+    parse_passthrough, passthrough, withdraw, PhraseDerivation, SchemeId, VectorAccount,
+    ADVANCE_DISCRIMINATOR, PROGRAM_ID,
 };
 use wallet_core::{
     decode_v1_transaction, Instruction, KeypairSigner, WalletSigner, SYSTEM_PROGRAM_ID,
@@ -797,7 +797,7 @@ fn an_xmss_wallet_from_a_phrase_rotates_into_the_phrases_next_key() {
     let next = rotate_and_land(&mut desk, account.wallet);
     assert_eq!(
         next,
-        wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 1)
+        wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, PhraseDerivation::NEW, 1)
             .unwrap()
             .0
     );
@@ -846,9 +846,10 @@ fn a_wallet_restored_from_its_phrase_finds_its_key_and_rotates_at_the_last_leaf(
         u32::from_be_bytes(rotation.signed[0].signature[..4].try_into().unwrap()),
         wallet_core::vector::XMSS_LEAVES - 1
     );
-    let first_key = wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 0)
-        .unwrap()
-        .0;
+    let first_key =
+        wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, PhraseDerivation::NEW, 0)
+            .unwrap()
+            .0;
     let prepared = run(wallet_flows::vector::rotate(
         &desk.node,
         desk.payer.pubkey(),
@@ -907,7 +908,7 @@ fn a_restored_wallet_beaten_to_the_nonce_signs_again_with_the_leaf_below() {
 
     // The transfer that was held back lands first, and moves the nonce.
     desk.land(&held_back);
-    let key = wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 0)
+    let key = wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, PhraseDerivation::NEW, 0)
         .unwrap()
         .0;
     let rotate = |desk: &Desk, rotation: &wallet_core::protocol::KeyRotation| {

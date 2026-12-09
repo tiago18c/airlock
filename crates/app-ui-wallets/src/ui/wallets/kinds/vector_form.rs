@@ -3,7 +3,7 @@
 use super::*;
 use wallet_core::vector::{
     new_held_key, new_key_phrase, normalize_key_phrase, parse_public_key, phrase_key,
-    scheme_offered, signs_here, wallet_address, SchemeId, PROGRAM_ID,
+    scheme_offered, signs_here, wallet_address, PhraseDerivation, SchemeId, PROGRAM_ID,
 };
 use wallet_core::{format_sol, Authority, SecretBytes};
 use zeroize::Zeroize;
@@ -27,9 +27,9 @@ fn from_phrase(scheme: SchemeId) -> bool {
 
 /// The key the account is made with, from a phrase: key number 0. Rebuilding
 /// an XMSS key takes a moment, so a form asks once per phrase.
-fn first_key(words: &str) -> Option<Vec<u8>> {
+fn first_key(words: &str, derivation: PhraseDerivation) -> Option<Vec<u8>> {
     let words = zeroize::Zeroizing::new(normalize_key_phrase(words).ok()?);
-    phrase_key(&words, SchemeId::Xmss, 0)
+    phrase_key(&words, SchemeId::Xmss, derivation, 0)
         .ok()
         .map(|(key, _)| key)
 }
@@ -58,6 +58,16 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let mut made_phrase = use_signal(new_key_phrase);
     let mut written = use_signal(|| false);
     let mut typed_phrase = use_signal(String::new);
+    // A phrase typed in again makes the keys of the version that made the
+    // wallet: Airlock 0.4.0 and earlier derived them another way.
+    let mut made_before = use_signal(|| false);
+    let typed_derivation = move || {
+        if made_before() {
+            PhraseDerivation::NodeKey
+        } else {
+            PhraseDerivation::NEW
+        }
+    };
     // The words are wiped when the form goes, and read in place rather than
     // copied into a memo that would keep them.
     use_drop(move || {
@@ -65,8 +75,10 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         typed_phrase.write().zeroize();
     });
     let phrase_key_preview = use_memo(move || match source() {
-        AuthoritySource::NewKey if from_phrase(scheme()) => first_key(&made_phrase.read()),
-        AuthoritySource::Phrase => first_key(&typed_phrase.read()),
+        AuthoritySource::NewKey if from_phrase(scheme()) => {
+            first_key(&made_phrase.read(), PhraseDerivation::NEW)
+        }
+        AuthoritySource::Phrase => first_key(&typed_phrase.read(), typed_derivation()),
         AuthoritySource::NewKey | AuthoritySource::Wallet | AuthoritySource::Elsewhere => None,
     });
     let mut fee_payer = use_signal(|| None::<WalletId>);
@@ -156,6 +168,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     chosen,
                     PROGRAM_ID,
                     &made_phrase(),
+                    PhraseDerivation::NEW,
                     false,
                 ))
             }
@@ -164,6 +177,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 chosen,
                 PROGRAM_ID,
                 &typed_phrase(),
+                typed_derivation(),
                 true,
             )),
             AuthoritySource::NewKey | AuthoritySource::Wallet | AuthoritySource::Elsewhere => None,
@@ -410,6 +424,17 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     value: "{typed_phrase}",
                     oninput: move |evt| typed_phrase.set(evt.value()),
                 }
+            }
+            label { class: "check",
+                input {
+                    r#type: "checkbox",
+                    checked: made_before(),
+                    onchange: move |evt| made_before.set(evt.checked()),
+                }
+                "This wallet was made with Airlock 0.4.0 or earlier"
+            }
+            p { class: "hint",
+                "Those versions made other keys from the same words. The wallet address below is the account's when this is set right."
             }
             p { class: "note",
                 "The wallet starts at the key the account was made with. Before it signs anything, scan the account's state from the online device: this device finds the key the account holds now among the phrase's keys. It then signs nothing but a move to the next key, at the last leaf of that key, since a lost copy may have used the others."

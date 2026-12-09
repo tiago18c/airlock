@@ -69,7 +69,7 @@ pub use passthrough::{
 pub use personal_sign::parse_personal_sign;
 pub use phrase::{
     find_phrase_key, new_key_phrase, normalize_key_phrase, phrase_key, phrase_seed,
-    PHRASE_SEARCH_AHEAD,
+    PhraseDerivation, PHRASE_SEARCH_AHEAD,
 };
 pub use scheme::{address, seed, wallet_address, SchemeId, HEADER_LEN, VECTOR_SEED};
 pub use sign::{signed_message, verify, VectorKey, VectorSigner};

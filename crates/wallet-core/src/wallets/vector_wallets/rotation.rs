@@ -16,8 +16,8 @@ use crate::wallets::record::{
 };
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::{
-    find_phrase_key, new_rotating_key, normalize_key_phrase, phrase_key, SchemeId, VectorError,
-    PHRASE_SEARCH_AHEAD,
+    find_phrase_key, new_rotating_key, normalize_key_phrase, phrase_key, PhraseDerivation,
+    SchemeId, VectorError, PHRASE_SEARCH_AHEAD,
 };
 use thiserror::Error;
 use wallet_vault::SecretBytes;
@@ -66,18 +66,21 @@ impl From<VectorError> for RotationError {
 
 impl WalletRecord {
     /// A Vector wallet whose hash-based keys are made from `words`, holding
-    /// key number 0, which makes the account. `restored` when the phrase was
-    /// written down before and is typed in again here: see
+    /// key number 0, which makes the account. `derivation` is
+    /// [`PhraseDerivation::NEW`] for a new phrase, and the one the wallet
+    /// was made with for a phrase typed in again. `restored` when the phrase
+    /// was written down before and is typed in again here: see
     /// [`KeyPhrase::restored`].
     pub fn vector_from_phrase(
         label: impl Into<String>,
         scheme: SchemeId,
         program: solana_pubkey::Pubkey,
         words: &str,
+        derivation: PhraseDerivation,
         restored: bool,
     ) -> Result<Self, VectorError> {
         let words = normalize_key_phrase(words)?;
-        let (public, seed) = phrase_key(&words, scheme, 0)?;
+        let (public, seed) = phrase_key(&words, scheme, derivation, 0)?;
         let mut wallet = Self::vector(
             label,
             scheme,
@@ -96,6 +99,7 @@ impl WalletRecord {
             *phrase = Some(KeyPhrase {
                 words: wallet_vault::SecretString(words),
                 index: 0,
+                derivation,
                 restored,
             });
         }
@@ -152,14 +156,14 @@ impl WalletRecord {
         let Some(phrase) = phrase.as_mut() else {
             return Err(RotationError::OtherKey(label));
         };
-        let (current, _) = phrase_key(&phrase.words.0, *scheme, phrase.index)?;
+        let (current, _) = phrase_key(&phrase.words.0, *scheme, phrase.derivation, phrase.index)?;
         if current == key {
             *next_leaf = (*next_leaf).max(floor);
             return Ok(None);
         }
         let upto = phrase.index.saturating_add(PHRASE_SEARCH_AHEAD);
-        let index = find_phrase_key(&phrase.words.0, *scheme, key, upto)?;
-        let (_, seed) = phrase_key(&phrase.words.0, *scheme, index)?;
+        let index = find_phrase_key(&phrase.words.0, *scheme, phrase.derivation, key, upto)?;
+        let (_, seed) = phrase_key(&phrase.words.0, *scheme, phrase.derivation, index)?;
         let expected = index == phrase.index.saturating_add(1)
             && next_secret.is_some()
             && next_pubkey.as_ref().is_some_and(|next| next.0 == key);
@@ -234,8 +238,12 @@ impl WalletRecord {
         // can be made again.
         let (public, secret) = match phrase {
             Some(phrase) => {
-                let (public, seed) =
-                    phrase_key(&phrase.words.0, *scheme, phrase.index.saturating_add(1))?;
+                let (public, seed) = phrase_key(
+                    &phrase.words.0,
+                    *scheme,
+                    phrase.derivation,
+                    phrase.index.saturating_add(1),
+                )?;
                 (public, seed.to_vec())
             }
             None => new_rotating_key(*scheme).ok_or(RotationError::NotHeldHere(label))?,
