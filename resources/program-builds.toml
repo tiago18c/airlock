@@ -32,15 +32,15 @@ idlSha256 = "1a2e18158513353622cb6e39c075dc06731af76975af33df1468966d24e1ca95"
 reviewed = "2026-11-09"
 
 [[builds]]
-# memo (pack). One instruction: the memo as UTF-8, signers after it. The IDL is the memo repository's.
+# memo (pack). One instruction: the memo as UTF-8, signers after it. The IDL is the memo repository's. On 2026-12-10 the upgrade authority is AeLmXCbPaQHGWRLr2saFsEVfmMNuKnxRAbWCT9P5twgz, the authority of Token-2022; the verify record OtterSec reproduced is still the one GbX5VJUW… uploaded; the executable is the one reviewed.
 programId = "Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH"
 network = "mainnet"
 programHash = "90c688b8624b2d53ee18e9b3727b2f84d297b5815a04e3b74d31937b9887012a"
-authority = "GbX5VJUWBXgqDFKXZAmaneVHFuhauMVgvgGE7NPsJahD"
+authority = "AeLmXCbPaQHGWRLr2saFsEVfmMNuKnxRAbWCT9P5twgz"
 idlSha256 = "13e1cd43277ec47113900e964087cc3627b9e83f3ca8eab9c8c5bf02114b571c"
 source = { repo = "https://github.com/solana-program/memo", commit = "e49b49d701ebabbcd74bf1927adbc7442135db09" }
 verified = "GbX5VJUWBXgqDFKXZAmaneVHFuhauMVgvgGE7NPsJahD"
-reviewed = "2026-11-09"
+reviewed = "2026-12-10"
 
 [[builds]]
 # memo (pack). One instruction: the memo as UTF-8, signers after it. The IDL is the memo repository's.
@@ -86,13 +86,13 @@ idlSha256 = "d5c1084bf697b10241c8b8abb73055b7bf2bfca44e036d8c434abbc38cd9a07a"
 reviewed = "2026-11-13"
 
 [[builds]]
-# jupiter (pack). Closed source. Every instruction the IDL lists is in this binary by its Anchor log name, as are all 211 Swap variants. Successful mainnet transactions decode with the IDL for route, routeV2, sharedAccountsRoute, sharedAccountsRouteV2, sharedAccountsExactOutRoute, routeWithTokenLedger, setTokenLedger and createIdempotentAssociatedTokenAccount. The IDL is the one the program publishes.
+# jupiter (pack). Closed source; OtterSec holds the on-chain hash and no verified build. Redeployed at slot 475802870 (2026-11-30). Every one of the 21 instructions the IDL lists is in this binary by its Anchor log name, and it logs no other. The IDL its Anchor account publishes since this build adds 18 Swap variants and 3 CandidateSwap variants (229 and 26 now), which the file takes; nothing else in it changed. 22 instructions of 20 successful mainnet transactions since the redeploy decode with the IDL for sharedAccountsRouteV2, routeV2, route, sharedAccountsExactOutRoute, routeWithAttestation, sharedAccountsRoute, sharedAccountsRouteWithAttestation, createIdempotentAssociatedTokenAccount, setTokenLedger and routeWithTokenLedger.
 programId = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
 network = "mainnet"
-programHash = "4ccb8fa2475c22d9c974aa2dcca38aa5cc5664619ce2a1c1f43308612357ad41"
+programHash = "b277063490020a4de3c795e63dead142a58f331a1b4e82bf84648923e3cc82c6"
 authority = "CvQZZ23qYDWF2RUpxYJ8y9K4skmuvYEEjH7fK58jtipQ"
-idlSha256 = "322c273684609c07f4438fa90640c581a9c391a8d77518935f29382e1a7a25bf"
-reviewed = "2026-11-11"
+idlSha256 = "13c539a76eb74aabfcfe3b14f58954022605cae62f8843628acf544a298833cc"
+reviewed = "2026-12-10"
 
 [[builds]]
 # loaderV3 (pack). Built into the validator. Every instruction the IDL lists is UpgradeableLoaderInstruction 0 to 7 of solana-loader-v3-interface, with its account order; the account states are UpgradeableLoaderState.
@@ -112,23 +112,25 @@ idlSha256 = "0328455cdcd62d02cb286e0b5a12ea5cdd37f26746e7d54a1ef5208567a5d53c"
 reviewed = "2026-11-13"
 
 [[builds]]
-# squadsMultisigProgram (core). Every instruction the IDL lists is in this binary by name.
+# squadsMultisigProgram (core). Every instruction the IDL lists is in this binary by name. Since 2026-11-19 the IDL words three sentences differently: a cancellation is a vote to cancel, and closing a finished proposal's accounts names the proposal and where the rent goes. Only display text changed; the instructions, accounts and arguments are the ones reviewed.
 programId = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"
 network = "mainnet"
 programHash = "d48660833989ecea3145ff726164fe640bd90696f03ce00dfd0cda258cbf2fac"
-idlSha256 = "5f9bde104975ea2e9e1c976770f445315ae6799a163439c5a4032ba03aef26a3"
+idlSha256 = "84b48a46860f19e93ba61753358869afc01031a8d426e68676019100a7e02f84"
 source = { repo = "https://github.com/Squads-Protocol/v4", commit = "2a47b4cc76068fb8accec3d5a599e6020c50f796" }
 verified = "sqdcVVoTcKZjXU8yPUwKFbGx1Hig1rhbWJQtMRXp2E1"
-reviewed = "2026-11-09"
+reviewed = "2026-12-10"
 
 [[builds]]
-# squadsSmartAccountProgram (core). Every instruction the IDL lists is in this binary by name.
+# squadsSmartAccountProgram (core). Every instruction the IDL lists is in this binary by name. Since 2026-11-19 the IDL words three sentences differently: a cancellation is a vote to cancel, and closing a finished proposal's accounts names the proposal and where the rent goes. Only display text changed; the instructions, accounts and arguments are the ones reviewed.
 programId = "SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG"
 network = "mainnet"
 programHash = "1cacfe2080faabf33a02ea285b6f8c8182358d3c6e40e3e7375ad0d7baa58cd4"
 authority = "HT3JknwuufXdtVJggz5Z9JcnYtanPpLzTCqLWsVX1Vu2"
-idlSha256 = "be7bd07ab966fb7bf36f3973be17b31fb4a926d0f8da578226bf701a5aaf07a0"
-reviewed = "2026-11-09"
+idlSha256 = "4c7d8828f946671d06b3b44bb2ed50c5c90ca8cc728b124268a52c4ad8a30f66"
+source = { repo = "https://github.com/Squads-Protocol/smart-account-program", commit = "0e510821e00bf2a02716e3933b8659fa36ab2bee" }
+verified = "HT3JknwuufXdtVJggz5Z9JcnYtanPpLzTCqLWsVX1Vu2"
+reviewed = "2026-12-10"
 
 [[builds]]
 # stake (core). Every instruction the IDL lists is in this binary by name.
@@ -185,14 +187,14 @@ idlSha256 = "1a2e18158513353622cb6e39c075dc06731af76975af33df1468966d24e1ca95"
 reviewed = "2026-11-09"
 
 [[builds]]
-# ed25519Signer (core). The build deployed on 2026-11-09 with the transition signer. The file is the repository's idl.json at the commit below, byte for byte; the IDL the program publishes on devnet predates this build. The commit is the one the IDL was read at, not a reproduced build.
+# ed25519Signer (core). The build deployed on 2026-11-09 with the transition signer. The file is the repository's idl.json at the commit below, byte for byte; the IDL the program publishes on devnet predates this build. The commit is the one the IDL was read at, not a reproduced build. On 2026-12-10 the upgrade authority is Er2XDqGaDAyuEaRAxqxkkQudfZfdy5CnXXo7CrDRr6C4; the executable is the one reviewed.
 programId = "EdSigVfK1DkeMrjFNDMjwfQaJPhPTtX7jW8uPv3oKEgN"
 network = "devnet"
 programHash = "09709abcaef2b0d973290b98676f366b7aa8de5ca5328b73c89baa87d30f05f0"
-authority = "Br2LeifQQeQpAw1r3yE4Fpk3Xo23HrsksE9adbCTqZ2g"
+authority = "Er2XDqGaDAyuEaRAxqxkkQudfZfdy5CnXXo7CrDRr6C4"
 idlSha256 = "80a901dfa1a61916a9b9ad30314d6617d8baa4c6788805b135c36d93c03b5309"
 source = { repo = "https://github.com/solana-program/ed25519-programmatic-signer", commit = "2b2cc7f178e27f5d0884483e9cef4aa9384eef63" }
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
 # loaderV3 (pack). Built into the validator. Every instruction the IDL lists is UpgradeableLoaderInstruction 0 to 7 of solana-loader-v3-interface, with its account order; the account states are UpgradeableLoaderState.
@@ -203,13 +205,13 @@ idlSha256 = "3fac399546087cd5acb3eb15b000541f9569de56f9d62ed8e8e85f4c25b6539b"
 reviewed = "2026-11-11"
 
 [[builds]]
-# memo (pack). One instruction: the memo as UTF-8, signers after it. The IDL is the memo repository's.
+# memo (pack). One instruction: the memo as UTF-8, signers after it. The IDL is the memo repository's. On 2026-12-10 the upgrade authority is B2DXHV2CfqscnitrzxxQ61Z7RzRm6ixU7651ErC9h4hw; the executable is the one reviewed.
 programId = "Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH"
 network = "devnet"
 programHash = "90c688b8624b2d53ee18e9b3727b2f84d297b5815a04e3b74d31937b9887012a"
-authority = "GbX5VJUWBXgqDFKXZAmaneVHFuhauMVgvgGE7NPsJahD"
+authority = "B2DXHV2CfqscnitrzxxQ61Z7RzRm6ixU7651ErC9h4hw"
 idlSha256 = "13e1cd43277ec47113900e964087cc3627b9e83f3ca8eab9c8c5bf02114b571c"
-reviewed = "2026-11-09"
+reviewed = "2026-12-10"
 
 [[builds]]
 # memo (pack). One instruction: the memo as UTF-8, signers after it. The IDL is the memo repository's.
@@ -283,22 +285,22 @@ source = { repo = "https://github.com/tiago18c/squads-cs-poc", commit = "0922251
 reviewed = "2026-11-11"
 
 [[builds]]
-# squadsMultisigProgram (core). Every instruction the IDL lists is in this binary by name.
+# squadsMultisigProgram (core). Every instruction the IDL lists is in this binary by name. Since 2026-11-19 the IDL words three sentences differently: a cancellation is a vote to cancel, and closing a finished proposal's accounts names the proposal and where the rent goes. Only display text changed; the instructions, accounts and arguments are the ones reviewed.
 programId = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"
 network = "devnet"
 programHash = "57a8d2d7ef5409df250415135f29f83da876e5adf5a2e5b5752e323cfb4f2f74"
 authority = "HM5y4mz3Bt9JY9mr1hkyhnvqxSH4H2u2451j7Hc2dtvK"
-idlSha256 = "5f9bde104975ea2e9e1c976770f445315ae6799a163439c5a4032ba03aef26a3"
-reviewed = "2026-11-09"
+idlSha256 = "84b48a46860f19e93ba61753358869afc01031a8d426e68676019100a7e02f84"
+reviewed = "2026-12-10"
 
 [[builds]]
-# squadsSmartAccountProgram (core). Every instruction the IDL lists is in this binary by name.
+# squadsSmartAccountProgram (core). Every instruction the IDL lists is in this binary by name. Since 2026-11-19 the IDL words three sentences differently: a cancellation is a vote to cancel, and closing a finished proposal's accounts names the proposal and where the rent goes. Only display text changed; the instructions, accounts and arguments are the ones reviewed.
 programId = "SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG"
 network = "devnet"
 programHash = "e88ffe8d6f0a69bf94efbfd57404f54c713bf2ba744f438c9e096efe7b420ebd"
 authority = "J496LGUhsKvBE6yRvet4FtMgxxox82fMiDKb3qtScUh2"
-idlSha256 = "be7bd07ab966fb7bf36f3973be17b31fb4a926d0f8da578226bf701a5aaf07a0"
-reviewed = "2026-11-09"
+idlSha256 = "4c7d8828f946671d06b3b44bb2ed50c5c90ca8cc728b124268a52c4ad8a30f66"
+reviewed = "2026-12-10"
 
 [[builds]]
 # stake (core). Every instruction the IDL lists is in this binary by name.
@@ -392,13 +394,13 @@ idlSha256 = "3bfdcdc15d1b4809917b2f2c68c46d506cbc38ee73d13ae5f950341a9d16237b"
 reviewed = "2026-11-12"
 
 [[builds]]
-# pumpFees (pack). Deployed at slot 456132171; OtterSec lists no verify record. Each of the 31 instructions the file lists is in this binary by its Anchor log name and by its discriminator, and the binary logs no other. Mainnet transactions of ten instructions (withdraw in SOL and in a token, getFeesWithQuoteMint, createFeeSharingConfig, updateFeeShares, updateFeeSharesV2, createSocialFeePda, claimSocialFeePdaV2, createDonationFeePda, crankDonationFeePda, sweepBuyback) decode with every account named.
+# pumpFees (pack). No verify record at OtterSec. Redeployed at slot 471854409 (2026-11-20). Each of the 31 instructions the file lists is in this binary by its Anchor log name and by its discriminator. It logs three more, new in this build, which idl/pump_fees.json of pump-public-docs (unchanged at e244b35) and the IDL the program publishes both lack: ClaimProtocolFees, InitializeProtocolFeeRecipient and SetProtocolFeeWithdrawalAdmin read raw. In the 120 successful mainnet transactions sampled since the redeploy the program ran only getFeesWithQuoteMint, twice, which decodes with every account named.
 programId = "pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ"
 network = "mainnet"
-programHash = "8ad2ca93c7ae97a7fb0de8a99de4d8825ccfdf89f73138cd49bda948e124b8b8"
+programHash = "7a0b608146b080667463e6eadef8424fa1719dc3ed580ba7185926a51f8c29e9"
 authority = "7gZufwwAo17y5kg8FMyJy2phgpvv9RSdzWtdXiWHjFr8"
 idlSha256 = "556d95f4f92b8b9fc1da443a41fc498db08bf8e06193ba97878f54e023113e73"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
 # pumpFees (pack). Deployed at slot 508659783: another executable than mainnet's. 30 of the 31 instructions the file lists are in it by Anchor log name and discriminator, and it logs no other; withdraw is in it by neither, so a withdraw sent to devnet fails there. Devnet transactions of getFeesWithQuoteMint, createFeeSharingConfig and updateFeeSharesV2 decode with every account named.
@@ -421,22 +423,22 @@ verified = "DXtFpbPjcn2hxPnw79x1Pfoj35vXh5AsWBkS37YnXMVv"
 reviewed = "2026-11-12"
 
 [[builds]]
-# subscriptions (pack). A Pinocchio program that logs no instruction names, so names could not be compared in the binary; OtterSec has no record for this hash. It contains the TransferContext seed the IDL's new account uses, which mainnet's binary lacks, and every discriminator sampled from devnet transactions run on this build is one the IDL declares. Successful devnet transactions of 14 of its 19 instructions decode with the IDL and name all their accounts; closeSubscriptionAuthority, deletePlan, revokeAbandonedDelegation, revokeAbandonedSubscription, cancelSubscriptionNow and reclaimExcessRent had none.
+# subscriptions (pack). A Pinocchio program that logs no instruction names, so names could not be compared in the binary; OtterSec has no record for this hash. It contains the TransferContext seed the IDL's new account uses, which mainnet's binary lacks, and every discriminator sampled from devnet transactions run on this build is one the IDL declares. Successful devnet transactions of 14 of its 19 instructions decode with the IDL and name all their accounts; closeSubscriptionAuthority, deletePlan, revokeAbandonedDelegation, revokeAbandonedSubscription, cancelSubscriptionNow and reclaimExcessRent had none. On 2026-12-10 the upgrade authority is FC2HWzdiw8U5mLu9trXWPDknuhwaVnaeCQu6pQySVSt3; the executable is the one reviewed.
 programId = "De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44"
 network = "devnet"
 programHash = "e705f5a309f84f849b402f20de4bea5f2cc1d1d4f691ba7caabcb07c8b46af51"
-authority = "4AVYqLW61CkqMPurJ3z4aaneVA2kZGyrJo7d3Ls5ZYGe"
+authority = "FC2HWzdiw8U5mLu9trXWPDknuhwaVnaeCQu6pQySVSt3"
 idlSha256 = "b4b5bf9c354083eb9ab076f0b6251d6ccb6990ff27a97939a09fb95a1e27864e"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# pumpAmm (pack). Closed source. The binary has exactly the IDL's 38 instructions, by Anchor log name and by discriminator. Successful mainnet transactions decode with the IDL and name every account for 19 of them: the v1 and v2 trades, multiHopSwap, createPool, deposit, withdraw, both fee sweeps, collectCoinCreatorFee, transferCreatorFeesToPump, adminCtoPool, initBoost, boostBuyAndBurn and the volume accumulator instructions.
+# pumpAmm (pack). Closed source; No verify record at OtterSec. Redeployed at slot 477469907 (2026-12-04), in the same minute as pump. The binary has exactly the IDL's 38 instructions, by Anchor log name and by discriminator; idl/pump_amm.json of pump-public-docs is unchanged at e244b35. 18 instructions of 17 successful mainnet transactions since the redeploy decode with the IDL and name every account, for sell, buyExactQuoteIn, buy, buyExactQuoteInV2, buyV2, closeUserVolumeAccumulator and sellV2. Pool creation, deposits, withdrawals, the fee sweeps and the boost instructions did not run in that sample.
 programId = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
 network = "mainnet"
-programHash = "4d5fc41918374b24b16d8372d14a1ac64c768c83a2971bfeef1c8660dad649e7"
+programHash = "6f7e06de9bfa20525e01fdd2e52f057383dcc7970e6fd1936aa9be4b91b8e53d"
 authority = "7gZufwwAo17y5kg8FMyJy2phgpvv9RSdzWtdXiWHjFr8"
 idlSha256 = "0827dc62931fc1b646332ee47abba020221058cd97d6c4d97082742e3e633cea"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
 # pumpAmm (pack). Closed source. Another build than mainnet's, with exactly the IDL's 38 instructions by Anchor log name and by discriminator. Devnet transactions decode with the IDL for buyV2, buyExactQuoteInV2, sellV2, createPool, initBoost, collectCoinCreatorFee and closeUserVolumeAccumulator.
@@ -448,78 +450,78 @@ idlSha256 = "0827dc62931fc1b646332ee47abba020221058cd97d6c4d97082742e3e633cea"
 reviewed = "2026-11-12"
 
 [[builds]]
-# pump (pack). No verify record. Redeployed at slot 469055660 (2026-11-13). The binary logs the same instruction names as the build reviewed before it, each instruction the IDL lists and none beyond them, and holds all 110 error names of the IDL. Its text gains one error name the IDL lacks, CreatorFeeRangeInvalid, and two messages about a configured minimum and maximum for creator fees. The IDL in pump's Anchor account and the one in pump-public-docs are the ones they were. 33 instructions of 33 successful mainnet transactions since the redeploy decode with the IDL, with every account named, for buy, buyExactSolIn, buyV3, buyExactQuoteInV2, buyExactQuoteInV3, sell, sellV2, sellV3, multiHopCurveSwap, distributeFeeToHolders and closeUserVolumeAccumulator. createV2, sweepCreatorFee, the creator fee collections and distributions, claimCashbackV2, extendAccount, migrate, migrateV2 and migrateBondingCurveCreator did not run in that sample; they were checked on the build before.
+# pump (pack). No verify record at OtterSec. Redeployed at slot 477469970 (2026-12-04). The binary logs 57 instruction names and holds their discriminators: the 56 of the build reviewed before it and SetBlock0TaxBps. The file follows idl/pump.json of pump-public-docs at e244b35 (2026-11-27), which adds setBlock0TaxBps, a minimum configurable creator fee to updateCreatorFeeConfig, two fields each to the bonding curve and global accounts and four errors; the IDL in pump's Anchor account is the one it was. 26 instructions of 21 successful mainnet transactions since the redeploy decode with the IDL, with every account named, for sellV3, buyExactQuoteInV3, initUserVolumeAccumulator, claimCashbackV2, buyV2, buy, sell, buyExactQuoteInV2, sellV2, buyV3, closeUserVolumeAccumulator, sweepCreatorFee and collectCreatorFee. setBlock0TaxBps, updateCreatorFeeConfig, createV2 and the migrations did not run in that sample.
 programId = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 network = "mainnet"
-programHash = "fc5e46177f13719a2c4ac52a67ef1ab9b5180020d8661ccfa236ed114bd5254b"
+programHash = "386832bbab2077afbf30cdb842322e06566a95c92f3ea32a947c08630f0b1787"
 authority = "7gZufwwAo17y5kg8FMyJy2phgpvv9RSdzWtdXiWHjFr8"
-idlSha256 = "9ee71d80caf2e2a3b5f9ae7f9cf1cc5bc342a3636dfda0a93c48860a5cf8e8d2"
-reviewed = "2026-11-14"
+idlSha256 = "c1a71e3aabae43d29fe0fa85736b274a42e8da8cafd07e6c76a34393d15351c6"
+reviewed = "2026-12-10"
 
 [[builds]]
-# pump (pack). Another build than mainnet's, with another upgrade authority, and no verify record. It logs exactly the instruction names the IDL lists and holds all 110 of its error names. Successful devnet transactions decode exactly with the IDL, with every account named, for create, createV2, the legacy, v2 and v3 buys and sells, sweepCreatorFee, collectCreatorFee, both creator fee distributions, claimCashback, closeUserVolumeAccumulator, extendAccount, migrateV2 and migrateBondingCurveCreator.
+# pump (pack). Another build than mainnet's, with another upgrade authority, and no verify record. It logs exactly the instruction names the IDL lists and holds all 110 of its error names. Successful devnet transactions decode exactly with the IDL, with every account named, for create, createV2, the legacy, v2 and v3 buys and sells, sweepCreatorFee, collectCreatorFee, both creator fee distributions, claimCashback, closeUserVolumeAccumulator, extendAccount, migrateV2 and migrateBondingCurveCreator. Since 2026-12-10 the file follows pump-public-docs at e244b35, for mainnet's build: this build does not log SetBlock0TaxBps and has no text about a minimum configurable creator fee, so a setBlock0TaxBps sent to devnet fails there and updateCreatorFeeConfig takes one argument fewer here than the file says. Nothing else in the file changed.
 programId = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 network = "devnet"
 programHash = "e202096978d8f20935153a4271938fd9f0a421d64c1749986b4c5c20ca2a52be"
 authority = "GUYCUEpxSkm1ccDo3LSKMR4Xpe5bgMnEZaFygWUSEVH3"
-idlSha256 = "9ee71d80caf2e2a3b5f9ae7f9cf1cc5bc342a3636dfda0a93c48860a5cf8e8d2"
-reviewed = "2026-11-12"
+idlSha256 = "c1a71e3aabae43d29fe0fa85736b274a42e8da8cafd07e6c76a34393d15351c6"
+reviewed = "2026-12-10"
 
 [[builds]]
-# eternal (pack). No verified build. Redeployed at slot 468612424 (2026-11-12). The program is native Rust and logs no Anchor instruction names, so the check was by discriminator: the binary's dispatch table holds the 125 discriminators the IDL declares and one more, 8751d829fd49bfe0, which no published Phoenix IDL names (the beta deployment's build has it too); an instruction with it reads raw. The one new message in the binary is "CollateralWithdraw: failed to charge withdrawal fee". 99 instructions of 47 successful mainnet transactions since the redeploy decode with the IDL, every account named and every byte accounted for, for placeMarketOrder, placeLimitOrder, placeMultiLimitOrder, placeStopLoss, cancelAll, depositFunds, withdrawFunds, withdrawFundsWithFee, withdrawNativeSol, liquidateNativeSol, transferCollateral, transferCollateralChildToParent, syncParentToChild, registerTrader, createPermission, setPermission, setTraderCapabilitiesDelegated, updateTraderFees, updateTraderState, updateOraclePricesWithOrdering, updateSplinePrice, updateSplinePriceWithMetadata, updateSplineParameters, log and logEventLengths.
+# eternal (pack). No verified build. Redeployed at slot 476706611 (2026-12-02). The program is native Rust and logs no Anchor instruction names, so the check was by discriminator: the binary holds the 129 discriminators the IDL now declares, the four its new IDL adds among them (updateGlobalLiquidationFee, updatePerpLiquidationFee, updatePerpLiquidationMarginTolerance, withdrawSpotWithFee), and still 8751d829fd49bfe0, which no published Phoenix IDL names and which reads raw. The file follows the IDL the program-metadata account publishes since this build: the four instructions, a liquidator's optional trader account on liquidateViaMarketOrder, and the Trader and GlobalConfiguration layouts. 29 instructions of 19 successful mainnet transactions since the redeploy decode with the IDL, every account named and every byte accounted for, for updateSplinePriceWithMetadata, updateOraclePricesWithOrdering, logEventLengths, log, updateSplineParameters, setSpotAssetPrice, placeMarketOrder, uncrossCrank, updateSplinePrice, placeMultiLimitOrder, updateTraderState and cancelAll. The four new instructions and the liquidations did not run in that sample.
 programId = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
 network = "mainnet"
-programHash = "f1a0120e15d05e1b8a810eaa3d5036ab098d0a751e8f729743e52bbc8d6de5ff"
+programHash = "caa760d87077ff6553941009a0f1516b8362995d0e126b7f50ba4c1353137b3f"
 authority = "GPgADQrhzGoUgLqxsZMKvSpwcLaJFVTq6gEixKhmcwpm"
-idlSha256 = "307255c54e847d0fcd10613463a4080ae2310d96d46c695dba6d9d8eb799530c"
-reviewed = "2026-11-13"
+idlSha256 = "4152775d7144b64918efdbfb7dafc0caf4814f00c6358967c4c7c83c46277a1d"
+reviewed = "2026-12-10"
 
 [[builds]]
-# swapOrchestrator (pack). Closed source; redeployed at slot 469017374 (2026-11-13), the third build in three days; OtterSec lists no verify record. Each of the 18 instructions the IDL lists is in this binary by its Anchor log name, and the binary logs no other: its read-only data is byte for byte that of the two builds reviewed before it (slots 467533307 and 468646007), and only its code differs. 18 instructions of 17 successful mainnet transactions since the redeploy (swap, swap2, swapWithDestination, swap2WithDestination, swap2WithDestinationNative, wrapSol, unwrapSol) decode with every named account. swapWithDestinationNative and transferToSponsor did not run in that sample; they were checked on the first of the three builds.
+# swapOrchestrator (pack). Closed source; No verify record at OtterSec. Redeployed at slot 479534327 (2026-12-09). The binary logs 15 instruction names, those the file now lists: openOrder, closeOrder and fillOrder are gone from it and from the IDL its Anchor account publishes since this build, which also adds five venues to Action and two to the dynamic route candidates and drops ZeroFi's swap authority; the file follows it. 12 instructions of 10 successful mainnet transactions since the redeploy (swap, wrapSol, swap2, unwrapSol and swapWithDestination) decode with every named account. The other destination variants and transferToSponsor did not run in that sample.
 programId = "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH"
 network = "mainnet"
-programHash = "63bf79eba6d8cf98591cb08e996131e13666599f9268e634ba0636cf3abee4f5"
+programHash = "cbdb9e96f5655f266eab39073995ead47dc1a6697399814c6ad77d4ccfdbf66d"
 authority = "9uo2iJKJkmiYwy5MrkrbGQXbPqwHXqvQaUqxhCkowgsh"
-idlSha256 = "56b7753135a29d4d744ca549d82fdd5957972553e5d9329b32f0085584574ef0"
-reviewed = "2026-11-14"
+idlSha256 = "bd783b2a74bbb38b3ecc9ffb070a662ec047e940fa13f981069abeb01c86a66e"
+reviewed = "2026-12-10"
 
 [[builds]]
-# perpetuals (pack). Deployed at slot 465131236; closed source, OtterSec lists no verify record. 58 of the IDL's 59 instructions are in this binary by their Anchor log name; setMaxGlobalSizes is not and is removed, and the binary logs one the IDL lacks, DepositExternalReward. Mainnet transactions of 23 instructions (instant trades, requests, limit and take-profit or stop-loss orders, swaps, buying JLP, borrowing against JLP, keeper execution and liquidation) decode with every account named and with the data length the IDL describes.
+# perpetuals (pack). Closed source; No verify record at OtterSec. Redeployed at slot 477642367 (2026-12-05). The 58 instructions the IDL lists are in this binary by their Anchor log name; it logs two the IDL lacks, DepositExternalReward as before and RecoverRetiredUsdt, new in this build, which read raw. The IDL in the Anchor account is the one it was. 38 instructions of 28 successful mainnet transactions since the redeploy decode with every account named and the data length the IDL describes, for instantCreateLimitOrder, decreasePositionWithTpsl, closePositionRequest3, refreshAssetsUnderManagement, setTokenLedger, instantDecreasePosition2, swapWithTokenLedger, instantCreateTpsl, instantIncreasePosition, createIncreasePositionMarketRequest, swap2, instantIncreasePositionPreSwap, addLiquidity2, decreasePosition4, increasePositionWithInternalSwap, depositCollateralForBorrows and instantUpdateLimitOrder.
 programId = "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"
 network = "mainnet"
-programHash = "0cc349e31e35912b861c98dfa79cb006740b71ad77d7e1c3ec2dd4d709796466"
+programHash = "23c07f01a08b828abc77e29cd1020c2b20cf2d3d407828f6c4e9cb576b2605e9"
 authority = "5myNNmEmPm3UAnJ2ggLEpnTFb9t9Gk8369wKw6n3uAKx"
 idlSha256 = "4d58263940409c40636cce9969b2cbff52d34d9f4317f1c5ecf88f7adb5c88ee"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# kaminoLending (pack). Every instruction the IDL lists is in this binary by its Anchor log name, and the binary has none the IDL lacks. Successful mainnet transactions decode with the IDL, every account named, for depositReserveLiquidityAndObligationCollateral, depositReserveLiquidityAndObligationCollateralV2, withdrawObligationCollateralAndRedeemReserveCollateralV2, borrowObligationLiquidityV2, repayObligationLiquidityV2, depositReserveLiquidity, redeemReserveCollateral, flashBorrowReserveLiquidity, flashRepayReserveLiquidity, initObligation, initUserMetadata, initObligationFarmsForReserve, refreshReserve, refreshReservesBatch, refreshObligation. The build is OtterSec-verified at the 1.27.0 release, the IDL's version.
+# kaminoLending (pack). Redeployed at slot 478596751 (2026-12-07) as klend 1.28.1, OtterSec-verified at c3258aa. The binary logs the 67 instruction names the IDL now lists, executeObligationOrder being the new one, and none the IDL lacks. The file follows the IDL the Anchor account publishes since this build: executeObligationOrder, one more argument of setObligationOrder, four more fields of an obligation order and nine errors. 33 instructions of 21 successful mainnet transactions since the redeploy decode with the IDL, every account named, for depositReserveLiquidity, refreshReservesBatch, flashBorrowReserveLiquidity, flashRepayReserveLiquidity, refreshReserve, refreshObligation, depositReserveLiquidityAndObligationCollateralV2, redeemReserveCollateral, withdrawObligationCollateralAndRedeemReserveCollateralV2, borrowObligationLiquidityV2 and repayObligationLiquidityV2. executeObligationOrder and setObligationOrder did not run in that sample, so they rest on the published IDL.
 programId = "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
 network = "mainnet"
-programHash = "1a71bd2229fecb87daef1a4d7fda373bf17253af0c0bc2f19093aff881700702"
+programHash = "7d2fde77a15cfc4554f3f970219ff21413acfd99b2db462c54a6ac8abb7224c4"
 authority = "GzFgdRJXmawPhGeBsyRCDLx4jAKPsvbUqoqitzppkzkW"
-idlSha256 = "c3d85eb60030373c4eb64e8ae9e8063345b08a2385f0942f533fb133826d0b9d"
-source = { repo = "https://github.com/Kamino-Finance/klend", commit = "77e81854909ab7ffea3a2e898b2554d96e07daac" }
+idlSha256 = "65d38b946b77ba0b2ccfa7375177d9320afc10618fa3d87011a62e740519fa14"
+source = { repo = "https://github.com/Kamino-Finance/klend", commit = "c3258aaab68c1820fb0e34cab33d0d5e09ebf118" }
 verified = "GzFgdRJXmawPhGeBsyRCDLx4jAKPsvbUqoqitzppkzkW"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# okxDexRouter (pack). Closed source (its file paths name the crate dex-solana-v3); deployed at slot 467648565; OtterSec lists no verify record. Each of the 25 instructions the IDL lists is in this binary by its Anchor log name, and the binary logs no other; every venue the IDL's Dex and DynamicCandidate enums name is in it. Successful mainnet transactions of 12 instructions, the six swap variants among them, decode with every named account and exactly the bytes their arguments take.
+# okxDexRouter (pack). Closed source (its file paths name the crate dex-solana-v3); No verify record at OtterSec. Redeployed at slot 476897493 (2026-12-03). Each of the 25 instructions the IDL lists is in this binary by its Anchor log name and its discriminator, and the binary logs no other. The IDL its Anchor account publishes since this build renames two venues of the Dex enum and gives them arguments (whirlpoolV2WithSupplemental, humidifiSwapRouterV2) and adds six to DynamicCandidate, which the file takes. 27 instructions of 25 successful mainnet transactions since the redeploy decode with every named account and exactly the bytes their arguments take, for swapTob, swapToc, createTokenAccount, createAtaWithCloseAuthority, swapTobV3, setTokenLedger, swapTobWithReceiver, swapTobWithTokenLedgerV3, swapTobEnhanced and swapTobWithTokenLedger.
 programId = "proVF4pMXVaYqmy4NjniPh4pqKNfMmsihgd4wdkCX3u"
 network = "mainnet"
-programHash = "402d2bee1577517709657d8aa4b46efbc568f22b82241ab1abcc4b8afe466c54"
+programHash = "23c4beb93fad1b0e29ad71f412eaef2ae4be6519ea564ea45da822f6f1ab8807"
 authority = "CjoV5B96reuCfPh2rRK11G1QptG97jZdyZArTn3EN1Mj"
-idlSha256 = "8d067c8305137e9318c48e517fb59794f74bb48070897b3f59868fda2400421b"
-reviewed = "2026-11-12"
+idlSha256 = "cf5c1da99ff52f7b78066d298f5340b446f54a16576cb62ac1096b3087819b93"
+reviewed = "2026-12-10"
 
 [[builds]]
-# raydiumLaunchpad (pack). Closed source; deployed at slot 446221802; OtterSec lists no verify record. Each of the 28 instructions the IDL lists is in this binary by its Anchor log name and its discriminator, and the binary logs no other. 34 successful mainnet instructions of 13 of them (the four trades but sellExactOut, both live pool creations, the creator, platform and vesting claims, vesting creation, the CP swap migration and three admin instructions) decode with every account named and the bytes their arguments take. Since 2026-11-13 the file declares the ten unused bytes Raydium's SDK sends after transferFeeExtensionParam, which Anchor's handler leaves unread.
+# raydiumLaunchpad (pack). Closed source; No verify record at OtterSec. Redeployed at slot 478594274 (2026-12-07). Each of the 29 instructions the IDL now lists is in this binary by its Anchor log name and its discriminator, and the binary logs no other: the new one is migrateFeeVault, which the file takes from the IDL the program-metadata account publishes since this build. 11 instructions of 11 successful mainnet transactions since the redeploy decode with every account named and the bytes their arguments take, for sellExactIn, buyExactIn, claimPlatformFeeFromVault, initializeV2 and initializeWithToken2022. migrateFeeVault did not run in that sample. The file still declares the ten unused bytes Raydium's SDK sends after transferFeeExtensionParam, which Anchor's handler leaves unread.
 programId = "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"
 network = "mainnet"
-programHash = "a44d24cf2976f69f7be510f7f058b00a681eda193c1991b5bc218bccdf725bb9"
+programHash = "405c4be309665d8fd04f931e50b17ce5b1ab6bcc8cecdff737411218726ac11d"
 authority = "FytDrVzDybM1TwFQPGb8qaxZR7dBCzNeqT3vtQsceZQK"
-idlSha256 = "4b8e4156f60c8d19bf8ed762b7c87c39d363ac000088dd1d6511333666faf524"
-reviewed = "2026-11-13"
+idlSha256 = "bf6200ad7e6e8428b43ae1870bb40e9dfaa5ceca96c8e7d3bbd5b2ceb61f0367"
+reviewed = "2026-12-10"
 
 [[builds]]
 # marinade_finance (pack). Deployed at slot 433290841; OtterSec's only record for this hash is not verified. All 29 of the IDL's instructions are in this binary by their Anchor log name, and it logs none the IDL lacks besides Anchor's own IDL-account instructions. Mainnet transactions of 16 instructions (staking SOL and stake accounts, liquid and delayed unstaking, withdrawing a stake account, adding and removing liquidity, validator management and the crank) decode with every account named and with the data length the IDL describes.
@@ -558,13 +560,13 @@ idlSha256 = "d66941d9a411d48449f9fdfc64cc3cc052edfdcd274c08739f82303ebefdca69"
 reviewed = "2026-11-13"
 
 [[builds]]
-# vaults (pack). Deployed at slot 449989995; OtterSec lists no verify record. Each of the 34 instructions the file lists is in this binary by its Anchor log name and by its discriminator, and the binary logs no other apart from Anchor's IDL instructions. Mainnet transactions of operate, initPosition, liquidate, operatePerfectDex, rebalance, the tick set-up instructions and four admin instructions decode with every account named.
+# vaults (pack). No verify record at OtterSec. Redeployed at slot 473721033 (2026-11-25), in the same minute as Jupiter Lend's dex. Each of the 34 instructions the file lists is in this binary by its Anchor log name and by its discriminator, and the binary logs no other apart from Anchor's IDL instructions. 16 instructions of 13 successful mainnet transactions since the redeploy decode with every account named, for operate, initTick, initTickIdLiquidation, operateDex, initPosition, liquidate and updateExchangePrices.
 programId = "jupr81YtYssSyPt8jbnGuiWon5f6x9TcDEFxYe3Bdzi"
 network = "mainnet"
-programHash = "9470945b79ddb0283629e518c3c1239815ad953acf3b776dcdca306582287bcb"
+programHash = "6028f054679e9ea78a2920d6d4d61e03f31afda311dd5ce31f304f6507b6e019"
 authority = "4MsgBB5VPoTrUSp5XnfbViV386C1UnsTdifLBw33ZMSJ"
 idlSha256 = "9b312df249485d609885e915e9ee05685254119c4902d2f06f51d7c7b6b62d53"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
 # marginfi (pack). The binary logs exactly 124 `Instruction: Name` strings, one for each instruction of the IDL and none it lacks; none of the four instructions only the older Anchor IDL account lists is in it. Successful mainnet transactions decode with the IDL, every account named and no trailing bytes, for 22 instructions, among them the deposit, withdraw, borrow, repay, flash-loan, liquidation, receivership and Kamino and Jupiter Lend deposit and withdraw instructions.
@@ -618,51 +620,51 @@ verified = "FvmhydbpHGQzMUp51GmhB1fwsrkyfmnRsTg7oPwDe25f"
 reviewed = "2026-11-12"
 
 [[builds]]
-# ccipRouter (pack). The binary logs the 28 instruction names the IDL lists and no others besides Anchor's IDL instructions; the OtterSec-verified source (chains/solana, ccip_router 1.6.2) has the same 28 entrypoints. Successful mainnet transactions decode with the IDL, every account named, for ccipSend (with and without tokens), getFee, setPool, addChainSelector, ccipAdminProposeAdministrator, acceptAdminRoleTokenAdminRegistry and withdrawBilledFunds.
+# ccipRouter (pack). Redeployed at slot 470542742 (2026-11-17) as ccip_router 2.1.0, OtterSec-verified at eb216bf of chainlink-ccip-solana, whose IDL is the one mainnet's program-metadata account now publishes. The binary logs 46 instruction names: the 28 the file keeps, ccipSendV2 and getFeeV2 among them, and 18 the file does not convert (the resolveAccounts stages, the receiver registry, the v2 destination chain settings and the multisig administrator proposals), which read raw. setPoolSupportsAutoDerivation and upgradeTokenAdminRegistryFromV1 are gone from the binary and from the file. The instructions both versions have are the same in the two IDLs but for the destination chain's sequence numbers, renamed message numbers. 9 instructions of 9 successful mainnet transactions since the redeploy (ccipSend, getFee and ccipSendV2) decode with every account named; the admin instructions did not run in that sample.
 programId = "Ccip842gzYHhvdDkSyi2YVCoAWPbYJoApMFzSxQroE9C"
 network = "mainnet"
-programHash = "5df2380944e2b037326bc9b2fce1f6b796391bbbb1bd6ed82d74c200bb1ad590"
+programHash = "93cc89eded32c8cd4ee10df037b8df5f3d98506c602f5768e927f617ead6b3a7"
 authority = "GoFoFfEDgALWRTw5dSY3VZQSwbFpvBEhDv1sFAWzYpbf"
-idlSha256 = "e39eaed10c3c9819c00989f1eaa2463926292fb1429e7aaf14080d3860482492"
-source = { repo = "https://github.com/smartcontractkit/chainlink-ccip", commit = "9546a59bd0a3cee4ddc8ae4042da533e62225b78" }
+idlSha256 = "dd7bbb954699c73df9d3734cc59d3807fc9470f430763d9b3bd147c347a8c850"
+source = { repo = "https://github.com/smartcontractkit/chainlink-ccip-solana", commit = "eb216bf476c25845cd2dda0033822b1fa238e496" }
 verified = "GoFoFfEDgALWRTw5dSY3VZQSwbFpvBEhDv1sFAWzYpbf"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# splStakePool (pack). Deployed at slot 429882117 (2026-06-30); OtterSec has no verify record. Its security.txt names program@v2.0.3, but since commit 0438d99 (2026-04-13) that text is made from the crate version, which stayed 2.0.3 until 2026-09-09, so the build is from a commit after the tag, likely the program@v2.1.0 tag (54cdceda); the instruction enum, its account lists and the processor's account reads are the same at the v2.0.3 tag and at every commit of that range. The binary logs exactly the IDL's 27 instruction names. Mainnet transactions of 10 instructions decode with every account named and exactly the data length the IDL describes.
+# splStakePool (pack). No verify record at OtterSec. Redeployed at slot 469669929 (2026-11-15); Sanctum's SP12tWFx… and SPMBzsVU… were redeployed with the same executable a day later. The source of this build was not identified. The binary logs exactly the IDL's 27 instruction names. 41 instructions of 40 successful mainnet transactions since the redeploy decode with every account named and exactly the data length the IDL describes, for depositSol, withdrawSol, updateStakePoolBalance, updateValidatorListBalance, cleanupRemovedValidatorEntries, setPreferredValidator and increaseValidatorStake.
 programId = "SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy"
 network = "mainnet"
-programHash = "8df58bc9f9428c02bf34fa845ae2961274156e7ff07a8dc1be0018dd765baeff"
+programHash = "d18a2cdc0e0a52f55cb363cf517a4e72e9fca4fd6950c12897ee13c2385c52ac"
 authority = "dPpFfahSWhm5M2RB3nVaHsXfnh9ooz5bWtR3WeUguDH"
 idlSha256 = "f4050d693768bf24797eff1d1214c9fcfc511e1de8e872536b07b5a0dcc5dd01"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# sanctumSplStakePool (pack). Deployed in October 2025 (slot 371704212), the same executable as SPMBzsVU…; OtterSec has no verify record, and its source is not Sanctum's public fork. The binary logs all 27 SPL Stake Pool instruction names; the IDL keeps 9, and mainnet transactions of each decode with every account named and exactly the data length the IDL describes.
+# sanctumSplStakePool (pack). No verify record at OtterSec. Redeployed at slot 469964062 (2026-11-16): the same executable as SPMBzsVU… and SPoo1Ku8…, so Sanctum's two programs now run the build the SPL Stake Pool program runs. The binary logs all 27 SPL Stake Pool instruction names; the IDL keeps 9. 61 instructions of 39 successful mainnet transactions since the redeploy decode with every account named and exactly the data length the IDL describes, for depositSol, withdrawSol, updateStakePoolBalance, updateValidatorListBalance, cleanupRemovedValidatorEntries, withdrawStake and depositStake.
 programId = "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY"
 network = "mainnet"
-programHash = "3a9383372a36d55816d6f47a5707ec8abc8c099dea9f9dd7636b96a9eeaf5169"
+programHash = "d18a2cdc0e0a52f55cb363cf517a4e72e9fca4fd6950c12897ee13c2385c52ac"
 authority = "47SND7bGKvNXrqfP1bjsLCbwTgZhFBzAgmZ42QSkRScz"
 idlSha256 = "328b7b86059307ffd28664d7ed7482a4848870af66e82b537b3dc7bafed9d380"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# sanctumSplMultiStakePool (pack). Deployed in October 2025 (slot 371704232), the same executable as SP12tWFx…; OtterSec has no verify record, and its source is not Sanctum's public fork. The binary logs all 27 SPL Stake Pool instruction names; the IDL keeps 9, and mainnet transactions of each decode with every account named and exactly the data length the IDL describes.
+# sanctumSplMultiStakePool (pack). No verify record at OtterSec. Redeployed at slot 469964029 (2026-11-16): the same executable as SP12tWFx… and SPoo1Ku8…, so Sanctum's two programs now run the build the SPL Stake Pool program runs. The binary logs all 27 SPL Stake Pool instruction names; the IDL keeps 9. 97 instructions of 40 successful mainnet transactions since the redeploy decode with every account named and exactly the data length the IDL describes, for depositSol, updateValidatorListBalance, updateStakePoolBalance, cleanupRemovedValidatorEntries, withdrawSol and increaseAdditionalValidatorStake.
 programId = "SPMBzsVUuoHA4Jm6KunbsotaahvVikZs1JyTW6iJvbn"
 network = "mainnet"
-programHash = "3a9383372a36d55816d6f47a5707ec8abc8c099dea9f9dd7636b96a9eeaf5169"
+programHash = "d18a2cdc0e0a52f55cb363cf517a4e72e9fca4fd6950c12897ee13c2385c52ac"
 authority = "47SND7bGKvNXrqfP1bjsLCbwTgZhFBzAgmZ42QSkRScz"
 idlSha256 = "36dc5207901598f83455f2364fc717cc7a8ac775765bc19bdbc33bf824a539db"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# loopscale (pack). The binary logs 42 instruction names: the IDL's 40 and freezeVaultLpTokens and thawVaultLpTokens, which the IDL lacks and which read raw. Successful mainnet transactions decode with the IDL, every account named, for createLoan, lockLoan, unlockLoan, closeLoan, depositCollateral, withdrawCollateral, borrowPrincipal, repayPrincipal, updateWeightMatrix, refinanceLedger, liquidateLedger, withdrawStrategy, depositUserVault, withdrawUserVault, stakeUserVaultLp, unstakeUserVaultLp, claimVaultRewards, createTimelock and executeTimelock.
+# loopscale (pack). No verify record at OtterSec. Redeployed at slot 473418297 (2026-11-24). The binary logs 46 instruction names: the IDL's 40, freezeVaultLpTokens and thawVaultLpTokens as before, and four new ones (migrateMarketInformation, migrateVault, updateCollateralAllocations, updateRefinanceGracePeriod); the IDL in the Anchor account is the one it was and lacks all six, which read raw. 41 instructions of 18 successful mainnet transactions since the redeploy were read, for refinanceLedger, withdrawUserVault, unstakeUserVaultLp, stakeUserVaultLp, claimVaultRewards, depositUserVault, createLoan, lockLoan, borrowPrincipal, depositCollateral, updateWeightMatrix, unlockLoan, withdrawCollateral, repayPrincipal and closeLoan. All decode with every account named, and two carry more data than the published IDL describes: refinanceLedger ends with 28 bytes that read as ExpectedLoanValues (an APY and five liquidation thresholds), which the file now declares as optional trailing fields, and unstakeUserVaultLp ends with one or two bytes (00, or 01 00) that nothing published names, which the file leaves undescribed.
 programId = "1oopBoJG58DgkUVKkEzKgyG9dvRmpgeEm1AVjoHkF78"
 network = "mainnet"
-programHash = "bfaa5c6675e76399f0ced2872019738089651d7f6b0814fd037876218e7bd03d"
+programHash = "872c325ee3b4284eae4e1beeaca043f8160e9c5584fe79792ca2e9c55ba4dbe0"
 authority = "DwBXwJDZ4Av4miT62sEssWJUinkzwkmPPB4Fg3fKEfft"
-idlSha256 = "707d50d420c2c4b07e0fc755d65ee883edfd8f65385b9dd3cb4b40fde22d5edb"
-reviewed = "2026-11-12"
+idlSha256 = "110f3fc517b98bd7905f6e8396171aeca92b062a08d5817b49da868ceacd7458"
+reviewed = "2026-12-10"
 
 [[builds]]
 # permissionless (pack). The binary logs the names of all 61 instructions of the IDL and no others besides Anchor's own IDL instructions. Successful mainnet transactions decode with the IDL, every account named and every data length exact, for addRedemptionRequestV2, cancelRedemptionRequest, closeLenderAccounts, createLenderAccountsV2, deployLiquidity, deposit, disburse, instantWithdraw, instantWithdrawPrivileged, payBackLiquidity, processRedemptionRequest, refreshModeAssets, refreshPoolAssets, setLiquidAssetsDeployed, switchMode.
@@ -746,22 +748,24 @@ idlSha256 = "fc5fe35dcd0c5a476e6443fdcea9b262fb349170d3f6ccc84130034a5c9b2b65"
 reviewed = "2026-11-14"
 
 [[builds]]
-# Manifest (pack). The program logs no instruction names; the binary holds all 41 messages that the processors and account loaders at c51120ba pass to require!, including the defrag close-flag message that commit added. Every sampled instruction (tags 1 to 6, 9, 10 and 12 to 14) decodes with the file to its last byte and names all of its accounts.
+# Manifest (pack). Redeployed at slot 479472220 (2026-12-09); OtterSec verifies this build at c4082019 of Bonasa-Tech/manifest. The IDL in the repository is the same at that commit as at c51120ba, the one read before, and so are the instruction enum and the entrypoint; swap's processor changed how it refunds gas, not its accounts or data. The program logs no instruction names. All 49 instructions of 40 successful mainnet transactions since the redeploy (batchUpdate, swap, swapV2 and withdraw) decode with the file to their last byte and name all of their accounts.
 programId = "MNFSTqtC93rEfYHB6hF82sKdZpUDFWkViLByLd1k1Ms"
 network = "mainnet"
-programHash = "e6e2305935a5efae038df5cad834d6893338f2304285438864ba1ab54de82d7c"
+programHash = "454080a079294d3ced955fc749ebc64adb718d9c99a906391041eb4fc70ee8b5"
 authority = "CDFU8tEWsVU2ZMiek57Sgk3Huha2yBNcSHLAts3V3Cbf"
 idlSha256 = "de99318874e636549205a0c8ba0996799de4e2bcd2df5606362df4741b8dd175"
-reviewed = "2026-11-12"
+source = { repo = "https://github.com/Bonasa-Tech/manifest", commit = "c4082019dffba34e30ae4da75f9927bc8056855c" }
+verified = "CDFU8tEWsVU2ZMiek57Sgk3Huha2yBNcSHLAts3V3Cbf"
+reviewed = "2026-12-10"
 
 [[builds]]
-# byrealClmm (pack). The binary logs 35 instruction names, the same 35 the IDL has, holds each instruction's discriminator and the super admin address the IDL fixes. Mainnet transactions of 20 of them decode with no byte left over, and every account past those the IDL lists was identified on chain (tick arrays, the bitmap extension, Pyth price accounts, supported-mint records).
+# byrealClmm (pack). No verify record at OtterSec. Redeployed at slot 473252785 (2026-11-24). The binary logs 35 instruction names, the same 35 the IDL has, and holds each instruction's discriminator. The 7 instructions it ran in the 120 successful mainnet transactions sampled since the redeploy (swapV3Dyn, swapV2 and decreaseLiquidityV2) decode with every account named and no byte left over; the others did not run in that sample.
 programId = "REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2"
 network = "mainnet"
-programHash = "bd0270a92fd7439d19134cc80418a05a0ca41dcaf624ca1e9ed6487aa4513ba5"
+programHash = "5f53d641ecc37710245aa230c6648d61171384059d5f726a44a1168a15fe0983"
 authority = "EmEa9b4yGffixdeFQ9zoyB3V5D9PZAbcE79mfwXb3bhs"
 idlSha256 = "9a407ecbd6548aa195f06be9cd7e0e83eaf14dc72569f7108ad6ab7cdf16c4d3"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
 # liquidity (pack). Deployed at slot 453953579; OtterSec lists no verify record. Each of the 26 instructions the file lists is in this binary by its Anchor log name and by its discriminator, and the binary logs no other apart from Anchor's IDL instructions. Mainnet transactions of operate, preOperate, updateExchangePrice and eleven admin instructions decode with every account named.
@@ -773,13 +777,13 @@ idlSha256 = "671f48d5599bf222286a5a4b2732bc82ac3d3a90f518394c4c55ada42cabc11a"
 reviewed = "2026-11-12"
 
 [[builds]]
-# dex (pack). Deployed at slot 449990119; OtterSec lists no verify record. Each of the 41 instructions the file lists is in this binary by its Anchor log name and by its discriminator, and the binary logs no other apart from Anchor's IDL instructions. Mainnet swaps, deposits, a one-token withdrawal and twelve admin instructions decode with every account named and the account counts this file gives; the chain's 0.1.0 IDL gets swap, position and pool-creation account lists wrong.
+# dex (pack). No verify record at OtterSec. Redeployed at slot 473720900 (2026-11-25). Each of the 41 instructions the file lists is in this binary by its Anchor log name and by its discriminator, and the binary logs no other apart from Anchor's IDL instructions. In the 120 successful mainnet transactions sampled since the redeploy the program ran 3 swapIn instructions, which decode with every account named; deposits, withdrawals and admin instructions did not run in that sample.
 programId = "jupZ4m2GqUCJ5iueMfzQf8khFfH31d4XAQt3RzCT9Vd"
 network = "mainnet"
-programHash = "f8ab32018e0b50fb05b7790baf1694f87f4a1b86b3cf78efdcee22192ed8ea9e"
+programHash = "b5ddb4bc6e50246187d51a126da3f3762add368a7756ed475ccd91bb6c7cee61"
 authority = "4MsgBB5VPoTrUSp5XnfbViV386C1UnsTdifLBw33ZMSJ"
 idlSha256 = "e12b2ee7118953eea6652bf68ee5afea6e1d74d414e2429d083ea084997d1143"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
 # streamflow (pack). Deployed at slot 449063805 (2026-09-21); OtterSec lists no verify record. The binary logs exactly the file's 16 instruction names and holds both halves of each instruction's discriminator; mainnet transactions of create, create_v2, create_unchecked_with_payer, withdraw, cancel, transfer_recipient, claim_fee and claim_routed_fee decode with every account named and no data left over beyond the 10 zero bytes Streamflow's SDK appends.
@@ -886,15 +890,15 @@ verified = "6qp7veALWas5rxXJRQXUEbffRtDyhB8koxenBpS51SrA"
 reviewed = "2026-11-12"
 
 [[builds]]
-# lockreleaseTokenPool (pack). The binary logs the 25 instruction names the IDL lists and no others besides Anchor's IDL instructions; the OtterSec-verified source (lockrelease-token-pool 1.6.2 with base-token-pool) has the same 25 entrypoints and the added types' fields. Successful mainnet transactions decode with the IDL, every account named and every byte read, for the lock and release the router and offramp call, and for initialize, the remote chain, rate limit, allow list, rebalancer and ownership instructions.
+# lockreleaseTokenPool (pack). Redeployed at slot 470617418 (2026-11-17) as lockrelease_token_pool 2.1.0, OtterSec-verified at eb216bf of chainlink-ccip-solana, whose IDL is the one mainnet's program-metadata account now publishes. The binary logs 41 instruction names: the 23 the file keeps, which the two IDLs describe alike, and 18 it does not convert (the v2 lock and release, the chain config overrides, the fee and verifier queries and the account derivations), which read raw. initializeStateVersion and setCanAcceptLiquidity are gone from the binary and from the file. All 7 instructions the program ran in successful mainnet transactions sampled since the redeploy (lockOrBurnTokens, releaseOrMintTokens and transferOwnership) decode with every account named and every byte read: the router and offramp still call the v1 lock and release.
 programId = "8eqh8wppT9c5rw4ERqNCffvU6cNFJWff9WmkcYtmGiqC"
 network = "mainnet"
-programHash = "5e982c9f7d5ab41053017ebb58a0f88be26abe7836b3b49df06ab7bbeff1d465"
+programHash = "b3c967b3edadf6b5f01e0d1a295e1aefe9993ec9952232213d1b3593317ddae5"
 authority = "GoFoFfEDgALWRTw5dSY3VZQSwbFpvBEhDv1sFAWzYpbf"
-idlSha256 = "7888007dd0c78680703408b4110a0166259dccef9cb711b19db3b2d34a89042a"
-source = { repo = "https://github.com/smartcontractkit/chainlink-ccip", commit = "9546a59bd0a3cee4ddc8ae4042da533e62225b78" }
+idlSha256 = "529e6a2da831e2aeb0c9bfaf3dcbf792c21b77cb1a81b604485a78d24458386b"
+source = { repo = "https://github.com/smartcontractkit/chainlink-ccip-solana", commit = "eb216bf476c25845cd2dda0033822b1fa238e496" }
 verified = "GoFoFfEDgALWRTw5dSY3VZQSwbFpvBEhDv1sFAWzYpbf"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
 # endpoint (pack). The binary logs the 32 instruction names the IDL lists and no others besides Anchor's IDL instructions. Successful mainnet transactions decode with the IDL, every account named and every byte read, for send, quote, initVerify, verify, clear, lzReceiveAlert, registerOapp, setDelegate, initNonce, initSendLibrary, setSendLibrary, initReceiveLibrary, setReceiveLibrary, initConfig, setConfig, initDefaultSendLibrary and initDefaultReceiveLibrary.
@@ -915,13 +919,13 @@ idlSha256 = "e1fb8b0653a469257fd6d597abe2372da6eb962d7bb9d5f9db96102b67dd7573"
 reviewed = "2026-11-12"
 
 [[builds]]
-# eternal (pack). No verified build. Redeployed at slot 469087710 (2026-11-13). The program is native Rust and logs no Anchor instruction names, so the check was by discriminator: the binary's dispatch table holds 129 entries, the 76 this IDL declares, 49 more that only the main deployment's IDL declares, and four that no IDL names. Three of the four are new in this build, which also names three admin instructions the build before did not (UpdateGlobalLiquidationFee, UpdatePerpLiquidationFee, UpdatePerpLiquidationMarginTolerance); an instruction with one of them reads raw. Its messages about liquidation changed too: a liquidation fee, its recipient, and a liquidator's own trader account. The IDL in the program-metadata account is the one it was. 38 instructions of successful mainnet transactions since the redeploy decode with the file, every account named, for placeMarketOrder, uncrossCrank, updateOraclePricesWithOrdering, updateSplinePrice, updateSplineParameters, log and logEventLengths; setSpotAssetPrice and updateSplinePriceWithMetadata, which only the main deployment's IDL declares, read raw as before. placePositionConditionalOrder, cancelAllPlusConditional, executeConditionalOrders, depositFunds, transferCollateral, transferCollateralChildToParent, syncParentToChild, createPermission and setPermission did not run in that sample; they were checked on the build before. No liquidation ran in it either.
+# eternal (pack). No verified build. Redeployed at slot 479531819 (2026-12-09). The program is native Rust and logs no Anchor instruction names, so the check was by discriminator: the binary holds the 76 this IDL declares and all 129 of the main deployment's IDL, so 53 of those read raw here, and it still holds 8751d829fd49bfe0, which no IDL names. The IDL in the program-metadata account is the one it was. 24 of the 28 instructions of 17 successful mainnet transactions since the redeploy decode with the file, every account named, for updateOraclePricesWithOrdering, logEventLengths, log, placeMarketOrder, placePositionConditionalOrder, cancelUpTo, placeMultiLimitOrder, updateSplinePrice, updateSplineParameters and uncrossCrank; the other four are setSpotAssetPrice and updateSplinePriceWithMetadata, which only the main deployment's IDL declares and which read raw.
 programId = "phDEVv4w6BcfkLrLNeXr8HhhgQxnxziVGXpGPcaadMf"
 network = "mainnet"
-programHash = "0ea55ab01cfce728225bb02c8b5f2e8f39cdea89e5e08a5c0ab89219a23874a0"
+programHash = "598dd4edaec2cb91d11c39a02a74c502cd8dc3bf181f13a6d315aa9208b6238c"
 authority = "GhcyhaiSvr6Sd9FDp5Bpe4LT4ny4WqZfwZEvnFxAgMgE"
 idlSha256 = "059ae179f56130e1f078fbbe63e12bc247b47b1da166d6cdc54e11d9f66fad0e"
-reviewed = "2026-11-14"
+reviewed = "2026-12-10"
 
 [[builds]]
 # ember (pack). No verified build. The program is native Rust: it logs `Instruction: Init` only, so the check was by discriminator. Each of the IDL's three discriminators is loaded once as a 64-bit immediate in the binary, which rejects any other tag ("Ember: unknown instruction tag"). Successful mainnet transactions decode with the IDL, every account named and every byte accounted for, for deposit and withdraw, on both the main and the beta exchange's wrapper.
@@ -960,13 +964,13 @@ idlSha256 = "206b0fa9769fdb922aeaeba594b3dec6cc3167d67497eec9be452799f6b8e61c"
 reviewed = "2026-11-12"
 
 [[builds]]
-# hadron (pack). A native program that logs no instruction names, so the IDL was read against executed instructions: mainnet transactions of 14 of its 38 one-byte discriminators decode with no byte left over once lists, options and optional accounts are redescribed. Where Hadron's SDK says the deployed and the coming program differ (staleness width, spread trigger rows, spread config accounts), the executed instructions follow the IDL.
+# hadron (pack). No verify record at OtterSec. Redeployed at slot 473102168 (2026-11-23) as hadron 2.0.0 by the IDL its program-metadata account now publishes, which the file follows: five more one-byte discriminators (updateRefillConfig, refillPriceDepth, setSpreadInitAllowance, closeSpreadConfig, syncProgramVersion), a hook account count at the end of deposit, withdraw, swapExactIn and closePool and an order flow byte at the end of swap, both optional on the wire, a spread init allowance account, a two-byte delta staleness and wider spread trigger rows. A native program that logs no instruction names, so the IDL was read against executed instructions: all 156 instructions of 40 successful mainnet transactions since the redeploy (updateMidprice, pokeDrawdownGuard, updateMidpriceAndSpreadFactor, setCurve, switchPriceCurve, setRiskCurve, switchRiskCurve, updateFactorClamp and swapExactIn) decode with no byte left over; swaps still carry the shorter data. The five new instructions, the spread config instructions and updateDeltaStaleness did not run in that sample, so their new layouts rest on the published IDL alone.
 programId = "HADRoNbLovyqhCsocfYQYB7QdfCAAinN9HTePvBCVDQ8"
 network = "mainnet"
-programHash = "4f8b6c92ace4c6b17191321024aedfe34936b38f916771bf06c1d2254bbff00d"
+programHash = "2e36f62690070666ff205723b9d9055158154d18efe9dd3f118f6d362f0f39c6"
 authority = "wrEKphuVCu1HmKFy4Syagj7hhTZcpZqF6B193wacXZK"
-idlSha256 = "11eec08861e0fd937de385bf54955dd60996947271ef29279b1823284bd37889"
-reviewed = "2026-11-12"
+idlSha256 = "cd8b621fe532337c3fb877399eba8c5246263ee66f297783accc3673470316b9"
+reviewed = "2026-12-10"
 
 [[builds]]
 # riptideAmmProgram (pack). The binary logs `Instruction: <name>` and holds the same 16 instruction names the IDL has. Mainnet transactions of oracleUpdate, swapExactIn, marketUpdate and marketDeposit decode with no byte left over; the one account swaps pass beyond the IDL's list is Jito's jitodontfront marker.
@@ -1005,40 +1009,40 @@ idlSha256 = "f48549c465a65b8bca2b509be191ef7c4c933991a5671134c80652535f68396f"
 reviewed = "2026-11-12"
 
 [[builds]]
-# Metaplex Candy Guard Program (pack). The binary logs the nine instruction names the IDL lists (Initialize, Mint, MintV2, Route, SetAuthority, Unwrap, Update, Withdraw, Wrap) and holds all 52 of its error messages. The IDL is the one the program publishes, the same document on mainnet and devnet, which run the same executable; executed initialize, mintV2, route, update, wrap, setAuthority and withdraw instructions on both networks decode with it and name every account.
+# Metaplex Candy Guard Program (pack). The binary logs the nine instruction names the IDL lists (Initialize, Mint, MintV2, Route, SetAuthority, Unwrap, Update, Withdraw, Wrap) and holds all 52 of its error messages. The IDL is the one the program publishes, the same document on mainnet and devnet, which run the same executable; executed initialize, mintV2, route, update, wrap, setAuthority and withdraw instructions on both networks decode with it and name every account. On 2026-12-10 the upgrade authority is bfQVv6niKVgEURYqQ1beJmiEQQN7MrvLRvk3mZGFubb, the authority of Metaplex's Bubblegum, Core and Token Auth Rules programs; the executable is the one reviewed.
 programId = "Guard1JwRhJkVH6XZhzoYxeBVQe872VH6QggF4BWmS9g"
 network = "mainnet"
 programHash = "6e9d8e58441be5da5305d273610b25f0dbf4b357ba4b0b2b0c233d7d5a7f1bbd"
-authority = "AuthgDeTCAHVZiM2Hoi2wzXiPn9YPbtibzK3ztttY4c4"
+authority = "bfQVv6niKVgEURYqQ1beJmiEQQN7MrvLRvk3mZGFubb"
 idlSha256 = "7424994d5c6df1b5a34b8cdb655e0682756bcb54127c1412715012a9fb895f5e"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# Metaplex Candy Guard Program (pack). The binary logs the nine instruction names the IDL lists (Initialize, Mint, MintV2, Route, SetAuthority, Unwrap, Update, Withdraw, Wrap) and holds all 52 of its error messages. The IDL is the one the program publishes, the same document on mainnet and devnet, which run the same executable; executed initialize, mintV2, route, update, wrap, setAuthority and withdraw instructions on both networks decode with it and name every account.
+# Metaplex Candy Guard Program (pack). The binary logs the nine instruction names the IDL lists (Initialize, Mint, MintV2, Route, SetAuthority, Unwrap, Update, Withdraw, Wrap) and holds all 52 of its error messages. The IDL is the one the program publishes, the same document on mainnet and devnet, which run the same executable; executed initialize, mintV2, route, update, wrap, setAuthority and withdraw instructions on both networks decode with it and name every account. On 2026-12-10 the upgrade authority is Fsxr5WVKZZoeb7xgwTWRHymSRVGY9vk7m5B5GPu1KU59, the authority of Metaplex's Bubblegum and Core programs there; the executable is the one reviewed.
 programId = "Guard1JwRhJkVH6XZhzoYxeBVQe872VH6QggF4BWmS9g"
 network = "devnet"
 programHash = "6e9d8e58441be5da5305d273610b25f0dbf4b357ba4b0b2b0c233d7d5a7f1bbd"
-authority = "AuthgDeTCAHVZiM2Hoi2wzXiPn9YPbtibzK3ztttY4c4"
+authority = "Fsxr5WVKZZoeb7xgwTWRHymSRVGY9vk7m5B5GPu1KU59"
 idlSha256 = "7424994d5c6df1b5a34b8cdb655e0682756bcb54127c1412715012a9fb895f5e"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# Metaplex Candy Machine Program (pack). The binary logs the twelve instruction names the IDL lists and holds all 30 of its error messages. The IDL is the one the program publishes, the same document on mainnet and devnet, which run the same executable; executed initializeV2, addConfigLines, mintV2, setMintAuthority, setAuthority, update and withdraw instructions decode with it and name every account.
+# Metaplex Candy Machine Program (pack). The binary logs the twelve instruction names the IDL lists and holds all 30 of its error messages. The IDL is the one the program publishes, the same document on mainnet and devnet, which run the same executable; executed initializeV2, addConfigLines, mintV2, setMintAuthority, setAuthority, update and withdraw instructions decode with it and name every account. On 2026-12-10 the upgrade authority is bfQVv6niKVgEURYqQ1beJmiEQQN7MrvLRvk3mZGFubb, the authority of Metaplex's Bubblegum, Core and Token Auth Rules programs; the executable is the one reviewed.
 programId = "CndyV3LdqHUfDLmE5naZjVN8rBZz4tqhdefbAnjHG3JR"
 network = "mainnet"
 programHash = "7e6265350b94f2f6c56ba0666c664968266b9bdaa4790fd5021c000d09024bcc"
-authority = "CandyWZGCKPmkMETExHzCTM4XLUBzBx3KsexWjpEkMVU"
+authority = "bfQVv6niKVgEURYqQ1beJmiEQQN7MrvLRvk3mZGFubb"
 idlSha256 = "47273ba4431b5098a316a1a646890fdcdc0cb10c3c97452d0c16090caa772e22"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
-# Metaplex Candy Machine Program (pack). The binary logs the twelve instruction names the IDL lists and holds all 30 of its error messages. The IDL is the one the program publishes, the same document on mainnet and devnet, which run the same executable; executed initializeV2, addConfigLines, mintV2, setMintAuthority, setAuthority, update and withdraw instructions decode with it and name every account.
+# Metaplex Candy Machine Program (pack). The binary logs the twelve instruction names the IDL lists and holds all 30 of its error messages. The IDL is the one the program publishes, the same document on mainnet and devnet, which run the same executable; executed initializeV2, addConfigLines, mintV2, setMintAuthority, setAuthority, update and withdraw instructions decode with it and name every account. On 2026-12-10 the upgrade authority is Fsxr5WVKZZoeb7xgwTWRHymSRVGY9vk7m5B5GPu1KU59, the authority of Metaplex's Bubblegum and Core programs there; the executable is the one reviewed.
 programId = "CndyV3LdqHUfDLmE5naZjVN8rBZz4tqhdefbAnjHG3JR"
 network = "devnet"
 programHash = "7e6265350b94f2f6c56ba0666c664968266b9bdaa4790fd5021c000d09024bcc"
-authority = "CandyWZGCKPmkMETExHzCTM4XLUBzBx3KsexWjpEkMVU"
+authority = "Fsxr5WVKZZoeb7xgwTWRHymSRVGY9vk7m5B5GPu1KU59"
 idlSha256 = "47273ba4431b5098a316a1a646890fdcdc0cb10c3c97452d0c16090caa772e22"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"
 
 [[builds]]
 # Metaplex Token Auth Rules Program (pack). The binary logs the four instruction names of processor/mod.rs (CreateOrUpdate, Validate, WriteToBuffer, PuffRuleSet) and holds all 41 error messages of mpl-token-auth-rules at 5b8b8973, whose instruction enum and processors are those of the v1.4.3 deploy commit apart from one client-side Shank attribute. Executed validate instructions decode with every account named and every data byte read.
@@ -1142,10 +1146,10 @@ idlSha256 = "83c6617b0743fc2f1cb7e93584be07a2d8a80f074e0692c42a07f6a859fe0d3f"
 reviewed = "2026-11-12"
 
 [[builds]]
-# Velocity Program (pack). The binary logs `Instruction: <name>` for exactly the IDL's 216 instructions (the mainnet build leaves out the LP pool, isolated-position and devnet-only instructions the repository's full-feature IDL has). Every sampled instruction (31 of them, from orders, fills, deposits, withdrawals, swaps and insurance fund staking to keeper and fee instructions) decodes with the IDL at its exact data length and names all of its accounts; the native fast-path keeper instructions (data starting ff ff ff ff) are not Anchor instructions and are not in the IDL.
+# Velocity Program (pack). No verify record at OtterSec. Redeployed at slot 474089752 (2026-11-26). The binary logs `Instruction: <name>` for exactly the IDL's 216 instructions and holds their discriminators. The IDL the program-metadata account publishes changed since the review, but not in an instruction, account list or type the file keeps. In the 120 successful mainnet transactions sampled since the redeploy the program ran 9 instructions: postPythLazerOracleUpdate and updatePerpBidAskTwap, three each, decode with the IDL at their exact data length and name all of their accounts, and three are the native fast-path keeper instruction (data starting ff ff ff ff), which is not an Anchor instruction and is not in the IDL. Orders, fills, deposits and withdrawals did not run in that sample.
 programId = "vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P"
 network = "mainnet"
-programHash = "95d9fbc9df8621e595f98b15e3e46bb70627eabf1d05ce3560981e997f4a3975"
+programHash = "ada0f672dbf744630c7396f2e2a201c623635b9ff05f9eebbfa1c0120d693123"
 authority = "8jj7zJgdr5bDndc7evM74FMGwzLPmd4u4QxNzFi1BMai"
 idlSha256 = "8218a8418a961de03da6e73bf3e730fc1ae743a200af540efef7dfa651e90f84"
-reviewed = "2026-11-12"
+reviewed = "2026-12-10"

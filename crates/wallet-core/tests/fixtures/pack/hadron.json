@@ -30,7 +30,7 @@
           "0"
         ],
         [
-          "Curve Points (raw, 21 bytes each, then an 8-byte sequence if sent)",
+          "Curve Points (raw, 21 bytes each, then an 8-byte sequence and a size mode byte if sent)",
           "000000000000000000000000010000000000000000ffffffffffffffff00000000010000000000000000e31aef1b00000000"
         ],
         [
@@ -248,6 +248,14 @@
           "9,223,372,036,854,775,807"
         ],
         [
+          "Transfer Hook Accounts",
+          "None"
+        ],
+        [
+          "Jupiter Flow Type (0 binary, 1 Ultra, 2 manual, 3 whitelisted integrators, 4 paid API, 5 free API)",
+          "None"
+        ],
+        [
           "Pool",
           "2XCjTY3uQL7hejwe7mvH3i4uhi3aEzrxEmaz7iZGzKE1"
         ],
@@ -264,7 +272,7 @@
           "BKyQR26utZE5cYEJVcQbt1vJv32wkzxn2XpZWp4gXBi4"
         ],
         [
-          "Unused Slot (Pool Authority)",
+          "Router Signer (Jupiter's, or unused)",
           "6i7oZ2aGhqGbCK6BALaxwhvRJGVLeCURH6Pwj1cB9UvP"
         ],
         [
@@ -356,6 +364,14 @@
           "9,223,372,036,854,775,807"
         ],
         [
+          "Transfer Hook Accounts",
+          "None"
+        ],
+        [
+          "Jupiter Flow Type (0 binary, 1 Ultra, 2 manual, 3 whitelisted integrators, 4 paid API, 5 free API)",
+          "None"
+        ],
+        [
           "Pool",
           "H58JvSjh5gqELkfGLXa7rRp42HsyXvsjCCVpAmdJBmbC"
         ],
@@ -372,7 +388,7 @@
           "GFDeN4LuG9Mf4FbAqHJxw7xPozjsnUfzdf8PJqoqsBgV"
         ],
         [
-          "Unused Slot (Pool Authority)",
+          "Router Signer (Jupiter's, or unused)",
           "H58JvSjh5gqELkfGLXa7rRp42HsyXvsjCCVpAmdJBmbC"
         ],
         [
@@ -455,6 +471,14 @@
           "9,223,372,036,854,775,807"
         ],
         [
+          "Transfer Hook Accounts",
+          "None"
+        ],
+        [
+          "Jupiter Flow Type (0 binary, 1 Ultra, 2 manual, 3 whitelisted integrators, 4 paid API, 5 free API)",
+          "None"
+        ],
+        [
           "Pool",
           "5DVPDYmSKWxUrACKV7gfFpT31Rab4BeycfzYikVXz9TT"
         ],
@@ -471,7 +495,7 @@
           "CDfXid1LLuXZCfdeKKf9UWz3vxsNF5Vd5fsGHkPLCqbu"
         ],
         [
-          "Unused Slot (Pool Authority)",
+          "Router Signer (Jupiter's, or unused)",
           "5DVPDYmSKWxUrACKV7gfFpT31Rab4BeycfzYikVXz9TT"
         ],
         [
@@ -552,6 +576,10 @@
           "9,223,372,036,854,775,807"
         ],
         [
+          "Transfer Hook Accounts",
+          "None"
+        ],
+        [
           "Withdrawer",
           "3wRwjuq4rncofwE227Ahi7esi5xiYVL5JvoKo4muwxi4"
         ],
@@ -611,6 +639,10 @@
         [
           "Expires",
           "9,223,372,036,854,775,807"
+        ],
+        [
+          "Transfer Hook Accounts",
+          "None"
         ],
         [
           "Withdrawer",
@@ -685,41 +717,6 @@
     {
       "accounts": [
         "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4:sw",
-        "7EaG3ZQQUbuEzGRKfAi549sqgpJFbZexMV96JarauasR",
-        "858yZfssHjB1myPH2mErkjzFvmv2MR1fd5yEsMn2qVz6:w"
-      ],
-      "data": "0e013e8d3e639eaca489e3597f08c54da17c4a1cc5a08152ac78e8418ea030e3f549ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1d00",
-      "fields": [
-        [
-          "Triggers",
-          "1"
-        ],
-        [
-          "Spread Triggers",
-          "Account: 5DBCFKbc4Z6ALBXTfXSzWcym9Va74nKMSWx8VdkRX1hi, Program Id: JEKNVnkbo3jma5nREBBJCDoXFVeKkD56V3xKrvRmWxFG, Spread Bps: 29"
-        ],
-        [
-          "Spread Admin",
-          "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4"
-        ],
-        [
-          "Pool",
-          "7EaG3ZQQUbuEzGRKfAi549sqgpJFbZexMV96JarauasR"
-        ],
-        [
-          "Spread Config",
-          "858yZfssHjB1myPH2mErkjzFvmv2MR1fd5yEsMn2qVz6"
-        ]
-      ],
-      "from": "4gyjyaKM31EzGzGsL228R5smF3GQYCBtnvEfH7oSSWGt5Qk7ncYa9p2rWbAKkYnbKkiJ5P7e2uq64n3YZbMCNFh2#4",
-      "intent": "Set spread triggers",
-      "programId": "HADRoNbLovyqhCsocfYQYB7QdfCAAinN9HTePvBCVDQ8",
-      "sentence": "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4 sets 1 spread triggers in 858yZfssHjB1myPH2mErkjzFvmv2MR1fd5yEsMn2qVz6 of pool 7EaG3ZQQUbuEzGRKfAi549sqgpJFbZexMV96JarauasR",
-      "unnamedAccounts": 0
-    },
-    {
-      "accounts": [
-        "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4:sw",
         "DbQYhsmBypcxb23ruDmcWb1k43YjnaNR22yonCVeP7Ke:w",
         "D6izv2evcqaErVsr5qjAET5vtp7ozABmJLwpMjt1iJKj"
       ],
@@ -776,6 +773,10 @@
           "2026-11-07T03:20:13.000Z"
         ],
         [
+          "Transfer Hook Accounts",
+          "None"
+        ],
+        [
           "Depositor",
           "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4"
         ],
@@ -804,7 +805,7 @@
           "GLbYNuAgSHoC9Pz7t66uXHRoYaJJCeosWqcXUri76U9b"
         ],
         [
-          "Token Mint",
+          "Token Mint or Transfer Hook Account",
           "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu"
         ]
       ],
@@ -956,37 +957,6 @@
       "intent": "Create a spread config",
       "programId": "HADRoNbLovyqhCsocfYQYB7QdfCAAinN9HTePvBCVDQ8",
       "sentence": "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4 creates spread config 858yZfssHjB1myPH2mErkjzFvmv2MR1fd5yEsMn2qVz6 for pool 7EaG3ZQQUbuEzGRKfAi549sqgpJFbZexMV96JarauasR, with 6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4 as its spread admin",
-      "unnamedAccounts": 0
-    },
-    {
-      "accounts": [
-        "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4:sw",
-        "DbQYhsmBypcxb23ruDmcWb1k43YjnaNR22yonCVeP7Ke:w",
-        "D6izv2evcqaErVsr5qjAET5vtp7ozABmJLwpMjt1iJKj"
-      ],
-      "data": "0f78",
-      "fields": [
-        [
-          "Staleness Limit in Slots (none: no limit)",
-          "120"
-        ],
-        [
-          "Quoting Authority",
-          "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4"
-        ],
-        [
-          "Pool",
-          "DbQYhsmBypcxb23ruDmcWb1k43YjnaNR22yonCVeP7Ke"
-        ],
-        [
-          "Curve Meta",
-          "D6izv2evcqaErVsr5qjAET5vtp7ozABmJLwpMjt1iJKj"
-        ]
-      ],
-      "from": "xaarnQAYrBB9yjCKniAnMNbuga7Mn7zz5jqp6BLpLRTq9bLzyJaXcfQ6bN5K1bG5ZR5oqS6RS4jjPZotgY88UAC#3",
-      "intent": "Set the staleness limit",
-      "programId": "HADRoNbLovyqhCsocfYQYB7QdfCAAinN9HTePvBCVDQ8",
-      "sentence": "6yXF2cQ4rXavXm8mpUGaobdvAmR2jAsGLDZSDiQtGpB4 sets the oracle staleness limit of pool DbQYhsmBypcxb23ruDmcWb1k43YjnaNR22yonCVeP7Ke",
       "unnamedAccounts": 0
     }
   ],

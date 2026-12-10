@@ -296,6 +296,38 @@
             },
             {
               "kind": "structFieldTypeNode",
+              "name": "globalLiquidationFeeBps",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "basisPointsU16"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidationFeeExchangePortionBps",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "basisPointsU16"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "paddingAfterLiquidationFeeExchangePortionBps",
+              "type": {
+                "kind": "arrayTypeNode",
+                "item": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                },
+                "count": {
+                  "kind": "fixedCountNode",
+                  "value": 4
+                }
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
               "name": "padding2",
               "type": {
                 "kind": "arrayTypeNode",
@@ -306,7 +338,7 @@
                 },
                 "count": {
                   "kind": "fixedCountNode",
-                  "value": 21
+                  "value": 20
                 }
               }
             },
@@ -722,13 +754,13 @@
                 },
                 "count": {
                   "kind": "fixedCountNode",
-                  "value": 4
+                  "value": 8
                 }
               }
             },
             {
               "kind": "structFieldTypeNode",
-              "name": "withdrawQueueNode",
+              "name": "maxPositions",
               "type": {
                 "kind": "numberTypeNode",
                 "format": "u32",
@@ -737,10 +769,10 @@
             },
             {
               "kind": "structFieldTypeNode",
-              "name": "maxPositions",
+              "name": "traderPreferenceBits",
               "type": {
                 "kind": "numberTypeNode",
-                "format": "u64",
+                "format": "u32",
                 "endian": "le"
               }
             },
@@ -4694,6 +4726,20 @@
             "display": {
               "kind": "instructionAccountDisplayNode",
               "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "liquidatorTraderAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": true,
+            "docs": [
+              "Optional trader account owned by the liquidator wallet that is credited with its share of the liquidation fee; the rest goes to the exchange fee pool. When absent or invalid, the pool receives the whole fee."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Liquidator's Trader Account"
             }
           }
         ],
@@ -16610,6 +16656,535 @@
       },
       {
         "kind": "instructionNode",
+        "name": "updatePerpLiquidationFee",
+        "docs": [
+          "Sets or clears the liquidation fee override for a perp asset. A cleared override inherits the global rate."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix Eternal program id; logged to assert the correct executable is invoked."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixLogAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix log authority PDA used for emitting on-chain market events."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "phoenixLogAuthority",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "dRVG",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalConfiguration",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global configuration PDA used to validate exchange-wide account relationships."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "globalConfiguration",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "tW7TWygF",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Risk authority."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "maybePermissionAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Permission account used for delegated authority validation."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Permission Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "perpAssetMap",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Perp asset map account whose metadata is updated by this instruction."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "0b87a86d83cd89e4",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "params",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "updatePerpLiquidationFeeInstruction"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "flatten": true
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Update a market's liquidation fee"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "updatePerpLiquidationMarginTolerance",
+        "docs": [
+          "Sets the liquidation margin tolerance for a perp asset, in basis points of the filled notional."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix Eternal program id; logged to assert the correct executable is invoked."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixLogAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix log authority PDA used for emitting on-chain market events."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "phoenixLogAuthority",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "dRVG",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalConfiguration",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global configuration PDA used to validate exchange-wide account relationships."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "globalConfiguration",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "tW7TWygF",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Risk authority."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "maybePermissionAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Permission account used for delegated authority validation."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Permission Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "perpAssetMap",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Perp asset map account whose metadata is updated by this instruction."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "1bbb50c3328921db",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "params",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "updatePerpLiquidationMarginToleranceInstruction"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "flatten": true
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Update a market's liquidation margin tolerance"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "updateGlobalLiquidationFee",
+        "docs": [
+          "Updates the global default liquidation fee rate and/or the exchange portion of liquidation fees."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix Eternal program id; logged to assert the correct executable is invoked."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixLogAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix log authority PDA used for emitting on-chain market events."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "phoenixLogAuthority",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "dRVG",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalConfiguration",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global configuration PDA that stores mutable exchange-wide configuration."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "globalConfiguration",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "tW7TWygF",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Risk authority."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "maybePermissionAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Permission account used for delegated authority validation."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Permission Account"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "c7128850ca4c6eeb",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "params",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "updateGlobalLiquidationFeeInstruction"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "flatten": true
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Update the global liquidation fee"
+        }
+      },
+      {
+        "kind": "instructionNode",
         "name": "updatePerpUpnlRiskFactor",
         "docs": [
           "Updates uPnL risk factor for a perp asset."
@@ -23789,6 +24364,315 @@
           "kind": "instructionDisplayNode",
           "intent": "Withdraw token collateral",
           "interpolatedIntent": "${accounts.signerWallet} withdraws ${accounts.mint} collateral from trader account ${accounts.traderAccount} to ${accounts.destinationTokenAccount}: ${data.params.action}"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "withdrawSpotWithFee",
+        "docs": [
+          "Withdraws SPL spot collateral like WithdrawSpot and also debits the configured withdrawal fee from the trader's USDC collateral, which may go negative; the asset and fee debits are margin-validated together, the fee applies to excess-only withdrawals too, and it is not charged against the withdrawal throttle."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix Eternal program id; logged to assert the correct executable is invoked."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixLogAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix log authority PDA used for emitting on-chain market events."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "phoenixLogAuthority",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "dRVG",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalConfiguration",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global configuration PDA; collects the withdrawal fee."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "globalConfiguration",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "tW7TWygF",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "signerWallet",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Trader authority signing the withdrawal."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Signer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "traderAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Trader account whose recorded spot collateral and USDC collateral (the fee) are debited."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Trader Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "perpAssetMap",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Perp asset map for margin checks, oracle valuation, and the global spot collateral tally."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "mint",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "SPL mint account selecting the spot collateral asset."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Token"
+            },
+            "accountLink": {
+              "kind": "accountLinkNode",
+              "name": "mint"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "traderPhoenixWallet",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Trader's wallet PDA; owner of the custody ATA and CPI authority for the token movement."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "custodyTokenAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Custody ATA (owned by traderWallet, for the asset's mint) debited by the withdrawal."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Custody Token Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "destinationTokenAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Destination token account of the same mint; must differ from the custody ATA."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Token To"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "tokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "SPL Token program for the custody token transfer."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "withdrawQueue",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Withdraw queue PDA; supplies the withdrawal fee, and its throttle budget is consumed by accounted withdrawals."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalTraderIndex",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global trader index account."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "activeTraderBuffer",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Active trader buffer account."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "8751d829fd49bfe0",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "params",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "withdrawSpotParams"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "flatten": true
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "provides": [
+          {
+            "kind": "providedNode",
+            "name": "tokenDecimals",
+            "node": {
+              "kind": "accountFieldValueNode",
+              "account": "mint",
+              "path": "decimals"
+            }
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Withdraw token collateral with a fee",
+          "interpolatedIntent": "${accounts.signerWallet} withdraws ${accounts.mint} collateral from trader account ${accounts.traderAccount} to ${accounts.destinationTokenAccount}: ${data.params.action}, paying the exchange's withdrawal fee"
         }
       },
       {
@@ -34315,6 +35199,124 @@
                   }
                 ]
               }
+            },
+            {
+              "kind": "enumStructVariantTypeNode",
+              "name": "liquidationFeeBps",
+              "struct": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "previous",
+                    "type": {
+                      "kind": "optionTypeNode",
+                      "fixed": false,
+                      "item": {
+                        "kind": "definedTypeLinkNode",
+                        "name": "basisPointsU16"
+                      },
+                      "prefix": {
+                        "kind": "numberTypeNode",
+                        "format": "u8",
+                        "endian": "le"
+                      }
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "new",
+                    "type": {
+                      "kind": "optionTypeNode",
+                      "fixed": false,
+                      "item": {
+                        "kind": "definedTypeLinkNode",
+                        "name": "basisPointsU16"
+                      },
+                      "prefix": {
+                        "kind": "numberTypeNode",
+                        "format": "u8",
+                        "endian": "le"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumStructVariantTypeNode",
+              "name": "globalLiquidationFeeBps",
+              "struct": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "previous",
+                    "type": {
+                      "kind": "definedTypeLinkNode",
+                      "name": "basisPointsU16"
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "new",
+                    "type": {
+                      "kind": "definedTypeLinkNode",
+                      "name": "basisPointsU16"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumStructVariantTypeNode",
+              "name": "liquidationFeeExchangePortionBps",
+              "struct": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "previous",
+                    "type": {
+                      "kind": "definedTypeLinkNode",
+                      "name": "basisPointsU16"
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "new",
+                    "type": {
+                      "kind": "definedTypeLinkNode",
+                      "name": "basisPointsU16"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumStructVariantTypeNode",
+              "name": "liquidationMarginToleranceBps",
+              "struct": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "previous",
+                    "type": {
+                      "kind": "definedTypeLinkNode",
+                      "name": "basisPointsU16"
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "new",
+                    "type": {
+                      "kind": "definedTypeLinkNode",
+                      "name": "basisPointsU16"
+                    }
+                  }
+                ]
+              }
             }
           ],
           "size": {
@@ -35825,6 +36827,40 @@
                   }
                 ]
               }
+            },
+            {
+              "kind": "enumStructVariantTypeNode",
+              "name": "liquidationWithFee",
+              "struct": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "value",
+                    "type": {
+                      "kind": "definedTypeLinkNode",
+                      "name": "liquidationWithFeeEvent"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumStructVariantTypeNode",
+              "name": "marketInitialized",
+              "struct": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "value",
+                    "type": {
+                      "kind": "definedTypeLinkNode",
+                      "name": "marketInitializedEvent"
+                    }
+                  }
+                ]
+              }
             }
           ],
           "size": {
@@ -36548,6 +37584,141 @@
               "display": {
                 "kind": "structFieldDisplayNode",
                 "label": "High Risk Factor"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "updateGlobalLiquidationFeeInstruction",
+        "docs": [
+          "Borsh payload for updating the global default liquidation fee rate and/or the exchange portion of liquidation fees; None leaves a value unchanged."
+        ],
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidationFeeBps",
+              "type": {
+                "kind": "optionTypeNode",
+                "fixed": false,
+                "item": {
+                  "kind": "definedTypeLinkNode",
+                  "name": "basisPointsU16"
+                },
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Liquidation Fee (Basis Points)"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidationFeeExchangePortionBps",
+              "type": {
+                "kind": "optionTypeNode",
+                "fixed": false,
+                "item": {
+                  "kind": "definedTypeLinkNode",
+                  "name": "basisPointsU16"
+                },
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Exchange's Portion of Liquidation Fees (Basis Points)"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "updatePerpLiquidationFeeInstruction",
+        "docs": [
+          "Borsh payload for setting (Some) or clearing (None) the liquidation fee override for a perp asset."
+        ],
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "perpAssetSymbol",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "symbol"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Market Symbol"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidationFeeBps",
+              "type": {
+                "kind": "optionTypeNode",
+                "fixed": false,
+                "item": {
+                  "kind": "definedTypeLinkNode",
+                  "name": "basisPointsU16"
+                },
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Liquidation Fee (Basis Points)"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "updatePerpLiquidationMarginToleranceInstruction",
+        "docs": [
+          "Borsh payload for setting the liquidation margin tolerance for a perp asset."
+        ],
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "perpAssetSymbol",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "symbol"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Market Symbol"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidationMarginToleranceBps",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "basisPointsU16"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Liquidation Margin Tolerance (Basis Points)"
               }
             }
           ]
@@ -37857,6 +39028,204 @@
               "display": {
                 "kind": "structFieldDisplayNode",
                 "label": "Leverage Decrease"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "traderFundsWithdrawnEnqueuedEvent",
+        "docs": [
+          "Viewer-safe alias for MarketEvent::TraderFundsWithdrawnEnqueued.",
+          "Uses the same payload layout as TraderFundsWithdrawnEvent."
+        ],
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "trader",
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "authority",
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "amount",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "traderSequenceNumber",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "traderPrevSequenceNumberSlot",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "postWithdrawalBudget",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "postQueueSize",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "totalQueuedAmount",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "withdrawQueueSequenceNumber",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "withdrawQueuePrevSequenceNumberSlot",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "traderFundsWithdrawnDroppedEvent",
+        "docs": [
+          "Viewer-safe alias for MarketEvent::TraderFundsWithdrawnDropped.",
+          "Uses the same payload layout as TraderFundsWithdrawnEvent."
+        ],
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "trader",
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "authority",
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "amount",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "traderSequenceNumber",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "traderPrevSequenceNumberSlot",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "postWithdrawalBudget",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "postQueueSize",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "totalQueuedAmount",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "withdrawQueueSequenceNumber",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "withdrawQueuePrevSequenceNumberSlot",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
               }
             }
           ]
@@ -42125,6 +43494,51 @@
       },
       {
         "kind": "definedTypeNode",
+        "name": "marketInitializedEvent",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "spotPriceStaleThreshold",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "bookPriceStaleThreshold",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "perpPriceStaleThreshold",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "fundingStartIntervalTimestamp",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
         "name": "marketStatusChangedEvent",
         "type": {
           "kind": "structTypeNode",
@@ -45324,6 +46738,130 @@
           ]
         },
         "docs": []
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "liquidationWithFeeEvent",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidator",
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidatedTrader",
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "assetId",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u32",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidationSize",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "baseLots"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "markPrice",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "ticks"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "baseLotsFilled",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "baseLots"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "quoteLotsFilled",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "quoteLots"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "positionClosed",
+              "type": {
+                "kind": "booleanTypeNode",
+                "size": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidatorTrader",
+              "type": {
+                "kind": "optionTypeNode",
+                "fixed": false,
+                "item": {
+                  "kind": "publicKeyTypeNode"
+                },
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "liquidationFeeBps",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "basisPointsU16"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "filledNotional",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "quoteLots"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "feeCharged",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "quoteLots"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "feeChargedLiquidatorPortion",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "quoteLots"
+              }
+            }
+          ]
+        }
       },
       {
         "kind": "definedTypeNode",

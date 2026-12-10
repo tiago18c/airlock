@@ -68,6 +68,14 @@
           "030003"
         ],
         [
+          "Expected APY",
+          "None"
+        ],
+        [
+          "Expected Liquidation Thresholds (1,000,000 = 100%)",
+          "None"
+        ],
+        [
           "Loopscale Refinance Admin",
           "CyNKPfqsSLAejjZtEeNG3pR4SkPhSPHXdGhuNTyudrNs"
         ],
@@ -1845,6 +1853,187 @@
       "programId": "1oopBoJG58DgkUVKkEzKgyG9dvRmpgeEm1AVjoHkF78",
       "sentence": "7iEPnutcBTVbdWkGdyHCQYCpmFtDbUagge32nFXSYYa3 borrows 24.697418244 of So11111111111111111111111111111111111111112 from strategy 8oCX3kkgviLPxYGBfSt1kCKWVmHer1pHqutPTiBYnGpu into G4ao13eUP93HUHY8DJ826M5x17Qpkqta8cCugaE1um2w on loan 732fXeRuhsBEZMuKTZxt3Th1snDEwPuCSyEZ7uLR41jN, for duration slot 0",
       "unnamedAccounts": 0
+    },
+    {
+      "accounts": [
+        "CyNKPfqsSLAejjZtEeNG3pR4SkPhSPHXdGhuNTyudrNs:sw",
+        "CyNKPfqsSLAejjZtEeNG3pR4SkPhSPHXdGhuNTyudrNs:sw",
+        "9UCC7Vz7Ed721PqooHnwmUEjZC6NCM2Mg9goHnHHQjcY:w",
+        "55SKKWAk9DVjBkmoVv9a1zAz6BsLEup3vzGz5WnTwCfJ:w",
+        "55SKKWAk9DVjBkmoVv9a1zAz6BsLEup3vzGz5WnTwCfJ:w",
+        "AFWpAMmpeHv4YP6HFetr8cbw1hE7LT2mUC3dj86x4Kgo:w",
+        "AFWpAMmpeHv4YP6HFetr8cbw1hE7LT2mUC3dj86x4Kgo:w",
+        "Go6kfCbT9f1R1MFSfbh9uYviWE4TAG9MFrTWot8s7rCB:w",
+        "Go6kfCbT9f1R1MFSfbh9uYviWE4TAG9MFrTWot8s7rCB:w",
+        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        "11111111111111111111111111111111",
+        "HcgXEnEsgvGowVnSjMmrzSewdx9yGvfXixiuMJPhyW2z",
+        "E22Z2nKBdA3RpJhM8G2mB35zFA95Qdbs3WGbMNxFhmuH",
+        "11111111111111111111111111111111",
+        "E22Z2nKBdA3RpJhM8G2mB35zFA95Qdbs3WGbMNxFhmuH",
+        "beamVVkNmKeXcuZ6zLpC9eM5YgVyAn4Z9xdPrz3gCW2",
+        "HH7FiYbEfDwQoK2ZJpkMz1T6wG6TqPsWcxWCtEVgigrZ",
+        "E22Z2nKBdA3RpJhM8G2mB35zFA95Qdbs3WGbMNxFhmuH"
+      ],
+      "data": "6729862b8c98fd4a0000030000000e010e940b01000000000050f80c0000000000000000000000000000000000",
+      "fields": [
+        [
+          "Ledger Index (of the loan's ledgers)",
+          "0"
+        ],
+        [
+          "Duration Slot (index into the new strategy's terms)",
+          "0"
+        ],
+        [
+          "Asset Index Guidance (hex, one byte per index into the market's asset list)",
+          "0e010e"
+        ],
+        [
+          "Expected APY",
+          "6.85 %"
+        ],
+        [
+          "Expected Liquidation Thresholds (1,000,000 = 100%)",
+          "850000, 0, 0, 0, 0"
+        ],
+        [
+          "Loopscale Refinance Admin",
+          "CyNKPfqsSLAejjZtEeNG3pR4SkPhSPHXdGhuNTyudrNs"
+        ],
+        [
+          "Payer",
+          "CyNKPfqsSLAejjZtEeNG3pR4SkPhSPHXdGhuNTyudrNs"
+        ],
+        [
+          "Loan",
+          "9UCC7Vz7Ed721PqooHnwmUEjZC6NCM2Mg9goHnHHQjcY"
+        ],
+        [
+          "Old Strategy",
+          "55SKKWAk9DVjBkmoVv9a1zAz6BsLEup3vzGz5WnTwCfJ"
+        ],
+        [
+          "New Strategy",
+          "55SKKWAk9DVjBkmoVv9a1zAz6BsLEup3vzGz5WnTwCfJ"
+        ],
+        [
+          "Old Strategy Token Account",
+          "AFWpAMmpeHv4YP6HFetr8cbw1hE7LT2mUC3dj86x4Kgo"
+        ],
+        [
+          "New Strategy Token Account",
+          "AFWpAMmpeHv4YP6HFetr8cbw1hE7LT2mUC3dj86x4Kgo"
+        ],
+        [
+          "Old Strategy Market",
+          "Go6kfCbT9f1R1MFSfbh9uYviWE4TAG9MFrTWot8s7rCB"
+        ],
+        [
+          "New Strategy Market",
+          "Go6kfCbT9f1R1MFSfbh9uYviWE4TAG9MFrTWot8s7rCB"
+        ],
+        [
+          "Principal Token",
+          "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+        ],
+        [
+          "Health Check Account #1",
+          "E22Z2nKBdA3RpJhM8G2mB35zFA95Qdbs3WGbMNxFhmuH"
+        ],
+        [
+          "Health Check Account #2",
+          "beamVVkNmKeXcuZ6zLpC9eM5YgVyAn4Z9xdPrz3gCW2"
+        ],
+        [
+          "Health Check Account #3",
+          "HH7FiYbEfDwQoK2ZJpkMz1T6wG6TqPsWcxWCtEVgigrZ"
+        ],
+        [
+          "Health Check Account #4",
+          "E22Z2nKBdA3RpJhM8G2mB35zFA95Qdbs3WGbMNxFhmuH"
+        ]
+      ],
+      "from": "59UizZxoH3rVCPNBu5pzJNd5aJ4J6Xtr1dHnyeeH4ALDdtrYsbewcdaPWGnY4cipWahpkAgfF8qwZfD7cC1fm73y#3",
+      "intent": "Refinance a loan",
+      "programId": "1oopBoJG58DgkUVKkEzKgyG9dvRmpgeEm1AVjoHkF78",
+      "sentence": "CyNKPfqsSLAejjZtEeNG3pR4SkPhSPHXdGhuNTyudrNs refinances ledger 0 of loan 9UCC7Vz7Ed721PqooHnwmUEjZC6NCM2Mg9goHnHHQjcY from strategy 55SKKWAk9DVjBkmoVv9a1zAz6BsLEup3vzGz5WnTwCfJ into strategy 55SKKWAk9DVjBkmoVv9a1zAz6BsLEup3vzGz5WnTwCfJ, for duration slot 0"
+    },
+    {
+      "accounts": [
+        "CyNKPfqsSLAejjZtEeNG3pR4SkPhSPHXdGhuNTyudrNs:s",
+        "4KpkWey4825rqVftUDPgghEEYKpCiepwtc9Bhrgtorwp:sw",
+        "4KpkWey4825rqVftUDPgghEEYKpCiepwtc9Bhrgtorwp:sw",
+        "7PeYxZpM2dpc4RRDQovexMJ6tkSVLWtRN4mbNywsU3e6:w",
+        "FEakRQjYAB7hUhmqGzpDVgUU2yHgjwY3PCTFYVwwxX5d:w",
+        "HwdRxgqbgNWqfF4gstPVowuBN5VPQut73XZYP5ZZaKm1:w",
+        "AZRu4DdNk1kVSDJq7T7y23XPmkjSPh2yYVkZwqoyFRzS:w",
+        "ABuBxjGEgPvBAcpJtovmHct7zp1wiKh7ASrRbSPaDXFB:w",
+        "4APwugGygbEwJcYKERWJukPqbd8MisbwwK1TKoW8hanP:w",
+        "6DkcH7rMd2ReWs8VH1E9Pwa1zxEnSNFc4CGuXoj8ggVJ:w",
+        "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+        "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        "11111111111111111111111111111111",
+        "HcgXEnEsgvGowVnSjMmrzSewdx9yGvfXixiuMJPhyW2z"
+      ],
+      "data": "534ee67be2289e610388011800000000000100",
+      "fields": [
+        [
+          "Action Type (code)",
+          "3"
+        ],
+        [
+          "Principal Amount (recorded)",
+          "1,573,256 base units"
+        ],
+        [
+          "Loopscale Co-signer",
+          "CyNKPfqsSLAejjZtEeNG3pR4SkPhSPHXdGhuNTyudrNs"
+        ],
+        [
+          "Payer",
+          "4KpkWey4825rqVftUDPgghEEYKpCiepwtc9Bhrgtorwp"
+        ],
+        [
+          "User",
+          "4KpkWey4825rqVftUDPgghEEYKpCiepwtc9Bhrgtorwp"
+        ],
+        [
+          "Vault",
+          "7PeYxZpM2dpc4RRDQovexMJ6tkSVLWtRN4mbNywsU3e6"
+        ],
+        [
+          "Share Token",
+          "FEakRQjYAB7hUhmqGzpDVgUU2yHgjwY3PCTFYVwwxX5d"
+        ],
+        [
+          "Stake Account",
+          "HwdRxgqbgNWqfF4gstPVowuBN5VPQut73XZYP5ZZaKm1"
+        ],
+        [
+          "Your Share Account",
+          "AZRu4DdNk1kVSDJq7T7y23XPmkjSPh2yYVkZwqoyFRzS"
+        ],
+        [
+          "Stake Share Account",
+          "ABuBxjGEgPvBAcpJtovmHct7zp1wiKh7ASrRbSPaDXFB"
+        ],
+        [
+          "Vault Rewards",
+          "4APwugGygbEwJcYKERWJukPqbd8MisbwwK1TKoW8hanP"
+        ],
+        [
+          "Your Rewards Record",
+          "6DkcH7rMd2ReWs8VH1E9Pwa1zxEnSNFc4CGuXoj8ggVJ"
+        ]
+      ],
+      "from": "3KunokqNvnxwqrCFFqgm8LMLFyr6goG1wcVt2CWReBCDeSEjcHwJA9nTWUPLkzZYCiyxjveV2n4S4crnTZ1K2CrV#3",
+      "intent": "Unstake vault shares",
+      "programId": "1oopBoJG58DgkUVKkEzKgyG9dvRmpgeEm1AVjoHkF78",
+      "sentence": "4KpkWey4825rqVftUDPgghEEYKpCiepwtc9Bhrgtorwp unstakes the shares of vault 7PeYxZpM2dpc4RRDQovexMJ6tkSVLWtRN4mbNywsU3e6 held in stake account HwdRxgqbgNWqfF4gstPVowuBN5VPQut73XZYP5ZZaKm1 into AZRu4DdNk1kVSDJq7T7y23XPmkjSPh2yYVkZwqoyFRzS",
+      "undescribedBytes": "0100"
     }
   ],
   "network": "mainnet"

@@ -154,7 +154,7 @@ file = "jupiter.json"
 programId = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
 name = "jupiter"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "11e04af55c8b102ac4230b55cb77df7ab1ce30295f18e5cdb2432d8279e7b981" }
+source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "8dfae21e0ccafac0be0b04c499ff07727149c8dcbd636701edbee1cc251acc39" }
 changes = """Converted from Anchor to Codama. The swaps declare the accounts their route \
 plan reads as one remaining-accounts group. Instructions with optional accounts set \
 optionalAccountStrategy to programId. The Token program's mint account is added, so token \
@@ -329,7 +329,7 @@ file = "pump.json"
 programId = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 name = "pump"
 networks = ["mainnet", "devnet"]
-source = { kind = "repository", url = "https://github.com/pump-fun/pump-public-docs/blob/639b87fb45c3adeffa6f7c4a1bf0cb85e392bf22/idl/pump.json" }
+source = { kind = "repository", url = "https://github.com/pump-fun/pump-public-docs/blob/e244b35ba70864c029411e81ed1bbd4dee4d2926/idl/pump.json" }
 changes = """Converted from Anchor to Codama. The arguments the program reads only when the data \
 carries them (the buys' trackVolume and partialFill, createV2's isCashbackEnabled, \
 creatorFeeBps and isHolderReward) are remainder options of a bool or a u64 instead of \
@@ -352,7 +352,7 @@ file = "phoenix-eternal.json"
 programId = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
 name = "eternal"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "53a87b12518946906ce1a76cdb30e075659a24904ed4aa68a4867150a73ee31c" }
+source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "1f2eb8ae90c47f7a9e470e3fb439ea2202032b304693920aecb32b222f56a780" }
 changes = """Converted from Anchor to Codama. The 74 event structs the Log instruction's MarketEvent \
 enum names are restored as defined types (the converter keeps types that back events \
 only as events, which left those links pointing at nothing and Log reading raw). The \
@@ -378,12 +378,12 @@ file = "dflow.json"
 programId = "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH"
 name = "swapOrchestrator"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "f4a6f4564bdfd670c4265144c5a628f8a73578a3b2c0d2a04b94166a0cccd19c" }
-changes = """Converted from Anchor to Codama. The swaps and fillOrder declare the accounts their \
+source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "0e4e1d4dfe0c9689989b70d6286a9974ce9ae5fdde88b2bb1bb30405dfc80be2" }
+changes = """Converted from Anchor to Codama. The swaps declare the accounts their \
 route reads as one remaining-accounts group. swapWithDestination and \
 swap2WithDestination mark destinationTokenAuthority and destinationMint optional, as the \
 program takes its own address for them when the destination token account exists, and \
-set optionalAccountStrategy to programId, as fillOrder does. The Token program's mint \
+set optionalAccountStrategy to programId. The Token program's mint \
 account is added, so token amounts read their mint's decimals where the instruction \
 names the mint; a swap's quoted output reads the destination mint's decimals, or SOL's \
 for the swaps that pay SOL, and stays in base units otherwise. Slippage and fees are in \
@@ -423,7 +423,7 @@ file = "kamino-lend.json"
 programId = "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
 name = "kaminoLending"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "838837c76e4454563f206461411259c6573daddb1e269dee8cc94347ccfdc367" }
+source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "0810123b3acda71d43f018e4c20871bc4aa47f5e2c60bee87d1a300fd25ea842" }
 changes = """Converted from Anchor to Codama. The program's address is set, which a legacy Anchor IDL \
 does not carry. In repayAndWithdrawAndRedeem, depositAndWithdraw, \
 liquidateObligationAndRedeemReserveCollateralV2 and rolloverFixedTermBorrow, whose \
@@ -452,7 +452,7 @@ file = "okx-dex-router.json"
 programId = "proVF4pMXVaYqmy4NjniPh4pqKNfMmsihgd4wdkCX3u"
 name = "okxDexRouter"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "2984309d31f11ed1ce0c3cb563c824ab196c9e68cb3a3ab540fd12b1bd94ec13" }
+source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "7ef549238f4e02b147ee129efcefe87d0f28a2223a65ffd7b08f19877b4e7d94" }
 changes = """Converted from Anchor to Codama. The swaps declare the accounts their route reads, with \
 any trim and charge accounts after them, as one remaining-accounts group. Instructions \
 with optional accounts set optionalAccountStrategy to programId. The Token program's \
@@ -472,7 +472,7 @@ file = "raydium-launchlab.json"
 programId = "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"
 name = "raydiumLaunchpad"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "94f2405a89d172ef6cf632682076455dba927f9c103ed32178d0b237c643b3bb" }
+source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "ea68c063a88afb4c2c0685dd801c99473d35d8727dc8faa75bdd83a037d76f7a" }
 changes = """Converted from Anchor to Codama. The four trades declare the accounts they read after \
 the named ones (the share fee recipient when there is a share fee, the System program, \
 the platform fee vault and the creator fee vault) as one remaining-accounts group, shown \
@@ -712,17 +712,24 @@ supply and mint caps and the asset adjustment of a NAV burn are in base units. D
 nodes added by hand."""
 
 # Chainlink CCIP router (ccip_router), the program people call to send tokens
-# and messages from Solana to another chain through CCIP. The file is the
-# Anchor IDL its Anchor IDL account publishes on mainnet (1.6.2); it has no
-# program-metadata account there. Devnet runs a newer build (2.0.1) at the
-# same address, which publishes its own IDL, so the file is mainnet only.
+# and messages from Solana to another chain through CCIP. The file follows
+# the IDL mainnet's program-metadata account publishes (2.1.0) for the 28
+# instructions it keeps; the Anchor IDL account still holds 1.6.2, which the
+# program no longer runs. Devnet runs another build (2.0.1) at the same
+# address, which publishes its own IDL, so the file is mainnet only.
 [[idls]]
 file = "ccip-router.json"
 programId = "Ccip842gzYHhvdDkSyi2YVCoAWPbYJoApMFzSxQroE9C"
 name = "ccipRouter"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "6b87d8d4aefea54e1cc44b9a0eee23cd74ff55ad3e66b5c397cbf259db847287" }
-changes = """Converted from Anchor to Codama. ccipSend declares the accounts it reads for each token \
+source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "24459ca6d9b5c9f6a4e1a1c15c9cae64c6925ffdea3389deee49883a13b0f521" }
+changes = """Converted from Anchor to Codama, first from the 1.6.2 IDL of the Anchor IDL account and \
+then brought to the 2.1.0 IDL of the program-metadata account: the two instructions 2.1.0 \
+dropped are removed, the destination chain's sequence numbers take their new names, and \
+ccipSendV2 and getFeeV2, which take the message and tokens in one params struct and \
+otherwise read as ccipSend and getFee, are added. The 18 other instructions 2.1.0 adds \
+(the resolveAccounts stages, the receiver registry, the v2 destination chain settings \
+and the multisig administrator proposals) are not converted and read raw. ccipSend declares the accounts it reads for each token \
 sent after its named ones (the sender's token account, the token's pool, lookup table, \
 token admin registry entry and billing accounts, then any accounts the pool asks for) as \
 one remaining-accounts group, shown, because their number depends on each token's pool \
@@ -824,7 +831,11 @@ health check (named from the IDL's own docs on DepositCollateralParams and \
 WithdrawCollateralParams and from executed transactions), the reward token accounts of a \
 rewards claim, and, on a liquidation and on proposing or applying a timelocked vault \
 change, accounts the file does not name one by one (labelled Additional Account). \
-sellLedger takes absent optional accounts as the program's address. The Token program's \
+sellLedger takes absent optional accounts as the program's address. refinanceLedger \
+ends with the expected APY and liquidation thresholds its sender accepts, the two \
+fields of ExpectedLoanValues, which the program has read since its redeploy of \
+2026-11-24 and the chain's IDL, older than that build, lacks: they are taken from \
+executed instructions, as remainder options. The Token program's \
 mint account is added, so principal, collateral, share, fee and reward amounts read \
 their mint's decimals where that mint is an account of the instruction; amounts inside \
 vault deposit and withdrawal modes, timelocked changes and market caps stay in base \
@@ -1315,23 +1326,27 @@ raw with their scale in the label. Display nodes added by hand."""
 
 # Chainlink CCIP lock-release token pool (lockrelease_token_pool), which holds
 # a token locked on Solana while it is sent to another chain through CCIP and
-# releases it when it comes back. The file is the Anchor IDL its Anchor IDL
-# account publishes on mainnet (1.6.2), which leaves out the eight types it
-# shares with Chainlink's other pools; they are added from the base_token_pool
-# IDL in Chainlink's repository at the verified commit. Devnet runs a newer
-# build (2.0.0) at the same address, so the file is mainnet only.
+# releases it when it comes back. The file follows the IDL mainnet's
+# program-metadata account publishes (2.1.0) for the 23 instructions it
+# keeps; the Anchor IDL account still holds 1.6.2, which the program no
+# longer runs. Devnet runs another build (2.0.0) at the same address, so the
+# file is mainnet only.
 [[idls]]
 file = "ccip-lockrelease-pool.json"
 programId = "8eqh8wppT9c5rw4ERqNCffvU6cNFJWff9WmkcYtmGiqC"
 name = "lockreleaseTokenPool"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "4bc3038617a722fecf818220b72e4af50d19e002cb9516b8da88cd1e3b38da3e" }
-changes = """Converted from Anchor to Codama. The chain's IDL links to eight types it does not define \
+source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "852079eb7128259bea4bcdaa11b6f9db8da901648550a59177d6109850b4cd50" }
+changes = """Converted from Anchor to Codama, first from the 1.6.2 IDL of the Anchor IDL account and \
+then brought to the 2.1.0 IDL of the program-metadata account: the two instructions \
+2.1.0 dropped are removed, and the 18 it adds (the v2 lock and release, the chain config \
+overrides, the fee and verifier queries and the account derivations) are not converted \
+and read raw. The 1.6.2 IDL links to eight types it does not define \
 (the lock and release arguments, the remote chain settings, remote addresses, the rate \
 limit settings and the pool's state), because they come from the base_token_pool crate; \
 they are added unchanged from Codama's conversion of base_token_pool.json in \
-smartcontractkit/chainlink-ccip at 9546a59b, the commit OtterSec verified for this \
-program, so the lock, the release and the remote chain and rate limit instructions \
+smartcontractkit/chainlink-ccip at 9546a59b, the commit OtterSec verified for that \
+build, and match the 2.1.0 IDL, which defines them, so the lock, the release and the remote chain and rate limit instructions \
 decode. The Token program's mint account is added, so the amount locked and the \
 liquidity provided or withdrawn read in the token's units; the rate limits stay in base \
 units, since the mint is not one of their accounts, and the amount a release carries is \
@@ -1478,7 +1493,7 @@ file = "hadron.json"
 programId = "HADRoNbLovyqhCsocfYQYB7QdfCAAinN9HTePvBCVDQ8"
 name = "hadron"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "f4c862fbe54788917f40fb7ab55d37944eed18c52eb2cd8a10ff5c3b1c55adea" }
+source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "4217380c07d9cfaac4f6d3a80582a8b77b91e56b13d1e1ee17ed9e19fed9309e" }
 changes = """Converted to Codama after dropping the IDL's six account entries, which have no layout \
 and stop the converter. The lists of `setCurve`, `setRiskCurve`, `submitCurveUpdates`, \
 `updateSpreadConfig` and `removeSpreadTriggers` carry no length prefix: the last three \
@@ -1486,7 +1501,9 @@ become remainder lists, and the curve points of the first two, which an 8-byte s
 may follow, become raw bytes. `initialize`'s three trailing options carry no tag and \
 become remainder options. The optional accounts at the end of `deposit`, `withdraw`, \
 `swapExactIn` and `closePool`, passed only when needed, become one remaining-accounts \
-group each. A staleness limit of 0 reads as none. Token amounts are in base units. \
+group each, which also takes the transfer-hook accounts the IDL says follow; the \
+hook account count those four end with, and the order flow byte `swap` ends with, are \
+remainder options, because executed instructions still leave them out. A staleness limit of 0 reads as none. Token amounts are in base units. \
 Display nodes added by hand."""
 
 # Riptide AMM (riptide_amm_program 2.1.0), riptide.so's oracle-quoted market
@@ -1760,7 +1777,7 @@ file = "velocity.json"
 programId = "vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P"
 name = "velocity"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "1a746c36f818be772c8adfccc2393e197ab879c23093dcfab929c564608a62b2" }
+source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "78237e0318a33a13f78018986ef112918c009cb596be2dfa85bcd0d0c8382914" }
 changes = """Fourteen PDA seeds name an instruction argument by the name the Rust accounts struct \
 gives it in #[instruction(...)] rather than the handler's name for the same first \
 argument (spotMarketIndex for quoteSpotMarketIndex or marketIndex, marketIndex for \

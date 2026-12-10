@@ -525,6 +525,25 @@
               "kind": "structFieldDisplayNode",
               "label": "Expires"
             }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "hookAccountsLen",
+            "docs": [
+              "Count of trailing transfer-hook remaining accounts. Wire-optional: the legacy 24-byte payload (without this byte) is still accepted and means 0."
+            ],
+            "type": {
+              "kind": "remainderOptionTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Transfer Hook Accounts"
+            }
           }
         ],
         "discriminators": [
@@ -544,11 +563,11 @@
             "isOptional": true,
             "isWritable": false,
             "docs": [
-              "Token-2022 mints of the pool, X before Y, each passed only when its transfer needs TransferChecked: a single mint here may be X or Y."
+              "Token-2022 mints of the pool, X before Y, each passed only when its transfer needs TransferChecked: a single mint here may be X or Y. Transfer-hook accounts (the hook program, its extra account list and the accounts that lists, for each mint) come last, as many as the hook accounts count says."
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
-              "label": "Token Mint"
+              "label": "Token Mint or Transfer Hook Account"
             }
           }
         ],
@@ -742,6 +761,25 @@
               "kind": "structFieldDisplayNode",
               "label": "Expires"
             }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "hookAccountsLen",
+            "docs": [
+              "Count of trailing transfer-hook remaining accounts. Wire-optional: the legacy 24-byte payload (without this byte) is still accepted and means 0."
+            ],
+            "type": {
+              "kind": "remainderOptionTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Transfer Hook Accounts"
+            }
           }
         ],
         "discriminators": [
@@ -761,11 +799,11 @@
             "isOptional": true,
             "isWritable": false,
             "docs": [
-              "Token-2022 mints of the pool, X before Y, each passed only when its transfer needs TransferChecked: a single mint here may be X or Y."
+              "Token-2022 mints of the pool, X before Y, each passed only when its transfer needs TransferChecked: a single mint here may be X or Y. Transfer-hook accounts (the hook program, its extra account list and the accounts that lists, for each mint) come last, as many as the hook accounts count says."
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
-              "label": "Token Mint"
+              "label": "Token Mint or Transfer Hook Account"
             }
           }
         ],
@@ -847,16 +885,16 @@
           },
           {
             "kind": "instructionAccountNode",
-            "name": "authority",
+            "name": "routerSigner",
             "isWritable": false,
             "isSigner": false,
             "isOptional": false,
             "docs": [
-              "Unused slot (destructured as _authority on-chain); kept for v1 layout compatibility."
+              "upg11: Jupiter's router_signer PDA (find_program_address([b\"router_signer\"], JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4) = 9mYEd71VzXZoa8a3B3Zw5TG6C3N7qLRGnw2JdtocsrrS), which Jupiter's attested routes sign; that makes the flow byte trusted. Any other key (e.g. the pool config) is ignored. Unread before upg11 (was _authority)."
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
-              "label": "Unused Slot (Pool Authority)"
+              "label": "Router Signer (Jupiter's, or unused)"
             }
           },
           {
@@ -1052,6 +1090,44 @@
               "kind": "structFieldDisplayNode",
               "label": "Expires"
             }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "hookAccountsLen",
+            "docs": [
+              "Count of trailing transfer-hook remaining accounts. Wire-optional: the legacy 25-byte payload (without this byte) is still accepted and means 0."
+            ],
+            "type": {
+              "kind": "remainderOptionTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Transfer Hook Accounts"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "flow",
+            "docs": [
+              "upg11: Jupiter flow type (0 Binary, 1 Ultra, 2 Manual, 3 whitelisted integrators, 4 paid API, 5 free API). Wire-optional; always follows hookAccountsLen (27-byte payload). Read only by Jupiter FLOW triggers, and only when routerSigner is Jupiter's signed router_signer PDA and Jupiter is the direct caller (stack height 2, or 3 under a non-Jupiter top-level instruction); otherwise ignored."
+            ],
+            "type": {
+              "kind": "remainderOptionTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Jupiter Flow Type (0 binary, 1 Ultra, 2 manual, 3 whitelisted integrators, 4 paid API, 5 free API)"
+            }
           }
         ],
         "discriminators": [
@@ -1071,7 +1147,7 @@
             "isOptional": true,
             "isWritable": false,
             "docs": [
-              "Passed only when needed, in this order: mint X and mint Y (each only when its transfer needs TransferChecked), then the pool's spread config and the instructions sysvar (when the pool has spread triggers). Which ones are present cannot be told by position."
+              "Passed only when needed, in this order: mint X and mint Y (each only when its transfer needs TransferChecked), then the pool's spread config and the instructions sysvar (when the pool has spread triggers). Transfer-hook accounts (the hook program, its extra account list and the accounts that lists, for each mint) come last, as many as the hook accounts count says. Which ones are present cannot be told by position."
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
@@ -1218,7 +1294,7 @@
             },
             "display": {
               "kind": "structFieldDisplayNode",
-              "label": "Curve Points (raw, 21 bytes each, then an 8-byte sequence if sent)"
+              "label": "Curve Points (raw, 21 bytes each, then an 8-byte sequence and a size mode byte if sent)"
             }
           }
         ],
@@ -2198,6 +2274,20 @@
               "kind": "instructionAccountDisplayNode",
               "skip": "always"
             }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "spreadInitAllow",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "UPG-8: whitelist marker PDA [\"spread_init_allow\", authority]. Must exist (created by setSpreadInitAllowance) or the init fails with SpreadInitNotWhitelisted (88). The init also fails with PoolAlreadyClosed on a Closed pool."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Spread Config Allowance"
+            }
           }
         ],
         "arguments": [
@@ -2422,14 +2512,17 @@
               "kind": "zeroableOptionTypeNode",
               "item": {
                 "kind": "numberTypeNode",
-                "format": "u8",
+                "format": "u16",
                 "endian": "le"
               }
             },
             "display": {
               "kind": "structFieldDisplayNode",
               "label": "Staleness Limit in Slots (none: no limit)"
-            }
+            },
+            "docs": [
+              "UPG-1: u16 LE (was u8). Max slots since last oracle update; 0 disables the staleness check. The payload must be exactly 2 bytes; the legacy 1-byte form and oversized payloads are rejected."
+            ]
           }
         ],
         "discriminators": [
@@ -2948,6 +3041,25 @@
               "kind": "structFieldDisplayNode",
               "skip": "always"
             }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "hookAccountsLen",
+            "docs": [
+              "Count of trailing transfer-hook remaining accounts. Wire-optional: the legacy empty payload (no bytes) is still accepted and means 0."
+            ],
+            "type": {
+              "kind": "remainderOptionTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Transfer Hook Accounts"
+            }
           }
         ],
         "discriminators": [
@@ -2967,7 +3079,7 @@
             "isOptional": true,
             "isWritable": true,
             "docs": [
-              "Passed only when needed: the pool's spread config, then the authority's token accounts for X and Y that receive what the vaults hold (Hadron's SDK may also put the mints first). Which ones are present cannot be told by position."
+              "Passed only when needed, in this order: mint X and mint Y, the pool's spread config, then the authority's token accounts for X and Y that receive what the vaults hold. Transfer-hook accounts (the hook program, its extra account list and the accounts that lists, for each mint) come last, as many as the hook accounts count says. Which ones are present cannot be told by position."
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
@@ -4722,6 +4834,570 @@
           "intent": "Check the drawdown guard",
           "interpolatedIntent": "${accounts.authority} has pool ${accounts.config} check its drawdown guard"
         }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "updateRefillConfig",
+        "docs": [
+          "UPG-4: set the Integrated ladders' refill rates (NET input atoms per slot, per side; 0 = never) and, with flags bit 0, overwrite both consumed-depth cursors outright. Decays both sides with the OLD rates and stamps cursorLastSlot first, so accrued refill is banked. Both rates are ALWAYS written (no 'leave unchanged' encoding) — a cursor-only reset must restate the rates it keeps. Last-writer-wins, no sequence guard. An exhausted cursor (e.g. u64::MAX) makes swaps on that side fail with InsufficientLiquidity but is NOT a brake: a later refillPriceDepth (including a keeper's routine full heal), passive decay at a non-zero rate, or a switchPriceCurve to a Virtual slot re-opens the book — use setPoolState(RejectSwaps) to halt. Gated on the quoting authority (curveMeta.authority); the config must belong to the same pool as curveMeta (CurveMetaMismatch). Payload is exactly 33 bytes."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Quoting Authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "config",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Pool"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "curveMeta",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Curve Meta"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 1,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "27",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "rateBid",
+            "docs": [
+              "Net base atoms refilled per slot on the bid ladder (what the vault actually receives after fees). 0 = never refills. Integer atoms per slot — rates below 1 atom/slot are not expressible."
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Bid Refill Rate (input atoms per slot)"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "rateAsk",
+            "docs": [
+              "Net quote atoms refilled per slot on the ask ladder. 0 = never refills."
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Ask Refill Rate (input atoms per slot)"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "flags",
+            "docs": [
+              "Bit 0: also overwrite both cursors with cursorBid/cursorAsk. Unknown bits rejected with InvalidRefillFlags."
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Flags (1: overwrite both cursors)"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "cursorBid",
+            "docs": [
+              "Ignored unless flags bit 0; then written as-is (net base atoms; not clamped to the ladder)."
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Bid Consumed-Depth Cursor"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "cursorAsk",
+            "docs": [
+              "Ignored unless flags bit 0; then written as-is (net quote atoms; not clamped to the ladder)."
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Ask Consumed-Depth Cursor"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Set the depth refill rates",
+          "interpolatedIntent": "${accounts.authority} sets the refill rates of the depth ladders of pool ${accounts.config}: ${data.rateBid} a slot on the bid side and ${data.rateAsk} on the ask side"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "refillPriceDepth",
+        "docs": [
+          "UPG-4: manually refill the Integrated ladders by a DELTA: consumed -= refill per side, saturating at zero (0 = no-op for that side, u64::MAX = full heal). Lazy decay runs first and cursorLastSlot is stamped, then the delta applies. The saturating delta composes with concurrent fills - the keeper-safe lever, vs disc 39's absolute overwrite. Deltas are NET input atoms. Refill (this delta and the passive rate alike) lowers the cursor, which re-exposes the DEEPEST consumed rung first; the top of the book returns only once all consumed depth is restored. Send it in the same transaction as, and after, the updateMidprice that justifies it — a refill against a stale mid re-opens depth at that mid. Gated on the quoting authority. Payload is exactly 16 bytes."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Quoting Authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "config",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Pool"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "curveMeta",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Curve Meta"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 1,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "28",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "refillBid",
+            "docs": [
+              "Net base atoms subtracted from consumedBid (saturating)."
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Bid Refill (base units)"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "refillAsk",
+            "docs": [
+              "Net quote atoms subtracted from consumedAsk (saturating)."
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Ask Refill (base units)"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Refill price depth",
+          "interpolatedIntent": "${accounts.authority} refills the depth ladders of pool ${accounts.config} by ${data.refillBid} on the bid side and ${data.refillAsk} on the ask side"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "setSpreadInitAllowance",
+        "docs": [
+          "UPG-8: the protocol fee admin (FeeConfig.feeAdmin) adds (allowed = 1) or removes (allowed = 0) a pool-authority signer from the spread-config creation whitelist. Adding creates the marker PDA [\"spread_init_allow\", signer] (SpreadInitAllowanceExists (87) if present); removing closes it, rent to the fee admin (SpreadInitNotWhitelisted (88) if absent). Removing does not touch spread configs the signer already created - use closeSpreadConfig. Payload is exactly 33 bytes; allowed > 1 or a zero signer is InvalidInstructionData."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "payer",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Payer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeAdmin",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Must equal FeeConfig.feeAdmin (else NotFeeAdmin). Receives the rent when a marker is closed."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Fee Admin"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global fee config PDA [\"fee_config\"]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Fee Config"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "spreadInitAllow",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Marker PDA [\"spread_init_allow\", signer]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Spread Config Allowance"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 1,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "29",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "signer",
+            "type": {
+              "kind": "publicKeyTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Pool Authority"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "allowed",
+            "docs": [
+              "1 = whitelist, 0 = remove."
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Allowed (1 = yes, 0 = no)"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Allow or disallow creating spread configs",
+          "interpolatedIntent": "${accounts.feeAdmin} sets whether ${data.signer} may create a spread config: ${data.allowed}"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "closeSpreadConfig",
+        "docs": [
+          "UPG-8: close a pool's spread config and clear Config.spreadConfigInitialized. Signer is the pool authority or the protocol fee admin (else Unauthorized). When the signer is not the pool authority, a non-canonical feeConfig is InvalidSeeds and an uninitialized one is FeeConfigNotInitialized (18). Rent always goes to the pool authority. Swaps that still pass the closed spread account + instructions sysvar keep working with zero spread; closePool must then be built WITHOUT the spread account (its optional accounts are positional on the flag). Re-creating the config goes through the whitelisted initializeSpreadConfig, so closing alone does not revoke: also remove the authority with setSpreadInitAllowance(allowed = 0), ideally in the same transaction. No payload."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "signer",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Signer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global fee config PDA [\"fee_config\"]; only read when the signer is not the pool authority."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Fee Config"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "config",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Pool"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "spreadConfig",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Spread Config"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "rentRecipient",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Must equal the pool authority (else InvalidAddress)."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Rent To"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 1,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "2a",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Close a spread config",
+          "interpolatedIntent": "${accounts.signer} closes spread config ${accounts.spreadConfig} of pool ${accounts.config} and returns its rent to ${accounts.rentRecipient}"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "syncProgramVersion",
+        "docs": [
+          "UPG-10: stamp this binary's compiled-in PROGRAM_VERSION (2) into the global FeeConfig's programVersion byte (offset 6). Permissionless (no signer) and no payload, so the byte can only change with a program upgrade; re-running is a no-op. Off-chain quoters read it to pick the quoting rules: 0 = never synced = the pre-upg10 (V1) program, which quotes on gross input; 2 = net of the input mint's Token-2022 transfer fee with WP-L8/L10 rounding. Nothing on-chain reads it. A non-global (e.g. per-pool) feeConfig is InvalidSeeds; an uninitialized one is FeeConfigNotInitialized (18)."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeConfig",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global fee config PDA [\"fee_config\"]. Only byte 6 is written; the pair-fee table after byte 72 is untouched."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Fee Config"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 1,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "2b",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Record the program version",
+          "interpolatedIntent": "Writes the running program's version into fee config ${accounts.feeConfig}"
+        }
       }
     ],
     "definedTypes": [
@@ -5027,7 +5703,9 @@
         "kind": "definedTypeNode",
         "name": "spreadTrigger",
         "docs": [
-          "On-chain spread trigger (72 bytes, repr(C)). Stored inside SpreadConfig.triggers."
+          "On-chain spread trigger (72 bytes, repr(C)). Stored inside SpreadConfig.triggers.",
+          "flags: bit 0 = SIGNER (matched meta must carry the tx-level signer bit), bit 1 = NEGATE (fires when the account is absent), bit 2 = FLOW (upg11, a Jupiter FLOW trigger: matches the trusted Jupiter flow byte instead of an account; `account` is a 256-bit set of flow values, bit n = account[n >> 3] >> (n & 7); programId is the FLOW sentinel 4DFcrCdNx6HHozM7RNZZbKCebAAZytGK6tzAVfyMqgM9 = sha256(\"hadron:jupiter:flow\"), which no program can occupy, so binaries without upg11 never match the row).",
+          "group: 0 = standalone; rows sharing a nonzero id are OR'd and contribute their spread at most once (max spreadBps of the group, negated if any member is)."
         ],
         "type": {
           "kind": "structTypeNode",
@@ -5059,7 +5737,7 @@
               "name": "spreadBps",
               "type": {
                 "kind": "numberTypeNode",
-                "format": "u16",
+                "format": "i16",
                 "endian": "le",
                 "display": {
                   "kind": "amountNumberDisplayNode",
@@ -5076,6 +5754,32 @@
               "display": {
                 "kind": "structFieldDisplayNode",
                 "label": "Spread"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "flags",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Flags (1 signer, 2 absent account, 4 Jupiter flow)"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "group",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Group"
               }
             },
             {
@@ -5090,7 +5794,7 @@
                 },
                 "count": {
                   "kind": "fixedCountNode",
-                  "value": 6
+                  "value": 4
                 }
               },
               "display": {
@@ -5105,7 +5809,8 @@
         "kind": "definedTypeNode",
         "name": "spreadTriggerInput",
         "docs": [
-          "Wire-format spread trigger in updateSpreadConfig instruction data (66 bytes, no padding)."
+          "Wire-format spread trigger in updateSpreadConfig instruction data (68 bytes, no padding).",
+          "flags: bit 0 = SIGNER, bit 1 = NEGATE, bit 2 = FLOW (unknown bits rejected with InvalidTriggerFlags; a Jupiter FLOW trigger needs a non-empty flow set naming only flow values 0-5, programId = the FLOW sentinel and no SIGNER, and a FLOW discount cannot be NEGATE or include flow 0, else InvalidJupiterFlowTrigger (also returned for a row without FLOW whose programId is the FLOW sentinel), and is exempt from the SIGNER requirement on rows that favour the trader when they match); group: 0 = standalone, nonzero = OR-group id."
         ],
         "type": {
           "kind": "structTypeNode",
@@ -5137,7 +5842,7 @@
               "name": "spreadBps",
               "type": {
                 "kind": "numberTypeNode",
-                "format": "u16",
+                "format": "i16",
                 "endian": "le",
                 "display": {
                   "kind": "amountNumberDisplayNode",
@@ -5154,6 +5859,32 @@
               "display": {
                 "kind": "structFieldDisplayNode",
                 "label": "Spread"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "flags",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Flags (1 signer, 2 absent account, 4 Jupiter flow)"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "group",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Group"
               }
             }
           ]
@@ -6075,6 +6806,105 @@
         "message": "Drawdown guard is disabled",
         "docs": [
           "DrawdownGuardDisabled: Drawdown guard is disabled"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "unsupportedMintExtension",
+        "code": 79,
+        "message": "Unsupported Token-2022 mint extension",
+        "docs": [
+          "UnsupportedMintExtension: Unsupported Token-2022 mint extension"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "invalidTriggerFlags",
+        "code": 80,
+        "message": "Spread trigger flags contain unknown bits",
+        "docs": [
+          "InvalidTriggerFlags: Spread trigger flags contain unknown bits"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "invalidSizeMode",
+        "code": 81,
+        "message": "Invalid size mode (Integrated price curves require Native x-mode)",
+        "docs": [
+          "InvalidSizeMode: Invalid size mode (Integrated price curves require Native x-mode)"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "invalidRefillFlags",
+        "code": 82,
+        "message": "Refill config flags contain unknown bits",
+        "docs": [
+          "InvalidRefillFlags: Refill config flags contain unknown bits"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "integratedSizeUnsupportedInterpolation",
+        "code": 83,
+        "message": "Integrated size mode supports only Step and Linear interpolation",
+        "docs": [
+          "IntegratedSizeUnsupportedInterpolation: Integrated size mode supports only Step and Linear interpolation"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "sizeLadderNotNonIncreasing",
+        "code": 84,
+        "message": "Integrated size ladder factors must be non-increasing with depth",
+        "docs": [
+          "SizeLadderNotNonIncreasing: Integrated size ladder factors must be non-increasing with depth"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "triggerRequiresSigner",
+        "code": 85,
+        "message": "Spread trigger that pays off when its account is present must require a signer",
+        "docs": [
+          "TriggerRequiresSigner: Spread trigger that pays off when its account is present must require a signer"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "invalidTriggerGroup",
+        "code": 86,
+        "message": "Spread trigger group members must share NEGATE and the sign of spread_bps",
+        "docs": [
+          "InvalidTriggerGroup: Spread trigger group members must share NEGATE and the sign of spread_bps"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "spreadInitAllowanceExists",
+        "code": 87,
+        "message": "Signer is already whitelisted to create a spread config",
+        "docs": [
+          "SpreadInitAllowanceExists: Signer is already whitelisted to create a spread config"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "spreadInitNotWhitelisted",
+        "code": 88,
+        "message": "Signer is not whitelisted to create a spread config",
+        "docs": [
+          "SpreadInitNotWhitelisted: Signer is not whitelisted to create a spread config"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "invalidJupiterFlowTrigger",
+        "code": 89,
+        "message": "Invalid Jupiter FLOW trigger: flow set 0-5, FLOW program_id, no SIGNER; discounts can't be NEGATE or include flow 0; the FLOW program_id is for FLOW rows only",
+        "docs": [
+          "InvalidJupiterFlowTrigger: Invalid Jupiter FLOW trigger: flow set 0-5, FLOW program_id, no SIGNER; discounts can't be NEGATE or include flow 0; the FLOW program_id is for FLOW rows only"
         ]
       }
     ]

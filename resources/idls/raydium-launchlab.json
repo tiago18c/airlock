@@ -7053,6 +7053,174 @@
       },
       {
         "kind": "instructionNode",
+        "name": "migrateFeeVault",
+        "docs": [
+          "Move the whole balance of a legacy fee vault to its new address and close it.",
+          "The new vault is created with the admin as payer when it does not exist yet.",
+          "# Arguments",
+          "",
+          "* `ctx` - The context of accounts",
+          ""
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "admin",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Either the fee vault migration admin or the launchpad admin can migrate",
+              "fee vaults; the launchpad admin check is what makes the instruction",
+              "testable on the test validator."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Admin"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeOwner",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "vault addresses are checked in the handler"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Fee Owner"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeVaultAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "checked in the handler"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "oldFeeVault",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The legacy fee vault, derived from [fee_owner, quote_mint]"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Old Fee Vault"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "newFeeVault",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "created here with the admin as payer when it does not exist yet"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "New Fee Vault"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "quoteMint",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The quote mint of the fee vaults, writable when its withheld fees are",
+              "harvested to the mint pool"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Quote Mint"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "tokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token program owning the quote token: either SPL Token or Token-2022"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Required to create the new fee vault"
+            ],
+            "defaultValue": {
+              "kind": "publicKeyValueNode",
+              "publicKey": "11111111111111111111111111111111"
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "98a477f0d5ebfc15",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Migrate a fee vault",
+          "interpolatedIntent": "${accounts.admin} moves the whole balance of fee vault ${accounts.oldFeeVault} of ${accounts.feeOwner} to ${accounts.newFeeVault} and closes the old vault"
+        }
+      },
+      {
+        "kind": "instructionNode",
         "name": "migrateToAmm",
         "docs": [
           "# Arguments",

@@ -674,6 +674,345 @@
       "programId": "Ccip842gzYHhvdDkSyi2YVCoAWPbYJoApMFzSxQroE9C",
       "sentence": "GoFoFfEDgALWRTw5dSY3VZQSwbFpvBEhDv1sFAWzYpbf, the router owner, withdraws billed CCIP fees in So11111111111111111111111111111111111111112 from 9TKiJBGMu1c6aqxaKuzV6G1otYaYM3PLZf5VoUHhjKY2 to the fee aggregator's account g44NqwmvYhFSRKkk1NBkU98bC7SceqGz1w98PvwqZtg",
       "unnamedAccounts": 0
+    },
+    {
+      "accounts": [
+        "3Yrg9E4ySAeRezgQY99NNarAmFLtixapga9MZb6y2dt3",
+        "3NtrZuCYCyr8uuwdMJmurp2qgZzVbsLpRV16tRbK1oNq:w",
+        "78cEoXfKwGdqaGzBm9NaBiwwGPoAzYCdT19anTyrNCo1",
+        "3axDQm4698vQz913Lz5JtT2SZM5PTSwmeB8KAmG95137:sw",
+        "11111111111111111111111111111111",
+        "FeeQPGkKDeRV1MgoYfMH6L8o3KeuYjwUZrgn4LRKfjHi",
+        "Jexa4tyW5xjDuucnNpTc3cz3Jsq1qY8fp4P4Dd4NQAb",
+        "4TLbTN4JykSXEpUpJLvF7irYHkFgfejKdJVtDfcMfSpQ",
+        "JCY1GFP2ayVmEsQxeRQXGZvk3nR9TovFbXF8rzcfgjHA",
+        "7e8EXjofujRmNxSMwo8CT8yxs1xxTexx55BN62xwWrKN",
+        "8qWXPpijw2y5kYhJhUvPwyju8baEDdV5jESKrTBdpYy6",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "So11111111111111111111111111111111111111112",
+        "11111111111111111111111111111111",
+        "9TKiJBGMu1c6aqxaKuzV6G1otYaYM3PLZf5VoUHhjKY2:w",
+        "2AjuzTy6z2webxEUu7eZ1DkAyLagZaqH2dgzhbBYjJiG",
+        "RmnXLft1mSEwDgMKu2okYuHkiazxntFFcZFrrcXxYg7",
+        "CpbeEvmTR4UE8CgDDL5b1nqjSz7JCD4wNJhxPLZRkSL1",
+        "GbQFCDTPbhwPjeUvhu7hXEM3Wm2S6t3FCxoCmQtKxetw",
+        "6xuv1ZxfuQwKysEKBbpWCnJQYD2futMQYWvpGAgrkwVL",
+        "Ccip842gzYHhvdDkSyi2YVCoAWPbYJoApMFzSxQroE9C",
+        "9ZxXJtzaq7hWXGzk4ARiRq2zxRNNFwvs8sxmkVL4n9Ek:w",
+        "6U6iKi5xBhggqjwoSTFP2V8L9k1xbC9eKTfqaAqiFFY5",
+        "CNrn1qL343nWZcgYmUKgbMZENksD6vYSTRZRnw6EYRJf:w",
+        "ChwHBMbF6N2D61MbtDstf4Zb11qSzyeRwtVxe1tPRtcq",
+        "78cEoXfKwGdqaGzBm9NaBiwwGPoAzYCdT19anTyrNCo1",
+        "41FGToCmdaWa1dgZLKFAjvmx6e6AjVTX7SVRibvsMGVB",
+        "7RCDNwfsKrKC8girwNKa8iEVV78Hq5nwyLFDXwdTZLJM:w",
+        "Di7WCBGGJCK7bqBqWUTBjGwhxxGykSJ5RoWNoLtQ4CzN:w",
+        "4q584pmvUj2rMLt2zEb9Y9v3k4dKFj252w9VR5g5TXPg",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "AvZZF1YaZDziPY2RCK4oJrRVrbN3mTD9NL24hPeaZeUj:w",
+        "2kDfSHUdKmwYh3qYXg2zwpnvFXy2Ko2RLivZ4F8vb9pH",
+        "H6ZviaabTYZqUPgiSoMDbeVthcNW9ULcAuUu3zRLFqDR",
+        "7QfbdRrP81tCAoisLxCKnfZkDJpyZX4aosXT5phHWCsS",
+        "8NuBdT239xkFJVSytBDokhePuGEXw8r6itvQSN5RfKnN",
+        "AwWwuw74nAsfwqB56awB8QqsRhsHEJ9o5beCsweqJEXQ",
+        "BQesJDkvRpk9ZDpwQJgW2XdQSqVurjpfe7PwYvsgkUG7",
+        "HrNcBBzVqBwv1CgPgSNymXhpuMrZVVBgpPjVEzqrKrzr",
+        "Exex3nkLcxMFASH75gudot5ZSQXUMRc8BrYaYHTDJrt4",
+        "7vFXe6BS5Bafs2wSbxcqsBUPfRba2gL48QNpBcoUxk6:w",
+        "FbrUhcUC5eZq6Tqjbrp4KVn11t6Cd4EBSv2PeEBPWc4j:w",
+        "CV2s8jsYhx9th8pyZ4pN7apLELAB42e5j4XqWhqTdWCm",
+        "7UbdgG3tXDb19QhXCgLjErmH7H6L7rsKnj7MSVAseUfv",
+        "CBUx3XGNL9vC8uucm17RvrV2adUzxvMGxh5NHSx2ktv8",
+        "87fQxb4FZyAsUayYdQsrU6Li5JMkd5CVVZep1Z6RuFUo"
+      ],
+      "data": "af3f9191d36f15b7157b9cfc9499844520000000000000000000000000000000273bd75f66e9f73f8d6e2ec66b8c04fe4076667700000000010000009371c6ba34f038551aa6abcbc6b234430538ccdca7a5d729b73cab9212ec7f2cfa09640714000000000000000000000000000000000000000000000000000000000000000000000040000000a69dd4aa000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080000000f05010100000004",
+      "fields": [
+        [
+          "Destination Chain Selector",
+          "5,009,297,550,715,157,269"
+        ],
+        [
+          "Receiver on Destination Chain (hex)",
+          "000000000000000000000000273bd75f66e9f73f8d6e2ec66b8c04fe40766677"
+        ],
+        [
+          "Message Data (hex)",
+          ""
+        ],
+        [
+          "Tokens Sent (amounts in base units)",
+          "Token: AvZZF1YaZDziPY2RCK4oJrRVrbN3mTD9NL24hPeaZeUj, Amount: 86023342586"
+        ],
+        [
+          "Fee Token (the default key 1111…1111 means native SOL)",
+          "11111111111111111111111111111111"
+        ],
+        [
+          "Extra Arguments (hex)",
+          "a69dd4aa000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        [
+          "Destination Chain",
+          "3NtrZuCYCyr8uuwdMJmurp2qgZzVbsLpRV16tRbK1oNq"
+        ],
+        [
+          "Sender",
+          "3axDQm4698vQz913Lz5JtT2SZM5PTSwmeB8KAmG95137"
+        ],
+        [
+          "Fee Token",
+          "So11111111111111111111111111111111111111112"
+        ],
+        [
+          "Your Fee Token Account (not used when paying in SOL)",
+          "11111111111111111111111111111111"
+        ],
+        [
+          "Fee Paid To (router's fee vault)",
+          "9TKiJBGMu1c6aqxaKuzV6G1otYaYM3PLZf5VoUHhjKY2"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #1",
+          "9ZxXJtzaq7hWXGzk4ARiRq2zxRNNFwvs8sxmkVL4n9Ek"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #2",
+          "6U6iKi5xBhggqjwoSTFP2V8L9k1xbC9eKTfqaAqiFFY5"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #3",
+          "CNrn1qL343nWZcgYmUKgbMZENksD6vYSTRZRnw6EYRJf"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #4",
+          "ChwHBMbF6N2D61MbtDstf4Zb11qSzyeRwtVxe1tPRtcq"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #5",
+          "78cEoXfKwGdqaGzBm9NaBiwwGPoAzYCdT19anTyrNCo1"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #6",
+          "41FGToCmdaWa1dgZLKFAjvmx6e6AjVTX7SVRibvsMGVB"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #7",
+          "7RCDNwfsKrKC8girwNKa8iEVV78Hq5nwyLFDXwdTZLJM"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #8",
+          "Di7WCBGGJCK7bqBqWUTBjGwhxxGykSJ5RoWNoLtQ4CzN"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #9",
+          "4q584pmvUj2rMLt2zEb9Y9v3k4dKFj252w9VR5g5TXPg"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #10",
+          "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #11",
+          "AvZZF1YaZDziPY2RCK4oJrRVrbN3mTD9NL24hPeaZeUj"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #12",
+          "2kDfSHUdKmwYh3qYXg2zwpnvFXy2Ko2RLivZ4F8vb9pH"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #13",
+          "H6ZviaabTYZqUPgiSoMDbeVthcNW9ULcAuUu3zRLFqDR"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #14",
+          "7QfbdRrP81tCAoisLxCKnfZkDJpyZX4aosXT5phHWCsS"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #15",
+          "8NuBdT239xkFJVSytBDokhePuGEXw8r6itvQSN5RfKnN"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #16",
+          "AwWwuw74nAsfwqB56awB8QqsRhsHEJ9o5beCsweqJEXQ"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #17",
+          "BQesJDkvRpk9ZDpwQJgW2XdQSqVurjpfe7PwYvsgkUG7"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #18",
+          "HrNcBBzVqBwv1CgPgSNymXhpuMrZVVBgpPjVEzqrKrzr"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #19",
+          "Exex3nkLcxMFASH75gudot5ZSQXUMRc8BrYaYHTDJrt4"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #20",
+          "7vFXe6BS5Bafs2wSbxcqsBUPfRba2gL48QNpBcoUxk6"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #21",
+          "FbrUhcUC5eZq6Tqjbrp4KVn11t6Cd4EBSv2PeEBPWc4j"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #22",
+          "CV2s8jsYhx9th8pyZ4pN7apLELAB42e5j4XqWhqTdWCm"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #23",
+          "7UbdgG3tXDb19QhXCgLjErmH7H6L7rsKnj7MSVAseUfv"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #24",
+          "CBUx3XGNL9vC8uucm17RvrV2adUzxvMGxh5NHSx2ktv8"
+        ],
+        [
+          "Resolved Account (token pool, verifier and executor accounts) #25",
+          "87fQxb4FZyAsUayYdQsrU6Li5JMkd5CVVZep1Z6RuFUo"
+        ]
+      ],
+      "from": "2RFpNcHbiRE63rNV38AqHrz4USoQ5ZFVZ7Anwkqk5AiP9RkJLUHYx2HgmRjTNkeUzeCzw6XrfovCPfWQk7PVgeFK#3",
+      "intent": "Send through CCIP",
+      "programId": "Ccip842gzYHhvdDkSyi2YVCoAWPbYJoApMFzSxQroE9C",
+      "sentence": "3axDQm4698vQz913Lz5JtT2SZM5PTSwmeB8KAmG95137 sends a CCIP message to receiver 000000000000000000000000273bd75f66e9f73f8d6e2ec66b8c04fe40766677 on destination chain selector 5009297550715157269, paying the fee in So11111111111111111111111111111111111111112. Tokens sent, in base units: [Token: AvZZF1YaZDziPY2RCK4oJrRVrbN3mTD9NL24hPeaZeUj, Amount: 86023342586]"
+    },
+    {
+      "accounts": [
+        "3Yrg9E4ySAeRezgQY99NNarAmFLtixapga9MZb6y2dt3",
+        "AtgSThyVNNpQ9QTJ3XKkeALyAhyvPhbfDD7ioY1PC7a6:w",
+        "4W2XX5SWJaw2VQpGfjbTMFErBjCac6i7TXZmPVVKJz5R:w",
+        "4tWGyTHFnwv6WJ8WLKkprk21HxCofV5qYo738rGK8w84:w",
+        "11111111111111111111111111111111:w",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "So11111111111111111111111111111111111111112",
+        "11111111111111111111111111111111:w",
+        "9TKiJBGMu1c6aqxaKuzV6G1otYaYM3PLZf5VoUHhjKY2:w",
+        "2AjuzTy6z2webxEUu7eZ1DkAyLagZaqH2dgzhbBYjJiG",
+        "FeeQPGkKDeRV1MgoYfMH6L8o3KeuYjwUZrgn4LRKfjHi",
+        "Jexa4tyW5xjDuucnNpTc3cz3Jsq1qY8fp4P4Dd4NQAb",
+        "Af98awGqYL1BetT8VBoy5XhPmPimhBaCaUCjYMqRgC4s",
+        "7e8EXjofujRmNxSMwo8CT8yxs1xxTexx55BN62xwWrKN",
+        "8qWXPpijw2y5kYhJhUvPwyju8baEDdV5jESKrTBdpYy6",
+        "RmnXLft1mSEwDgMKu2okYuHkiazxntFFcZFrrcXxYg7",
+        "CpbeEvmTR4UE8CgDDL5b1nqjSz7JCD4wNJhxPLZRkSL1",
+        "GbQFCDTPbhwPjeUvhu7hXEM3Wm2S6t3FCxoCmQtKxetw",
+        "AGah3hs7wxson3dQWqnxLPkXZuaM2pcFmiJCGbjPW38V:w",
+        "3vHyDAEgKfYJwuzqEpWdiyy9J6Und2BksdcrYJgnqNgX",
+        "BXp6zmDnUxSKeMd4VTMUirS7izsqwF51hpKonBj4eXPj:w",
+        "67dC57qJTTZCUWVExQp96s4Bxqjf2iuKmz15tRY9Jxjo",
+        "vf2diP5p2WqLfSFneK91tLqsj9izCpYhrfdzHTGWRxn",
+        "8eqh8wppT9c5rw4ERqNCffvU6cNFJWff9WmkcYtmGiqC",
+        "V6FQBWXqWZU8CuQAtmZApjQ4J66RfENCr7J9QKyijoJ:w",
+        "2vg8dHtH5ETb6LirWF713x2EsNE66WfDhm65bYceg43T:w",
+        "6hCDV5ZgwFqBuYiEoa2NQ8XFz2rVJZHTmHfkUUsgYf9H",
+        "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+        "GvEMgNT6GKiYTvg7TskDio6RKzQdCuhwmH55tVCLaJTe:w",
+        "2z4pubRZfyrRvsrNb3yaWKhMkVH95vEyvWrcXppn2Vua",
+        "DPyeT76APQQVQD7EJRVw8Y6gLYjGkC5CdbdHQTQkpoN2"
+      ],
+      "data": "6cd886bff9ea215482ff4ae4cf41a6dd20000000000000000000000000000000b19efd265cbbcd84b49924838b73a88b57d285ce0000000001000000ec823065d5651d6365ff3c78f70f90d69dbe1e6fd0c5d88a5c62fa340193dd2598302d0000000000000000000000000000000000000000000000000000000000000000000000000015000000181dcf1000000000000000000000000000000000010100000000",
+      "fields": [
+        [
+          "Destination Chain Selector",
+          "15,971,525,489,660,198,786"
+        ],
+        [
+          "Receiver on Destination Chain (hex)",
+          "000000000000000000000000b19efd265cbbcd84b49924838b73a88b57d285ce"
+        ],
+        [
+          "Message Data (hex)",
+          ""
+        ],
+        [
+          "Tokens Sent (amounts in base units)",
+          "Token: GvEMgNT6GKiYTvg7TskDio6RKzQdCuhwmH55tVCLaJTe, Amount: 2961560"
+        ],
+        [
+          "Fee Token (the default key 1111…1111 means native SOL)",
+          "11111111111111111111111111111111"
+        ],
+        [
+          "Extra Arguments (hex)",
+          "181dcf100000000000000000000000000000000001"
+        ],
+        [
+          "Destination Chain",
+          "AtgSThyVNNpQ9QTJ3XKkeALyAhyvPhbfDD7ioY1PC7a6"
+        ],
+        [
+          "Sender",
+          "4tWGyTHFnwv6WJ8WLKkprk21HxCofV5qYo738rGK8w84"
+        ],
+        [
+          "Fee Token",
+          "So11111111111111111111111111111111111111112"
+        ],
+        [
+          "Your Fee Token Account (not used when paying in SOL)",
+          "11111111111111111111111111111111"
+        ],
+        [
+          "Fee Paid To (router's billing account)",
+          "9TKiJBGMu1c6aqxaKuzV6G1otYaYM3PLZf5VoUHhjKY2"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #1",
+          "AGah3hs7wxson3dQWqnxLPkXZuaM2pcFmiJCGbjPW38V"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #2",
+          "3vHyDAEgKfYJwuzqEpWdiyy9J6Und2BksdcrYJgnqNgX"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #3",
+          "BXp6zmDnUxSKeMd4VTMUirS7izsqwF51hpKonBj4eXPj"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #4",
+          "67dC57qJTTZCUWVExQp96s4Bxqjf2iuKmz15tRY9Jxjo"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #5",
+          "vf2diP5p2WqLfSFneK91tLqsj9izCpYhrfdzHTGWRxn"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #6",
+          "8eqh8wppT9c5rw4ERqNCffvU6cNFJWff9WmkcYtmGiqC"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #7",
+          "V6FQBWXqWZU8CuQAtmZApjQ4J66RfENCr7J9QKyijoJ"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #8",
+          "2vg8dHtH5ETb6LirWF713x2EsNE66WfDhm65bYceg43T"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #9",
+          "6hCDV5ZgwFqBuYiEoa2NQ8XFz2rVJZHTmHfkUUsgYf9H"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #10",
+          "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #11",
+          "GvEMgNT6GKiYTvg7TskDio6RKzQdCuhwmH55tVCLaJTe"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #12",
+          "2z4pubRZfyrRvsrNb3yaWKhMkVH95vEyvWrcXppn2Vua"
+        ],
+        [
+          "Token Transfer Account (per token: yours, then pool accounts) #13",
+          "DPyeT76APQQVQD7EJRVw8Y6gLYjGkC5CdbdHQTQkpoN2"
+        ]
+      ],
+      "from": "3jySXervB8LSQixRtiaWowdPnEok9HW8UPtUdZmiksQcfdN9QFkiZKw9kNiEy2pcf1Yc4NvyxXSNcyzfLhYQFZmP#2.2",
+      "intent": "Send through CCIP",
+      "programId": "Ccip842gzYHhvdDkSyi2YVCoAWPbYJoApMFzSxQroE9C",
+      "sentence": "4tWGyTHFnwv6WJ8WLKkprk21HxCofV5qYo738rGK8w84 sends a CCIP message to receiver 000000000000000000000000b19efd265cbbcd84b49924838b73a88b57d285ce on destination chain selector 15971525489660198786, paying the fee in So11111111111111111111111111111111111111112. Tokens sent, in base units: [Token: GvEMgNT6GKiYTvg7TskDio6RKzQdCuhwmH55tVCLaJTe, Amount: 2961560]"
     }
   ],
   "network": "mainnet"

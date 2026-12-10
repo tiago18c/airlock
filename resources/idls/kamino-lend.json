@@ -6,7 +6,7 @@
     "kind": "programNode",
     "name": "kaminoLending",
     "publicKey": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
-    "version": "1.27.0",
+    "version": "1.28.1",
     "origin": "anchor",
     "accounts": [
       {
@@ -440,16 +440,21 @@
             },
             {
               "kind": "structFieldTypeNode",
-              "name": "priceRefreshTriggerToMaxAgePct",
+              "name": "reserved2",
               "docs": [
-                "Refresh price from oracle only if it's older than this percentage of the price max age.",
-                "e.g. if the max age is set to 100s and this is set to 80%, the price will be refreshed if it's older than 80s.",
-                "Price is always refreshed if this set to 0."
+                "[DEPRECATED] Refresh price from oracle only if it's older than this percentage of the price max age"
               ],
               "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
+                "kind": "arrayTypeNode",
+                "item": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                },
+                "count": {
+                  "kind": "fixedCountNode",
+                  "value": 1
+                }
               }
             },
             {
@@ -10029,6 +10034,461 @@
       },
       {
         "kind": "instructionNode",
+        "name": "executeObligationOrder",
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsExecutor",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Executor"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsObligation",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Obligation"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsObligationOwner",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Obligation Owner"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsLendingMarket",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Lending Market"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsLendingMarketAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsDebtReserve",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Debt Reserve"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsDebtReserveLiquidityMint",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Debt Token"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsDebtReserveLiquiditySupply",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Debt Reserve Liquidity Vault"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsDebtReserveLiquidityFeeReceiver",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Debt Reserve Fee Receiver"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsCollateralReserve",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Collateral Reserve"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsCollateralReserveLiquidityMint",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Collateral Token"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsCollateralReserveCollateralMint",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Collateral Reserve Collateral Token"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsCollateralReserveCollateralSupply",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Collateral Reserve Collateral Vault"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsCollateralReserveLiquiditySupply",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Collateral Reserve Liquidity Vault"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsCollateralReserveLiquidityFeeReceiver",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Collateral Reserve Fee Receiver"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsExecutorDebtLiquidityTa",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Repays From"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsExecutorCollateralCtokenTa",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Collateral Tokens Through"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsExecutorCollateralLiquidityTa",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Receives Into"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsCollateralTokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsDebtLiquidityTokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsCollateralLiquidityTokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsInstructionSysvarAccount",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderExecutionAccountsReferrerTokenState",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": true,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Referrer Token State"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "collateralFarmsAccountsObligationFarmUserState",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": true,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "collateralFarmsAccountsReserveFarmState",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": true,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "debtFarmsAccountsObligationFarmUserState",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": true,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "debtFarmsAccountsReserveFarmState",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": true,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "farmsProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "88054822a9f9fb9a",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "orderIndex",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Order Number"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "expectedOpportunityType",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Expected Opportunity Type"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "maxGivenLiquidityAmount",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le",
+              "display": {
+                "kind": "amountNumberDisplayNode",
+                "decimals": {
+                  "kind": "injectedValueNode",
+                  "key": "debtDecimals"
+                }
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Maximum Repaid"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "minReceivedLiquidityAmount",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le",
+              "display": {
+                "kind": "amountNumberDisplayNode",
+                "decimals": {
+                  "kind": "injectedValueNode",
+                  "key": "collateralDecimals"
+                }
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Minimum Received"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "provides": [
+          {
+            "kind": "providedNode",
+            "name": "debtDecimals",
+            "node": {
+              "kind": "accountFieldValueNode",
+              "account": "orderExecutionAccountsDebtReserveLiquidityMint",
+              "path": "decimals"
+            }
+          },
+          {
+            "kind": "providedNode",
+            "name": "collateralDecimals",
+            "node": {
+              "kind": "accountFieldValueNode",
+              "account": "orderExecutionAccountsCollateralReserveLiquidityMint",
+              "path": "decimals"
+            }
+          }
+        ],
+        "remainingAccounts": [
+          {
+            "kind": "instructionRemainingAccountsNode",
+            "value": {
+              "kind": "argumentValueNode",
+              "name": "depositReserves"
+            },
+            "isOptional": true,
+            "isWritable": false,
+            "docs": [
+              "The reserves of the obligation's deposits."
+            ],
+            "isSigner": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Execute an obligation order",
+          "interpolatedIntent": "${accounts.orderExecutionAccountsExecutor} executes order #${data.orderIndex} of obligation ${accounts.orderExecutionAccountsObligation}: repays up to ${data.maxGivenLiquidityAmount} of ${accounts.orderExecutionAccountsDebtReserveLiquidityMint} of its debt and receives at least ${data.minReceivedLiquidityAmount} of ${accounts.orderExecutionAccountsCollateralReserveLiquidityMint} from reserve ${accounts.orderExecutionAccountsCollateralReserve} into ${accounts.orderExecutionAccountsExecutorCollateralLiquidityTa}"
+        }
+      },
+      {
+        "kind": "instructionNode",
         "name": "flashRepayReserveLiquidity",
         "optionalAccountStrategy": "programId",
         "accounts": [
@@ -11252,6 +11712,19 @@
             "display": {
               "kind": "structFieldDisplayNode",
               "flatten": true
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "minExpectedCurrentOpportunityParameterSf",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u128",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Minimum Expected Opportunity Parameter (Scaled Fraction)"
             }
           }
         ],
@@ -14915,7 +15388,7 @@
             },
             {
               "kind": "enumEmptyVariantTypeNode",
-              "name": "updatePriceRefreshTriggerToMaxAgePct"
+              "name": "deprecatedUpdatePriceRefreshTriggerToMaxAgePct"
             },
             {
               "kind": "enumEmptyVariantTypeNode",
@@ -15925,14 +16398,11 @@
                 "The exact meaning depends on the specific [Self::opportunity_type].",
                 "",
                 "Examples:",
-                "- when `opportunity_type == 0 (DeleverageSingleDebtAmount)`:",
+                "- when `opportunity_type == 0 (DeleverageDebtAmount)`:",
                 "Assuming the obligation uses BTC collateral for SOL debt, then a value of `1_234_000_000`",
-                "here means that a liquidator may repay up to 1234000000 lamports (i.e. 1.234 SOL) on this",
+                "here means that an executor may repay up to 1234000000 lamports (i.e. 1.234 SOL) on this",
                 "obligation.",
-                "Note: the special value of [Fraction::MAX] is *not* allowed in this case.",
-                "- when `opportunity_type == 1 (DeleverageAllDebtAmount)`:",
-                "The only allowed value in this case is [Fraction::MAX] (to emphasize that *all* debt",
-                "should be repaid)."
+                "Note: the special value of [Fraction::MAX] is *not* allowed in this case."
               ],
               "type": {
                 "kind": "numberTypeNode",
@@ -15948,7 +16418,8 @@
               "kind": "structFieldTypeNode",
               "name": "minExecutionBonusBps",
               "docs": [
-                "A *minimum* additional fraction of collateral transferred to the liquidator, in bps.",
+                "A *minimum* execution bonus for the executor, in bps (a cut of the withdrawn collateral, or",
+                "of the new borrow).",
                 "",
                 "The minimum bonus is applied exactly when the [Self::condition_threshold_sf] is met, and",
                 "grows linearly towards the [Self::max_execution_bonus_bps].",
@@ -15981,7 +16452,8 @@
               "kind": "structFieldTypeNode",
               "name": "maxExecutionBonusBps",
               "docs": [
-                "A *maximum* additional fraction of collateral transferred to the liquidator, in bps.",
+                "A *maximum* execution bonus for the executor, in bps (a cut of the withdrawn collateral, or",
+                "of the new borrow).",
                 "",
                 "The maximum bonus is applied at the relevant \"extreme\" state of the obligation, i.e.:",
                 "- for a stop-loss condition, it is a point at which the obligation becomes liquidatable;",
@@ -16042,7 +16514,7 @@
               "docs": [
                 "Serialized [OpportunityType].",
                 "",
-                "Example: a value of `0` here denotes `DeleverageSingleDebtAmount` opportunity. Of course, to",
+                "Example: a value of `0` here denotes `DeleverageDebtAmount` opportunity. Of course, to",
                 "interpret this opportunity, we also need to take the [Self::opportunity_parameter_sf] into",
                 "account."
               ],
@@ -16060,9 +16532,7 @@
               "kind": "structFieldTypeNode",
               "name": "padding1",
               "docs": [
-                "Alignment padding.",
-                "The fields above take up 2+2+1+1 bytes = 48 bits, which means we need 80 bits = 10 bytes to",
-                "align with `u128`s."
+                "Alignment padding."
               ],
               "type": {
                 "kind": "arrayTypeNode",
@@ -16073,12 +16543,107 @@
                 },
                 "count": {
                   "kind": "fixedCountNode",
-                  "value": 10
+                  "value": 2
                 }
               },
               "display": {
                 "kind": "structFieldDisplayNode",
                 "skip": "always"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "maxBorrowRateBps",
+              "docs": [
+                "A maximum borrow rate of a *debt* reserve that can be used for this order's execution.",
+                "",
+                "If zeroed, then it means the order does not involve borrowing (i.e. it is deleveraging)."
+              ],
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u32",
+                "endian": "le",
+                "display": {
+                  "kind": "amountNumberDisplayNode",
+                  "decimals": {
+                    "kind": "numberValueNode",
+                    "number": 2
+                  },
+                  "unit": {
+                    "kind": "stringValueNode",
+                    "string": "%"
+                  }
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Maximum Borrow Rate"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "minDebtTermSeconds",
+              "docs": [
+                "The minimum allowed debt term that the obligation owner agrees to.",
+                "The *debt* reserves used to execute this order *cannot* define their debt term *lower* than",
+                "this.",
+                "",
+                "If zeroed, then only open-term reserves may be used.",
+                "",
+                "Note: only effective when [Self::max_borrow_rate_bps] is non-zero, i.e. when the order",
+                "involves borrowing.",
+                "",
+                "Storage note: this field is `u32` (allowing for ~136 years), despite the other instances of",
+                "the same being `u64` (e.g. in borrow orders and auto-rollover) - the only reason here is",
+                "space savings (i.e. fitting into the existing padding)."
+              ],
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u32",
+                "endian": "le",
+                "display": {
+                  "kind": "durationNumberDisplayNode"
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Minimum Debt Term"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "debtMintAddress",
+              "docs": [
+                "The debt mint chosen by the obligation owner: the token to be borrowed (lever-up) or repaid",
+                "(deleverage).",
+                "",
+                "Some order types may allow a zeroed value here (meaning \"order executor chooses\") - see the",
+                "[OpportunityType] docs for details."
+              ],
+              "type": {
+                "kind": "publicKeyTypeNode"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Debt Token"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "collateralMintAddress",
+              "docs": [
+                "The collateral-side mint chosen by the opportunity: the token to be deposited (lever-up) or",
+                "seized (deleverage).",
+                "",
+                "Some order types may allow a zeroed value here (meaning \"order executor chooses\") - see the",
+                "[OpportunityType] docs for details."
+              ],
+              "type": {
+                "kind": "publicKeyTypeNode"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Collateral Token"
               }
             },
             {
@@ -16097,7 +16662,7 @@
                 },
                 "count": {
                   "kind": "fixedCountNode",
-                  "value": 5
+                  "value": 1
                 }
               },
               "display": {
@@ -19693,6 +20258,87 @@
         "message": "Transaction includes a nonce instruction, which is not allowed for admin operations",
         "docs": [
           "TransactionIncludesNonceInstruction: Transaction includes a nonce instruction, which is not allowed for admin operations"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "obligationOrderExecutionDisabled",
+        "code": 6186,
+        "message": "Execution of obligation orders is disabled",
+        "docs": [
+          "ObligationOrderExecutionDisabled: Execution of obligation orders is disabled"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "obligationOrderConditionNotMet",
+        "code": 6187,
+        "message": "Obligation order at the given index is inactive or its condition is not currently met",
+        "docs": [
+          "ObligationOrderConditionNotMet: Obligation order at the given index is inactive or its condition is not currently met"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "orderExecutionSlippageExceeded",
+        "code": 6188,
+        "message": "Order execution breaches the executor's slippage bounds: liquidity given exceeds the max, or received is below the min",
+        "docs": [
+          "OrderExecutionSlippageExceeded: Order execution breaches the executor's slippage bounds: liquidity given exceeds the max, or received is below the min"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "obligationOrderDebtMintMismatch",
+        "code": 6189,
+        "message": "The given debt reserve's mint does not match the order's debt mint",
+        "docs": [
+          "ObligationOrderDebtMintMismatch: The given debt reserve's mint does not match the order's debt mint"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "obligationOrderExecutionValueTooSmall",
+        "code": 6190,
+        "message": "Executed obligation order amount has value below the market-configured minimum",
+        "docs": [
+          "ObligationOrderExecutionValueTooSmall: Executed obligation order amount has value below the market-configured minimum"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "obligationOrderRemainingValueTooSmall",
+        "code": 6191,
+        "message": "Obligation order's remaining amount would have value below the market-configured minimum",
+        "docs": [
+          "ObligationOrderRemainingValueTooSmall: Obligation order's remaining amount would have value below the market-configured minimum"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "obligationOrderCollateralMintMismatch",
+        "code": 6192,
+        "message": "The given collateral reserve's mint does not match the order's collateral mint",
+        "docs": [
+          "ObligationOrderCollateralMintMismatch: The given collateral reserve's mint does not match the order's collateral mint"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "obligationOrderOpportunityTypeMismatch",
+        "code": 6193,
+        "message": "The order's opportunity type does not match the one expected by the executor",
+        "docs": [
+          "ObligationOrderOpportunityTypeMismatch: The order's opportunity type does not match the one expected by the executor"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "obligationHasActiveObligationOrders",
+        "code": 6194,
+        "message": "Obligation has active obligation orders",
+        "docs": [
+          "ObligationHasActiveObligationOrders: Obligation has active obligation orders"
         ]
       }
     ]

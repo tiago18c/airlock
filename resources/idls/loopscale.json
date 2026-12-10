@@ -14027,6 +14027,56 @@
                 "kind": "structFieldDisplayNode",
                 "label": "Asset Index Guidance (hex, one byte per index into the market's asset list)"
               }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "expectedApy",
+              "type": {
+                "kind": "remainderOptionTypeNode",
+                "item": {
+                  "kind": "numberTypeNode",
+                  "format": "u64",
+                  "endian": "le",
+                  "display": {
+                    "kind": "amountNumberDisplayNode",
+                    "decimals": {
+                      "kind": "numberValueNode",
+                      "number": 4
+                    },
+                    "unit": {
+                      "kind": "stringValueNode",
+                      "string": "%"
+                    }
+                  }
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Expected APY"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "expectedLqt",
+              "type": {
+                "kind": "remainderOptionTypeNode",
+                "item": {
+                  "kind": "arrayTypeNode",
+                  "item": {
+                    "kind": "numberTypeNode",
+                    "format": "u32",
+                    "endian": "le"
+                  },
+                  "count": {
+                    "kind": "fixedCountNode",
+                    "value": 5
+                  }
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Expected Liquidation Thresholds (1,000,000 = 100%)"
+              }
             }
           ]
         }
