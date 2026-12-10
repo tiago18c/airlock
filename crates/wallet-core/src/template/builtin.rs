@@ -21,7 +21,7 @@ impl BuiltinTemplate {
 }
 
 /// In the order the picker lists them.
-pub static BUILTIN_TEMPLATES: [BuiltinTemplate; 16] = [
+pub static BUILTIN_TEMPLATES: [BuiltinTemplate; 17] = [
     BuiltinTemplate {
         id: "create-token",
         toml: include_str!("../../templates/create-token.toml"),
@@ -81,6 +81,10 @@ pub static BUILTIN_TEMPLATES: [BuiltinTemplate; 16] = [
     BuiltinTemplate {
         id: "create-raydium-pool",
         toml: include_str!("../../templates/create-raydium-pool.toml"),
+    },
+    BuiltinTemplate {
+        id: "create-orca-pool",
+        toml: include_str!("../../templates/create-orca-pool.toml"),
     },
     BuiltinTemplate {
         id: "upgrade-program",

@@ -1,5 +1,7 @@
 //! Expanding templates into blocks.
 
+use super::expand::ORCA_WHIRLPOOL_PROGRAM_ID;
+use super::model::{orca_full_range, orca_sqrt_price, orca_tick_array_start};
 use super::tests::{catalog, on_network, EXAMPLE};
 use super::*;
 use crate::fixtures::pk;
@@ -987,6 +989,204 @@ fn a_raydium_pool_orders_the_mints_and_deposits_each_tokens_own_units() {
         .accounts
         .iter()
         .any(|meta| meta.pubkey == mint_b && meta.is_signer));
+}
+
+/// Token B's address sorts first, so the pool's token A is the form's B: the
+/// price is A's deposit over B's, and each deposit goes in under its own
+/// token. Every address the later instructions name is the one the program
+/// derives.
+#[test]
+fn an_orca_pool_orders_the_mints_prices_them_and_deposits_over_the_whole_range() {
+    let template = builtin("create-orca-pool");
+    let program = crate::fixtures::ORCA_WHIRLPOOL_PROGRAM_ID;
+    assert_eq!(program, ORCA_WHIRLPOOL_PROGRAM_ID);
+    let find = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &program).0;
+    let config = Pubkey::from_str_const("FcrweFY1G9HJAHG5inkGB6pKg1HZ6x9UC2WioAfWrGkR");
+    assert_eq!(
+        template
+            .input("config")
+            .unwrap()
+            .default
+            .as_ref()
+            .map(Term::text),
+        Some(config.to_string())
+    );
+    // The ticks and tick arrays the file writes are the whole range of its
+    // tick spacing.
+    const SPACING: u16 = 32896;
+    assert_eq!(orca_full_range(SPACING), Some((-427_648, 427_648)));
+    assert_eq!(orca_tick_array_start(-427_648, SPACING), Some(-2_894_848));
+    assert_eq!(orca_tick_array_start(427_648, SPACING), Some(0));
+
+    let mint_a = pk(9);
+    let mint_b = pk(4);
+    assert!(mint_b < mint_a);
+    let (vault_0, vault_1, position_mint) = (pk(40), pk(41), pk(42));
+    let mut env = env();
+    env.keypairs.insert("mint_a".into(), mint_a);
+    env.keypairs.insert("mint_b".into(), mint_b);
+    env.keypairs.insert("vault_0".into(), vault_0);
+    env.keypairs.insert("vault_1".into(), vault_1);
+    env.keypairs.insert("position_mint".into(), position_mint);
+    let answers = Answers::for_template(&template)
+        .answer("decimals_a", "6")
+        .answer("decimals_b", "9")
+        .answer("supply_a", "10")
+        .answer("supply_b", "5")
+        .answer("deposit_a", "1.5")
+        .answer("deposit_b", "2");
+    let mut expansion = run(&template, &answers, &env, &rent(82, 1_000_000));
+    assert!(expansion.is_complete(), "{expansion:#?}");
+    let built = build_all(&mut expansion);
+    assert_eq!(built.len(), 13);
+
+    let (wallet, payer) = (pk(1), pk(2));
+    let (token_0, token_1) = (mint_b, mint_a);
+    // 2 of B (9 decimals) buy 1.5 of A (6 decimals): the square root of
+    // 1,500,000 / 2,000,000,000, with 64 binary places.
+    let price: u128 = 505_184_892_084_773_104;
+    let pool = find(&[
+        b"whirlpool",
+        config.as_ref(),
+        token_0.as_ref(),
+        token_1.as_ref(),
+        &SPACING.to_le_bytes(),
+    ]);
+    let fee_tier = find(&[b"fee_tier", config.as_ref(), &SPACING.to_le_bytes()]);
+    assert_eq!(
+        fee_tier,
+        Pubkey::from_str_const("8EHtyN3DBseSZzHYkxXuT2GDoPmqmKEtbbaNrabFZhdL"),
+        "devnet's fee tier for this spacing"
+    );
+    let badge = |mint: &Pubkey| find(&[b"token_badge", config.as_ref(), mint.as_ref()]);
+    let rent_sysvar = Pubkey::from_str_const("SysvarRent111111111111111111111111111111111");
+    let keys = |ix: &solana_instruction::Instruction| -> Vec<Pubkey> {
+        ix.accounts.iter().map(|meta| meta.pubkey).collect()
+    };
+
+    let create = &built[8];
+    assert_eq!(create.program_id, program);
+    assert_eq!(
+        keys(create),
+        vec![
+            config,
+            token_0,
+            token_1,
+            badge(&token_0),
+            badge(&token_1),
+            payer,
+            pool,
+            vault_0,
+            vault_1,
+            fee_tier,
+            TOKEN_PROGRAM_ID,
+            TOKEN_PROGRAM_ID,
+            crate::ids::SYSTEM_PROGRAM_ID,
+            rent_sysvar,
+        ]
+    );
+    assert_eq!(create.data[8..10], SPACING.to_le_bytes());
+    assert_eq!(create.data[10..26], price.to_le_bytes());
+    for vault in [vault_0, vault_1] {
+        assert!(create
+            .accounts
+            .iter()
+            .any(|meta| meta.pubkey == vault && meta.is_signer));
+    }
+
+    // The program derives a tick array from its first tick written out as
+    // text, which the IDL's own derivation does not do.
+    let tick_array = |start: &str| find(&[b"tick_array", pool.as_ref(), start.as_bytes()]);
+    let (lower, upper) = (tick_array("-2894848"), tick_array("0"));
+    for (ix, array, start) in [(&built[9], lower, -2_894_848i32), (&built[10], upper, 0)] {
+        assert_eq!(
+            keys(ix),
+            vec![pool, payer, array, crate::ids::SYSTEM_PROGRAM_ID]
+        );
+        assert_eq!(ix.data[8..12], start.to_le_bytes());
+        assert_eq!(ix.data[12], 0, "not idempotent");
+    }
+
+    let position = find(&[b"position", position_mint.as_ref()]);
+    let position_account =
+        associated_token_address(&wallet, &position_mint, &TOKEN_2022_PROGRAM_ID);
+    let open = &built[11];
+    assert_eq!(
+        keys(open)[..6],
+        [
+            payer,
+            wallet,
+            position,
+            position_mint,
+            position_account,
+            pool
+        ]
+    );
+    assert_eq!(open.data[8..12], (-427_648i32).to_le_bytes());
+    assert_eq!(open.data[12..16], 427_648i32.to_le_bytes());
+    assert_eq!(open.data[16], 1, "with the metadata extension");
+
+    let deposit = &built[12];
+    let from = |mint: &Pubkey| associated_token_address(&wallet, mint, &TOKEN_PROGRAM_ID);
+    assert_eq!(
+        keys(deposit),
+        vec![
+            pool,
+            TOKEN_PROGRAM_ID,
+            TOKEN_PROGRAM_ID,
+            Pubkey::from_str_const("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"),
+            wallet,
+            position,
+            position_account,
+            token_0,
+            token_1,
+            from(&token_0),
+            from(&token_1),
+            vault_0,
+            vault_1,
+            lower,
+            upper,
+        ]
+    );
+    // The method `byTokenAmounts`: at most B's deposit of token A and A's of
+    // token B, only at the pool's starting price, and no extra accounts.
+    let mut method = vec![0u8];
+    method.extend(2_000_000_000u64.to_le_bytes());
+    method.extend(1_500_000u64.to_le_bytes());
+    method.extend(price.to_le_bytes());
+    method.extend(price.to_le_bytes());
+    method.push(0);
+    assert_eq!(deposit.data[8..], method);
+}
+
+#[test]
+fn an_orca_price_is_the_square_root_of_b_over_a_with_64_binary_places() {
+    let one = 1u128 << 64;
+    assert_eq!(orca_sqrt_price(1, 1), Some(one));
+    assert_eq!(orca_sqrt_price(1, 4), Some(one << 1));
+    assert_eq!(orca_sqrt_price(4, 1), Some(one >> 1));
+    // Rounded down: the square roots of 2 and of a half.
+    assert_eq!(orca_sqrt_price(1, 2), Some(26_087_635_650_665_564_424));
+    assert_eq!(orca_sqrt_price(2, 1), Some(13_043_817_825_332_782_212));
+    assert_eq!(orca_sqrt_price(3, 7), Some(28_177_867_014_417_357_209));
+    assert_eq!(
+        orca_sqrt_price(1_000_000_000, 1_000_000_001),
+        Some(18_446_744_082_932_923_650)
+    );
+    assert_eq!(
+        orca_sqrt_price(1_500_000, 2_000_000_000),
+        Some(673_579_856_113_030_806_406)
+    );
+    let most = u128::from(u64::MAX);
+    assert_eq!(orca_sqrt_price(most, most), Some(one));
+    // As far apart as two amounts can be is a price no pool takes.
+    assert_eq!(orca_sqrt_price(most, 1), None);
+    assert_eq!(orca_sqrt_price(1, most), None);
+    // Nothing to price, or more than a token account holds.
+    assert_eq!(orca_sqrt_price(0, 1), None);
+    assert_eq!(orca_sqrt_price(1, 0), None);
+    assert_eq!(orca_sqrt_price(most + 1, 1), None);
+    assert_eq!(orca_sqrt_price(1, most + 1), None);
 }
 
 fn invalid(input: &str, message: &str) -> Missing {

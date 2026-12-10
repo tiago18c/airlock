@@ -279,6 +279,10 @@ pub const STREAMFLOW_PROGRAM_ID: Pubkey =
 /// Metaplex Bubblegum, whose tree config `tree-config-of` derives.
 pub const BUBBLEGUM_PROGRAM_ID: Pubkey =
     Pubkey::from_str_const("BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY");
+/// Orca's Whirlpool program, whose pools, fee tiers, positions and tick
+/// arrays the `orca-…-of` functions derive.
+pub const ORCA_WHIRLPOOL_PROGRAM_ID: Pubkey =
+    Pubkey::from_str_const("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc");
 
 struct Run<'a> {
     template: &'a Template,
@@ -576,11 +580,70 @@ fn refusal(call: &Call, args: &[Option<Val>]) -> (usize, String) {
                 ),
             ),
         },
+        Function::OrcaPoolOf
+        | Function::OrcaFeeTierOf
+        | Function::OrcaLowerTickArrayOf
+        | Function::OrcaUpperTickArrayOf => {
+            let spacing = call.args.len() - 1;
+            match first_not_address(spacing) {
+                Some(at) => address(at),
+                None => (
+                    spacing,
+                    format!(
+                        "Enter a tick spacing from 1 to 65535, not `{}`.",
+                        text(spacing)
+                    ),
+                ),
+            }
+        }
+        Function::OrcaSqrtPrice => {
+            let amount = |at: usize| args.get(at).and_then(Option::as_ref).and_then(Val::integer);
+            match (amount(0), amount(1)) {
+                (None, _) => whole(0),
+                (_, None) => whole(1),
+                (Some(0), _) => (0, "Enter an amount above 0.".to_string()),
+                (_, Some(0)) => (1, "Enter an amount above 0.".to_string()),
+                (Some(_), Some(_)) => (
+                    0,
+                    "These two amounts are too far apart for a pool to price one in the other."
+                        .to_string(),
+                ),
+            }
+        }
+        Function::OrcaDeposit => {
+            let at = (0..3)
+                .find(|&at| {
+                    args.get(at)
+                        .and_then(Option::as_ref)
+                        .and_then(Val::integer)
+                        .and_then(|n| u64::try_from(n).ok())
+                        .is_none()
+                })
+                .unwrap_or(0);
+            match at {
+                2 => whole(2),
+                at => (
+                    at,
+                    format!("`{}` is not an amount in base units.", text(at)),
+                ),
+            }
+        }
         _ => match first_not_address(args.len()) {
             Some(at) => address(at),
             None => (0, format!("`{}` cannot be used here.", text(0))),
         },
     }
+}
+
+/// The address Orca's Whirlpool program derives from `seeds`.
+fn orca_address(seeds: &[&[u8]]) -> Pubkey {
+    Pubkey::find_program_address(seeds, &ORCA_WHIRLPOOL_PROGRAM_ID).0
+}
+
+/// An Orca tick spacing: a whole number from 1 to 65535.
+fn tick_spacing(arg: &Option<Val>) -> Option<u16> {
+    let spacing = u16::try_from(arg.as_ref()?.integer()?).ok()?;
+    (spacing != 0).then_some(spacing)
 }
 
 /// The values the enabled blocks reach, directly or through other values.
@@ -858,6 +921,59 @@ impl<'a> Run<'a> {
             Function::TreeConfigOf => Some(Val::Address(
                 Pubkey::find_program_address(&[address(0)?.as_ref()], &BUBBLEGUM_PROGRAM_ID).0,
             )),
+            Function::OrcaPoolOf => {
+                let (config, mint_a, mint_b) = (address(0)?, address(1)?, address(2)?);
+                let spacing = tick_spacing(args.get(3)?)?;
+                let seeds: [&[u8]; 5] = [
+                    b"whirlpool",
+                    config.as_ref(),
+                    mint_a.as_ref(),
+                    mint_b.as_ref(),
+                    &spacing.to_le_bytes(),
+                ];
+                Some(Val::Address(orca_address(&seeds)))
+            }
+            Function::OrcaFeeTierOf => {
+                let config = address(0)?;
+                let spacing = tick_spacing(args.get(1)?)?;
+                let seeds: [&[u8]; 3] = [b"fee_tier", config.as_ref(), &spacing.to_le_bytes()];
+                Some(Val::Address(orca_address(&seeds)))
+            }
+            Function::OrcaPositionOf => {
+                let mint = address(0)?;
+                Some(Val::Address(orca_address(&[b"position", mint.as_ref()])))
+            }
+            Function::OrcaLowerTickArrayOf | Function::OrcaUpperTickArrayOf => {
+                let pool = address(0)?;
+                let spacing = tick_spacing(args.get(1)?)?;
+                let (lower, upper) = orca_full_range(spacing)?;
+                let tick = if call.function == Function::OrcaLowerTickArrayOf {
+                    lower
+                } else {
+                    upper
+                };
+                // The program writes the array's first tick into the seed as
+                // decimal text.
+                let start = orca_tick_array_start(tick, spacing)?.to_string();
+                let seeds: [&[u8]; 3] = [b"tick_array", pool.as_ref(), start.as_bytes()];
+                Some(Val::Address(orca_address(&seeds)))
+            }
+            Function::OrcaSqrtPrice => {
+                let amount_a = args.first()?.as_ref()?.integer()?;
+                let amount_b = args.get(1)?.as_ref()?.integer()?;
+                orca_sqrt_price(amount_a, amount_b).map(Val::Integer)
+            }
+            Function::OrcaDeposit => {
+                let amount = |at: usize| {
+                    let n = args.get(at)?.as_ref()?.integer()?;
+                    u64::try_from(n).ok().map(u128::from)
+                };
+                let (most_a, most_b) = (amount(0)?, amount(1)?);
+                let sqrt_price = args.get(2)?.as_ref()?.integer()?;
+                Some(Val::Text(Function::orca_deposit_json(
+                    most_a, most_b, sqrt_price,
+                )))
+            }
             Function::TreeDepth | Function::TreeBuffer => {
                 let Val::Text(text) = args.first()?.as_ref()? else {
                     return None;

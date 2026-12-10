@@ -1,0 +1,18 @@
+{
+ "slot": 531611932,
+ "network": "devnet",
+ "accounts": {
+  "FcrweFY1G9HJAHG5inkGB6pKg1HZ6x9UC2WioAfWrGkR": {
+   "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+   "lamports": 511642560,
+   "executable": false,
+   "data": "nRQx4NlXwf4puhHRMVkVmAUTQrPVbUdUiPyc0gnSILh1jFMdTe7QGim6EdExWRWYBRNCs9VtR1SI/JzSCdIguHWMUx1N7tAaKboR0TFZFZgFE0Kz1W1HVIj8nNIJ0iC4dYxTHU3u0BosAQEA"
+  },
+  "8EHtyN3DBseSZzHYkxXuT2GDoPmqmKEtbbaNrabFZhdL": {
+   "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+   "lamports": 1197120,
+   "executable": false,
+   "data": "OEufTI5EvmnZM2o99I82HlcG5pw8trbZF3TkeTXIUm3loPWfIVojaoCAECc="
+  }
+ }
+}

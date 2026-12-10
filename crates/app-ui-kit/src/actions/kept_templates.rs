@@ -563,6 +563,38 @@ fn words_of(template: &Template, term: &Term, facts: Option<FactsFrom>) -> Strin
             arg(3)
         ),
         Function::UnixSeconds => format!("{}, a time in seconds", arg(0)),
+        Function::OrcaPoolOf => format!(
+            "the Orca pool of {} and {} at tick spacing {} in the config {}",
+            arg(1),
+            arg(2),
+            arg(3),
+            arg(0)
+        ),
+        Function::OrcaFeeTierOf => format!(
+            "the fee tier of the Orca config {} for tick spacing {}",
+            arg(0),
+            arg(1)
+        ),
+        Function::OrcaPositionOf => format!("the Orca position of the mint {}", arg(0)),
+        Function::OrcaLowerTickArrayOf => format!(
+            "the tick array of the Orca pool {} that holds its lowest tick",
+            arg(0)
+        ),
+        Function::OrcaUpperTickArrayOf => format!(
+            "the tick array of the Orca pool {} that holds its highest tick",
+            arg(0)
+        ),
+        Function::OrcaSqrtPrice => format!(
+            "the price at which {} of token A is worth {} of token B, as Orca keeps it",
+            arg(0),
+            arg(1)
+        ),
+        Function::OrcaDeposit => format!(
+            "at most {} of token A and {} of token B, only at the price {}",
+            arg(0),
+            arg(1),
+            arg(2)
+        ),
     }
 }
 

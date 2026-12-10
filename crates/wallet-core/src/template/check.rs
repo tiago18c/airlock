@@ -329,7 +329,7 @@ impl Pass<'_> {
                 .reference()
                 .and_then(|name| self.template.values.get(name))
                 .map(|call| call.function);
-            let sample = function.and_then(|function| function.json_for(&Pubkey::default()));
+            let sample = function.and_then(Function::json_sample);
             if let (Some(field_kind), Some(sample)) = (json, sample) {
                 let text: HashMap<String, String> = [(field_kind.name.clone(), sample)].into();
                 if let Err(err) = parse_field(field_kind, &text) {
