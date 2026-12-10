@@ -251,7 +251,7 @@ const jupiterSwap = () => {
 /** A Vector `Advance` for one Ed25519 account, not signed yet, which the
  * payer relays: it expires after slot 522,400,000. */
 const vectorAdvance = () => {
-  const vector = b58decode("74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv");
+  const vector = b58decode("5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ");
   const instructionsSysvar = b58decode("Sysvar1nstructions1111111111111111111111111");
   const account = Buffer.alloc(32, 41);
   const data = Buffer.alloc(1 + 8 + 64);
@@ -263,7 +263,7 @@ const vectorAdvance = () => {
 /** The `Advance` of `vectorAdvance`, then a `Passthrough` that runs a SOL
  * transfer as the account's system PDA, the wallet's address. */
 const vectorPassthrough = () => {
-  const vector = b58decode("74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv");
+  const vector = b58decode("5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ");
   const instructionsSysvar = b58decode("Sysvar1nstructions1111111111111111111111111");
   const account = Buffer.alloc(32, 41);
   // The system PDA of `account`: seeds [account] under the program.

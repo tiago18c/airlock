@@ -275,14 +275,14 @@ idlSha256 = "0328455cdcd62d02cb286e0b5a12ea5cdd37f26746e7d54a1ef5208567a5d53c"
 reviewed = "2026-11-09"
 
 [[builds]]
-# squadsClearSigning (core). Deployed 2026-11-11 at slot 521229740 from the repository after 0922251 merged (not reproduced with solana-verify): every instruction the IDL lists is in this binary by name, verifyProposalCpi, assertAccountHash and assertProgramRevision included. Its program-metadata account publishes an earlier build's IDL, which lacks those three.
+# squadsClearSigning (core). Upgraded 2026-12-10 at slot 531560527, as SBPF v3. The source is e4bc65c with this program ID in place of the one that commit declares (5Y9SAnHC…, deployed and closed the same day); not reproduced: a local build of it is not these bytes. Every instruction the IDL lists is in this binary by name, assertProgramDeploySlot included, and the flow tests run its checks, the one in a Passthrough of the Vector program at 5N1aR1s4… among them. Its program-metadata account publishes that commit's IDL with this address.
 programId = "7xs3LhQjKoCGfXm2qst7LUhismrG1bGxz5Jw6AHij7eu"
 network = "devnet"
-programHash = "3a1f82d0499d5e8789fb3ee29c970a3514ccafc2ab429abae15f908ad31e40f9"
+programHash = "adbdf9d3179a1f1116a7d7766c208bd6b80ebc924db8144fc42ba1053e28af84"
 authority = "4NQjumUQG6YTRTvnhy9PYBftD55JwyYJrozNwQR67gDX"
-idlSha256 = "2a98fe039f735f97f1fb4b2c801feaafcb5a25f3974025457e48539bcefbe439"
-source = { repo = "https://github.com/tiago18c/squads-cs-poc", commit = "09222511693f38b81ff81b2f0340ebb30407b184" }
-reviewed = "2026-11-11"
+idlSha256 = "a8fc6e1f82879363dca6373e7d33828b20022a93fd7d29b74ca2b33aea5f0678"
+source = { repo = "https://github.com/tiago18c/squads-cs-poc", commit = "e4bc65c2032fa7a35a3515f66f40712f7cd90e52" }
+reviewed = "2026-12-10"
 
 [[builds]]
 # squadsMultisigProgram (core). Every instruction the IDL lists is in this binary by name. Since 2026-11-19 the IDL words three sentences differently: a cancellation is a vote to cancel, and closing a finished proposal's accounts names the proposal and where the rent goes. Only display text changed; the instructions, accounts and arguments are the ones reviewed.
@@ -337,13 +337,13 @@ reviewed = "2026-11-09"
 
 [[builds]]
 # vector (core). Vector 2.0. The IDL the program publishes, which its file matches but for display nodes.
-programId = "74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv"
+programId = "5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ"
 network = "devnet"
-programHash = "7abfe93afc4c630949b1c4258bb3ba18bcf0cef1311017db371adab9e93d0048"
-authority = "3zFrUC2W8ziNmDjhMJ9qdfcVJjGUCg94BrvYXtKA8cqM"
-idlSha256 = "23e433b8d4f61391eaade57dd7a365c1eaefa6b3b097be5d989cf15af8e4f7b9"
-source = { repo = "https://github.com/tiago18c/vector", commit = "6d893b5b7f056b4daf7155637c8574cbb2c7f37e" }
-reviewed = "2026-11-15"
+programHash = "a3ca08aa866d8e74c5f54e7f3d6314858784ff19c7171bba3765f5ea7a9f2be7"
+authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
+idlSha256 = "be5a11ffb80161b18c4e45a26f8254782eb6bdc08f0ec57b6205b5be736a8bd6"
+source = { repo = "https://github.com/tiago18c/vector", commit = "904c001f579a0ef68c8fddac243430729169d02b" }
+reviewed = "2026-12-10"
 
 [[builds]]
 # whirlpool (pack). Every instruction the IDL lists is in this binary by name.

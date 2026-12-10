@@ -541,6 +541,106 @@
           "intent": "Verify proposal by CPI",
           "interpolatedIntent": "Checks that proposal ${accounts.proposal}, transaction #${data.args.transactionIndex} of multisig ${data.args.multisig}, holds exactly the instructions shown, for ${data.args.member} to ${data.args.action} it, signing through a program"
         }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "assertProgramDeploySlot",
+        "docs": [
+          "Assert that a deployed loader-v3 program was last modified in",
+          "`args.expected_slot`: the slot the loader records in the ProgramData",
+          "account on every deploy, upgrade and extend. A cheap alternative to",
+          "`assert_program_revision` for \"this program has not changed since I",
+          "looked\": it reads eight bytes where the revision check hashes the",
+          "whole program.",
+          "",
+          "The program and ProgramData accounts are checked exactly as in",
+          "`assert_program_revision`. The loader allows one change per program",
+          "per slot, so a matching slot means the program bytes are the ones",
+          "written in that slot. It says nothing about what that code is: the",
+          "signer must have read the slot and reviewed the code from the same",
+          "finalized snapshot of the ProgramData account.",
+          "",
+          "Extending a program is permissionless and also moves the slot, so",
+          "anyone can make this assertion fail without changing the code. Use",
+          "`assert_program_revision` where that matters."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "program",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The loader-v3 Program account (the program id)."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "programData",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The ProgramData account the program account points at."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Program Data"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "3d451b277e4939c7",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "args",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "assertProgramDeploySlotArgs"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "flatten": true
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Check program deploy slot",
+          "interpolatedIntent": "Checks that program ${accounts.program} was last deployed in slot ${data.args.expectedSlot}"
+        }
       }
     ],
     "definedTypes": [
@@ -1003,6 +1103,51 @@
               "display": {
                 "kind": "structFieldDisplayNode",
                 "label": "Program Hash"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "assertProgramDeploySlotArgs",
+        "docs": [
+          "Binds a deployed upgradeable program to the deployment the offline signer",
+          "reviewed, by the slot it was last deployed in."
+        ],
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "program",
+              "docs": [
+                "The program id under verification (must equal the passed account)."
+              ],
+              "type": {
+                "kind": "publicKeyTypeNode"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "skip": "always"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "expectedSlot",
+              "docs": [
+                "The slot of the program's last deploy, upgrade or extend, as recorded",
+                "by the loader (\"Last Deployed In Slot\" in `solana program show`). Take",
+                "it from the same finalized ProgramData snapshot as the reviewed code."
+              ],
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Deploy Slot"
               }
             }
           ]
@@ -1530,6 +1675,15 @@
         "message": "verify_proposal_cpi was not invoked directly by the driver",
         "docs": [
           "UnexpectedStackHeight: verify_proposal_cpi was not invoked directly by the driver"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "programDeploySlotMismatch",
+        "code": 6058,
+        "message": "Program was not last deployed in the expected slot",
+        "docs": [
+          "ProgramDeploySlotMismatch: Program was not last deployed in the expected slot"
         ]
       }
     ]

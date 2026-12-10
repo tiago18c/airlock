@@ -11,6 +11,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ### Added
 
+- **Review and Sign reads the clear signing program's deploy slot check** on devnet: "Checks that program … was last deployed in slot …", the slot `solana program show` prints.
 - **Back to proposals after a Squads vote lands.** Once an approval, rejection, execution or close made from Proposals has landed, the dialog offers Back to proposals, which opens the same multisig's Proposals again for the next one.
 
 ### Changed
@@ -21,6 +22,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **A site's request says less.** The request dialog now says in one line what was done to a transaction that asks a wallet without a key to sign: "Rebuilt as proposal #7 of Team, which Alice creates and approves", or "Rebuilt to run as Cold, authorized by Main" for a programmatic signer or a Vector wallet. The paragraphs on why no key signs as such a wallet, on the rewrite as v1 and on lookup tables are gone, and so are "Next: sign the transaction" and "Read with IDLs that ship with the app or that you imported": the dialog says only when an IDL came from the chain, or when an instruction could not be put in words. Why Sign is not offered is in its tooltip. Connect no longer explains how a smart contract wallet signs.
 - **Review and Sign says less.** The count beside Signatures is gone, as each row and the Collect signatures step say it. So are the sentences under the signatures and the buttons that repeated a step: that a signature is needed from another device, that the transaction has to be rebuilt, and that it is being simulated. The rebuild banner is one line a wallet.
 - **Load another transaction is gone from Review and Sign.** It opened the same box as Add a signature, which still takes another transaction. Clear empties the screen for a new one.
+- **Vector wallets moved to a new deployment of the Vector program** on devnet, `5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ`. Addresses come from the program, so a Vector wallet made before stays at its old address and Airlock no longer signs for it: add the key again under Smart contract wallet to get its new address, and initialize it there. Anything held at the old address stays there, and Airlock does not move it out.
 - **Subscriptions instructions carry the titles their program gives them.** The Solana Foundation's subscriptions program now names its own instructions for clear signing, and Review and Sign uses those names: "Create recurring delegation" where it said "Allow a recurring pull", "Grant spending authority" where it said "Enable delegations for a token", "Collect subscription payment" where it said "Charge a subscription". The sentence under each title, with the amount, the period and the dates, reads as before.
 
 ### Fixed

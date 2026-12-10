@@ -6,12 +6,12 @@ How Airlock pins the Vector program, what we changed in the fork, how to rebase 
 
 | What | Value |
 | --- | --- |
-| Upstream | [blueshift-gg/vector](https://github.com/blueshift-gg/vector) `master`, Vector 2.0 (`f806f6c`, pull requests 17, 18, 20, 22 and 24) |
-| Fork | [tiago18c/vector](https://github.com/tiago18c/vector), branch `airlock/v2` (its `master` follows upstream's) |
-| Revision | `6d893b5b7f056b4daf7155637c8574cbb2c7f37e` (upstream `f806f6c` plus our three patches) |
-| Dependency | `vector-core = { git = "https://github.com/tiago18c/vector", rev = "6d893b5…" }` in `crates/wallet-core/Cargo.toml` |
-| Program ID | `74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv` (devnet) |
-| Binary pin | SHA-256 in `scripts/fetch-programs.mjs` (667,936 bytes of program data on chain: the 577,368-byte build, then zeros left from the first deployment) |
+| Upstream | [blueshift-gg/vector](https://github.com/blueshift-gg/vector) `master`, Vector 2.0 (`4b31a5d`, pull requests 17, 18, 20, 22, 24 and 25) |
+| Fork | [tiago18c/vector](https://github.com/tiago18c/vector), branch `airlock/v2-redeploy` |
+| Revision | `904c001f579a0ef68c8fddac243430729169d02b` (upstream `4b31a5d` plus our five patches) |
+| Dependency | `vector-core = { git = "https://github.com/tiago18c/vector", rev = "904c001…" }` in `crates/wallet-core/Cargo.toml` |
+| Program ID | `5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ` (devnet) |
+| Binary pin | SHA-256 in `scripts/fetch-programs.mjs` (399,936 bytes of program data on chain, the build and nothing after it) |
 
 `deny.toml` allows that fork as the only git source. The verifiers `vector-core` links (`solana-ml-dsa`, `solana-winternitz`, `solana-xmss`, `solana-shake`, `solana-falcon512`) come from crates.io since 2.0.
 
@@ -19,23 +19,25 @@ Addresses under our program ID are not the addresses the same keys will have und
 
 ## Patches on the fork
 
-Three commits on top of upstream `f806f6c`, each one thing, so they rebase and can be offered upstream on their own:
+Five commits on top of upstream `4b31a5d`, each one thing, so they rebase and can be offered upstream on their own:
 
-1. **Our program ID** (`ece6665`): `declare_id!` in `programs/vector/src/lib.rs`, the TS SDK's `PROGRAM_ID`, the validator script and the Readme. Owners, PDAs and instruction scans use `crate::ID`; `vector-core`'s `PROGRAM_ID` comes from the same place. Addresses derive from the ID, so the PDAs, bumps and digests the Rust and TS tests pin, and `fixtures/vectors.json` (regenerated with the ignored `regenerate_vectors` test), change with it.
-2. **`verify_signature(scheme, identity, digest, signature)`** in `crates/core/src/verify.rs` (`8013153`), for every scheme, with the program's own scheme code: the key signs `"vector:" ‖ digest`. Upstream's `verify_advance` rebuilds the message from every signer's key, which a device that signs for one account seldom has; the app computes the message from the transaction instead and checks one signature over its digest. Identity for Winternitz and XMSS is the key the account holds now. It does not record spent leaves or keys. The same commit takes `ed25519-dalek` `"2.2"` instead of `"=2.1.1"`, matching this repo.
-3. **`idl/vector.json`** (`6d893b5`), a Codama IDL for the six instructions, the 76-byte header, the nonce account and errors 0 to 9. Vendored as `crates/wallet-core/idls/vector.json` with display nodes added.
+1. **A test fix** (`d2cae62`): the tests' big-number addition carries, which upstream's `master` fails without. Nothing the program or `vector-core` runs.
+2. **Our program ID** (`3698f21`): `declare_id!` in `programs/vector/src/lib.rs`, the TS SDK's `PROGRAM_ID`, the validator script and the Readme. Owners, PDAs and instruction scans use `crate::ID`; `vector-core`'s `PROGRAM_ID` comes from the same place. Addresses derive from the ID, so the PDAs, bumps and digests the Rust and TS tests pin, and `fixtures/vectors.json` (regenerated with the ignored `regenerate_vectors` test), change with it.
+3. **`verify_signature(scheme, identity, digest, signature)`** in `crates/core/src/verify.rs` (`2af0a15`), for every scheme, with the program's own scheme code: the key signs `"vector:" ‖ digest`. Upstream's `verify_advance` rebuilds the message from every signer's key, which a device that signs for one account seldom has; the app computes the message from the transaction instead and checks one signature over its digest. Identity for Winternitz and XMSS is the key the account holds now. It does not record spent leaves or keys. The same commit takes `ed25519-dalek` `"2.2"` instead of `"=2.1.1"`, matching this repo.
+4. **`idl/vector.json`** (`d6d368a`), a Codama IDL for the six instructions, the 76-byte header, the nonce account and errors 0 to 9. Vendored as `crates/wallet-core/idls/vector.json` with display nodes added.
+5. **An SBPF v3 build** (`904c001`): devnet has SIMD-0500, which deploys no older version, and a v3 build links static syscalls only. The hashing, secp256k1, Winternitz and XMSS crates take their `static-syscalls` features, and Ed25519 moves to `brine-ed25519` 1.0, which hashes with the `sol_sha512` syscall. Signatures and digests are unchanged.
 
 ## Deployment (devnet)
 
-Upgraded to `6d893b5` on 2026-11-14 in slot 522350558. Every account made under the program before it is left unreadable by it (the header grew), which is accepted: it was devnet only, with no funds at stake.
+Deployed at a new program ID from `904c001` on 2026-12-10, in slot 531540749. The deployment before it, `74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv`, is no longer the app's: addresses derive from the program ID, so every wallet made under it is at another address under this one, and the app does not sign for a record made under it. That is accepted: it was devnet only, with no funds at stake.
 
 | Claim | Result |
 | --- | --- |
-| Cluster | Devnet, upgradeable loader, program data `4QGrtQkj1ofFfNGZzFSsMXUZBXeXWpQepgx4AANhCLQS` |
-| Upgrade authority | `3zFrUC2W8ziNmDjhMJ9qdfcVJjGUCg94BrvYXtKA8cqM` |
-| Build | `cargo build-sbf --arch v0 --manifest-path programs/vector/Cargo.toml` with the Agave 4.4.1 release (`cargo-build-sbf` 4.5.0, platform-tools v1.57), upstream's CI toolchain. 577,368 bytes, SHA-256 `2495582244d26767afa3abc38002b6fcccc84efe2bfc7745076aeccd85aca317`; the deployed bytes match it (`solana program dump`). `get-program-hash` (trailing zeros trimmed): `7abfe93a…` |
-| IDL | Program-metadata account `138wxQsuz9i7n9rQWJUSXhXb4Q6nJPxi3p7PUNrUwuCv`, written with `@solana-program/program-metadata` 0.11.0, byte-for-byte the fork's `idl/vector.json` (SHA-256 `45c3f486…`) |
-| Reproducible build | Not checked on a second machine, nor in a container. Redeploy from a build anyone can repeat before mainnet. |
+| Cluster | Devnet, upgradeable loader, program data `zDvduMkewaVdHsezhJW6hkW3URhFdtyyAE2QHhary9W` |
+| Upgrade authority | `HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH` |
+| Build | `cargo build-sbf --manifest-path programs/vector/Cargo.toml` with `cargo-build-sbf` 4.5.0 (platform-tools v1.57), which builds SBPF v3. 399,936 bytes, SHA-256 `cae2bfba21b14e6984b01e3c72388f2a606eea54062b57297e6f3957c6e8ee76`; the deployed bytes match a build of `904c001` made on 2026-12-10. `get-program-hash`: `a3ca08aa…` |
+| IDL | The program-metadata account of the program, byte-for-byte the fork's `idl/vector.json` (SHA-256 `3d667563…`) |
+| Reproducible build | Repeated on one machine. Not checked on a second, nor in a container. Redeploy from a build anyone can repeat before mainnet. |
 
 Mainnet is in scope later ([D1](#decisions)): reproducible bytes, an audit of the deployed revision, and an upgrade authority that is not one hot key.
 
@@ -47,8 +49,8 @@ Moving from PR 17's head `9cf6bf9` to upstream `f806f6c` (2026-11-14):
 - **`Advance` expires.** Its data is `[0, valid_until (u64 LE), {next key, signature}…]`. The message keeps the discriminator and `valid_until` and cuts the rest, so every signature covers the one expiry, and the program fails with `Expired` (9) past it. The Sign screen names that slot in the `Advance`'s sentence. The app sets it ([signing.md](signing.md#rebuilding-for-a-wallet-without-a-key)): about an hour after the slot the wrap was made at, or never when a Winternitz or XMSS account signs. A rotation never expires.
 - **The header is 76 bytes**: `created` (the slot the account was made in, u64) after the seed, so the scheme byte is at 72 and every account is 8 bytes longer. `Close` refuses an account in the slot it was made in (`FreshVector`).
 - **`Initialize` refuses keys that cannot sign**: an Ed25519 key of small order or in a second encoding (y ≥ p, which anyone could sign for), and a secp256k1 key whose x is not on the curve. The app refuses the same keys when one is pasted (`KeyRefused`).
-- **Winternitz and XMSS accounts never close**: `Close`, and a `Withdraw` of every lamport, fail with `KeyRotates` (6). Migrate already keeps rent in an account with data.
-- **Nonce accounts** (`InitializeNonce`, 5): extra nonces of a vector, listed after it in an `Advance`, so its transactions need not land in order. The app makes none, and an `Advance` that lists one reads wrong on Sign (its accounts are all read as signers).
+- **Winternitz and XMSS accounts close like any other** (upstream pull request 25, in the deployment of 2026-12-10). Created again, such an account starts over at its first key, which for Winternitz has already signed. The app sends no `Close`, and Migrate keeps rent in an account with data.
+- **Nonce accounts** (`InitializeNonce`, 5): extra nonces of a vector, listed after it in an `Advance`, so its transactions need not land in order. The app makes none, and an `Advance` that lists one reads wrong on Sign (its accounts are all read as signers). The IDL names it as an optional account of `Advance`, left out when there is none; nothing in an instruction tells a nonce account from a second vector, so Sign shows neither.
 - **XMSS comes from `solana-xmss`**, Winternitz from `solana-winternitz` 0.3; the `hazmat` keys the app rebuilds from a seed are at `solana_xmss::hazmat` and `solana_winternitz::hazmat`, and make the same keys as before. The recovery salt's known answer changed with the message it is tested over.
 - New errors: `ForeignNonce` (5), `KeyRotates` (6), `FreshNonce` (7), `FreshVector` (8), `Expired` (9).
 
@@ -67,6 +69,7 @@ Taken on 2026-10-14 unless noted.
 - **D6: Winternitz is on, with a known risk** (on again 2026-10-25; turned off 2026-10-21; first offered 2026-10-14). A key signs once, and a transaction runs whole or not at all. When the `Passthrough` fails on chain (slippage, an account that moved), the `Advance` rolls back with it, so the account still holds the key that already signed. Anything else it does needs a second signature from that key, which weakens it, so the app refuses: the account is stuck until a program lets the key be used up whether or not the action succeeds. The row says so. A key device that never reads the chain learns that a transaction landed from the account state (kind 7) the online device shows, then moves to its next key and shows the one after it (kind 4).
 - **No backwards compatibility** while the app has no released users: a stored format carries a version number and is refused whole when it is not the build's.
 - **Moving to Vector 2.0 in place** (2026-11-14): the devnet program was upgraded at the same ID, and accounts made before it are left behind, since they were devnet only and held nothing of value.
+- **A new program ID** (2026-12-10): the program was deployed again, as SBPF v3, at `5N1aR1s4…`. The app knows that deployment only. A record keeps the program it was made under, so a wallet made before stays at its old address and is refused when asked to sign; nothing converts it, and the same key added again is a new wallet at a new address.
 - **D7: every authorization the app wraps expires** about an hour after it is made (`vector::AUTHORIZATION_SLOTS`, 9,000 slots), except when a Winternitz or XMSS account signs, which never expires (2026-11-14). An hour carries it to a key on another device and back, and outlives a blockhash refresh, which its signature does not cover.
 - **D8: a Vector wallet's address is its account's system PDA** (2026-11-17). The account belongs to the Vector program and holds data, so the System program will not take lamports from it: it could not pay rent, fund a `CreateAccount` or be the payer of a token account, and its SOL left only through a `Withdraw` the app rewrote transfers into. The system PDA is owned by the System program, so it does all of that unchanged, and every `Passthrough` the app builds signs as it (`PassthroughSigner::system`). Whether an instruction will take rent depends on chain state when it lands (an idempotent create, an `init_if_needed`), so it cannot be decided per transaction: the address the wallet hands out decides it. The account keeps the key and the nonce, and the `Advance` lists it. Neither address can pay the transaction fee, which needs a signature no PDA has. Wallets made before are at a new address; the decision on no backwards compatibility covers it.
 
@@ -94,7 +97,7 @@ Both schemes sign through `hazmat`: `solana-winternitz`'s for Winternitz, `solan
 
 ## Risks
 
-- **Upstream keeps changing.** Pull requests 25 (Winternitz and XMSS accounts may close again) and 26 (the client crate becomes `vector-signer`, which the program depends on) were open on 2026-11-14. The fork pins what we deployed, so nothing breaks on its own. A later upstream change to the layout or the digest means a new deployment and new addresses.
+- **Upstream keeps changing.** Pull request 26 (the client crate becomes `vector-signer`, which the program depends on) was open on 2026-12-10. The fork pins what we deployed, so nothing breaks on its own. A later upstream change to the layout or the digest means a new deployment and new addresses.
 - **An unaudited program that we operate.** Whoever holds the upgrade authority can replace the code behind every wallet. The setting stays off by default, and the record pins the program ID.
 - **A Winternitz or XMSS authorization never expires.** It stays valid until the nonce moves, so a relay can hold it back; one of any other scheme lapses at its `valid_until` (D7). The Ed25519 programmatic signer's authorizations have no expiry either.
 - **A digest that is wrong by one flag fails only on chain.** That is why demotion cases are refused instead of modelled, and why the flow tests in LiteSVM are the proof.
@@ -114,10 +117,10 @@ Most of what Airlock does with Vector accounts is built on Blueshift's work ([bl
 
 When upstream's `master` moves:
 
-1. Fast-forward the fork's `master` to it, branch from it, and cherry-pick the three patches. The program ID patch changes the pinned PDAs, bumps and digests in the Rust and TS tests: update them to what the failing tests print, and run `cargo test -p vector-tests -- --ignored regenerate_vectors` for `fixtures/vectors.json`.
-2. Build with `cargo build-sbf --arch v0 --manifest-path programs/vector/Cargo.toml` (upstream's CI uses Agave 4.4.1) and run `cargo test --workspace` in the fork.
-3. Upgrade the devnet program with the upgrade authority (`solana program deploy --program-id 74mX… target/deploy/vector.so`), check the dump against the build, and write the IDL with `program-metadata write idl 74mX… idl/vector.json`.
-4. Update the SHA in `scripts/fetch-programs.mjs`, the vector entry in `resources/program-builds.toml` and the on-chain IDL's SHA-256 in `wallet-core/src/idl/builtin.rs`.
+1. Fast-forward the fork's `master` to it, branch from it, and cherry-pick the patches. The program ID patch changes the pinned PDAs, bumps and digests in the Rust and TS tests: update them to what the failing tests print, and run `cargo test -p vector-tests -- --ignored regenerate_vectors` for `fixtures/vectors.json`.
+2. Build with `cargo build-sbf --manifest-path programs/vector/Cargo.toml` (`cargo-build-sbf` 4.4 or later, which builds SBPF v3) and run `cargo test --workspace` in the fork.
+3. Upgrade the devnet program with the upgrade authority (`solana program deploy --program-id 5N1a… target/deploy/vector.so`), check the dump against the build, and write the IDL with `program-metadata write idl 5N1a… idl/vector.json`.
+4. Vendor the IDL again, keeping its display nodes. Update the SHA in `scripts/fetch-programs.mjs`, the vector entry in `resources/program-builds.toml` and the on-chain IDL's SHA-256 in `wallet-core/src/idl/builtin.rs`.
 5. Bump the `rev` in `crates/wallet-core/Cargo.toml` and refresh `Cargo.lock`.
 6. Re-run `cargo test -p flow-tests` (after `node scripts/fetch-programs.mjs`) and the Vector unit tests in `wallet-core`.
 7. If the account layout changed, accounts made before the upgrade are unreadable by the program; decide whether that is acceptable before upgrading in place.
