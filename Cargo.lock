@@ -1577,13 +1577,14 @@ dependencies = [
 
 [[package]]
 name = "brine-ed25519"
-version = "0.7.0"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "536f8bb9c3ff933cec479bc6e2e109326aa0740a1bb24ac6064d142f85ae6195"
+checksum = "51133c0a7ec8c43b58aa2c6598e93813e121cdd83636f3df1be9bcb9fda5e8f4"
 dependencies = [
  "curve25519-dalek",
  "sha2 0.10.9",
  "solana-address 2.7.0",
+ "solana-define-syscall 5.2.0",
  "solana-program-error",
 ]
 
@@ -3969,6 +3970,7 @@ dependencies = [
 name = "flow-tests"
 version = "0.4.0"
 dependencies = [
+ "agave-feature-set",
  "async-trait",
  "base64 0.22.1",
  "idl-pack",
@@ -6322,7 +6324,7 @@ version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
 dependencies = [
- "proc-macro-crate 3.5.0",
+ "proc-macro-crate 1.3.1",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -9209,6 +9211,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ee9c987913768643be3f4fc5f8ec667e8ec19e59e6d131688ade8d1430dafe9"
 
 [[package]]
+name = "solana-hmac-drbg"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87743dd1a759db7a56d04c305fd26e7b14b14dd21fdf3641ad836abf2a562f42"
+dependencies = [
+ "solana-hmac-sha256",
+]
+
+[[package]]
+name = "solana-hmac-sha256"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47350c783c1e63a2bd49b4b370a27486c14b868e2072ee853623aea258f84136"
+dependencies = [
+ "solana-nostd-sha256",
+]
+
+[[package]]
 name = "solana-inflation"
 version = "3.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9819,6 +9839,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-rfc6979"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cadb1e5ad4adaad9c19e84390b117e937745d41a92a85c4a280acab7339d74e"
+dependencies = [
+ "solana-hmac-drbg",
+]
+
+[[package]]
 name = "solana-rpc-client"
 version = "4.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10008,8 +10037,10 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "281a731b503681d09ae7f0710f625c004a521fc2b02fbf199f4d1f6171bfc671"
 dependencies = [
+ "solana-nostd-keccak",
  "solana-nostd-sha256",
  "solana-program-error",
+ "solana-rfc6979",
  "solana-secp256k1",
 ]
 
@@ -12074,7 +12105,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 [[package]]
 name = "vector"
 version = "2.0.0"
-source = "git+https://github.com/tiago18c/vector?rev=6d893b5b7f056b4daf7155637c8574cbb2c7f37e#6d893b5b7f056b4daf7155637c8574cbb2c7f37e"
+source = "git+https://github.com/tiago18c/vector?rev=904c001f579a0ef68c8fddac243430729169d02b#904c001f579a0ef68c8fddac243430729169d02b"
 dependencies = [
  "brine-ed25519",
  "libsecp256k1",
@@ -12094,7 +12125,7 @@ dependencies = [
 [[package]]
 name = "vector-core"
 version = "2.0.0"
-source = "git+https://github.com/tiago18c/vector?rev=6d893b5b7f056b4daf7155637c8574cbb2c7f37e#6d893b5b7f056b4daf7155637c8574cbb2c7f37e"
+source = "git+https://github.com/tiago18c/vector?rev=904c001f579a0ef68c8fddac243430729169d02b#904c001f579a0ef68c8fddac243430729169d02b"
 dependencies = [
  "ed25519-dalek",
  "k256 0.13.4",

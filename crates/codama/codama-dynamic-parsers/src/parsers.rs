@@ -4,7 +4,7 @@
 
 use crate::identify::{identify_data, ParsableKind};
 use codama_dynamic_codecs::{get_node_codec, Value};
-use codama_nodes::{Node, RootNode};
+use codama_nodes::{InstructionAccountNode, Node, OptionalAccountStrategy, RootNode};
 use codama_visitors_core::DynamicResult as CodamaResult;
 use codama_visitors_core::NodePath;
 use solana_instruction::{AccountMeta, Instruction};
@@ -108,7 +108,8 @@ pub struct ParsedInstruction {
 
 /// Parses a native [`Instruction`]: decodes its data and pairs each account
 /// meta with the corresponding account name from the identified instruction
-/// node (by position). Returns `None` if the data matches no instruction.
+/// node (by position, less the optional accounts it leaves out: see below).
+/// Returns `None` if the data matches no instruction.
 pub fn parse_instruction(
     root: &RootNode,
     instruction: &Instruction,
@@ -120,17 +121,31 @@ pub fn parse_instruction(
         return Ok(None);
     };
 
-    let named_len = instruction_node.accounts.len();
-    let (named_metas, extra) = if instruction.accounts.len() > named_len {
-        (
-            &instruction.accounts[..named_len],
-            &instruction.accounts[named_len..],
-        )
-    } else {
-        (instruction.accounts.as_slice(), &[][..])
-    };
-    let accounts = instruction_node
+    // Under the `omitted` strategy an optional account the instruction does
+    // not pass takes no position. When the instruction is short by exactly
+    // its optional accounts, every one of them was left out, and the names
+    // go to the others. Short by fewer, nothing says which were left out,
+    // and the pairing is by position.
+    let omits = !matches!(
+        instruction_node.optional_account_strategy,
+        Some(OptionalAccountStrategy::ProgramId)
+    );
+    let optional = |account: &&InstructionAccountNode| account.is_optional.unwrap_or(false);
+    let optionals = instruction_node.accounts.iter().filter(optional).count();
+    let short_by = instruction_node
         .accounts
+        .len()
+        .saturating_sub(instruction.accounts.len());
+    let all_omitted = omits && optionals > 0 && short_by == optionals;
+    let named: Vec<&InstructionAccountNode> = instruction_node
+        .accounts
+        .iter()
+        .filter(|account| !(all_omitted && optional(account)))
+        .collect();
+
+    let named_len = named.len().min(instruction.accounts.len());
+    let (named_metas, extra) = instruction.accounts.split_at(named_len);
+    let accounts = named
         .iter()
         .zip(named_metas.iter())
         .map(|(account, meta)| ParsedInstructionAccount {
@@ -154,8 +169,8 @@ mod tests {
     use codama_nodes::{
         AccountNode, ConstantDiscriminatorNode, ConstantValueNode, DefaultValueStrategy, EventNode,
         FieldDiscriminatorNode, InstructionAccountNode, InstructionArgumentNode, InstructionNode,
-        NumberTypeNode, NumberValueNode, ProgramNode, SizeDiscriminatorNode, StructFieldTypeNode,
-        StructTypeNode, U32, U64, U8,
+        NumberTypeNode, NumberValueNode, OptionalAccountStrategy, ProgramNode,
+        SizeDiscriminatorNode, StructFieldTypeNode, StructTypeNode, U32, U64, U8,
     };
     use solana_pubkey::Pubkey;
 
@@ -303,6 +318,50 @@ mod tests {
                 ("discriminator".into(), 5u8.into()),
                 ("amount".into(), 1000u64.into()),
             ])
+        );
+    }
+
+    #[test]
+    fn optional_accounts_all_left_out_take_no_position() {
+        let program_id = Pubkey::new_from_array([1; 32]);
+        let mut node = transfer_instruction();
+        let mut memo = InstructionAccountNode::new("memo", false, false);
+        memo.is_optional = Some(true);
+        node.accounts.insert(1, memo);
+        node.optional_account_strategy = Some(OptionalAccountStrategy::Omitted);
+        let mut program = ProgramNode::new("prog", program_id.to_string());
+        program.instructions = vec![node];
+        let root = root_with_program(program);
+
+        let mut data = vec![5u8];
+        data.extend_from_slice(&1000u64.to_le_bytes());
+        let key = |byte| Pubkey::new_from_array([byte; 32]);
+        let names = |accounts: Vec<AccountMeta>| -> Vec<String> {
+            let instruction = Instruction {
+                program_id,
+                accounts,
+                data: data.clone(),
+            };
+            let parsed = parse_instruction(&root, &instruction).unwrap().unwrap();
+            assert!(parsed.remaining_accounts.is_empty());
+            parsed.accounts.into_iter().map(|a| a.name).collect()
+        };
+        // Short by the one optional account: it is the one left out.
+        assert_eq!(
+            names(vec![
+                AccountMeta::new(key(2), true),
+                AccountMeta::new(key(3), false)
+            ]),
+            ["source", "destination"]
+        );
+        // All there: by position.
+        assert_eq!(
+            names(vec![
+                AccountMeta::new(key(2), true),
+                AccountMeta::new_readonly(key(4), false),
+                AccountMeta::new(key(3), false),
+            ]),
+            ["source", "memo", "destination"]
         );
     }
 

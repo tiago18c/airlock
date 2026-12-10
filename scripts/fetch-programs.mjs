@@ -51,17 +51,19 @@ export const PROGRAMS = [
   },
   {
     // Our deployment of the Vector program (2.0): github.com/tiago18c/vector,
-    // branch airlock/v2, at 6d893b5. See docs/vector-fork.md.
+    // branch airlock/v2-redeploy, at 904c001. See docs/vector-fork.md.
     file: "vector.so",
-    address: "74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv",
-    sha256: "9e30a5c91dc8d9379c83cc16b156920ceee8a2b04a3fc8d99e81b864aa905bb6",
+    address: "5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ",
+    sha256: "cae2bfba21b14e6984b01e3c72388f2a606eea54062b57297e6f3957c6e8ee76",
   },
   {
     // The Squads clear signing program: github.com/tiago18c/squads-cs-poc,
-    // the build of 0922251, with verifyProposalCpi. Deployed on devnet only.
+    // the build deployed on 2026-12-10, which is e4bc65c under this address:
+    // verifyProposalCpi for the Vector program above, and
+    // assertProgramDeploySlot. Deployed on devnet only.
     file: "squads_clear_signing.so",
     address: "7xs3LhQjKoCGfXm2qst7LUhismrG1bGxz5Jw6AHij7eu",
-    sha256: "1e4f8833eca89476327d32f24a356af1b5ba8a9fa17483d82d0eb055f69f5b39",
+    sha256: "1aba3006763ed3471f1da02e706942912f2b553d3fd91c70166127dce06c848d",
   },
   {
     // The program-metadata program, which keeps programs' IDLs:

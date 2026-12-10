@@ -5,7 +5,7 @@
   "program": {
     "kind": "programNode",
     "name": "vector",
-    "publicKey": "74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv",
+    "publicKey": "5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ",
     "version": "2.0.0",
     "docs": [
       "Vector — one program for every signing scheme."
@@ -192,7 +192,7 @@
           "Every signer signs the same message, the transaction with this instruction's next keys and signatures left out: valid_until stays in, so every signature covers the one expiry. Each key signs \"vector:\" || SHA256(message || nonce || address || next_key), and that digest becomes its next nonce.",
           "Accounts are one writable vector per signer, each optionally followed by one of its nonce accounts (writable), then the instructions sysvar; for more than one signer, insert the extra vectors before the sysvar. A vector listed twice needs a signature for each."
         ],
-        "optionalAccountStrategy": "programId",
+        "optionalAccountStrategy": "omitted",
         "accounts": [
           {
             "kind": "instructionAccountNode",
@@ -201,6 +201,20 @@
             "isSigner": false,
             "isOptional": false,
             "docs": []
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "nonce",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": true,
+            "docs": [
+              "A nonce account of the vector, to sign over and move instead of the vector's own nonce. It must be past the slot it was created in."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
           },
           {
             "kind": "instructionAccountNode",
@@ -289,7 +303,7 @@
         "kind": "instructionNode",
         "name": "passthrough",
         "docs": [
-          "Invoke instructions as one or more vectors, each signing as itself or as its system PDA. Requires the transaction's first Advance to come earlier and list every signer.",
+          "Invoke instructions as one or more vectors (at most 16), each signing as itself or as its system PDA. Requires the transaction's first Advance to come earlier and list every signer.",
           "Remaining accounts: one vector per signer, then for each instruction its program and its accounts."
         ],
         "optionalAccountStrategy": "programId",
@@ -508,7 +522,7 @@
         "name": "withdraw",
         "docs": [
           "Send lamports to the receiver. The runtime refuses to leave the vector with less than rent-exemption but more than nothing. Only runs inside a Passthrough, which makes the vector a signer.",
-          "A Winternitz or XMSS vector refuses a withdrawal of every lamport (KeyRotates)."
+          "A withdrawal of every lamport closes the vector, Winternitz and XMSS included."
         ],
         "optionalAccountStrategy": "programId",
         "accounts": [
@@ -597,9 +611,9 @@
         "name": "close",
         "docs": [
           "Send all lamports to the receiver: the vector's, or with a nonce account listed, that nonce account's. Only runs inside a Passthrough, which makes the vector a signer.",
-          "The vector itself closes only after the slot it was created in, and never for Winternitz or XMSS (KeyRotates)."
+          "The vector itself closes only after the slot it was created in. A Winternitz or XMSS vector closes too; created again, it starts over at its first key."
         ],
-        "optionalAccountStrategy": "programId",
+        "optionalAccountStrategy": "omitted",
         "accounts": [
           {
             "kind": "instructionAccountNode",
@@ -941,7 +955,7 @@
         "kind": "errorNode",
         "name": "keyRotates",
         "code": 6,
-        "message": "A Winternitz or XMSS vector: no nonce accounts, and it never closes.",
+        "message": "A Winternitz or XMSS vector: no nonce accounts.",
         "docs": []
       },
       {

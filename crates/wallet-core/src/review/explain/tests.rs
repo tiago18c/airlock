@@ -584,6 +584,36 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
 }
 
 /// Squads sentences read fields inside the `args` struct by dotted path.
+/// The clear signing program's check that a program was last deployed in a
+/// slot: Anchor's tag, the program, then the slot.
+#[test]
+fn a_program_deploy_slot_check_names_the_program_and_the_slot() {
+    let (program, program_data) = (pk(7), pk(8));
+    let mut data = vec![61, 69, 27, 39, 126, 73, 57, 199];
+    data.extend_from_slice(program.as_ref());
+    data.extend_from_slice(&531_560_527u64.to_le_bytes());
+    let ix = Instruction {
+        program_id: crate::ids::SQUADS_CLEAR_SIGNING_PROGRAM_ID,
+        accounts: vec![
+            AccountMeta::new_readonly(program, false),
+            AccountMeta::new_readonly(program_data, false),
+        ],
+        data,
+    };
+    let idl = explain_one_ix(&builtins(), pk(1), ix);
+    assert_eq!(idl.intent, "Check program deploy slot");
+    assert_eq!(
+        idl.interpolated_intent
+            .as_deref()
+            .map(|s| s.replace(',', "")),
+        Some(format!(
+            "Checks that program {program} was last deployed in slot 531560527"
+        ))
+    );
+    assert_eq!(field(&idl, "Deploy Slot").replace(',', ""), "531560527");
+    assert_eq!(idl.unnamed_accounts, 0);
+}
+
 #[test]
 fn squads_sentences_name_values_from_inside_their_args() {
     use crate::wallets::squads::{Squad, SquadsMember, SquadsSetup, PERMISSION_ALL};

@@ -93,7 +93,20 @@ pub struct Chain {
 
 impl Chain {
     pub fn new() -> Self {
-        let mut svm = LiteSVM::new();
+        // `LiteSVM::new()`, with one feature mainnet does not have yet: the
+        // Vector program is deployed on devnet, and its Ed25519 verifier
+        // hashes with the `sol_sha512` syscall (SIMD-0512).
+        let mut features = LiteSVM::mainnet_feature_set();
+        features.activate(&agave_feature_set::enable_sha512_syscall::ID, 0);
+        let mut svm = LiteSVM::default()
+            .with_feature_set(features)
+            .with_builtins()
+            .with_lamports(1_000_000_000_000_000)
+            .with_sysvars()
+            .with_feature_accounts()
+            .with_default_programs()
+            .with_sigverify(true)
+            .with_blockhash_check(true);
         for (program_id, file) in [
             (ED25519_SIGNER_PROGRAM_ID, "ed25519_signer.so"),
             (MESSAGE_EXECUTOR_PROGRAM_ID, "message_executor.so"),

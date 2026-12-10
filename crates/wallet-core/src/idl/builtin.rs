@@ -260,13 +260,12 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 10] = [
         name: "squadsClearSigning",
         json: include_str!("../../idls/squads-clear-signing.json"),
         networks: DEVNET,
-        // Devnet's program-metadata account still publishes the IDL of an
-        // earlier build (SHA-256 8384222…), from before `assertAccountHash`,
-        // `assertProgramRevision` and `verifyProposalCpi`, which the program
-        // runs since 2026-11-11. Its two instructions read the same as this
-        // file's.
-        source: repository(
-            "https://github.com/tiago18c/squads-cs-poc/blob/09222511693f38b81ff81b2f0340ebb30407b184/idl/squads_clear_signing.json",
+        // The Anchor IDL of squads-cs-poc e4bc65c, published with this
+        // program's address since the upgrade of 2026-12-10.
+        source: on_chain(
+            IdlNetwork::Devnet,
+            IdlOrigin::ProgramMetadata,
+            "44baf4e72040820cb0812bb78feb7272fb9fe11fe847f7917e09c8cbad188b9f",
         ),
         changes: "Converted from Anchor to Codama. `verifyProposal` and `verifyProposalCpi` \
                   declare the address lookup tables they read as a remaining-accounts group, \
@@ -281,7 +280,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 10] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "45c3f486f5128d844c234a5f42edfdbf209a1a7892150033dedf7bfd3f428b9e",
+            "3d667563806876998f3823f2c6e6da32cfbf32501864f661f54f2ebf0f53237b",
         ),
         changes: DISPLAY_NODES,
     },

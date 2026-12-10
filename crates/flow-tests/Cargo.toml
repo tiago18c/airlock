@@ -10,6 +10,9 @@ publish.workspace = true
 workspace = true
 
 [dev-dependencies]
+# The runtime's feature gates, to turn on what devnet runs ahead of mainnet.
+# Already in the tree through litesvm.
+agave-feature-set = { version = "4.3", features = ["agave-unstable-api"] }
 async-trait.workspace = true
 base64.workspace = true
 idl-pack = { workspace = true, features = ["build"] }

@@ -432,8 +432,10 @@ pub struct ClearSigningAccepts {
 
 impl ClearSigningAccepts {
     /// The program at [`SQUADS_CLEAR_SIGNING_PROGRAM_ID`] on devnet, the
-    /// build of squads-cs-poc 0922251: a vote inside a `Submit` or a
-    /// `Passthrough`, by CPI, and nothing else of this list.
+    /// build of squads-cs-poc e4bc65c: a vote inside a `Submit` or a
+    /// `Passthrough`, by CPI, and nothing else of this list. The
+    /// `Passthrough` is one of the Vector program at
+    /// [`crate::wallets::vector::PROGRAM_ID`], which that build names.
     pub const DEPLOYED: Self = Self {
         execute: false,
         several_votes: false,

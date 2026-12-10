@@ -191,7 +191,7 @@ Display never changes signed bytes. Codecs walk the type tree and ignore display
 
 **The v00 converter and the runtime disagree about `programId`.** See "Future work". Do not "fix" a converted IDL by assuming the PDA is merely missing a seed; the converter deleted the PDA.
 
-**Optional accounts and signers are not booleans.** `is_optional` is `Option<bool>`. `IsSigner` is `True`, `False`, or `Either`. For remaining accounts, `Either` matches every meta. Non-final groups take metas whose signer flag matches; the last group takes whatever is left. Those metas are `ParsedInstruction.remaining_accounts`, the accounts after the named ones. Named pairing is by position.
+**Optional accounts and signers are not booleans.** `is_optional` is `Option<bool>`. `IsSigner` is `True`, `False`, or `Either`. For remaining accounts, `Either` matches every meta. Non-final groups take metas whose signer flag matches; the last group takes whatever is left. Those metas are `ParsedInstruction.remaining_accounts`, the accounts after the named ones. Named pairing is by position, with one exception: under the `omitted` strategy (or none), an instruction that is short by exactly its optional accounts left every one of them out, so the names go to the others. Short by fewer, nothing says which were left out, and the pairing stays by position.
 
 **An optional account left out under `programId` is left out of the fields.** Under the `programId` strategy the program's own address stands in the position of an optional account the instruction does not pass. The field list skips an optional account whose address is the program's, rather than label the program as that account. A `${accounts.…}` placeholder for it still fills with the address.
 

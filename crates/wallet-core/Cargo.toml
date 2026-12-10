@@ -60,7 +60,7 @@ thiserror.workspace = true
 toml = "0.8"
 # The Vector program's client crate, from our fork, which compiles our program
 # ID in. Pinned by commit. See docs/vector-fork.md.
-vector-core = { git = "https://github.com/tiago18c/vector", rev = "6d893b5b7f056b4daf7155637c8574cbb2c7f37e" }
+vector-core = { git = "https://github.com/tiago18c/vector", rev = "904c001f579a0ef68c8fddac243430729169d02b" }
 wincode = { workspace = true, features = ["derive"] }
 zeroize = { workspace = true, features = ["zeroize_derive"] }
 qr-protocol = { path = "../qr-protocol" }

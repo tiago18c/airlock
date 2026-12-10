@@ -8,7 +8,7 @@ use vector_core::{find_vector_pda, VectorAccount as CoreAccount};
 fn the_program_id_is_our_deployment() {
     assert_eq!(
         PROGRAM_ID.to_string(),
-        "74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv"
+        "5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ"
     );
 }
 
