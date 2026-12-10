@@ -11,191 +11,6 @@
     "accounts": [
       {
         "kind": "accountNode",
-        "name": "order",
-        "data": {
-          "kind": "structTypeNode",
-          "fields": [
-            {
-              "kind": "structFieldTypeNode",
-              "name": "discriminator",
-              "defaultValueStrategy": "omitted",
-              "type": {
-                "kind": "fixedSizeTypeNode",
-                "size": 8,
-                "type": {
-                  "kind": "bytesTypeNode"
-                }
-              },
-              "defaultValue": {
-                "kind": "bytesValueNode",
-                "data": "86addfb94d561c33",
-                "encoding": "base16"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "closer",
-              "docs": [
-                "Account that is authorized to close the order"
-              ],
-              "type": {
-                "kind": "publicKeyTypeNode"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "outputTokenAccount",
-              "docs": [
-                "Account to which output from the fill should be sent. If the order specifies that it should",
-                "output native SOL, then this should be the user's wallet, although any account is allowed.",
-                "If the order doesn't specify that it should output native SOL, then this must be an SPL",
-                "token account, and the token account's mint determines the order's output mint."
-              ],
-              "type": {
-                "kind": "publicKeyTypeNode"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "returnInputTokenAccount",
-              "docs": [
-                "Account to which leftover tokens in the order vault should be returned when the order is",
-                "filled or closed. If the input is native SOL, this should be the user's wallet, although any",
-                "account is allowed. If the input is wrapped SOL or an SPL token, this must be an SPL token",
-                "account for the input mint."
-              ],
-              "type": {
-                "kind": "publicKeyTypeNode"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "returnRentTo",
-              "docs": [
-                "Account to which rent for the account should be returned when the account is closed"
-              ],
-              "type": {
-                "kind": "publicKeyTypeNode"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "id",
-              "docs": [
-                "ID used to produce a unique PDA for the order account"
-              ],
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u64",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "quotedOutAmount",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u64",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "lastFillableSlot",
-              "docs": [
-                "Highest slot at which the order can be filled"
-              ],
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u64",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "slippageBps",
-              "docs": [
-                "Max allowed slippage in basis points. Along with `quoted_out_amount`, this is used to",
-                "calculate the minimum allowed output amount for the order."
-              ],
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u16",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "bump",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "vaultBump",
-              "docs": [
-                "Bump seed for the vault token account associated with the order"
-              ],
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "flags",
-              "docs": [
-                "Flags for the order"
-              ],
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "padding1",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "padding2",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "padding3",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              }
-            }
-          ]
-        },
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "kind": "accountNode",
         "data": {
           "kind": "structTypeNode",
           "fields": [
@@ -394,181 +209,6 @@
       },
       {
         "kind": "instructionNode",
-        "name": "closeOrder",
-        "docs": [
-          "Closes an order, returning tokens from the order vault"
-        ],
-        "accounts": [
-          {
-            "kind": "instructionAccountNode",
-            "name": "order",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Order"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "orderVault",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "pdaValueNode",
-              "pda": {
-                "kind": "pdaNode",
-                "name": "orderVault",
-                "seeds": [
-                  {
-                    "kind": "constantPdaSeedNode",
-                    "type": {
-                      "kind": "bytesTypeNode"
-                    },
-                    "value": {
-                      "kind": "bytesValueNode",
-                      "data": "UdtaPwKY4wSsr1q",
-                      "encoding": "base58"
-                    }
-                  },
-                  {
-                    "kind": "variablePdaSeedNode",
-                    "name": "order",
-                    "type": {
-                      "kind": "publicKeyTypeNode"
-                    }
-                  }
-                ]
-              },
-              "seeds": [
-                {
-                  "kind": "pdaSeedValueNode",
-                  "name": "order",
-                  "value": {
-                    "kind": "accountValueNode",
-                    "name": "order"
-                  }
-                }
-              ]
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Order Vault"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "returnInputTokenAccount",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Account to which leftover tokens in the order vault should be returned."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Refund To"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "returnRentTo",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Account to which rent for the order account and vault should be returned."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Rent Returned To"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "closer",
-            "isWritable": false,
-            "isSigner": true,
-            "isOptional": false,
-            "docs": [
-              "Account that is authorized to close the order"
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Closer"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "tokenProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "systemProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "11111111111111111111111111111111"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          }
-        ],
-        "arguments": [
-          {
-            "kind": "instructionArgumentNode",
-            "name": "discriminator",
-            "defaultValueStrategy": "omitted",
-            "type": {
-              "kind": "fixedSizeTypeNode",
-              "size": 8,
-              "type": {
-                "kind": "bytesTypeNode"
-              }
-            },
-            "defaultValue": {
-              "kind": "bytesValueNode",
-              "data": "5a67d11c073fa804",
-              "encoding": "base16"
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
-            }
-          }
-        ],
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
-          }
-        ],
-        "display": {
-          "kind": "instructionDisplayNode",
-          "intent": "Close a swap order",
-          "interpolatedIntent": "${accounts.closer} closes order ${accounts.order}, returning the tokens left in it to ${accounts.returnInputTokenAccount} and its rent to ${accounts.returnRentTo}"
-        }
-      },
-      {
-        "kind": "instructionNode",
         "name": "createReferralTokenAccountIdempotent",
         "docs": [
           "Create a referral token account if it doesn't already exist"
@@ -702,334 +342,6 @@
           "intent": "Create a referral token account",
           "interpolatedIntent": "${accounts.payer} creates the token account ${accounts.referralTokenAccount} for ${accounts.mint} of the referral account ${accounts.referralAccount}, unless it exists"
         }
-      },
-      {
-        "kind": "instructionNode",
-        "name": "fillOrder",
-        "docs": [
-          "Fills an order, closing the order after filling it"
-        ],
-        "accounts": [
-          {
-            "kind": "instructionAccountNode",
-            "name": "order",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Order"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "orderVault",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "pdaValueNode",
-              "pda": {
-                "kind": "pdaNode",
-                "name": "orderVault",
-                "seeds": [
-                  {
-                    "kind": "constantPdaSeedNode",
-                    "type": {
-                      "kind": "bytesTypeNode"
-                    },
-                    "value": {
-                      "kind": "bytesValueNode",
-                      "data": "UdtaPwKY4wSsr1q",
-                      "encoding": "base58"
-                    }
-                  },
-                  {
-                    "kind": "variablePdaSeedNode",
-                    "name": "order",
-                    "type": {
-                      "kind": "publicKeyTypeNode"
-                    }
-                  }
-                ]
-              },
-              "seeds": [
-                {
-                  "kind": "pdaSeedValueNode",
-                  "name": "order",
-                  "value": {
-                    "kind": "accountValueNode",
-                    "name": "order"
-                  }
-                }
-              ]
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Order Vault"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "outputTokenAccount",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Account to which output from the fill should be sent."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Output Sent To"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "returnInputTokenAccount",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Account to which leftover tokens in the order vault should be returned."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Refund To"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "returnRentTo",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Account to which rent for the order account and vault should be returned."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Rent Returned To"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "fillerInputTokenAccount",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Filler Input Token Account"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "inputMint",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": true,
-            "docs": [
-              "Input mint for the swap. Must be specified if the order inputs a mint for which the filler's",
-              "associated token account doesn't exist."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Input Mint"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "fillerOutputTokenAccount",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Filler Output Token Account"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "outputMint",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": true,
-            "docs": [
-              "Output mint for the swap. Must be specified if the order outputs native SOL or a mint for",
-              "which the filler's associated token account doesn't exist."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Output Mint"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "filler",
-            "isWritable": true,
-            "isSigner": true,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Filler"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "tokenProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "associatedTokenProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "systemProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "11111111111111111111111111111111"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "eventAuthority",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "pdaValueNode",
-              "pda": {
-                "kind": "pdaNode",
-                "name": "eventAuthority",
-                "seeds": [
-                  {
-                    "kind": "constantPdaSeedNode",
-                    "type": {
-                      "kind": "bytesTypeNode"
-                    },
-                    "value": {
-                      "kind": "bytesValueNode",
-                      "data": "tyvCZETMWX6hYsUwTchxRWG",
-                      "encoding": "base58"
-                    }
-                  }
-                ]
-              }
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "program",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          }
-        ],
-        "arguments": [
-          {
-            "kind": "instructionArgumentNode",
-            "name": "discriminator",
-            "defaultValueStrategy": "omitted",
-            "type": {
-              "kind": "fixedSizeTypeNode",
-              "size": 8,
-              "type": {
-                "kind": "bytesTypeNode"
-              }
-            },
-            "defaultValue": {
-              "kind": "bytesValueNode",
-              "data": "e87a7319c78f88a2",
-              "encoding": "base16"
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionArgumentNode",
-            "name": "params",
-            "type": {
-              "kind": "definedTypeLinkNode",
-              "name": "fillOrderParams"
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "flatten": true
-            }
-          }
-        ],
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
-          }
-        ],
-        "display": {
-          "kind": "instructionDisplayNode",
-          "intent": "Fill a swap order",
-          "interpolatedIntent": "${accounts.filler} fills order ${accounts.order}, paying its output to ${accounts.outputTokenAccount}"
-        },
-        "optionalAccountStrategy": "programId",
-        "remainingAccounts": [
-          {
-            "kind": "instructionRemainingAccountsNode",
-            "value": {
-              "kind": "argumentValueNode",
-              "name": "routeAccounts"
-            },
-            "isOptional": true,
-            "isWritable": true,
-            "docs": [
-              "The accounts each action of the route reads, in order: for a swap, the venue's program and the",
-              "accounts its swap takes, including the user's token accounts and the mints. When the platform",
-              "fee is not zero, the platform fee account comes last."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          }
-        ]
       },
       {
         "kind": "instructionNode",
@@ -1247,302 +559,6 @@
           "kind": "instructionDisplayNode",
           "intent": "Set up a market ledger"
         }
-      },
-      {
-        "kind": "instructionNode",
-        "name": "openOrder",
-        "docs": [
-          "Opens an order, escrowing the input tokens in the order vault"
-        ],
-        "accounts": [
-          {
-            "kind": "instructionAccountNode",
-            "name": "order",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Order account that the instruction will create to store the order details"
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Order"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "orderVault",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Token account that the instruction will create to escrow the input tokens for the order"
-            ],
-            "defaultValue": {
-              "kind": "pdaValueNode",
-              "pda": {
-                "kind": "pdaNode",
-                "name": "orderVault",
-                "seeds": [
-                  {
-                    "kind": "constantPdaSeedNode",
-                    "type": {
-                      "kind": "bytesTypeNode"
-                    },
-                    "value": {
-                      "kind": "bytesValueNode",
-                      "data": "UdtaPwKY4wSsr1q",
-                      "encoding": "base58"
-                    }
-                  },
-                  {
-                    "kind": "variablePdaSeedNode",
-                    "name": "order",
-                    "type": {
-                      "kind": "publicKeyTypeNode"
-                    }
-                  }
-                ]
-              },
-              "seeds": [
-                {
-                  "kind": "pdaSeedValueNode",
-                  "name": "order",
-                  "value": {
-                    "kind": "accountValueNode",
-                    "name": "order"
-                  }
-                }
-              ]
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Order Vault"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "inputTokenAccount",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Token account from which input tokens should be withdrawn to fund the order"
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "From"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "outputTokenAccount",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Account to which output from the fill should be sent. If the order specifies that it should",
-              "output native SOL, then this should be the user's wallet, although any account is allowed.",
-              "If the order doesn't specify that it should output native SOL, then this must be an SPL",
-              "token account, and the token account's mint determines the order's output mint."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Output Sent To"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "returnInputTokenAccount",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Account to which leftover tokens in the order vault should be returned when the order is",
-              "filled or closed. If the input is native SOL, this should be the user's wallet, although any",
-              "account is allowed. If the input is wrapped SOL or an SPL token, this must be an SPL token",
-              "account for the input mint."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Refund To"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "inputMint",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Input Mint"
-            },
-            "accountLink": {
-              "kind": "accountLinkNode",
-              "name": "mint"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "userTokenAuthority",
-            "isWritable": false,
-            "isSigner": true,
-            "isOptional": false,
-            "docs": [
-              "Authority of the input token account"
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Owner"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "feePayer",
-            "isWritable": true,
-            "isSigner": true,
-            "isOptional": false,
-            "docs": [
-              "Account that pays the fee budget for the order"
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Fee Payer"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "feeReceiver",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "Account that receives the fee budget funds"
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Fee Receiver"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "rentDepositor",
-            "isWritable": true,
-            "isSigner": true,
-            "isOptional": false,
-            "docs": [
-              "Depositor for the order account and vault account rent"
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Rent Payer"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "tokenProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "systemProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "11111111111111111111111111111111"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "rent",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "SysvarRent111111111111111111111111111111111"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          }
-        ],
-        "arguments": [
-          {
-            "kind": "instructionArgumentNode",
-            "name": "discriminator",
-            "defaultValueStrategy": "omitted",
-            "type": {
-              "kind": "fixedSizeTypeNode",
-              "size": 8,
-              "type": {
-                "kind": "bytesTypeNode"
-              }
-            },
-            "defaultValue": {
-              "kind": "bytesValueNode",
-              "data": "ce58588f268832e0",
-              "encoding": "base16"
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionArgumentNode",
-            "name": "params",
-            "type": {
-              "kind": "definedTypeLinkNode",
-              "name": "openOrderParams"
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "flatten": true
-            }
-          }
-        ],
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
-          }
-        ],
-        "display": {
-          "kind": "instructionDisplayNode",
-          "intent": "Open a swap order",
-          "interpolatedIntent": "${accounts.userTokenAuthority} opens order ${accounts.order} to swap ${data.params.inputAmount} of ${accounts.inputMint} for a quoted ${data.params.quotedOutAmount}, accepting up to ${data.params.slippageBps} less, paid to ${accounts.outputTokenAccount}; ${accounts.feePayer} pays up to ${data.params.feeBudget} for it to be filled"
-        },
-        "provides": [
-          {
-            "kind": "providedNode",
-            "name": "inputDecimals",
-            "node": {
-              "kind": "accountFieldValueNode",
-              "account": "inputMint",
-              "path": "decimals"
-            }
-          }
-        ]
       },
       {
         "kind": "instructionNode",
@@ -4673,6 +3689,71 @@
                   }
                 ]
               }
+            },
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "meteoraDlmmProSwap",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "definedTypeLinkNode",
+                    "name": "meteoraDlmmProSwapOptions"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "archerSwap",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "definedTypeLinkNode",
+                    "name": "archerSwapOptions"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "denaliSwap",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "definedTypeLinkNode",
+                    "name": "denaliSwapOptions"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "ocelotSwap",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "definedTypeLinkNode",
+                    "name": "ocelotSwapOptions"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "dflowDynamicRouteV2",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "definedTypeLinkNode",
+                    "name": "dflowDynamicRouteV2Options"
+                  }
+                ]
+              }
             }
           ],
           "size": {
@@ -4710,6 +3791,59 @@
               "docs": [
                 "Optional flags for the swap"
               ],
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "orchestratorFlags"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "archerDynamicRouteV1Options",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "numMakerBooks",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "archerSwapOptions",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "amount",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "numMakerBooks",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "orchestratorFlags",
               "type": {
                 "kind": "definedTypeLinkNode",
                 "name": "orchestratorFlags"
@@ -4903,6 +4037,82 @@
                 }
               }
             },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "amount",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "orchestratorFlags",
+              "docs": [
+                "Optional flags for the swap"
+              ],
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "orchestratorFlags"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "dflowDynamicRouteV2Options",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "candidateActions",
+              "type": {
+                "kind": "arrayTypeNode",
+                "item": {
+                  "kind": "definedTypeLinkNode",
+                  "name": "dynamicRouteV2CandidateAction"
+                },
+                "count": {
+                  "kind": "prefixedCountNode",
+                  "prefix": {
+                    "kind": "numberTypeNode",
+                    "format": "u32",
+                    "endian": "le"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "orchestratorFlags",
+              "docs": [
+                "Optional flags for the swap"
+              ],
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "orchestratorFlags"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "denaliDynamicRouteV1Options",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": []
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "denaliSwapOptions",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
             {
               "kind": "structFieldTypeNode",
               "name": "amount",
@@ -5233,6 +4443,32 @@
                   }
                 ]
               }
+            },
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "archer",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "definedTypeLinkNode",
+                    "name": "archerDynamicRouteV1Options"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "denali",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "definedTypeLinkNode",
+                    "name": "denaliDynamicRouteV1Options"
+                  }
+                ]
+              }
             }
           ],
           "size": {
@@ -5240,6 +4476,41 @@
             "format": "u8",
             "endian": "le"
           }
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "dynamicRouteV2CandidateAction",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "action",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "dynamicRouteV1CandidateAction"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "amount",
+              "type": {
+                "kind": "optionTypeNode",
+                "fixed": false,
+                "item": {
+                  "kind": "numberTypeNode",
+                  "format": "u64",
+                  "endian": "le"
+                },
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              }
+            }
+          ]
         }
       },
       {
@@ -5267,51 +4538,6 @@
                 "kind": "numberTypeNode",
                 "format": "u8",
                 "endian": "le"
-              }
-            }
-          ]
-        }
-      },
-      {
-        "kind": "definedTypeNode",
-        "name": "fillOrderParams",
-        "type": {
-          "kind": "structTypeNode",
-          "fields": [
-            {
-              "kind": "structFieldTypeNode",
-              "name": "swapActions",
-              "type": {
-                "kind": "arrayTypeNode",
-                "item": {
-                  "kind": "definedTypeLinkNode",
-                  "name": "action"
-                },
-                "count": {
-                  "kind": "prefixedCountNode",
-                  "prefix": {
-                    "kind": "numberTypeNode",
-                    "format": "u32",
-                    "endian": "le"
-                  }
-                }
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "skip": "always"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "platformFeeUbps",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u32",
-                "endian": "le"
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Platform Fee (ubps)"
               }
             }
           ]
@@ -5932,6 +5158,79 @@
       },
       {
         "kind": "definedTypeNode",
+        "name": "meteoraDlmmProHookAccountCounts",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "tokenX",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "tokenY",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "meteoraDlmmProSwapOptions",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "amount",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "tickArrayCount",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "hookAccountCounts",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "meteoraDlmmProHookAccountCounts"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "orchestratorFlags",
+              "docs": [
+                "Optional flags for the swap"
+              ],
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "orchestratorFlags"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
         "name": "meteoraDlmmSwapOptions",
         "type": {
           "kind": "structTypeNode",
@@ -6116,166 +5415,34 @@
       },
       {
         "kind": "definedTypeNode",
-        "name": "openOrderParams",
+        "name": "ocelotSwapOptions",
         "type": {
           "kind": "structTypeNode",
           "fields": [
             {
               "kind": "structFieldTypeNode",
-              "name": "inputAmount",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u64",
-                "endian": "le",
-                "display": {
-                  "kind": "amountNumberDisplayNode",
-                  "decimals": {
-                    "kind": "injectedValueNode",
-                    "key": "inputDecimals"
-                  }
-                }
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Amount In"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "quotedOutAmount",
-              "docs": [
-                "Quoted output amount after platform fee"
-              ],
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u64",
-                "endian": "le",
-                "display": {
-                  "kind": "amountNumberDisplayNode",
-                  "unit": {
-                    "kind": "stringValueNode",
-                    "string": "base units"
-                  }
-                }
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Quoted Out"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "feeBudget",
-              "docs": [
-                "Maximum amount in lamports that the fee payer will pay to have the order filled or closed"
-              ],
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u64",
-                "endian": "le",
-                "display": {
-                  "kind": "amountNumberDisplayNode",
-                  "decimals": {
-                    "kind": "numberValueNode",
-                    "number": 9
-                  },
-                  "unit": {
-                    "kind": "stringValueNode",
-                    "string": "SOL"
-                  }
-                }
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Fee Budget"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "orderAccountId",
+              "name": "amount",
               "type": {
                 "kind": "numberTypeNode",
                 "format": "u64",
                 "endian": "le"
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Order ID"
               }
             },
             {
               "kind": "structFieldTypeNode",
-              "name": "fillableForSlots",
-              "docs": [
-                "Number of slots after the slot in which the order is opened for which the order is fillable.",
-                "If zero, the order is only fillable in the slot in which the open transaction landed."
-              ],
+              "name": "orchestratorFlags",
               "type": {
-                "kind": "numberTypeNode",
-                "format": "u32",
-                "endian": "le"
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Fillable For (slots)"
+                "kind": "definedTypeLinkNode",
+                "name": "orchestratorFlags"
               }
             },
             {
               "kind": "structFieldTypeNode",
-              "name": "slippageBps",
-              "docs": [
-                "Max allowed slippage in basis points. Along with `quoted_out_amount`, this is used to",
-                "calculate the minimum allowed output amount."
-              ],
+              "name": "assetMapIndex",
               "type": {
                 "kind": "numberTypeNode",
                 "format": "u16",
-                "endian": "le",
-                "display": {
-                  "kind": "amountNumberDisplayNode",
-                  "decimals": {
-                    "kind": "numberValueNode",
-                    "number": 2
-                  },
-                  "unit": {
-                    "kind": "stringValueNode",
-                    "string": "%"
-                  }
-                }
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Slippage"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "closer",
-              "docs": [
-                "Account that is authorized to close the order"
-              ],
-              "type": {
-                "kind": "publicKeyTypeNode"
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Closer"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "flags",
-              "docs": [
-                "Flags for the order"
-              ],
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
                 "endian": "le"
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Flags"
               }
             }
           ]
@@ -8286,24 +7453,7 @@
         "name": "zeroFiDynamicRouteV1Options",
         "type": {
           "kind": "structTypeNode",
-          "fields": [
-            {
-              "kind": "structFieldTypeNode",
-              "name": "swapAuth",
-              "type": {
-                "kind": "arrayTypeNode",
-                "item": {
-                  "kind": "numberTypeNode",
-                  "format": "u8",
-                  "endian": "le"
-                },
-                "count": {
-                  "kind": "fixedCountNode",
-                  "value": 40
-                }
-              }
-            }
-          ]
+          "fields": []
         }
       },
       {
@@ -8330,22 +7480,6 @@
               "type": {
                 "kind": "definedTypeLinkNode",
                 "name": "orchestratorFlags"
-              }
-            },
-            {
-              "kind": "structFieldTypeNode",
-              "name": "swapAuth",
-              "type": {
-                "kind": "arrayTypeNode",
-                "item": {
-                  "kind": "numberTypeNode",
-                  "format": "u8",
-                  "endian": "le"
-                },
-                "count": {
-                  "kind": "fixedCountNode",
-                  "value": 40
-                }
               }
             }
           ]

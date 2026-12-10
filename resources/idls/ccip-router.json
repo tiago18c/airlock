@@ -2575,228 +2575,6 @@
       },
       {
         "kind": "instructionNode",
-        "name": "setPoolSupportsAutoDerivation",
-        "docs": [
-          "Edits the pool config flags for a given token mint.",
-          "",
-          "The administrator of the token admin registry is the only one allowed to invoke this.",
-          "",
-          "# Arguments",
-          "",
-          "* `ctx` - The context containing the accounts required for setting the pool.",
-          "* `mint` - The mint of the pool to be edited.",
-          "* `supports_auto_derivation` - A boolean flag indicating whether the pool supports auto-derivation of accounts."
-        ],
-        "accounts": [
-          {
-            "kind": "instructionAccountNode",
-            "name": "config",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "tokenAdminRegistry",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Token Admin Registry Entry"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "authority",
-            "isWritable": true,
-            "isSigner": true,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Token Administrator"
-            }
-          }
-        ],
-        "arguments": [
-          {
-            "kind": "instructionArgumentNode",
-            "name": "discriminator",
-            "defaultValueStrategy": "omitted",
-            "type": {
-              "kind": "fixedSizeTypeNode",
-              "size": 8,
-              "type": {
-                "kind": "bytesTypeNode"
-              }
-            },
-            "defaultValue": {
-              "kind": "bytesValueNode",
-              "data": "c5e343994b14ea8b",
-              "encoding": "base16"
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionArgumentNode",
-            "name": "mint",
-            "type": {
-              "kind": "publicKeyTypeNode"
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "label": "Token"
-            }
-          },
-          {
-            "kind": "instructionArgumentNode",
-            "name": "supportsAutoDerivation",
-            "type": {
-              "kind": "booleanTypeNode",
-              "size": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              }
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "label": "Pool Derives Its Accounts"
-            }
-          }
-        ],
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
-          }
-        ],
-        "display": {
-          "kind": "instructionDisplayNode",
-          "intent": "Set pool account derivation",
-          "interpolatedIntent": "${accounts.authority} sets whether the CCIP pool of ${data.mint} derives its own accounts: ${data.supportsAutoDerivation}"
-        }
-      },
-      {
-        "kind": "instructionNode",
-        "name": "upgradeTokenAdminRegistryFromV1",
-        "docs": [
-          "Upgrades the Token Admin Registry from version 1 to the current version.",
-          "",
-          "Anyone may invoke this method, as the upgrade has safe defaults for any new value,",
-          "and those can then be changed by the Token Admin Registry Admin via separate instructions.",
-          "",
-          "# Arguments",
-          "",
-          "* `ctx` - The context containing the accounts required for the upgrade."
-        ],
-        "accounts": [
-          {
-            "kind": "instructionAccountNode",
-            "name": "config",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "tokenAdminRegistry",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "types Anchor would attempt to deserialize the data _before_ realloc'ing it, which would fail.",
-              "The code will load it and realloc it to the new size manually, and migrate its data."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Token Admin Registry Entry"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "mint",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Token"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "authority",
-            "isWritable": true,
-            "isSigner": true,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Payer"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "systemProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          }
-        ],
-        "arguments": [
-          {
-            "kind": "instructionArgumentNode",
-            "name": "discriminator",
-            "defaultValueStrategy": "omitted",
-            "type": {
-              "kind": "fixedSizeTypeNode",
-              "size": 8,
-              "type": {
-                "kind": "bytesTypeNode"
-              }
-            },
-            "defaultValue": {
-              "kind": "bytesValueNode",
-              "data": "7c1a4f2cbe96d531",
-              "encoding": "base16"
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
-            }
-          }
-        ],
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
-          }
-        ],
-        "display": {
-          "kind": "instructionDisplayNode",
-          "intent": "Upgrade a token registry entry",
-          "interpolatedIntent": "${accounts.authority} upgrades the CCIP token admin registry entry of ${accounts.mint} to its current version"
-        }
-      },
-      {
-        "kind": "instructionNode",
         "name": "setPool",
         "docs": [
           "Sets the pool lookup table for a given token mint.",
@@ -3445,6 +3223,326 @@
       },
       {
         "kind": "instructionNode",
+        "name": "ccipSendV2",
+        "docs": [
+          "Sends a message to the destination chain through the CCIP v2.0 Onramp",
+          "",
+          "Request a message to be sent to the destination chain.",
+          "The method name needs to be ccip_send_v2 with Anchor encoding.",
+          "This function is called by the CCIP Sender Contract (or final user) to send a message to the CCIP Router.",
+          "The message will be sent to the receiver on the destination chain selector.",
+          "This message emits the event CCIPMessageSentV2 with all the necessary data to be retrieved by the OffChain Code",
+          "",
+          "# Arguments",
+          "",
+          "* `ctx` - The context containing the accounts required for sending the message.",
+          "* `params` - Parameters required for sending the message, including:",
+          "* `dest_chain_selector` - The chain selector for the destination chain.",
+          "* `message` - The message to be sent.",
+          "* `resolution_metadata` - An opaque value obtained from calling `resolve_accounts_start`, which must be done",
+          "before invoking this instruction."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "config",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "destChainState",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Destination Chain"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "tokenAdminRegistry",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Sender"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoter",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterDestChain",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterDestChainLegacy",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterBillingTokenConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterLinkTokenConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeTokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeTokenMint",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Fee Token"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeTokenUserAssociatedAccount",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Your Fee Token Account (not used when paying in SOL)"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeVault",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Fee Paid To (router's fee vault)"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeBillingSigner",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "rmnRemote",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "rmnRemoteCurses",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "rmnRemoteConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "eventAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "program",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "af3f9191d36f15b7",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "params",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "ccipSendV2Params"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "flatten": true
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "remainingAccounts": [
+          {
+            "kind": "instructionRemainingAccountsNode",
+            "value": {
+              "kind": "argumentValueNode",
+              "name": "resolvedAccounts"
+            },
+            "isOptional": true,
+            "isWritable": true,
+            "docs": [
+              "The accounts that account resolution (resolve_accounts_start and its stages) returned for this message: for each token sent, the sender's token account and its pool's accounts, then the accounts of the verifiers and the executor the lane requires. Their number depends on the token's pool and on the lane, so they cannot be named by position."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Resolved Account (token pool, verifier and executor accounts)"
+            }
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Send through CCIP",
+          "interpolatedIntent": "${accounts.authority} sends a CCIP message to receiver ${data.params.message.receiver} on destination chain selector ${data.params.destChainSelector}, paying the fee in ${accounts.feeTokenMint}. Tokens sent, in base units: [${data.params.message.tokenAmounts}]"
+        }
+      },
+      {
+        "kind": "instructionNode",
         "name": "getFee",
         "docs": [
           "Queries the onramp for the fee required to send a message.",
@@ -3618,6 +3716,234 @@
       },
       {
         "kind": "instructionNode",
+        "name": "getFeeV2",
+        "docs": [
+          "CCIPv2 message fee retrieval"
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "config",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "destChainState",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Destination Chain"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "tokenAdminRegistry",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoter",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterDestChain",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterDestChainLegacy",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterBillingTokenConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "feeQuoterLinkTokenConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "rmnRemote",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "rmnRemoteCurses",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "rmnRemoteConfig",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "eventAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "program",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "b2310f07231f1ffa",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "params",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "getFeeParams"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "flatten": true
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "remainingAccounts": [
+          {
+            "kind": "instructionRemainingAccountsNode",
+            "value": {
+              "kind": "argumentValueNode",
+              "name": "resolvedAccounts"
+            },
+            "isOptional": true,
+            "isWritable": true,
+            "docs": [
+              "The accounts that account resolution (resolve_accounts_start and its stages) returned for this message: for each token sent, the sender's token account and its pool's accounts, then the accounts of the verifiers and the executor the lane requires. Their number depends on the token's pool and on the lane, so they cannot be named by position."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Quote a cross-chain fee",
+          "interpolatedIntent": "Quotes the CCIP fee to send a message to destination chain selector ${data.params.destChainSelector}"
+        }
+      },
+      {
+        "kind": "instructionNode",
         "name": "deriveAccountsCcipSend",
         "docs": [
           "Automatically derives all accounts required to call `ccip_send`.",
@@ -3755,6 +4081,62 @@
       }
     ],
     "definedTypes": [
+      {
+        "kind": "definedTypeNode",
+        "name": "ccipSendV2Params",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "destChainSelector",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Destination Chain Selector"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "message",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "svm2AnyMessage"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "flatten": true
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "resolutionMetadata",
+              "docs": [
+                "Opaque account-resolution metadata produced by account resolution."
+              ],
+              "type": {
+                "kind": "sizePrefixTypeNode",
+                "type": {
+                  "kind": "bytesTypeNode"
+                },
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u32",
+                  "endian": "le"
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "skip": "always"
+              }
+            }
+          ]
+        }
+      },
       {
         "kind": "definedTypeNode",
         "name": "rampMessageHeader",
@@ -4203,7 +4585,7 @@
           "fields": [
             {
               "kind": "structFieldTypeNode",
-              "name": "sequenceNumber",
+              "name": "messageNumber",
               "type": {
                 "kind": "numberTypeNode",
                 "format": "u64",
@@ -4212,7 +4594,7 @@
             },
             {
               "kind": "structFieldTypeNode",
-              "name": "sequenceNumberToRestore",
+              "name": "messageNumberToRestore",
               "type": {
                 "kind": "numberTypeNode",
                 "format": "u64",
@@ -4225,6 +4607,62 @@
               "type": {
                 "kind": "definedTypeLinkNode",
                 "name": "restoreOnAction"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "getFeeParams",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "destChainSelector",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Destination Chain Selector"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "message",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "svm2AnyMessage"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "flatten": true
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "resolutionMetadata",
+              "docs": [
+                "Opaque account-resolution metadata produced by account resolution."
+              ],
+              "type": {
+                "kind": "sizePrefixTypeNode",
+                "type": {
+                  "kind": "bytesTypeNode"
+                },
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u32",
+                  "endian": "le"
+                }
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "skip": "always"
               }
             }
           ]
