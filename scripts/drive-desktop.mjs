@@ -5,17 +5,21 @@
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
 //
-// Windows only: the debugging port is WebView2's. Each scenario writes
-// <outdir>/<scenario>.png and prints the modal's buttons. With no scenario
-// named, every one runs. The app gets its own vault, WebView2 profile and
-// bridge pipe under <outdir>, so an Airlock already running is left alone.
+// Windows and Linux. On Windows the page is driven through WebView2's
+// debugging port. On Linux it is driven through WebKitGTK's inspector server,
+// and the app runs on a virtual display (Xvfb) when there is no DISPLAY, so a
+// machine with no screen can run it; `xdotool` sizes the window. Each scenario
+// writes <outdir>/<scenario>.png and prints the modal's buttons. With no
+// scenario named, every one runs. The app gets its own vault, webview profile
+// and bridge pipe or socket, so an Airlock already running is left alone.
 // DRIVE_PORT picks the debugging port (9555).
 //
 // For before and after screenshots, build `main`, run this into one folder,
 // then build the branch and run it into another. With DRIVE_REVIEW=1 each
 // request is also opened on Review and Sign and shot as `<scenario>-review.png`.
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
@@ -27,7 +31,16 @@ if (!out) {
   process.exit(2);
 }
 const port = Number(process.env.DRIVE_PORT ?? 9555);
+const windows = process.platform === "win32";
+if (!windows && process.platform !== "linux") {
+  console.error("drive-desktop.mjs runs on Windows and Linux");
+  process.exit(2);
+}
+// The size of the page in every screenshot.
+const VIEW = { width: 1200, height: 900 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// DRIVE_TRACE=1 prints each message to and from the page's debugger.
+const trace = (...args) => process.env.DRIVE_TRACE && console.error(...args);
 
 // ---- keys and transactions ----
 
@@ -333,7 +346,7 @@ for (const name of chosen) {
 
 // ---- app ----
 
-const exe = (name) => join(root, "target", "debug", `${name}.exe`);
+const exe = (name) => join(root, "target", "debug", windows ? `${name}.exe` : name);
 for (const name of ["airlock", "bridge-host"]) {
   if (!existsSync(exe(name))) {
     console.error(`${exe(name)} is missing: cargo build -p airlock -p bridge-host`);
@@ -342,15 +355,46 @@ for (const name of ["airlock", "bridge-host"]) {
 }
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+// Linux, with no display: a virtual one, larger than the window.
+let xvfb;
+let display = process.env.DISPLAY;
+if (!windows && !display) {
+  display = await new Promise((resolve) => {
+    xvfb = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], {
+      stdio: ["ignore", "ignore", "ignore", "pipe"],
+    });
+    xvfb.on("error", () => resolve(null));
+    xvfb.stdio[3].once("data", (d) => resolve(`:${String(d).trim()}`));
+  });
+  if (!display) {
+    console.error("no DISPLAY, and Xvfb did not start: sudo apt-get install xvfb");
+    process.exit(1);
+  }
+}
+// The bridge socket is `$XDG_RUNTIME_DIR/airlock/bridge.sock`, and a socket's
+// path holds about a hundred bytes, so it gets a short folder of its own.
+const runtime = windows ? null : mkdtempSync(join(tmpdir(), "airlock-drive-"));
 const env = {
   ...process.env,
   // Set by `cargo run`. Without it dioxus takes the exe for a bundle and
   // looks for its assets, the IDL pack among them, beside it.
   CARGO_MANIFEST_DIR: join(root, "apps", "airlock"),
   AIRLOCK_DATA_DIR: join(out, "data"),
-  LOCALAPPDATA: join(out, "local"),
-  USERNAME: `drive-${port}`,
-  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+  ...(windows
+    ? {
+        LOCALAPPDATA: join(out, "local"),
+        USERNAME: `drive-${port}`,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      }
+    : {
+        DISPLAY: display,
+        GDK_BACKEND: "x11",
+        XDG_DATA_HOME: join(out, "local", "data"),
+        XDG_CACHE_HOME: join(out, "local", "cache"),
+        XDG_CONFIG_HOME: join(out, "local", "config"),
+        XDG_RUNTIME_DIR: runtime,
+        WEBKIT_INSPECTOR_HTTP_SERVER: `127.0.0.1:${port}`,
+      }),
 };
 const app = spawn(exe("airlock"), [], { env, stdio: ["ignore", "ignore", "pipe"] });
 app.stderr.on("data", (d) => writeFileSync(join(out, "app.log"), d, { flag: "a" }));
@@ -359,26 +403,52 @@ const stop = (code) => {
   host?.stdin.end();
   host?.kill();
   app.kill();
+  xvfb?.kill();
+  if (runtime) rmSync(runtime, { recursive: true, force: true });
   process.exit(code);
 };
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => stop(1));
 
-let target;
-for (let i = 0; i < 120 && !target; i++) {
+// Where the page's debugger listens: WebView2 lists its pages as JSON, and
+// WebKitGTK's inspector server names the page's socket in the page it serves.
+let socket;
+for (let i = 0; i < 120 && !socket; i++) {
   await sleep(500);
   try {
-    target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page");
+    if (windows) {
+      const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      socket = pages.find((t) => t.type === "page")?.webSocketDebuggerUrl;
+    } else {
+      const path = (await (await fetch(`http://127.0.0.1:${port}/`)).text()).match(/\/socket\/\d+\/\d+\/WebPage/);
+      if (path) socket = `ws://127.0.0.1:${port}${path[0]}`;
+    }
   } catch {}
 }
-if (!target) {
+if (!socket) {
   console.error(`no page on port ${port}`);
   stop(1);
 }
-const ws = new WebSocket(target.webSocketDebuggerUrl);
+const ws = new WebSocket(socket);
 await new Promise((r) => (ws.onopen = r));
+// Without this a closed socket leaves every later message waiting for ever.
+ws.onclose = (e) => {
+  console.error(`the page's debugger closed its socket (${e.code})`);
+  stop(1);
+};
 let nextId = 0;
 const pending = new Map();
+// WebKit's inspector speaks to the page through a target: a message for the
+// page goes inside `Target.sendMessageToTarget`, and its answer comes back
+// inside `Target.dispatchMessageFromTarget`.
+let webkitPage;
 ws.onmessage = (m) => {
-  const msg = JSON.parse(m.data);
+  trace("<", String(m.data).slice(0, 300));
+  let msg = JSON.parse(m.data);
+  if (msg.method === "Target.targetCreated" && msg.params.targetInfo.type === "page") {
+    webkitPage = msg.params.targetInfo.targetId;
+    return;
+  }
+  if (msg.method === "Target.dispatchMessageFromTarget") msg = JSON.parse(msg.params.message);
   if (msg.id && pending.has(msg.id)) {
     pending.get(msg.id)(msg);
     pending.delete(msg.id);
@@ -387,25 +457,76 @@ ws.onmessage = (m) => {
 const send = (method, params = {}) => new Promise((r) => {
   const id = ++nextId;
   pending.set(id, r);
-  ws.send(JSON.stringify({ id, method, params }));
+  const message = JSON.stringify({ id, method, params });
+  trace(">", message.slice(0, 200));
+  ws.send(windows ? message : JSON.stringify({ id: ++nextId, method: "Target.sendMessageToTarget", params: { targetId: webkitPage, message } }));
 });
+if (!windows) {
+  for (let i = 0; i < 40 && !webkitPage; i++) await sleep(250);
+  if (!webkitPage) {
+    console.error("the inspector named no page");
+    stop(1);
+  }
+}
+/** The value of `expression` in the page, awaited when it is a promise. */
 const evaluate = async (expression) => {
-  const res = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-  if (res.result?.exceptionDetails) console.log("eval error:", JSON.stringify(res.result.exceptionDetails).slice(0, 400));
+  if (windows) {
+    const res = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (res.result?.exceptionDetails) console.log("eval error:", JSON.stringify(res.result.exceptionDetails).slice(0, 400));
+    return res.result?.result?.value;
+  }
+  // WebKit awaits in a call of its own.
+  const made = await send("Runtime.evaluate", { expression: `(async () => (${expression}))()` });
+  const res = await send("Runtime.awaitPromise", { promiseObjectId: made.result?.result?.objectId, returnByValue: true });
+  if (made.result?.wasThrown || res.result?.wasThrown || res.error) {
+    console.log("eval error:", JSON.stringify(res.error ?? res.result ?? made.result).slice(0, 400));
+  }
   return res.result?.result?.value;
+};
+/** A PNG of the page, or of `clip` (`x`, `y`, `width`, `height`) in it. */
+const capture = async (clip) => {
+  if (windows) {
+    const res = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
+    return Buffer.from(res.result.data, "base64");
+  }
+  const rect = clip ?? (await evaluate(`({ x: 0, y: 0, width: innerWidth, height: innerHeight })`));
+  const res = await send("Page.snapshotRect", { ...rect, coordinateSystem: "Viewport" });
+  return Buffer.from(res.result.dataURL.split(",")[1], "base64");
 };
 await send("Page.enable");
 await send("Runtime.enable");
-await send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 900, deviceScaleFactor: 1, mobile: false });
+if (windows) {
+  await send("Emulation.setDeviceMetricsOverride", { ...VIEW, deviceScaleFactor: 1, mobile: false });
+} else {
+  // The window is sized from outside, twice: the second time by what the
+  // first left the page short of, which is the window's own menu bar.
+  const xdotool = (...args) => spawnSync("xdotool", args, { env, encoding: "utf8" });
+  const id = xdotool("search", "--onlyvisible", "--name", "^Airlock$").stdout?.split("\n")[0];
+  if (!id) {
+    console.error("the window was not found, so it keeps its size: sudo apt-get install xdotool");
+  } else {
+    let { width, height } = VIEW;
+    for (let i = 0; i < 2; i++) {
+      xdotool("windowsize", "--sync", id, String(width), String(height));
+      await sleep(700);
+      const page = await evaluate(`({ width: innerWidth, height: innerHeight })`);
+      width += VIEW.width - page.width;
+      height += VIEW.height - page.height;
+    }
+  }
+}
 for (let i = 0; i < 60; i++) {
   await sleep(500);
   if (await evaluate(`!!document.querySelector('button')`)) break;
 }
-// A debug build started on its own does not load the stylesheets.
-const css = ["tokens.css", "main.css"]
-  .map((f) => readFileSync(join(root, "crates", "app-ui-kit", "assets", f), "utf8"))
-  .join("\n");
-await evaluate(`(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify(css)}; document.head.appendChild(s); return true; })()`);
+// On Windows a debug build started on its own does not load the stylesheets.
+// On Linux it does, and a message this long gets no answer from the inspector.
+if (windows) {
+  const css = ["tokens.css", "main.css"]
+    .map((f) => readFileSync(join(root, "crates", "app-ui-kit", "assets", f), "utf8"))
+    .join("\n");
+  await evaluate(`(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify(css)}; document.head.appendChild(s); return true; })()`);
+}
 
 // Run `body` in the page, with these helpers in scope.
 const helpers = `
@@ -497,18 +618,11 @@ if (connectState === "no modal") stop(1);
 /** Screenshot the request modal, scrolled to its top. */
 const shotModal = async (path) => {
   const r = await evaluate(`(() => { const m = document.querySelector('.modal.request'); m.scrollTop = 0; const b = m.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()`);
-  const res = await send("Page.captureScreenshot", {
-    format: "png",
-    clip: { x: r.x - 8, y: r.y - 8, width: r.w + 16, height: r.h + 16, scale: 1 },
-  });
-  writeFileSync(path, Buffer.from(res.result.data, "base64"));
+  writeFileSync(path, await capture({ x: r.x - 8, y: r.y - 8, width: r.w + 16, height: r.h + 16 }));
 };
 
 /** Screenshot the window as it is. */
-const shotPage = async (path) => {
-  const res = await send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(path, Buffer.from(res.result.data, "base64"));
-};
+const shotPage = async (path) => writeFileSync(path, await capture());
 
 await shotModal(join(out, "connect.png"));
 await run(`button('Approve')?.click(); await w(800); return 1;`);
