@@ -197,12 +197,16 @@ impl Desk {
 
     /// An XMSS Vector wallet whose keys are made from `phrase`.
     pub fn add_xmss_phrase(&mut self, label: &str, phrase: &str) -> SecpAccount {
+        self.add_phrase(label, SchemeId::Xmss, phrase)
+    }
+
+    /// A Vector wallet of `scheme` whose key is made from `phrase`.
+    pub fn add_phrase(&mut self, label: &str, scheme: SchemeId, phrase: &str) -> SecpAccount {
         let mut wallet =
-            WalletRecord::vector_from_phrase(label, SchemeId::Xmss, PROGRAM_ID, phrase, false)
-                .unwrap();
+            WalletRecord::vector_from_phrase(label, scheme, PROGRAM_ID, phrase, false).unwrap();
         wallet.kind.set_fee_payer(Some(self.wallets[0].id));
         let key = wallet.kind.vector_settings().unwrap().key.to_vec();
-        let (account, address) = self.init_vector(SchemeId::Xmss, &key);
+        let (account, address) = self.init_vector(scheme, &key);
         let id = wallet.id;
         self.wallets.push(wallet);
         SecpAccount {
@@ -217,9 +221,9 @@ impl Desk {
     pub fn restore_from_phrase(&mut self, wallet: WalletId, phrase: &str) {
         let at = self.wallets.iter().position(|w| w.id == wallet).unwrap();
         let label = self.wallets[at].label.clone();
+        let scheme = self.wallets[at].kind.vector_settings().unwrap().scheme;
         let mut restored =
-            WalletRecord::vector_from_phrase(label, SchemeId::Xmss, PROGRAM_ID, phrase, true)
-                .unwrap();
+            WalletRecord::vector_from_phrase(label, scheme, PROGRAM_ID, phrase, true).unwrap();
         restored.id = wallet;
         restored.kind.set_fee_payer(Some(self.wallets[0].id));
         self.wallets[at] = restored;

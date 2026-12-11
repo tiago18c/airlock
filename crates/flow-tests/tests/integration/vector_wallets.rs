@@ -541,6 +541,31 @@ fn an_mldsa44_vector_wallet_signs_a_transfer_that_lands() {
 }
 
 #[test]
+fn a_key_that_never_moves_made_from_a_phrase_signs_and_signs_again_once_restored() {
+    for scheme in [SchemeId::Ed25519, SchemeId::MlDsa44, SchemeId::Falcon512] {
+        let mut desk = Desk::new();
+        let account = desk.add_phrase("Words", scheme, PHRASE);
+        let receiver = KeypairSigner::new_random().pubkey();
+        let send = |desk: &mut Desk| {
+            let adapted = desk.rebuild(
+                account.address,
+                vec![transfer(&account.address, &receiver, SOL / 8)],
+            );
+            let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
+            desk.land(&signed.wire);
+        };
+        send(&mut desk);
+        assert_eq!(desk.chain().balance(&receiver), SOL / 8, "{scheme:?}");
+
+        // The device is lost. The words make the same key on another one,
+        // which signs like the first: the key has no leaves to have spent.
+        desk.restore_from_phrase(account.wallet, PHRASE);
+        send(&mut desk);
+        assert_eq!(desk.chain().balance(&receiver), SOL / 4, "{scheme:?}");
+    }
+}
+
+#[test]
 fn a_falcon512_vector_wallet_signs_a_transfer_that_lands() {
     let mut desk = Desk::new();
     let account = desk.add_falcon("Falcon");

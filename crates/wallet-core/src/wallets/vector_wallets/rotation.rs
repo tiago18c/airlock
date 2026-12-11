@@ -65,10 +65,11 @@ impl From<VectorError> for RotationError {
 }
 
 impl WalletRecord {
-    /// A Vector wallet whose hash-based keys are made from `words`, holding
-    /// key number 0, which makes the account. `restored` when the phrase was
-    /// written down before and is typed in again here: see
-    /// [`KeyPhrase::restored`].
+    /// A Vector wallet whose keys are made from `words`, holding key number
+    /// 0, which makes the account. `restored` when the phrase was written
+    /// down before and is typed in again here: see [`KeyPhrase::restored`].
+    /// It is kept only for a scheme whose key runs out of signatures: a
+    /// key that never moves signs the same from every copy.
     pub fn vector_from_phrase(
         label: impl Into<String>,
         scheme: SchemeId,
@@ -96,7 +97,7 @@ impl WalletRecord {
             *phrase = Some(KeyPhrase {
                 words: wallet_vault::SecretString(words),
                 index: 0,
-                restored,
+                restored: restored && scheme.is_stateful(),
             });
         }
         Ok(wallet)
@@ -227,6 +228,9 @@ impl WalletRecord {
         else {
             return Err(RotationError::NotHeldHere(label));
         };
+        if !scheme.is_stateful() {
+            return Err(RotationError::KeepsItsKey(scheme.label()));
+        }
         if next_secret.is_some() {
             return Err(RotationError::AlreadyPrepared(label));
         }

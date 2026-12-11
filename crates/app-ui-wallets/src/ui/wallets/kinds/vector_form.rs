@@ -2,8 +2,8 @@
 
 use super::*;
 use wallet_core::vector::{
-    new_held_key, new_key_phrase, normalize_key_phrase, parse_public_key, phrase_key,
-    scheme_offered, signs_here, wallet_address, SchemeId, PROGRAM_ID,
+    made_from_phrase, new_held_key, new_key_phrase, normalize_key_phrase, parse_public_key,
+    phrase_key, scheme_offered, signs_here, wallet_address, SchemeId, PROGRAM_ID,
 };
 use wallet_core::{format_sol, Authority, SecretBytes};
 use zeroize::Zeroize;
@@ -16,22 +16,21 @@ enum AuthoritySource {
     Wallet,
     /// A key kept elsewhere: paste its public key or Ethereum address.
     Elsewhere,
-    /// An XMSS wallet made before, typed in again from its recovery phrase.
+    /// A wallet made before, typed in again from its recovery phrase.
     Phrase,
 }
 
 /// Whether `scheme`'s keys made here come from a recovery phrase.
 fn from_phrase(scheme: SchemeId) -> bool {
-    scheme == SchemeId::Xmss
+    made_from_phrase(scheme)
 }
 
-/// The key the account is made with, from a phrase: key number 0. Rebuilding
-/// an XMSS key takes a moment, so a form asks once per phrase.
-fn first_key(words: &str) -> Option<Vec<u8>> {
+/// The key the account is made with, from a phrase: key number 0. Making a
+/// post-quantum key takes a moment, so a form asks once per phrase and
+/// scheme.
+fn first_key(words: &str, scheme: SchemeId) -> Option<Vec<u8>> {
     let words = zeroize::Zeroizing::new(normalize_key_phrase(words).ok()?);
-    phrase_key(&words, SchemeId::Xmss, 0)
-        .ok()
-        .map(|(key, _)| key)
+    phrase_key(&words, scheme, 0).ok().map(|(key, _)| key)
 }
 
 /// Add a Vector wallet. Every offered scheme is listed; one this build cannot
@@ -65,8 +64,13 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         typed_phrase.write().zeroize();
     });
     let phrase_key_preview = use_memo(move || match source() {
-        AuthoritySource::NewKey if from_phrase(scheme()) => first_key(&made_phrase.read()),
-        AuthoritySource::Phrase => first_key(&typed_phrase.read()),
+        AuthoritySource::NewKey if from_phrase(scheme()) => {
+            first_key(&made_phrase.read(), scheme())
+        }
+        AuthoritySource::Phrase if from_phrase(scheme()) => {
+            first_key(&typed_phrase.read(), scheme())
+        }
+        AuthoritySource::Phrase => None,
         AuthoritySource::NewKey | AuthoritySource::Wallet | AuthoritySource::Elsewhere => None,
     });
     let mut fee_payer = use_signal(|| None::<WalletId>);
@@ -375,7 +379,11 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         }
         if source() == AuthoritySource::NewKey && from_phrase(scheme()) {
             p { class: "note",
-                "Every key this account will hold is made from these 24 words, so they bring it back if this device is lost. Write them down, in order, and keep them offline. Anyone with them controls the account."
+                if scheme().is_stateful() {
+                    "Every key this account will hold is made from these 24 words, so they bring it back if this device is lost. Write them down, in order, and keep them offline. Anyone with them controls the account."
+                } else {
+                    "This account's key is made from these 24 words, so they bring it back if this device is lost. Write them down, in order, and keep them offline. Anyone with them controls the account."
+                }
             }
             ol { class: "seed-words",
                 for (i, word) in made_phrase().split_whitespace().map(str::to_string).enumerate() {
@@ -412,7 +420,11 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 }
             }
             p { class: "note",
+                if !scheme().is_stateful() {
+                    "The words make the key the account was made with. The wallet address below is the account's when the words and the scheme are the ones it was made with."
+                } else {
                 "The wallet starts at the key the account was made with. Before it signs anything, scan the account's state from the online device: this device finds the key the account holds now among the phrase's keys. It then signs nothing but a move to the next key, at the last leaf of that key, since a lost copy may have used the others."
+                }
             }
         }
         WalletPicker {
