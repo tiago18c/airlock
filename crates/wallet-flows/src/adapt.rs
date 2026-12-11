@@ -5,20 +5,127 @@ use crate::error::FlowError;
 use crate::simulate::{measure, simulate};
 use solana_pubkey::Pubkey;
 use wallet_core::adapt::{
-    swap_fee_payer, AdaptError, AdaptPlan, Adapted, AdaptedStep, HeldBack, PayerSwap,
+    swap_fee_payer, AdaptError, AdaptPlan, Adapted, AdaptedStep, AskedWallet, HeldBack, PayerSwap,
 };
-use wallet_core::relay::{fit_compute_units, fit_loaded_accounts, with_compute_unit_limit};
-use wallet_core::{decode_v1_transaction, DecodedTx, Phrase, SolanaRpc, MAX_TRANSACTION_SIZE};
+use wallet_core::relay::{
+    fit_compute_units, fit_loaded_accounts, name_xmss_leaf, with_compute_unit_limit, AuthContext,
+    VectorContext,
+};
+use wallet_core::vector::{local_leaf_floor, LeafMarks, SchemeId, VectorSigner};
+use wallet_core::{
+    decode_v1_transaction, renew, DecodedTx, Phrase, SolanaRpc, VaultStore, WalletRecord,
+    MAX_TRANSACTION_SIZE,
+};
+
+/// Raise the XMSS leaf each of `plan`'s Vector wallets signs with to what
+/// this device's own key has used, for the wallets whose key it holds, while
+/// the account still holds that key.
+///
+/// A wrap that keeps an XMSS key names the leaf that signs; the chain's
+/// lowest is not enough when this device has signed since (a transaction
+/// still out, a rotation it made), and the key would refuse to sign below
+/// its own count ([`LeafError::LeafBelowFloor`](wallet_core::vector::LeafError)).
+/// Call this before [`rebuild`]. A key device elsewhere answers
+/// `LeafBelowFloor { floor, .. }` instead: raise that account to `floor`
+/// with [`AdaptPlan::raise_leaf_floor`] and rebuild.
+pub fn raise_local_leaf_floors<M: VaultStore>(
+    plan: &mut AdaptPlan,
+    wallets: &[WalletRecord],
+    marks: &LeafMarks<M>,
+) {
+    for asked in plan.asked() {
+        match asked {
+            AskedWallet::Vector {
+                scheme: SchemeId::Xmss,
+                address,
+                ..
+            } => {
+                // Leaves are counted, and the plan raised, by the account the
+                // `Advance` lists, not by the wallet's address.
+                let Some(record) = wallets
+                    .iter()
+                    .find(|record| record.address() == Some(address))
+                else {
+                    continue;
+                };
+                let Some(account) = record.vector_account() else {
+                    continue;
+                };
+                let Some(floor) = local_leaf_floor(wallets, marks, &account) else {
+                    continue;
+                };
+                // The count is of the key the record signs with now.
+                let Ok(signer) = VectorSigner::from_record(wallets, record.id) else {
+                    continue;
+                };
+                plan.raise_leaf_floor_of_key(&account, &signer.key(), floor);
+            }
+            AskedWallet::Vector { .. }
+            | AskedWallet::Squads { .. }
+            | AskedWallet::Programmatic { .. } => {}
+        }
+    }
+}
 
 /// Carry `plan` out for `tx`, the transaction it was made for: read the
 /// accounts it needs, rebuild on a fresh blockhash, and bring the compute
 /// and loaded-accounts limits down to what the node says the result uses.
+///
+/// An XMSS wallet whose key is here should have its floor raised first:
+/// [`raise_local_leaf_floors`].
 pub async fn rebuild(
     rpc: &dyn SolanaRpc,
     tx: &DecodedTx,
     plan: &AdaptPlan,
 ) -> Result<(Adapted, u64), FlowError> {
     rebuild_or(rpc, tx, plan, FlowError::refused).await
+}
+
+/// What [`rebuild_for_leaf`] made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForLeaf {
+    pub wire: Vec<u8>,
+    /// The Vector accounts as they were read for it: what signing for them
+    /// needs, and what its context note carries.
+    pub context: Vec<VectorContext>,
+    /// The height at which its new blockhash expires.
+    pub last_valid_height: u64,
+}
+
+/// `tx`, a transaction rebuilt for a Vector wallet, with the XMSS account
+/// `account` signing with leaf `leaf` of the key it keeps: the leaf the
+/// device that holds the key asked for when it refused the one named
+/// ([`LeafError::LeafBelowFloor`](wallet_core::vector::LeafError)).
+///
+/// The accounts of its advance are read again, so every nonce is the
+/// chain's and the account still holds that key; the account's `Verify`
+/// names the leaf, every `Verify` names the message that makes, and the
+/// transaction moves to a fresh blockhash. Every signature made before is
+/// cleared. Nothing else changes: the same instructions, compute and fee
+/// payer. A leaf the chain says is used, or one of the last leaves, kept for
+/// a rotation, is refused.
+pub async fn rebuild_for_leaf(
+    rpc: &dyn SolanaRpc,
+    tx: &DecodedTx,
+    known: &[VectorContext],
+    account: &Pubkey,
+    leaf: u32,
+) -> Result<ForLeaf, FlowError> {
+    let mut context = crate::vector::read_context(rpc, tx, known).await?;
+    let named = name_xmss_leaf(tx, &AuthContext { vector: &context }, account, leaf)
+        .map_err(FlowError::refused)?;
+    // The note tells the device that holds the key the floor the
+    // transaction was built for, as a rebuild's does.
+    if let Some(read) = context.iter_mut().find(|read| read.account == *account) {
+        read.leaf_floor = leaf;
+    }
+    let (blockhash, last_valid_height) = rpc.get_latest_blockhash_with_height().await?;
+    let wire = renew(&named, blockhash, &[]).map_err(FlowError::refused)?;
+    Ok(ForLeaf {
+        wire,
+        context,
+        last_valid_height,
+    })
 }
 
 /// [`rebuild`], with `refused` saying why a plan that cannot be built is
@@ -304,6 +411,104 @@ mod tests {
             rebuilt_note(&rebuilt_for(&["Alice", "Bob", "Carol"])).plain(),
             format!("Rebuilt for {}, {} and {}: the instructions run through one authorization, which the authority of each signs. Read it again before signing.", short(10), short(11), short(12))
         );
+    }
+
+    /// The XMSS account of `key` at `nonce`, as the chain holds it once
+    /// every leaf below `next_leaf` is used.
+    fn xmss_account(key: &[u8], next_leaf: u32, nonce: [u8; 32]) -> wallet_core::RawAccount {
+        use wallet_core::vector::{seed, xmss_next_key, HEADER_LEN, PROGRAM_ID};
+        let identity = xmss_next_key(key, next_leaf).unwrap();
+        let mut data = vec![0u8; SchemeId::Xmss.account_len()];
+        data[..32].copy_from_slice(&nonce);
+        data[32..64].copy_from_slice(&seed(SchemeId::Xmss, &identity));
+        data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+        data[96..104].copy_from_slice(&42u64.to_le_bytes());
+        data[104] = 254;
+        data[105] = 253;
+        data[HEADER_LEN..].copy_from_slice(&identity);
+        wallet_core::RawAccount {
+            lamports: 1,
+            data,
+            owner: PROGRAM_ID,
+            executable: false,
+            rent_epoch: 0,
+        }
+    }
+
+    #[test]
+    fn an_xmss_transaction_is_built_again_for_the_leaf_its_key_device_asked_for() {
+        use wallet_core::relay::{wrap_for_vector, xmss_keep, xmss_leaves, VectorWrap, XmssLeaf};
+        use wallet_core::vector::{address, advance_message, read_advance, system_pda, PROGRAM_ID};
+        let key = wallet_core::vector::new_xmss_authority().0;
+        let account = address(&PROGRAM_ID, SchemeId::Xmss, &key).unwrap();
+        let payer = pk(1);
+        let nonce = [4u8; 32];
+        // The site moves SOL from the wallet's address, the account's system PDA.
+        let site = compile_v1(
+            payer,
+            vec![crate::testing::transfer_instruction(
+                system_pda(&account),
+                pk(2),
+            )],
+            None,
+            Some(solana_hash::Hash::new_from_array([8; 32])),
+        )
+        .unwrap()
+        .wire;
+        let wrap = VectorWrap {
+            account,
+            scheme: SchemeId::Xmss,
+            key: key.clone(),
+            nonce,
+            next_key: Some(xmss_keep(&key, 3).unwrap()),
+        };
+        let wire = wrap_for_vector(
+            &decode_v1_transaction(&site).unwrap(),
+            &[wrap],
+            payer,
+            solana_hash::Hash::new_from_array([8; 32]),
+            1_000,
+        )
+        .unwrap();
+        let tx = decode_v1_transaction(&wire).unwrap();
+        // The chain says leaves below 3 are used, and the account moved on to
+        // another nonce since the transaction was built.
+        let moved = [6u8; 32];
+        let rpc = FakeRpc {
+            accounts: [(account, xmss_account(&key, 3, moved))].into(),
+            ..FakeRpc::default()
+        };
+
+        let built = pollster::block_on(rebuild_for_leaf(&rpc, &tx, &[], &account, 7)).unwrap();
+        let after = decode_v1_transaction(&built.wire).unwrap();
+        assert_eq!(
+            xmss_leaves(&after),
+            vec![XmssLeaf {
+                account,
+                leaf: 7,
+                signed: false
+            }]
+        );
+        // Named over the nonce the chain holds now.
+        let read = read_advance(&after.native_instructions()).unwrap();
+        let made = advance_message(&after.native_instructions(), &payer, &[moved]).unwrap();
+        assert_eq!(read.named_message, made);
+        assert_eq!(built.context.len(), 1);
+        assert_eq!(built.context[0].nonce, Some(moved));
+        assert_eq!(built.context[0].leaf_floor, 7);
+        assert_eq!(built.context[0].key.as_deref(), Some(key.as_slice()));
+        assert_ne!(after.lifetime, tx.lifetime);
+        assert_eq!(
+            after.native_instructions().len(),
+            tx.native_instructions().len()
+        );
+
+        // A leaf the chain says is used is refused, with the lowest it takes.
+        let refused = pollster::block_on(rebuild_for_leaf(&rpc, &tx, &[], &account, 2));
+        match refused {
+            Err(FlowError::Refused(why)) => assert!(why.contains("leaf 3 or above"), "{why}"),
+            other => panic!("not refused: {other:?}"),
+        }
     }
 
     #[test]

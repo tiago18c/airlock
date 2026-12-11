@@ -506,13 +506,52 @@ fn instructions_inside_instructions_are_opened_and_explained() {
     assert!(!missing.contains(&SYSTEM_PROGRAM_ID));
 }
 
+/// A transaction `payer` pays that runs `inner` as the Vector account of
+/// `key`, behind its advance: its `Verify` (unsigned, naming `next_key`),
+/// the `Advance` (valid until `valid_until`), then the `Passthrough`.
+fn vector_wrapped(
+    payer: Pubkey,
+    scheme: crate::wallets::vector::SchemeId,
+    key: &[u8],
+    next_key: &[u8],
+    valid_until: u64,
+    inner: &[Instruction],
+) -> DecodedTx {
+    use crate::wallets::vector::{
+        advance, advance_message, name_message, passthrough, AdvanceEntry, PENDING_MESSAGE,
+    };
+    let signature = vec![0; scheme.signature_len()];
+    let mut instructions = advance(
+        &PENDING_MESSAGE,
+        valid_until,
+        &[AdvanceEntry {
+            scheme,
+            key,
+            next_key,
+            signature: &signature,
+        }],
+    )
+    .unwrap();
+    instructions.push(passthrough(scheme, key, inner).unwrap());
+    let message = advance_message(&instructions, &payer, &[[0; 32]]).unwrap();
+    name_message(&mut instructions, &message).unwrap();
+    let built = compile_v1(
+        payer,
+        instructions,
+        None,
+        Some(Hash::new_from_array([2; 32])),
+    )
+    .unwrap();
+    decode_v1_transaction(&built.wire).unwrap()
+}
+
 /// A Vector wrap opens its Passthrough from its bytes alone, pasted or
 /// scanned with no note; what it carries reads the same as explaining those
-/// instructions on their own.
+/// instructions on their own. The account's `Verify` comes first, then the
+/// `Advance`, whose sentence says until when the authorization holds.
 #[test]
 fn a_vector_passthrough_opens_to_what_it_carries() {
     use crate::keys::signer::{KeypairSigner, WalletSigner};
-    use crate::wallets::relay::{wrap_for_vector, VectorWrap};
     use crate::wallets::vector::{address, parse_passthrough, SchemeId, PROGRAM_ID};
 
     let payer = pk(1);
@@ -521,29 +560,34 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
     // The wallet pays from its address, the account's system PDA.
     let wallet = crate::wallets::vector::system_pda(&account);
     let payment = transfer(&wallet, &pk(2), 1_000_000_000);
-    let built = compile_v1(
+    let tx = vector_wrapped(
         payer,
-        vec![payment],
-        None,
-        Some(Hash::new_from_array([9; 32])),
-    )
-    .unwrap();
-    let site = decode_v1_transaction(&built.wire).unwrap();
-    let wrap = VectorWrap {
-        account,
-        scheme: SchemeId::Ed25519,
-        key: key.pubkey().to_bytes().to_vec(),
-        next_key: None,
-    };
-    let wire =
-        wrap_for_vector(&site, &[wrap], payer, Hash::new_from_array([2; 32]), 1_000).unwrap();
-    let tx = decode_v1_transaction(&wire).unwrap();
+        SchemeId::Ed25519,
+        key.pubkey().as_ref(),
+        &[],
+        10_000,
+        &[payment],
+    );
     let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
 
     let explained = explain_transaction(&store, &tx);
-    assert_eq!(explained.instructions[0].program_id, PROGRAM_ID);
-    let advance = explained.instructions[0].idl.as_ref().unwrap();
-    // The sentence says until when the authorization holds.
+    // The verifier's `Verify` names whose signature it checks, the account
+    // as its one field; the signature itself and the message are not shown.
+    assert_eq!(
+        explained.instructions[0].program_id,
+        SchemeId::Ed25519.verifier()
+    );
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    assert_eq!(verify.intent, "Verify Ed25519 signature");
+    assert_eq!(
+        verify.interpolated_intent.as_deref(),
+        Some(format!("Signature by vector {account}").as_str())
+    );
+    assert_eq!(verify.fields.len(), 1, "{:?}", verify.fields);
+    assert_eq!(field(verify, "Vector"), account.to_string());
+
+    assert_eq!(explained.instructions[1].program_id, PROGRAM_ID);
+    let advance = explained.instructions[1].idl.as_ref().unwrap();
     let intent = advance
         .interpolated_intent
         .as_deref()
@@ -553,9 +597,10 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
         intent,
         format!("Vector {account} authorizes this transaction until slot 10000")
     );
-    // The signature blob and the sysvar are not shown; the slot it expires
-    // after is.
+    // The sysvar is not shown; the account and the slot it expires after
+    // are.
     assert_eq!(advance.fields.len(), 2, "{:?}", advance.fields);
+    assert_eq!(field(advance, "Vector"), account.to_string());
     let expiry = advance
         .fields
         .iter()
@@ -566,7 +611,7 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
         "{expiry:?}"
     );
 
-    let passthrough = explained.instructions[1].inner.as_ref().unwrap();
+    let passthrough = explained.instructions[2].inner.as_ref().unwrap();
     assert_eq!(
         passthrough.kind,
         InnerKind::Passthrough {
@@ -577,43 +622,13 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
             }],
         }
     );
-    let carried = parse_passthrough(&tx.native_instructions()[1]).unwrap();
+    let carried = parse_passthrough(&tx.native_instructions()[2]).unwrap();
     let bare = explain_instructions(&store, &carried.instructions);
     assert_eq!(passthrough.instructions[0].idl, bare[0].idl);
     assert!(passthrough.instructions[0].idl.is_some());
 }
 
 /// Squads sentences read fields inside the `args` struct by dotted path.
-/// The clear signing program's check that a program was last deployed in a
-/// slot: Anchor's tag, the program, then the slot.
-#[test]
-fn a_program_deploy_slot_check_names_the_program_and_the_slot() {
-    let (program, program_data) = (pk(7), pk(8));
-    let mut data = vec![61, 69, 27, 39, 126, 73, 57, 199];
-    data.extend_from_slice(program.as_ref());
-    data.extend_from_slice(&531_560_527u64.to_le_bytes());
-    let ix = Instruction {
-        program_id: crate::ids::SQUADS_CLEAR_SIGNING_PROGRAM_ID,
-        accounts: vec![
-            AccountMeta::new_readonly(program, false),
-            AccountMeta::new_readonly(program_data, false),
-        ],
-        data,
-    };
-    let idl = explain_one_ix(&builtins(), pk(1), ix);
-    assert_eq!(idl.intent, "Check program deploy slot");
-    assert_eq!(
-        idl.interpolated_intent
-            .as_deref()
-            .map(|s| s.replace(',', "")),
-        Some(format!(
-            "Checks that program {program} was last deployed in slot 531560527"
-        ))
-    );
-    assert_eq!(field(&idl, "Deploy Slot").replace(',', ""), "531560527");
-    assert_eq!(idl.unnamed_accounts, 0);
-}
-
 #[test]
 fn squads_sentences_name_values_from_inside_their_args() {
     use crate::wallets::squads::{Squad, SquadsMember, SquadsSetup, PERMISSION_ALL};
@@ -756,99 +771,84 @@ fn squads_closes_say_what_they_close_and_where_the_rent_goes() {
     );
 }
 
-/// What an `Advance` does to a hash-based key is read from its layout: by
-/// length alone for one account, or with the schemes a wallet record gives.
-/// An XMSS account that names the key it holds keeps it.
+/// What an advance does to a hash-based key is read from the account's
+/// `Verify`, with nothing else known: a Winternitz account moves to the key
+/// it names; an XMSS account that names another key at leaf 0 moves to it,
+/// and one that names its own key at its next leaf keeps it.
 #[test]
 fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough() {
-    use crate::wallets::relay::{wrap_for_vector, VectorContext, VectorWrap};
-    use crate::wallets::vector::{address, SchemeId, PROGRAM_ID};
-    use crate::wallets::{Authority, VaultData, WalletRecord};
+    use crate::wallets::vector::{address, xmss_next_key, SchemeId, NEVER_EXPIRES, PROGRAM_ID};
 
     let payer = pk(1);
     let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
-    let next_key_of =
-        |explained: &ExplainedTx| match &explained.instructions[1].inner.as_ref().unwrap().kind {
+    let next_key_of = |explained: &ExplainedTx| {
+        let passthrough = explained
+            .instructions
+            .iter()
+            .find_map(|ix| ix.inner.as_ref())
+            .unwrap();
+        match &passthrough.kind {
             InnerKind::Passthrough { signers } => signers[0].next_key.clone(),
             other => panic!("not a Passthrough: {other:?}"),
-        };
+        }
+    };
 
     for scheme in [SchemeId::Winternitz, SchemeId::Xmss] {
         let first = vec![5u8; scheme.key_len()];
         let next = vec![6u8; scheme.key_len()];
         let account = address(&PROGRAM_ID, scheme, &first).unwrap();
-        let built = compile_v1(
-            payer,
-            vec![transfer(
-                &crate::wallets::vector::system_pda(&account),
-                &pk(2),
-                1_000,
-            )],
-            None,
-            Some(Hash::new_from_array([9; 32])),
-        )
-        .unwrap();
-        let site = decode_v1_transaction(&built.wire).unwrap();
+        let wallet = crate::wallets::vector::system_pda(&account);
         let wrapped = |next_key: &[u8]| {
-            let wrap = VectorWrap {
-                account,
+            vector_wrapped(
+                payer,
                 scheme,
-                key: first.clone(),
-                next_key: Some(next_key.to_vec()),
-            };
-            let wire = wrap_for_vector(&site, &[wrap], payer, Hash::new_from_array([2; 32]), 1_000)
-                .unwrap();
-            decode_v1_transaction(&wire).unwrap()
+                &first,
+                next_key,
+                NEVER_EXPIRES,
+                &[transfer(&wallet, &pk(2), 1_000)],
+            )
         };
-        let rotates = wrapped(&next);
-
-        // With nothing known, the Advance of one account is laid out by its
-        // length alone, which tells Winternitz from XMSS.
-        let expected = match scheme {
-            SchemeId::Winternitz => NextKey::Replaces(next.clone()),
-            // Nothing says which key the account holds now.
-            _ => NextKey::Names(next.clone()),
+        let (rotates, keeps) = match scheme {
+            SchemeId::Winternitz => (wrapped(&next), None),
+            SchemeId::Xmss => (
+                wrapped(&xmss_next_key(&next, 0).unwrap()),
+                Some(wrapped(&xmss_next_key(&first, 4).unwrap())),
+            ),
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => unreachable!(),
         };
         assert_eq!(
             next_key_of(&explain_transaction(&store, &rotates)),
-            Some(expected.clone())
+            Some(NextKey::Replaces(next.clone())),
+            "{scheme:?}"
         );
-
-        let data = VaultData {
-            wallets: vec![WalletRecord::vector(
-                "Watched",
-                scheme,
-                PROGRAM_ID,
-                first.clone(),
-                Authority::of(None),
-            )],
-            selected: None,
-        };
-        let from_wallets = DisplayNote::default().with_wallet_schemes(&data.summaries());
-        let shown = next_key_of(&explain_with_note(&store, &rotates, &from_wallets));
-        // The record does not say which key the account holds now either.
-        assert_eq!(shown, Some(expected), "{scheme:?}");
-
-        if scheme == SchemeId::Xmss {
-            let read = |current: &[u8]| {
-                DisplayNote::default().with_vector_schemes(&[VectorContext {
-                    account,
-                    scheme,
-                    nonce: None,
-                    key: Some(current.to_vec()),
-                    leaf_floor: 0,
-                }])
-            };
-            let keeps = wrapped(&first);
-            assert_eq!(
-                next_key_of(&explain_with_note(&store, &keeps, &read(&first))),
-                None
-            );
-            assert_eq!(
-                next_key_of(&explain_with_note(&store, &rotates, &read(&first))),
-                Some(NextKey::Replaces(next.clone()))
-            );
+        if let Some(keeps) = keeps {
+            assert_eq!(next_key_of(&explain_transaction(&store, &keeps)), None);
         }
+        // Expiring never, the sentence and the field say so, and name no
+        // slot.
+        let advance = explain_transaction(&store, &rotates).instructions[1]
+            .idl
+            .clone()
+            .unwrap();
+        assert_eq!(
+            advance.interpolated_intent.as_deref(),
+            Some(
+                format!(
+                    "Vector {account} authorizes this transaction, and the authorization never expires"
+                )
+                .as_str()
+            ),
+            "{scheme:?}"
+        );
+        let spans = advance.spans.as_ref().unwrap();
+        assert!(
+            !spans.iter().any(|span| match span {
+                IntentSpan::Value(value) => value.primary.contains("18,446"),
+                IntentSpan::Text(text) => text.contains("until slot"),
+            }),
+            "{spans:?}"
+        );
+        assert_eq!(field(&advance, "Valid until slot"), "Never expires");
     }
 }
 
@@ -2456,6 +2456,53 @@ fn a_buffer_hash_check_shows_the_whole_hash() {
         Some(format!("Checks that buffer {buffer} holds the build whose hash is {hash}").as_str())
     );
     assert_eq!(field(&idl, "Buffer Hash"), hash);
+}
+
+/// The deploy slot check names the program and the slot, as `solana program
+/// show` prints it ("Last Deployed In Slot").
+#[test]
+fn a_deploy_slot_check_names_the_program_and_the_slot() {
+    let (program, program_data, member) = (pk(3), pk(4), pk(6));
+    let slot = 531_951_820u64;
+    // Anchor's discriminator of `assert_program_deploy_slot`, then the
+    // program and the slot.
+    let mut data = vec![61, 69, 27, 39, 126, 73, 57, 199];
+    data.extend_from_slice(program.as_ref());
+    data.extend_from_slice(&slot.to_le_bytes());
+    let built = clear_signing_client()
+        .method("assertProgramDeploySlot")
+        .unwrap()
+        .account("program", program)
+        .account("programData", program_data)
+        .argument(
+            "args",
+            record([
+                ("program", Value::PublicKey(program.to_bytes())),
+                ("expectedSlot", Value::from(slot)),
+            ]),
+        )
+        .build()
+        .unwrap();
+    assert_eq!(built.data, data);
+    assert_eq!(
+        built.accounts,
+        [
+            AccountMeta::new_readonly(program, false),
+            AccountMeta::new_readonly(program_data, false)
+        ]
+    );
+
+    let idl = explain_one_ix(&builtins(), member, built);
+    assert_eq!(idl.intent, "Check program deploy slot");
+    assert_eq!(
+        idl.interpolated_intent.as_deref(),
+        Some(format!("Checks that program {program} was last deployed in slot {slot}").as_str())
+    );
+    assert_eq!(
+        field(&idl, "Deploy Slot").replace(',', ""),
+        slot.to_string()
+    );
+    assert_eq!(idl.unnamed_accounts, 0);
 }
 
 fn loader_ix(tag: u32, args: &[u8], accounts: Vec<AccountMeta>) -> Instruction {

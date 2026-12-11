@@ -443,11 +443,6 @@ fn InnerBlock(inner: InnerMessage, inspect: bool) -> Element {
                                     "This replaces the key that controls the account."
                                 }
                             },
-                            Some(NextKey::Names(_)) => rsx! {
-                                p { class: "warn",
-                                    "This names the key that controls the account next. It replaces the current key unless it is that same key, which this device cannot tell."
-                                }
-                            },
                             None => rsx! {},
                         }
                     }

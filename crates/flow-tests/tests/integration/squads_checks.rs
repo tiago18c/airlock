@@ -765,14 +765,18 @@ fn a_proposal_too_large_for_a_programmatic_members_approval_leaves_it_as_it_was(
 /// open and approved by the payer.
 struct VectorDesk {
     desk: vector::Desk,
+    /// The member's address: its Vector account's system PDA.
     account: Pubkey,
+    /// The Vector account, which keeps the key and the nonce.
+    vector: Pubkey,
     squad: Squad,
 }
 
 impl VectorDesk {
     fn new() -> Self {
         let mut desk = vector::Desk::new();
-        let account = desk.add_vector("Member", true).address;
+        let member = desk.add_vector("Member", true);
+        let (account, vector) = (member.address, member.account);
         let payer = desk.payer.pubkey();
         let squad = {
             let mut chain = desk.chain();
@@ -814,6 +818,7 @@ impl VectorDesk {
         Self {
             desk,
             account,
+            vector,
             squad,
         }
     }
@@ -877,11 +882,11 @@ fn a_vector_members_approval_carrying_what_the_proposal_holds_lands() {
     ))
     .unwrap_or_else(|err| panic!("{err}"));
     assert!(with.approval.pins_vote_of(&account));
-    // The `Advance` and one `Passthrough`, which runs the check by CPI for
-    // the account and the vote, nothing else.
+    // The account's `Verify`, the `Advance` and one `Passthrough`, which
+    // runs the check by CPI for the account and the vote, nothing else.
     let tx = decode_v1_transaction(&with.wire).unwrap();
-    assert_eq!(tx.native_instructions().len(), 2);
-    let runs = runs_in(&with.wire, 1);
+    assert_eq!(tx.native_instructions().len(), 3);
+    let runs = runs_in(&with.wire, 2);
     assert_eq!(runs.len(), 2);
     assert_eq!(ProposalCheck::from_data(&runs[0].data), Some(desk.check()));
     assert_eq!(runs[1].data, desk.vote().data);
@@ -908,24 +913,25 @@ fn a_vector_members_approval_carrying_anything_else_is_refused_by_the_chain() {
     let honest = desk.check();
     let vote = desk.vote();
     let payer = desk.desk.payer.pubkey();
-    // The `Advance` is instruction 0, the `Passthrough` 1.
+    // The account's `Verify` is instruction 0, the `Advance` 1, the
+    // `Passthrough` 2.
 
     // Another amount than the one stored.
     let mut amount = honest.clone();
     amount.instructions[0] =
         solana_system_interface::instruction::transfer(&desk.squad.vault(0), &payer, 2 * SOL);
     let adapted = desk.rebuilt(vec![amount.instruction(&[]), vote.clone()]);
-    assert_eq!(runs_in(&adapted.wire, 1).len(), 2);
+    assert_eq!(runs_in(&adapted.wire, 2).len(), 2);
     let wire = adapted.wire.clone();
-    refused_with(&desk.send(&adapted, &wire).unwrap_err(), 1, 6020);
+    refused_with(&desk.send(&adapted, &wire).unwrap_err(), 2, 6020);
 
-    // Another program's instruction in the `Passthrough`: a payment out of
-    // the account, which runs there as the Vector program's `Withdraw`.
+    // Another program's instruction in the `Passthrough`: a System payment
+    // out of the member's address.
     let out = solana_system_interface::instruction::transfer(&desk.account, &payer, 1);
     let adapted = desk.rebuilt(vec![honest.instruction(&[]), vote.clone(), out.clone()]);
-    assert_eq!(runs_in(&adapted.wire, 1).len(), 3);
+    assert_eq!(runs_in(&adapted.wire, 2).len(), 3);
     let wire = adapted.wire.clone();
-    refused_with(&desk.send(&adapted, &wire).unwrap_err(), 1, 6022);
+    refused_with(&desk.send(&adapted, &wire).unwrap_err(), 2, 6022);
 
     // A second `Passthrough`: the account's signature could be used there,
     // outside the list the check reads.
@@ -936,20 +942,27 @@ fn a_vector_members_approval_carrying_anything_else_is_refused_by_the_chain() {
     );
     let adapted = desk.rebuilt(vec![honest.instruction(&[]), vote.clone(), between, out]);
     let tx = decode_v1_transaction(&adapted.wire).unwrap();
-    assert_eq!(tx.native_instructions().len(), 4);
+    assert_eq!(tx.native_instructions().len(), 5);
     let wire = adapted.wire.clone();
-    refused_with(&desk.send(&adapted, &wire).unwrap_err(), 1, 6055);
+    refused_with(&desk.send(&adapted, &wire).unwrap_err(), 2, 6055);
 
-    // The check at the top, beside the `Advance` and the `Passthrough`: the
-    // account cannot sign there, so the program refuses it before it reads
-    // anything (Anchor's `AccountNotSigner`).
+    // The check at the top, before the `Verify`, the `Advance` and the
+    // `Passthrough`: the account cannot sign there, so the program refuses
+    // it before it reads anything (Anchor's `AccountNotSigner`). The check
+    // is put in after the rebuild, so the message the `Verify` names is made
+    // again with it, as the device that built it would.
     let carried = desk.rebuilt(vec![vote.clone()]);
     let tx = decode_v1_transaction(&carried.wire).unwrap();
     let mut beside = honest.instruction(&[]);
     beside.accounts[3].is_signer = false;
-    let instructions: Vec<Instruction> = std::iter::once(beside)
+    let mut instructions: Vec<Instruction> = std::iter::once(beside)
         .chain(tx.native_instructions())
         .collect();
+    let nonce = desk.desk.chain().data(&desk.vector)[..32]
+        .try_into()
+        .unwrap();
+    let message = wallet_core::vector::advance_message(&instructions, &payer, &[nonce]).unwrap();
+    wallet_core::vector::name_message(&mut instructions, &message).unwrap();
     let blockhash = desk.desk.chain().latest_blockhash();
     let wire = compile_with_checks(payer, &tx.budget, &instructions, blockhash).unwrap();
     refused_with(&desk.send(&carried, &wire).unwrap_err(), 0, 3010);

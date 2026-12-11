@@ -3,9 +3,10 @@
 use super::*;
 use wallet_core::vector::{
     made_from_phrase, new_held_key, new_key_phrase, normalize_key_phrase, parse_public_key,
-    phrase_key, scheme_offered, signs_here, wallet_address, SchemeId, PROGRAM_ID,
+    phrase_key, scheme_offered, signs_here, wallet_address, SchemeId, MLDSA44_SCRATCH_LEN,
+    PROGRAM_ID,
 };
-use wallet_core::{format_sol, Authority, SecretBytes};
+use wallet_core::{format_sol, group_thousands, Authority, SecretBytes};
 use zeroize::Zeroize;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,7 +15,7 @@ enum AuthoritySource {
     NewKey,
     /// A hot or offline Ed25519 wallet of this device.
     Wallet,
-    /// A key kept elsewhere: paste its public key or Ethereum address.
+    /// A key kept elsewhere: paste its public key.
     Elsewhere,
     /// A wallet made before, typed in again from its recovery phrase.
     Phrase,
@@ -75,8 +76,9 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
     });
     let mut fee_payer = use_signal(|| None::<WalletId>);
     let mut error = use_signal(|| None::<String>);
-    let mut rent = use_signal(|| None::<u64>);
+    let mut rent = use_signal(|| None::<wallet_flows::vector::InitializeCost>);
     let network = crate::state::use_network();
+    let scratch_len = group_thousands(&MLDSA44_SCRATCH_LEN.to_string());
 
     // Rent for the chosen scheme, when a node can say.
     use_effect(move || {
@@ -89,9 +91,9 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             let Ok(rpc) = network.rpc() else {
                 return;
             };
-            if let Ok(lamports) = wallet_flows::vector::rent_for(rpc.as_ref(), chosen).await {
+            if let Ok(cost) = wallet_flows::vector::initialize_cost(rpc.as_ref(), chosen).await {
                 if *scheme.peek() == chosen {
-                    rent.set(Some(lamports));
+                    rent.set(Some(cost));
                 }
             }
         });
@@ -106,22 +108,21 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         AuthoritySource::Elsewhere => parse_public_key(scheme(), &pasted()).ok(),
         AuthoritySource::NewKey | AuthoritySource::Phrase => phrase_key_preview(),
     };
-    let address_preview = key_preview
-        .as_ref()
-        .and_then(|key| wallet_address(&PROGRAM_ID, scheme(), key).ok());
+    // An ML-DSA-44 address takes a moment (its key is prepared first), so it
+    // is made once per key rather than on every keystroke elsewhere.
+    let chosen_scheme = scheme();
+    let address_preview = use_memo(use_reactive!(|(chosen_scheme, key_preview)| {
+        key_preview
+            .as_ref()
+            .and_then(|key| wallet_address(&PROGRAM_ID, chosen_scheme, key).ok())
+    }));
 
     let paste_placeholder = match scheme() {
         SchemeId::Ed25519 => "Base58 Ed25519 address",
-        SchemeId::Secp256k1 => "Compressed secp256k1 pubkey (66 hex chars)",
-        SchemeId::Eip191 => "0x… Ethereum address",
         SchemeId::MlDsa44 => "ML-DSA-44 public key (hex)",
         SchemeId::Falcon512 => "Falcon-512 public key (hex)",
         SchemeId::Winternitz => "Winternitz public key (hex)",
         SchemeId::Xmss => "XMSS public key (hex)",
-    };
-    let elsewhere_label = match scheme() {
-        SchemeId::Eip191 => "An Ethereum address (signed with personal_sign)",
-        _ => "A key kept on another device",
     };
 
     let save = move |_| {
@@ -305,10 +306,21 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 }
             }
         }
-        if let Some(lamports) = rent() {
+        if let Some(cost) = rent() {
             p { class: "wallet-fact",
                 span { class: "muted", "Rent to initialize" }
-                span { "{format_sol(lamports)}" }
+                span { "{format_sol(cost.rent)}" }
+            }
+            if let Some(deposit) = cost.scratch_deposit {
+                p { class: "wallet-fact",
+                    span { class: "muted", "Held while it is created" }
+                    span { "{format_sol(deposit)}, returned in the same transaction" }
+                }
+            }
+        }
+        if scheme().needs_scratch() {
+            p { class: "hint",
+                "Initializing also holds the rent of a {scratch_len}-byte scratch account for a moment: the key is prepared in it, and it is closed and its rent returned in the same transaction."
             }
         }
         label { "Authority key"
@@ -348,7 +360,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 option {
                     value: "elsewhere",
                     selected: source() == AuthoritySource::Elsewhere,
-                    "{elsewhere_label}"
+                    "A key kept on another device"
                 }
             }
         }
@@ -434,7 +446,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             none_label: "Choose a hot wallet",
             on_change: move |id| fee_payer.set(id),
         }
-        if let Some(address) = address_preview {
+        if let Some(address) = address_preview() {
             p { class: "wallet-fact",
                 span { class: "muted", "Wallet address" }
                 span { class: "addr-full",

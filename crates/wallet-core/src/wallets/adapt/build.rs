@@ -4,6 +4,7 @@ use super::*;
 use crate::wallets::proposals::{
     executor_for, keyless_together, proposal_shapes, usable_voters, ChosenMember, ProposalShape,
 };
+use crate::wallets::relay::{xmss_keep, xmss_rotate};
 use crate::wallets::squads::{
     SquadState, SquadsProgram, PERMISSION_ALL, PERMISSION_EXECUTE, PERMISSION_VOTE,
 };
@@ -543,7 +544,7 @@ fn compile_and_wrap<'a>(
     });
 
     // Programmatic first: its `Submit` is left at the top level for the
-    // Vector wrap to cover. The Vector digest includes that signature.
+    // Vector wrap to cover. The Vector message includes that signature.
     let mut wrap_steps = Vec::new();
     let mut context_local = Vec::new();
     if !programmatic_plans.is_empty() {
@@ -705,10 +706,21 @@ fn vector_wrap<'a>(
     if account.scheme != vector.scheme || !account.created_with(&vector.key) {
         return Err(AdaptError::OtherKey(vector.label.clone()));
     }
-    let leaf_floor = account.next_leaf().unwrap_or(0);
     let current_key = account
         .current_key()
         .map_or_else(|| vector.key.clone(), <[u8]>::to_vec);
+    // The lowest leaf the chain accepts, raised to what a key device asked
+    // for, and to this device's own count of the key the account holds.
+    let own_floor = vector
+        .key_floor
+        .as_ref()
+        .filter(|(key, _)| *key == current_key)
+        .map_or(0, |(_, floor)| *floor);
+    let leaf_floor = account
+        .next_leaf()
+        .unwrap_or(0)
+        .max(vector.leaf_floor.unwrap_or(0))
+        .max(own_floor);
     let rotates = match vector.scheme {
         SchemeId::Winternitz => Some(format!(
             "{} spends its key on every signature. Prepare the next public key before rebuilding.",
@@ -718,16 +730,20 @@ fn vector_wrap<'a>(
             "{} has few XMSS leaves left, so only a move to a new key can be sent. Use Rotate key on its row, on the device that holds its key, and send that first.",
             vector.label
         )),
-        SchemeId::Xmss
-        | SchemeId::Ed25519
-        | SchemeId::Eip191
-        | SchemeId::Secp256k1
-        | SchemeId::Falcon512
-        | SchemeId::MlDsa44 => None,
+        SchemeId::Xmss | SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+    };
+    // What the account's `Verify` names for it to hold next, as the verifier
+    // reads it. An XMSS key that stays names itself at the leaf after the
+    // lowest one the chain accepts now, which fixes the leaf it signs with;
+    // one it moves to starts at leaf 0.
+    let wrong_next = |error| AdaptError::VectorAccount {
+        wallet: vector.label.clone(),
+        error,
     };
     let next_key = match rotates {
-        // An XMSS account names the key it holds to keep it.
-        None if vector.scheme == SchemeId::Xmss => Some(current_key.clone()),
+        None if vector.scheme == SchemeId::Xmss => {
+            Some(xmss_keep(&current_key, leaf_floor).map_err(wrong_next)?)
+        }
         None => None,
         Some(missing) => {
             let next = vector
@@ -740,7 +756,11 @@ fn vector_wrap<'a>(
                     vector.label
                 )));
             }
-            Some(next)
+            Some(if vector.scheme == SchemeId::Xmss {
+                xmss_rotate(&next).map_err(wrong_next)?
+            } else {
+                next
+            })
         }
     };
     let known = VectorContext {
@@ -755,6 +775,7 @@ fn vector_wrap<'a>(
             account: vector.account,
             scheme: vector.scheme,
             key: vector.key.clone(),
+            nonce: account.nonce,
             next_key,
         },
         known,

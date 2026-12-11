@@ -1,4 +1,23 @@
-//! The signing schemes, their sizes, and the address of a key.
+//! The signing schemes, their sizes, the identity an account is made with,
+//! and its address.
+//!
+//! A scheme is a verifier program: the account names it in its header and
+//! in its address, and its `Verify` checks the account's signatures. A key
+//! is taken here as its holder has it (an Ed25519 key, Falcon-512's 897-byte
+//! wire key, ML-DSA-44's 1,312-byte key, a Winternitz or XMSS key of 41
+//! bytes). What the account stores is its *identity*, which this module
+//! derives from the key:
+//!
+//! | Scheme     | Key   | Identity                                   |
+//! |------------|-------|--------------------------------------------|
+//! | Ed25519    | 32    | the key                                    |
+//! | Falcon-512 | 897   | 1,024: the key prepared (its NTT done)     |
+//! | ML-DSA-44  | 1,312 | 20,544: the key expanded                   |
+//! | Winternitz | 41    | the key that signs next                    |
+//! | XMSS       | 41    | 45: the key, then the lowest leaf that may sign (u32 LE) |
+//!
+//! The address is made from the identity the account is created with, so
+//! for Winternitz and XMSS from the first key, at leaf 0, for good.
 
 use super::VectorError;
 use serde::{Deserialize, Serialize};
@@ -8,17 +27,26 @@ use solana_pubkey::Pubkey;
 /// First seed of every Vector account's address.
 pub const VECTOR_SEED: &[u8] = b"vector";
 
-/// Bytes of the header every Vector account starts with. The scheme's own
-/// bytes follow it.
-pub const HEADER_LEN: usize = 76;
+/// Bytes of the header every Vector account starts with. Its identity
+/// follows it.
+pub const HEADER_LEN: usize = 112;
 
-/// Where the header keeps the scheme's byte, after the nonce, the seed and
-/// the slot the account was created in.
-pub(super) const SCHEME_OFFSET: usize = 72;
+/// Where the header keeps the verifier: after the nonce and the seed.
+pub(super) const VERIFIER_OFFSET: usize = 64;
+/// Where the header keeps the slot the account was created in (u64 LE).
+pub(super) const CREATED_OFFSET: usize = 96;
+/// Where the header keeps the account's bump, then its system PDA's.
+pub(super) const BUMP_OFFSET: usize = 104;
+
+/// Bytes of the scratch account an ML-DSA-44 account is created through:
+/// its prepared key. It holds rent for these bytes until the transaction
+/// that creates the account closes it.
+pub const MLDSA44_SCRATCH_LEN: usize = vector_core::MLDSA44_IDENTITY_LEN;
 
 /// The eight Ed25519 points of order dividing 8, in their canonical
-/// encodings, which the program refuses as keys: their signatures never
-/// verify, or for a non-canonical encoding anyone can make one.
+/// encodings. An account of one could never sign, or for a non-canonical
+/// encoding anyone could; the verifier refuses their signatures, so the app
+/// refuses the keys before an account is made for one.
 const ED25519_SMALL_ORDER: [[u8; 32]; 8] = {
     let mut points = [[0u8; 32]; 8];
     // Order 1: (0, 1).
@@ -55,57 +83,52 @@ fn ed25519_y_not_reduced(key: &[u8; 32]) -> bool {
     key[31] & 0x7f == 0x7f && key[1..31].iter().all(|&byte| byte == 0xff) && key[0] >= 0xed
 }
 
-/// A signing scheme this app signs with.
+/// A signing scheme this app signs with. Each is the verifier program that
+/// checks its signatures ([`Self::verifier`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SchemeId {
     Ed25519,
-    /// Secp256k1 behind Ethereum's `personal_sign` envelope. The key is an
-    /// Ethereum address.
-    Eip191,
-    Secp256k1,
+    /// Desktop and airgap only (D3).
     Falcon512,
     MlDsa44,
-    /// Hash-based, one signature per key; every wrap must rotate.
+    /// Hash-based, one signature per key; every advance moves to a new key.
     Winternitz,
     /// Hash-based, 256 signatures per key, and each leaf signs once.
     Xmss,
 }
 
 impl SchemeId {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 5] = [
         Self::Ed25519,
-        Self::Eip191,
-        Self::Secp256k1,
         Self::Falcon512,
         Self::MlDsa44,
         Self::Winternitz,
         Self::Xmss,
     ];
 
-    /// The scheme byte: a field of the account's header and a seed of its
-    /// address.
-    pub const fn byte(self) -> u8 {
+    /// The verifier program of this scheme: what an account of it names in
+    /// its header and its address, and the program of its `Verify`.
+    pub const fn verifier(self) -> Pubkey {
         match self {
-            Self::Ed25519 => 1,
-            Self::Eip191 => 2,
-            Self::Secp256k1 => 3,
-            Self::Falcon512 => 4,
-            Self::MlDsa44 => 5,
-            Self::Winternitz => 6,
-            Self::Xmss => 7,
+            Self::Ed25519 => vector_core::ED25519,
+            Self::Falcon512 => vector_core::FALCON512,
+            Self::MlDsa44 => vector_core::MLDSA44,
+            Self::Winternitz => vector_core::WINTERNITZ,
+            Self::Xmss => vector_core::XMSS,
         }
     }
 
-    pub fn from_byte(byte: u8) -> Option<Self> {
-        Self::ALL.into_iter().find(|scheme| scheme.byte() == byte)
+    /// The scheme whose verifier is `verifier`, when this build knows it.
+    pub fn from_verifier(verifier: &Pubkey) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|scheme| scheme.verifier() == *verifier)
     }
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Ed25519 => "Ed25519",
-            Self::Eip191 => "EIP-191",
-            Self::Secp256k1 => "secp256k1",
             Self::Falcon512 => "Falcon-512",
             Self::MlDsa44 => "ML-DSA-44",
             Self::Winternitz => "Winternitz",
@@ -113,97 +136,87 @@ impl SchemeId {
         }
     }
 
-    /// Bytes of the key an account is created with: a public key, or for
-    /// EIP-191 an Ethereum address.
+    /// Bytes of a key as its holder has it: what a wallet record keeps,
+    /// what a person pastes, and what [`address`] and the builders take.
     pub const fn key_len(self) -> usize {
         match self {
-            Self::Ed25519 => 32,
-            Self::Eip191 => 20,
-            Self::Secp256k1 => 33,
-            Self::Falcon512 => 897,
-            Self::MlDsa44 => 1312,
-            Self::Winternitz | Self::Xmss => 41,
+            Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
+            Self::Falcon512 => vector_core::FALCON512_PUBLIC_KEY_LEN,
+            Self::MlDsa44 => vector_core::MLDSA44_PUBLIC_KEY_LEN,
+            Self::Winternitz => vector_winternitz::IDENTITY_LEN,
+            Self::Xmss => vector_core::XMSS_PUBLIC_KEY_LEN,
         }
     }
 
-    /// Bytes of one signature in an `Advance`.
+    /// Bytes of the identity: what an account of this scheme stores after
+    /// its header, and what its verifier reads.
+    pub const fn identity_len(self) -> usize {
+        match self {
+            Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
+            Self::Falcon512 => vector_falcon512::IDENTITY_LEN,
+            Self::MlDsa44 => vector_core::MLDSA44_IDENTITY_LEN,
+            Self::Winternitz => vector_winternitz::IDENTITY_LEN,
+            Self::Xmss => vector_xmss::IDENTITY_LEN,
+        }
+    }
+
+    /// Bytes of one signature in a `Verify`.
     pub const fn signature_len(self) -> usize {
         match self {
-            Self::Ed25519 | Self::Secp256k1 => 64,
-            Self::Eip191 => 65,
-            Self::Falcon512 => 666,
+            Self::Ed25519 => 64,
+            Self::Falcon512 => vector_falcon512::SIGNATURE_LEN,
             Self::MlDsa44 => 2420,
             Self::Winternitz => 849,
             Self::Xmss => 1037,
         }
     }
 
-    /// Bytes of the key an `Advance` names for the account to sign with next:
-    /// a key of the scheme for Winternitz and XMSS, none for the others.
+    /// Bytes of what a `Verify` names for the account to hold next: its
+    /// whole identity for Winternitz (the next key) and XMSS (a key and
+    /// the lowest leaf that may sign next), none for the others.
     pub const fn next_key_len(self) -> usize {
         if self.is_stateful() {
-            self.key_len()
+            self.identity_len()
         } else {
             0
         }
     }
 
-    /// Bytes an account takes in an `Advance`: its next key, then its
-    /// signature.
-    pub const fn advance_len(self) -> usize {
-        self.next_key_len() + self.signature_len()
+    /// Bytes of a `Verify`'s data: whether a next key follows, the next
+    /// key, then the signature.
+    pub const fn verify_len(self) -> usize {
+        1 + self.next_key_len() + self.signature_len()
     }
 
-    /// Compute units an `Advance` spends on one signature of this scheme,
-    /// with a fifth more for margin. Measured against our deployment (a wrap
-    /// that lands a `Withdraw`).
+    /// Compute units one signer of this scheme costs an advance (its
+    /// `Verify` and its part of the `Advance`), with a fifth more for
+    /// margin. From the fork's measurements on local SBPF; the hashing
+    /// grows with the transaction.
     pub const fn advance_cu(self) -> u32 {
         match self {
-            Self::Ed25519 => 16_000,
-            Self::Eip191 => 34_000,
-            Self::Secp256k1 => 90_000,
-            Self::Falcon512 => 220_800,
-            Self::MlDsa44 => 316_800,
-            // Measured ~38k on a rebuilt transfer; a fifth more for margin.
-            Self::Winternitz => 46_000,
-            Self::Xmss => 48_000,
-        }
-    }
-
-    /// Bytes the account holds after its header.
-    pub(super) const fn stored_len(self) -> usize {
-        match self {
-            Self::Ed25519 => 32,
-            Self::Eip191 => 20,
-            Self::Secp256k1 => 33,
-            // The key with its transform done. The key itself is not kept.
-            Self::Falcon512 => 1024,
-            // The key, then its matrix expanded.
-            Self::MlDsa44 => 1312 + 20_544,
-            // The key that signs next.
-            Self::Winternitz => 41,
-            // The key that signs now, then the lowest leaf that still may.
-            Self::Xmss => 41 + 4,
+            // 13.6K measured.
+            Self::Ed25519 => 16_400,
+            // 180K measured; it varies a little with the key and signature.
+            Self::Falcon512 => 216_000,
+            // 262K measured.
+            Self::MlDsa44 => 314_400,
+            // 38.7K measured, with a `Withdraw`.
+            Self::Winternitz => 46_500,
+            // 38.0K measured.
+            Self::Xmss => 45_600,
         }
     }
 
     /// Bytes of a complete account.
     pub const fn account_len(self) -> usize {
-        HEADER_LEN + self.stored_len()
+        HEADER_LEN + self.identity_len()
     }
 
-    /// The program client's description of this scheme. Nothing outside
-    /// `wallets/vector` sees it.
-    pub(super) const fn core(self) -> vector_core::Scheme {
-        match self {
-            Self::Ed25519 => vector_core::ED25519,
-            Self::Eip191 => vector_core::EIP191,
-            Self::Secp256k1 => vector_core::SECP256K1,
-            Self::Falcon512 => vector_core::FALCON512,
-            Self::MlDsa44 => vector_core::MLDSA44,
-            Self::Winternitz => vector_core::WINTERNITZ,
-            Self::Xmss => vector_core::XMSS,
-        }
+    /// An account of this scheme is created through a scratch account that
+    /// signs the transaction ([`initialize_mldsa44`](super::initialize_mldsa44)):
+    /// its identity is too long for a transaction.
+    pub const fn needs_scratch(self) -> bool {
+        matches!(self, Self::MlDsa44)
     }
 
     /// A key of this scheme signs a limited number of times, and a device
@@ -212,8 +225,9 @@ impl SchemeId {
         matches!(self, Self::Winternitz | Self::Xmss)
     }
 
-    /// Every `Advance` must hand the account to a new key (Winternitz). XMSS
-    /// must past the force-rotate threshold, which is checked separately.
+    /// Every `Verify` must hand the account to a new key (Winternitz). An
+    /// XMSS `Verify` names a next identity too, but it may be the same key
+    /// at the next leaf.
     pub const fn always_rotates(self) -> bool {
         matches!(self, Self::Winternitz)
     }
@@ -225,19 +239,15 @@ impl SchemeId {
         hex::encode(&nonce[..4])
     }
 
-    /// `key` as a person reads it: base58 for an Ed25519 key, an Ethereum
-    /// address for EIP-191, hex for secp256k1. A longer key is shown by its
-    /// length and the start of its hash, which is also what its address is
-    /// made from.
+    /// `key` as a person reads it: base58 for an Ed25519 key. A longer key
+    /// is shown by its length and the start of its SHA-256.
     pub fn show_key(self, key: &[u8]) -> String {
         match self {
             Self::Ed25519 => bs58::encode(key).into_string(),
-            Self::Eip191 => format!("0x{}", hex::encode(key)),
-            Self::Secp256k1 => hex::encode(key),
             Self::Falcon512 | Self::MlDsa44 | Self::Winternitz | Self::Xmss => format!(
                 "{}-byte key, hash {}…",
                 key.len(),
-                hex::encode(&seed(key)[..8])
+                hex::encode(&Sha256::digest(key)[..8])
             ),
         }
     }
@@ -249,11 +259,11 @@ impl SchemeId {
         Ok(())
     }
 
-    /// `key` is one the program creates an account for, as its
-    /// `Initialize` checks: an Ed25519 key is a point of large order in its
-    /// one canonical encoding, and a secp256k1 key's x coordinate is on the
-    /// curve. An account made for any other could never sign, or anyone
-    /// could sign for it.
+    /// `key` is one an account can be made for that its holder can sign
+    /// for: an Ed25519 key is a point of large order in its one canonical
+    /// encoding, and a Falcon-512 key prepares. The program stores any
+    /// identity it is given and nothing checks it until the account signs,
+    /// so an account made for any other key would be stranded.
     pub(super) fn check_creatable(self, key: &[u8]) -> Result<(), VectorError> {
         self.check_key(key)?;
         let refused = VectorError::KeyRefused {
@@ -269,14 +279,10 @@ impl SchemeId {
                     return Err(refused);
                 }
             }
-            Self::Secp256k1 => {
-                if !matches!(key[0], 0x02 | 0x03) || k256::PublicKey::from_sec1_bytes(key).is_err()
-                {
-                    return Err(refused);
-                }
+            Self::Falcon512 => {
+                identity(self, key).map_err(|_| refused)?;
             }
-            Self::Eip191 if key.iter().all(|byte| *byte == 0) => return Err(refused),
-            Self::Eip191 | Self::Falcon512 | Self::MlDsa44 | Self::Winternitz | Self::Xmss => {}
+            Self::MlDsa44 | Self::Winternitz | Self::Xmss => {}
         }
         Ok(())
     }
@@ -289,8 +295,11 @@ impl SchemeId {
         }
     }
 
-    /// `next_key` is what an `Advance` can name for an account of this
-    /// scheme: nothing, or a key of the scheme.
+    /// `next_key` is what a `Verify` can name for an account of this
+    /// scheme: nothing, or an identity of the scheme. Whether the verifier
+    /// takes it after a given signature (a Winternitz key other than the
+    /// one that signs; for XMSS the same key at the leaf after the one that
+    /// signs, or another key at leaf 0) is the verifier's to check.
     pub(super) fn check_next_key(self, next_key: &[u8]) -> Result<(), VectorError> {
         match (self.is_stateful(), next_key.is_empty()) {
             (false, true) => Ok(()),
@@ -300,7 +309,12 @@ impl SchemeId {
             (true, true) => Err(VectorError::NeedsNextKey {
                 scheme: self.label(),
             }),
-            (true, false) => self.check_key(next_key),
+            (true, false) if next_key.len() == self.next_key_len() => Ok(()),
+            (true, false) => Err(VectorError::KeyLength {
+                scheme: self.label(),
+                expected: self.next_key_len(),
+                found: next_key.len(),
+            }),
         }
     }
 
@@ -316,18 +330,78 @@ impl SchemeId {
     }
 }
 
-/// What names an account for life: the hash of the key it was created with.
-/// It is in the account's header and in its address.
-pub fn seed(key: &[u8]) -> [u8; 32] {
-    Sha256::digest(key).into()
+/// The identity an account of `scheme` is created with for `key`, as its
+/// holder has it: the key itself for Ed25519 and Winternitz, the prepared
+/// key for Falcon-512 and ML-DSA-44, and for XMSS the key at leaf 0.
+///
+/// ML-DSA-44's is 20 KB and takes a moment to expand. Falcon-512's fails
+/// for bytes that are no key.
+pub fn identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
+    scheme.check_key(key)?;
+    let wrong = || scheme.wrong_key(key);
+    Ok(match scheme {
+        SchemeId::Ed25519 | SchemeId::Winternitz => key.to_vec(),
+        SchemeId::Falcon512 => {
+            vector_core::falcon512_identity(key.try_into().map_err(|_| wrong())?)
+                .map_err(|_| VectorError::KeyRefused {
+                    scheme: scheme.label(),
+                })?
+                .to_vec()
+        }
+        SchemeId::MlDsa44 => vector_core::mldsa44_identity(key.try_into().map_err(|_| wrong())?),
+        SchemeId::Xmss => vector_core::xmss_identity(key.try_into().map_err(|_| wrong())?).to_vec(),
+    })
+}
+
+/// What an XMSS account holds once a `Verify` naming it lands: `key`, and
+/// `next_leaf`, the lowest leaf of it that may sign after. A signature with
+/// leaf `n` that keeps the key names `n + 1`; one that moves to another key
+/// names that key at 0.
+pub fn xmss_next_key(key: &[u8], next_leaf: u32) -> Result<Vec<u8>, VectorError> {
+    let key: &[u8; vector_core::XMSS_PUBLIC_KEY_LEN] =
+        key.try_into().map_err(|_| SchemeId::Xmss.wrong_key(key))?;
+    Ok(vector_core::xmss_next_key(key, next_leaf).to_vec())
+}
+
+/// An XMSS identity read back into its key and the lowest leaf that may
+/// sign: what an account holds, or what a `Verify` names next.
+pub fn split_xmss(identity: &[u8]) -> Option<(&[u8], u32)> {
+    if identity.len() != SchemeId::Xmss.identity_len() {
+        return None;
+    }
+    let (key, leaf) = identity.split_last_chunk::<4>()?;
+    Some((key, u32::from_le_bytes(*leaf)))
+}
+
+/// What names an account for life: the SHA-256 of its verifier and the
+/// identity it was created with. It is in the account's header and in its
+/// address.
+pub fn seed(scheme: SchemeId, identity: &[u8]) -> [u8; 32] {
+    vector_core::vector_seed(&scheme.verifier(), identity)
 }
 
 /// The account of `key` under `scheme`, in the Vector program at `program`.
-/// `key` is what the account is created with. For XMSS and Winternitz that
-/// is the first key, also after the account has moved on to another.
+/// `key` is as its holder has it. For XMSS and Winternitz that is the first
+/// key, also after the account has moved on to another.
 pub fn address(program: &Pubkey, scheme: SchemeId, key: &[u8]) -> Result<Pubkey, VectorError> {
-    scheme.check_key(key)?;
-    Pubkey::try_find_program_address(&[VECTOR_SEED, &[scheme.byte()], &seed(key)], program)
+    address_of_identity(program, scheme, &identity(scheme, key)?)
+}
+
+/// The account created with `identity` under `scheme`, in the Vector
+/// program at `program`: [`address`] for one who has the identity already.
+pub fn address_of_identity(
+    program: &Pubkey,
+    scheme: SchemeId,
+    identity: &[u8],
+) -> Result<Pubkey, VectorError> {
+    if identity.len() != scheme.identity_len() {
+        return Err(VectorError::KeyLength {
+            scheme: scheme.label(),
+            expected: scheme.identity_len(),
+            found: identity.len(),
+        });
+    }
+    Pubkey::try_find_program_address(&[VECTOR_SEED, &seed(scheme, identity)], program)
         .map(|(address, _)| address)
         .ok_or(VectorError::NoAddress)
 }

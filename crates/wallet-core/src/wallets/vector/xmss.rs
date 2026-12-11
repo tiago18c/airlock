@@ -56,7 +56,7 @@ pub fn salt_of_signature(scheme: SchemeId, signature: &[u8]) -> Option<[u8; XMSS
     let offset = match scheme {
         SchemeId::Xmss => XMSS_SALT_OFFSET,
         SchemeId::Winternitz => WINTERNITZ_SALT_OFFSET,
-        _ => return None,
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => return None,
     };
     signature
         .get(offset..offset + XMSS_SALT_LEN)?

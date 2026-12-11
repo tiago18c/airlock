@@ -714,6 +714,39 @@ async fn a_new_blockhash_lands_with_its_expiry_when_nothing_else_happened() {
     });
 }
 
+/// The transaction that creates an ML-DSA-44 account comes signed by a
+/// scratch account whose key is gone. Moved to a fresh blockhash, that
+/// signature is void, and a key made here takes the scratch account's
+/// place, so this device can sign the whole of it again.
+#[tokio::test]
+async fn an_mldsa_creation_on_a_new_blockhash_gets_a_scratch_key_made_here() {
+    use wallet_core::vector::{new_mldsa44_authority, SchemeId};
+    let mut screen = Screen::new().await;
+    let (key, _) = new_mldsa44_authority();
+    let made =
+        wallet_flows::vector::initialize(screen.rpc.as_ref(), screen.key, SchemeId::MlDsa44, &key)
+            .await
+            .unwrap();
+    let before = decode_v1_transaction(&made.wire).unwrap();
+    let scratch = before.signers[1].pubkey;
+    assert!(before.signers[1].valid);
+    screen.load(&made.wire, TxSource::Wallets);
+    let busy = screen.busy();
+    screen.act(|| refresh_loaded(screen.session, busy));
+    screen.settle().await;
+
+    let form = screen.form();
+    screen.act(|| assert_eq!(*form.error.peek(), None));
+    let after = decode_v1_transaction(&screen.wire().unwrap()).unwrap();
+    let fresh = after.signers[1].pubkey;
+    assert_ne!(fresh, scratch);
+    assert!(after.signers.iter().all(|slot| !slot.filled));
+    // The new scratch key signs with this device's.
+    assert!(screen.session.local_signer_pubkeys().contains(&fresh));
+    let note = screen.act(|| form.note.peek().clone().unwrap().plain());
+    assert!(note.contains("one-time key"), "{note}");
+}
+
 // ---- A submit.
 
 /// Sends once the gate is open.

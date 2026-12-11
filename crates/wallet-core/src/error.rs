@@ -147,7 +147,7 @@ pub enum VectorError {
     },
     #[error("That is not a {scheme} key. Paste an Ed25519 key in base58, and any other as hex.")]
     BadKeyText { scheme: &'static str },
-    #[error("The Vector program refuses this {scheme} key: it is not a point that can sign, or it is one anyone could sign for.")]
+    #[error("This {scheme} key cannot sign for an account: it is not a point that can sign, or it is one anyone could sign for.")]
     KeyRefused { scheme: &'static str },
     #[error("No address can be derived for this key.")]
     NoAddress,
@@ -161,20 +161,48 @@ pub enum VectorError {
     ForeignOwner { owner: Pubkey, program: Pubkey },
     #[error("This account is too short to be a Vector account.")]
     Truncated,
-    #[error("This Vector account is of scheme {0}, which this build does not sign for.")]
-    UnsupportedScheme(u8),
-    #[error("This {scheme} account is {found} bytes of the {expected} it needs. It is still being set up: its Initialize has to run again before it can sign.")]
+    #[error("This account's Initialize has not finished: it names no verifier, so it is not a Vector account yet.")]
+    Unfinished,
+    #[error("This Vector account is checked by the verifier program {0}, which this build does not know.")]
+    UnknownVerifier(Pubkey),
+    #[error("This {scheme} account is {found} bytes, and one is {expected}.")]
     Incomplete {
         scheme: &'static str,
         expected: usize,
         found: usize,
     },
-    #[error("A {scheme} account keeps its key, so its Advance names no next one.")]
+    #[error("An ML-DSA-44 account cannot be created by one instruction: a scratch account that signs the transaction has to hold the key while it is prepared. Create it from the Wallets screen.")]
+    NeedsScratch,
+    #[error("A {scheme} account keeps its key, so its Verify names no next one.")]
     KeepsItsKey { scheme: &'static str },
-    #[error("A {scheme} account names the key it signs with next in every Advance.")]
+    #[error("A {scheme} account names what it holds next in every Verify.")]
     NeedsNextKey { scheme: &'static str },
     #[error("This Advance hands the Winternitz account {0} to the key that just signed for it. A Winternitz key signs once.")]
     KeyReused(Pubkey),
+    #[error(
+        "A Winternitz key signs once: the key that signs cannot be the one the account holds next."
+    )]
+    NextKeyIsCurrent,
+    #[error("This XMSS signature is made with a leaf the account has already used, so it cannot land. Build the transaction again on the online device: it names the account's next leaf.")]
+    LeafUsed,
+    #[error("This XMSS signature is made with the last leaf of its key, and the account keeps that key. The last leaf only signs a move to a new key: use Rotate key on the device that holds it.")]
+    TreeExhausted,
+    #[error("{0} does not sign this transaction with a leaf of the XMSS key it keeps. Only such a signer can be built for another leaf: a transaction that moves an account to a new key leaves the leaf to the device that holds the key.")]
+    NoLeafNamed(Pubkey),
+    #[error("The chain says {account} has used every leaf of its key below {lowest}, so leaf {leaf} cannot sign for it. Build for leaf {lowest} or above.")]
+    LeafBelowChain {
+        account: Pubkey,
+        leaf: u32,
+        lowest: u32,
+    },
+    #[error("Leaf {leaf} is among the last leaves of the key of {account}, which are kept for moving it to its next key, so nothing else is built for it. Use Rotate key on the device that holds the key, and send that first.")]
+    LeafKeptForRotation { account: Pubkey, leaf: u32 },
+    #[error("{0} no longer holds the key this transaction has sign for it: it moved to another key since the transaction was built. Build the transaction again from its wallet.")]
+    KeyMoved(Pubkey),
+    #[error("The next key this {scheme} Verify names is not one its verifier takes after this signature.")]
+    BadNextKey { scheme: &'static str },
+    #[error("What this {scheme} account holds is not a key its verifier can read.")]
+    BadIdentity { scheme: &'static str },
     #[error("An Advance needs at least one account to sign.")]
     NoSigners,
     #[error("An Advance lists at most 254 accounts, and this one would list {0}.")]
@@ -183,7 +211,7 @@ pub enum VectorError {
     SignerTwice(Pubkey),
     #[error("A Passthrough carries at most 255 instructions, and this one would carry {0}.")]
     TooManyInstructions(usize),
-    #[error("Instruction {} of this Passthrough has {found} accounts, and at most 255 fit.", index + 1)]
+    #[error("Instruction {} of this Passthrough has {found} accounts, and the program calls one with at most 64.", index + 1)]
     InnerAccounts { index: usize, found: usize },
     #[error("Instruction {} of this Passthrough has {found} bytes of data, and at most 65,535 fit.", index + 1)]
     InnerData { index: usize, found: usize },
@@ -197,8 +225,14 @@ pub enum VectorError {
     TwoAdvances,
     #[error("The Advance in this transaction lists other accounts or schemes than the ones it is being signed for.")]
     AdvanceMismatch,
-    #[error("The Advance in this transaction is malformed: it lists no accounts, or more accounts or data than one instruction holds.")]
+    #[error("The Advance in this transaction is malformed: it lists no accounts, more than one instruction holds, or data other than its expiry.")]
     MalformedAdvance,
+    #[error("The Advance in this transaction does not come right after one Verify for each account it lists, in order.")]
+    MissingVerify,
+    #[error("A Verify before the Advance in this transaction is malformed: {0}.")]
+    MalformedVerify(&'static str),
+    #[error("The Verifys in this transaction name another message than the one the transaction and its accounts' nonces make: it changed after it was built, or a nonce moved, so no signature made for it could land. Nothing was signed. Build the transaction again on the online device, and bring its context note here with it: every signer needs every signer's current nonce.")]
+    MessageMismatch,
     #[error("That wallet is not a Vector wallet in this vault.")]
     NotVector,
     #[error("The key kept for {wallet} cannot be read.")]
@@ -213,15 +247,9 @@ pub enum VectorError {
     SigningFailed { scheme: &'static str },
     #[error("This {scheme} signature does not verify: it was made over other instructions, at another nonce, or by another key.")]
     DoesNotVerify { scheme: &'static str },
-    #[error("That is not a 65-byte EIP-191 signature (hex, with or without 0x).")]
-    BadPersonalSign,
-    #[error("That signature was made over the digest's hex text, not the 32 bytes. Sign the bytes with personal_sign.")]
-    SignedDigestAsText,
     #[error("{0} is marked writable in this transaction, and the runtime will not let it be written. Its flag would differ from what was signed, so the signature could not land. Remove the write.")]
     DemotedWritable(Pubkey),
-    #[error(
-        "The context note says {0} uses another scheme than its wallet here does. It was not used."
-    )]
+    #[error("This transaction checks the signature of {0} with another verifier program than the scheme of its wallet here, or than the one its account was read with. Nothing was taken from its context note, and nothing was signed. Build the transaction again from the wallet.")]
     NoteScheme(Pubkey),
     #[error("This transaction hands {0} to a key this device did not make for it. Whoever holds that key would control the account, so it is not signed.")]
     RotatesElsewhere(Pubkey),

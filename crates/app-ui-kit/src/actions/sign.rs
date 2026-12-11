@@ -271,7 +271,7 @@ async fn rebuild_quietly(
     wire: Vec<u8>,
 ) -> Result<(Vec<u8>, Option<Adapted>, Option<u64>), String> {
     let tx = decode_v1_transaction(&wire).map_err(sentence)?;
-    let Some(plan) = session.plan_adaptation(&tx).map_err(sentence)? else {
+    let Some(plan) = session.plan_rebuild(&tx).map_err(sentence)? else {
         return Ok((wire, None, None));
     };
     let rpc = session.rpc().map_err(sentence)?;

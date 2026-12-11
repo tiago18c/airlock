@@ -118,6 +118,26 @@ impl Chain {
             ),
             (wallet_core::vector::PROGRAM_ID, "vector.so"),
             (
+                wallet_core::vector::SchemeId::Ed25519.verifier(),
+                "vector_ed25519.so",
+            ),
+            (
+                wallet_core::vector::SchemeId::Falcon512.verifier(),
+                "vector_falcon512.so",
+            ),
+            (
+                wallet_core::vector::SchemeId::MlDsa44.verifier(),
+                "vector_mldsa44.so",
+            ),
+            (
+                wallet_core::vector::SchemeId::Winternitz.verifier(),
+                "vector_winternitz.so",
+            ),
+            (
+                wallet_core::vector::SchemeId::Xmss.verifier(),
+                "vector_xmss.so",
+            ),
+            (
                 wallet_core::squads::SQUADS_CLEAR_SIGNING_PROGRAM_ID,
                 "squads_clear_signing.so",
             ),

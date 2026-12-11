@@ -5,7 +5,10 @@
 //!
 //! ```text
 //! before                         after
-//! ix 0  signed by A              Advance      A, B, C: next keys, zeroed signatures
+//!                                Verify       A: next key, zeroed signature
+//!                                Verify       B: next key, zeroed signature
+//!                                Verify       C: next key, zeroed signature
+//! ix 0  signed by A              Advance      A, B, C
 //! ix 1  signed by B              Passthrough  A, B: ix 0, ix 1
 //! ix 2  no Vector signer         ix 2
 //! ix 3  signed by C              Passthrough  C: ix 3
@@ -16,13 +19,19 @@
 //! carry them. The order of the instructions is kept, and one that no
 //! Vector account signs stays where it was. A precompile, or a program that
 //! reads the instructions sysvar, sees what the site built.
+//!
+//! Every `Verify` names the message the accounts sign, which takes in every
+//! account's nonce. The wrap is made online, with the accounts read from
+//! the chain, so it is built with a placeholder, its message computed from
+//! the nonces read, and named before the transaction is compiled.
 
 use super::*;
 use crate::tx::builder::compile_message;
 use crate::wallets::programmatic::ED25519_SIGNER_PROGRAM_ID;
 use crate::wallets::vector::{
-    advance, demoted_writable, multi_passthrough, passthrough_fits, system_pda, valid_until,
-    AdvanceEntry, SchemeId, VectorError,
+    advance, advance_message, demoted_writable, multi_passthrough, name_message, passthrough_fits,
+    system_pda, valid_until, xmss_next_key, AdvanceEntry, SchemeId, VectorError, PENDING_MESSAGE,
+    XMSS_LEAVES,
 };
 use solana_instruction::Instruction;
 
@@ -41,10 +50,15 @@ pub struct VectorWrap {
     /// The key the account was created with. The builders derive the
     /// account from it, so it stays the first key after a rotation.
     pub key: Vec<u8>,
-    /// The key the `Advance` names for the account to sign with next, which
-    /// a Winternitz or XMSS account needs and no other scheme takes. For
-    /// Winternitz it is a new key every time. For XMSS it is the key the
-    /// account holds now to keep it, or a new one when few leaves are left.
+    /// The account's nonce, as the chain holds it now. The message every
+    /// account signs takes in each one's.
+    pub nonce: [u8; 32],
+    /// What its `Verify` names for the account to hold next, which a
+    /// Winternitz or XMSS account needs and no other scheme takes. For
+    /// Winternitz it is a new key every time. For XMSS it is a key and the
+    /// lowest leaf that may sign after: [`xmss_keep`] of the key the account
+    /// holds now, which fixes the leaf it signs with, or [`xmss_rotate`] of a
+    /// new one when few leaves are left.
     pub next_key: Option<Vec<u8>>,
 }
 
@@ -56,9 +70,33 @@ impl VectorWrap {
     }
 }
 
+/// What an XMSS `Verify` names to keep `current`, the key the account
+/// holds, when `floor` is the lowest leaf of it no signature may have used:
+/// that key at `floor + 1`. The key then has to sign with leaf `floor`,
+/// and the device that holds it refuses a leaf below its own count.
+///
+/// `floor` is the best the wrapping device knows: the account's
+/// `next_leaf` on chain, raised to this device's own count when it holds
+/// the key (`vector_wallets::local_leaf_floor`), or to the leaf the device
+/// that holds the key asked to rebuild for.
+pub fn xmss_keep(current: &[u8], floor: u32) -> Result<Vec<u8>, VectorError> {
+    // The last leaf only signs a move to another key.
+    if floor.saturating_add(1) >= XMSS_LEAVES {
+        return Err(VectorError::TreeExhausted);
+    }
+    xmss_next_key(current, floor + 1)
+}
+
+/// What an XMSS `Verify` names to move the account to `next`, a key made
+/// for it: that key at leaf 0. The leaf the current key signs with is the
+/// signing device's choice.
+pub fn xmss_rotate(next: &[u8]) -> Result<Vec<u8>, VectorError> {
+    xmss_next_key(next, 0)
+}
+
 /// Rebuild `tx` so that each of `accounts` it needs as a signer signs
-/// through one `Advance`, listed in the order of `accounts`. A run of
-/// instructions they sign becomes one `Passthrough`, whichever of them signs
+/// through its `Verify` and one `Advance`, listed in the order of
+/// `accounts`. A run of instructions they sign becomes one `Passthrough`, whichever of them signs
 /// each one, so an instruction two of them sign runs too. A Squads clear
 /// signing instruction they do not sign joins the run after it, so the
 /// checks for a vote run in the same `Passthrough` as the vote.
@@ -68,6 +106,9 @@ impl VectorWrap {
 /// transaction is paid for by `relay_payer` and lives on
 /// `blockhash`. Its compute limit is the one `tx` stated, or the default
 /// for its instructions, plus each signature's and each `Passthrough`'s.
+///
+/// Every `Verify` names the message of the new transaction at the nonces
+/// `accounts` give, read from the chain with the plan.
 ///
 /// `slot` is the cluster's slot now. The `Advance` stays valid for
 /// [`AUTHORIZATION_SLOTS`](crate::wallets::vector::AUTHORIZATION_SLOTS)
@@ -186,7 +227,7 @@ pub fn wrap_for_vector(
         })
         .collect();
     let expiry = valid_until(slot, used.iter().map(|wrap| wrap.scheme));
-    let mut instructions = vec![advance(expiry, &signers)?];
+    let mut instructions = advance(&PENDING_MESSAGE, expiry, &signers)?;
     let mut passthroughs = 0u32;
     for (signers, run) in runs {
         if signers.is_empty() {
@@ -203,6 +244,9 @@ pub fn wrap_for_vector(
     if let Some(key) = demoted_writable(&instructions, &relay_payer) {
         return Err(VectorError::DemotedWritable(key).into());
     }
+    let nonces: Vec<[u8; 32]> = used.iter().map(|wrap| wrap.nonce).collect();
+    let message = advance_message(&instructions, &relay_payer, &nonces)?;
+    name_message(&mut instructions, &message)?;
 
     let signatures: u32 = used.iter().map(|wrap| wrap.scheme.advance_cu()).sum();
     let limit = tx

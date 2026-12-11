@@ -15,8 +15,8 @@
 //!   check or a vote in it pins nothing and is pinned by nothing;
 //! - the check cannot be taken out of what the vote's member signs. A key
 //!   that signs the transaction signs all of it, and so does a Vector
-//!   wallet's key, whose `Advance` signs every instruction of the transaction
-//!   (`crate::wallets::vector::advance_message`). A programmatic signer's
+//!   wallet's key, which signs every instruction of the transaction but the
+//!   signers' `Verify`s (`crate::wallets::vector::advance_message`). A programmatic signer's
 //!   authority signs only what its `Submit` carries: a check beside the
 //!   `Submit` could be dropped by whoever sends it after the authority signed,
 //!   so for a vote inside a `Submit` only a check inside the same `Submit`
@@ -61,7 +61,7 @@ use crate::wallets::squads::{
     ProposalCheck, ShapeFacts, ShapeRefused, Squad, SquadsProgram, VaultTransaction, VoteAction,
     VERIFY_BUFFER_HASH, VERIFY_PROPOSAL, VERIFY_PROPOSAL_CPI,
 };
-use crate::wallets::vector::{ADVANCE_DISCRIMINATOR, PROGRAM_ID as VECTOR_PROGRAM_ID};
+use crate::wallets::vector::{SchemeId, ADVANCE_DISCRIMINATOR, PROGRAM_ID as VECTOR_PROGRAM_ID};
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 
@@ -697,6 +697,13 @@ fn is_nonce_advance(program: &Pubkey, data: &[u8]) -> bool {
     *program == SYSTEM_PROGRAM_ID && data.get(..4) == Some(&4u32.to_le_bytes())
 }
 
+/// A verifier's `Verify`: a program of a scheme this build knows, with data
+/// as long as that scheme's `Verify` (its other instructions, ML-DSA-44's
+/// `Prepare` and `Close`, are other lengths).
+fn is_verify(program: &Pubkey, data: &[u8]) -> bool {
+    SchemeId::from_verifier(program).is_some_and(|scheme| data.len() == scheme.verify_len())
+}
+
 fn is_check(program: &Pubkey, data: &[u8]) -> bool {
     *program == SQUADS_CLEAR_SIGNING_PROGRAM_ID
         && (data.starts_with(&VERIFY_PROPOSAL)
@@ -712,6 +719,10 @@ fn left_out<N>(top: bool, at: usize, program: &Pubkey, data: &[u8], flat: &mut F
     }
     if top && *program == VECTOR_PROGRAM_ID && data.first() == Some(&ADVANCE_DISCRIMINATOR) {
         flat.advance = true;
+        return true;
+    }
+    // A signer's `Verify`, which goes with the `Advance` after it.
+    if top && is_verify(program, data) {
         return true;
     }
     is_check(program, data) || *program == COMPUTE_BUDGET_PROGRAM_ID
@@ -919,8 +930,8 @@ pub struct PlainApproval {
     pub nonce: Option<Instruction>,
     /// Every other instruction as a site or this app first wrote it, before
     /// a keyless wallet's rebuild: what a `Submit` or `Passthrough` carries
-    /// is in its place, a Vector `Advance`, compute budget and the checks
-    /// already there are left out.
+    /// is in its place, a Vector `Advance` and its `Verify`s, compute budget
+    /// and the checks already there are left out.
     pub instructions: Vec<Instruction>,
 }
 

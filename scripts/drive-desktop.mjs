@@ -261,40 +261,56 @@ const jupiterSwap = () => {
   return legacy(accounts, 6, [[7, order, data]], mainnetBlockhash);
 };
 
-/** A Vector `Advance` for one Ed25519 account, not signed yet, which the
- * payer relays: it expires after slot 522,400,000. */
+/** The Ed25519 verifier's `Verify` and Vector's `Advance` for one Ed25519
+ * account, not signed yet, which the payer relays: it expires after slot
+ * 540,000,000. */
 const vectorAdvance = () => {
-  const vector = b58decode("5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ");
+  const vector = b58decode("DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib");
+  const verifier = b58decode("HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM");
   const instructionsSysvar = b58decode("Sysvar1nstructions1111111111111111111111111");
   const account = Buffer.alloc(32, 41);
-  const data = Buffer.alloc(1 + 8 + 64);
-  data.writeUInt8(0, 0); // Advance
-  data.writeBigUInt64LE(522_400_000n, 1); // valid_until
-  return legacy([account, instructionsSysvar, vector], 2, [[3, [1, 2], data]]);
+  const message = Buffer.alloc(32, 42); // the address the key signs
+  const verify = Buffer.alloc(1 + 64); // no next key, then the signature
+  const advance = Buffer.alloc(1 + 8);
+  advance.writeUInt8(0, 0); // Advance
+  advance.writeBigUInt64LE(540_000_000n, 1); // valid_until
+  return legacy([account, message, instructionsSysvar, verifier, vector], 4, [
+    [4, [1, 2], verify],
+    [5, [1, 3], advance],
+  ]);
 };
 
-/** The `Advance` of `vectorAdvance`, then a `Passthrough` that runs a SOL
- * transfer as the account's system PDA, the wallet's address. */
+/** The `Verify` and `Advance` of `vectorAdvance`, then a `Passthrough` that
+ * runs a SOL transfer as the account's system PDA, the wallet's address. */
 const vectorPassthrough = () => {
-  const vector = b58decode("5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ");
+  const vector = b58decode("DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib");
+  const verifier = b58decode("HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM");
   const instructionsSysvar = b58decode("Sysvar1nstructions1111111111111111111111111");
   const account = Buffer.alloc(32, 41);
   // The system PDA of `account`: seeds [account] under the program.
-  const wallet = b58decode("AwtqT8JSTBDQy7wAfwibWSNAeUkVfAT4A6EoM99Q9ka5");
-  const advance = Buffer.alloc(1 + 8 + 64);
+  const wallet = b58decode("G56Qci11KSJwRvJHo89C4uvmJNqj3eZ8wQfqX6mD2zWM");
+  const message = Buffer.alloc(32, 42); // the address the key signs
+  const verify = Buffer.alloc(1 + 64); // no next key, then the signature
+  const advance = Buffer.alloc(1 + 8);
   advance.writeUInt8(0, 0); // Advance
-  advance.writeBigUInt64LE(522_400_000n, 1); // valid_until
+  advance.writeBigUInt64LE(540_000_000n, 1); // valid_until
   const inner = transferData(5_000_000);
   const length = Buffer.alloc(2);
   length.writeUInt16LE(inner.length);
   // Passthrough, one signer that signs as its system PDA, one instruction
   // with two accounts.
   const passthrough = Buffer.concat([Buffer.from([1, 1, 1, 1, 2]), length, inner]);
-  // 1 account, 2 wallet, 3 recipient, 4 sysvar, 5 program, 6 System
-  return legacy([account, wallet, recipient, instructionsSysvar, vector, systemProgram], 3, [
-    [5, [1, 4], advance],
-    [5, [4, 1, 6, 2, 3], passthrough],
-  ]);
+  // 1 account, 2 wallet, 3 recipient, 4 message, 5 sysvar, 6 verifier,
+  // 7 program, 8 System
+  return legacy(
+    [account, wallet, recipient, message, instructionsSysvar, verifier, vector, systemProgram],
+    5,
+    [
+      [6, [1, 4], verify],
+      [7, [1, 5], advance],
+      [7, [5, 1, 8, 2, 3], passthrough],
+    ],
+  );
 };
 
 /** A Subscriptions `createRecurringDelegation` as devnet executed one: the

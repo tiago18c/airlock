@@ -12,12 +12,12 @@ use wallet_core::relay::{
     accept_signature_in, vector_signature_objects, AuthContext, VectorContext,
 };
 use wallet_core::vector::{
-    address, initialize, keys_to_sign_with, local_vector_keys, FloorsFrom, LeafMarks, SchemeId,
-    VectorAccount, XmssRetryCache, PROGRAM_ID,
+    address, keys_to_sign_with, local_vector_keys, FloorsFrom, LeafMarks, SchemeId, VectorAccount,
+    XmssRetryCache, PROGRAM_ID,
 };
 use wallet_core::{
-    decode_v1_transaction, Authority, ComputeBudgetSpec, Instruction, KeypairSigner, MemoryStore,
-    SecretBytes, Vault, WalletId, WalletRecord, WalletSigner,
+    apply_local_signatures, decode_v1_transaction, Authority, Instruction, KeypairSigner,
+    MemoryStore, SecretBytes, Vault, WalletId, WalletRecord, WalletSigner,
 };
 use wallet_flows::compile::compile_fresh;
 use wallet_flows::sign::{sign_with, Signed, VectorSigning};
@@ -37,8 +37,8 @@ pub struct Account {
     pub wallet: WalletId,
 }
 
-/// A Vector wallet of another scheme whose secret is in the desk's vault.
-pub struct SecpAccount {
+/// A Vector wallet whose key is in the desk's vault.
+pub struct HeldAccount {
     /// The wallet's address: the account's system PDA.
     pub address: Pubkey,
     /// The Vector account, which keeps the key and the nonce.
@@ -95,48 +95,8 @@ impl Desk {
         }
     }
 
-    /// A secp256k1 Vector wallet with its secret kept here.
-    pub fn add_secp(&mut self, label: &str) -> SecpAccount {
-        let (public, secret) = wallet_core::vector::new_secp256k1_authority();
-        let (account, address) = self.init_vector(SchemeId::Secp256k1, &public);
-        let id = self.push_vector(
-            label,
-            SchemeId::Secp256k1,
-            public,
-            Authority::Held {
-                secret: SecretBytes(secret),
-                next_leaf: 0,
-            },
-        );
-        SecpAccount {
-            address,
-            account,
-            wallet: id,
-        }
-    }
-
-    /// An EIP-191 Vector wallet with its secret kept here.
-    pub fn add_eip191(&mut self, label: &str) -> SecpAccount {
-        let (public, secret) = wallet_core::vector::new_eip191_authority();
-        let (account, address) = self.init_vector(SchemeId::Eip191, &public);
-        let id = self.push_vector(
-            label,
-            SchemeId::Eip191,
-            public,
-            Authority::Held {
-                secret: SecretBytes(secret),
-                next_leaf: 0,
-            },
-        );
-        SecpAccount {
-            address,
-            account,
-            wallet: id,
-        }
-    }
-
     /// An ML-DSA-44 Vector wallet with its secret kept here, fully grown.
-    pub fn add_mldsa(&mut self, label: &str) -> SecpAccount {
+    pub fn add_mldsa(&mut self, label: &str) -> HeldAccount {
         let (public, secret) = wallet_core::vector::new_mldsa44_authority();
         let (account, address) = self.init_vector(SchemeId::MlDsa44, &public);
         let id = self.push_vector(
@@ -148,7 +108,7 @@ impl Desk {
                 next_leaf: 0,
             },
         );
-        SecpAccount {
+        HeldAccount {
             address,
             account,
             wallet: id,
@@ -156,7 +116,7 @@ impl Desk {
     }
 
     /// A Falcon-512 Vector wallet with its secret kept here.
-    pub fn add_falcon(&mut self, label: &str) -> SecpAccount {
+    pub fn add_falcon(&mut self, label: &str) -> HeldAccount {
         let (public, secret) = wallet_core::vector::new_falcon512_authority();
         let (account, address) = self.init_vector(SchemeId::Falcon512, &public);
         let id = self.push_vector(
@@ -168,7 +128,7 @@ impl Desk {
                 next_leaf: 0,
             },
         );
-        SecpAccount {
+        HeldAccount {
             address,
             account,
             wallet: id,
@@ -176,7 +136,7 @@ impl Desk {
     }
 
     /// An XMSS Vector wallet with its seed kept here.
-    pub fn add_xmss(&mut self, label: &str) -> SecpAccount {
+    pub fn add_xmss(&mut self, label: &str) -> HeldAccount {
         let (public, secret) = wallet_core::vector::new_xmss_authority();
         let (account, address) = self.init_vector(SchemeId::Xmss, &public);
         let id = self.push_vector(
@@ -188,7 +148,7 @@ impl Desk {
                 next_leaf: 0,
             },
         );
-        SecpAccount {
+        HeldAccount {
             address,
             account,
             wallet: id,
@@ -196,12 +156,12 @@ impl Desk {
     }
 
     /// An XMSS Vector wallet whose keys are made from `phrase`.
-    pub fn add_xmss_phrase(&mut self, label: &str, phrase: &str) -> SecpAccount {
+    pub fn add_xmss_phrase(&mut self, label: &str, phrase: &str) -> HeldAccount {
         self.add_phrase(label, SchemeId::Xmss, phrase)
     }
 
     /// A Vector wallet of `scheme` whose key is made from `phrase`.
-    pub fn add_phrase(&mut self, label: &str, scheme: SchemeId, phrase: &str) -> SecpAccount {
+    pub fn add_phrase(&mut self, label: &str, scheme: SchemeId, phrase: &str) -> HeldAccount {
         let mut wallet =
             WalletRecord::vector_from_phrase(label, scheme, PROGRAM_ID, phrase, false).unwrap();
         wallet.kind.set_fee_payer(Some(self.wallets[0].id));
@@ -209,7 +169,7 @@ impl Desk {
         let (account, address) = self.init_vector(scheme, &key);
         let id = wallet.id;
         self.wallets.push(wallet);
-        SecpAccount {
+        HeldAccount {
             address,
             account,
             wallet: id,
@@ -285,7 +245,7 @@ impl Desk {
     }
 
     /// A Winternitz Vector wallet with its seed and a prepared next key.
-    pub fn add_winternitz(&mut self, label: &str) -> SecpAccount {
+    pub fn add_winternitz(&mut self, label: &str) -> HeldAccount {
         let (public, secret) = wallet_core::vector::new_winternitz_authority();
         let (account, address) = self.init_vector(SchemeId::Winternitz, &public);
         let id = self.push_vector(
@@ -303,30 +263,30 @@ impl Desk {
             .unwrap()
             .prepare_vector_next_key()
             .unwrap();
-        SecpAccount {
+        HeldAccount {
             address,
             account,
             wallet: id,
         }
     }
 
-    /// Initialize the Vector account of `key`, and fund the wallet's
-    /// address, its system PDA. Gives the account, then the address.
+    /// Create the account of `key` as the Wallets screen does, through the
+    /// app's flow, and fund the wallet's address, its system PDA, with one
+    /// SOL. Gives the account, then the address.
     fn init_vector(&self, scheme: SchemeId, key: &[u8]) -> (Pubkey, Pubkey) {
         let account = address(&PROGRAM_ID, scheme, key).unwrap();
         let address = wallet_core::vector::system_pda(&account);
-        let instructions = initialize(&self.payer.pubkey(), scheme, key).unwrap();
-        let budget = if scheme == SchemeId::MlDsa44 {
-            ComputeBudgetSpec {
-                cu_limit: Some(1_400_000),
-                ..ComputeBudgetSpec::default()
-            }
-        } else {
-            ComputeBudgetSpec::default()
-        };
+        let made = run(wallet_flows::vector::initialize(
+            &self.node,
+            self.payer.pubkey(),
+            scheme,
+            key,
+        ))
+        .unwrap_or_else(|err| panic!("initialize: {err}"));
+        let wire = apply_local_signatures(&made.wire, &[&self.payer as &dyn WalletSigner]).unwrap();
         let mut chain = self.chain();
         chain
-            .send_with(&[&self.payer], instructions, budget)
+            .send_wire(&wire)
             .unwrap_or_else(|failure| panic!("initialize: {}", logs(&failure)));
         chain.fund(&address, SOL);
         (account, address)
@@ -352,11 +312,47 @@ impl Desk {
         self.rebuild_wire(&wire)
     }
 
+    /// Rebuild `wire` as the Sign screen does: an XMSS key this device holds
+    /// signs from its own count when that is past the chain's.
     pub fn rebuild_wire(&self, wire: &[u8]) -> Adapted {
+        self.rebuild_with(wire, true)
+    }
+
+    /// [`Self::rebuild_wire`] by an online device that does not hold the
+    /// key: the leaf named is the chain's lowest.
+    pub fn rebuild_from_chain(&self, wire: &[u8]) -> Adapted {
+        self.rebuild_with(wire, false)
+    }
+
+    /// `wrapped`, a transaction rebuilt for its Vector wallets, built again
+    /// for leaf `leaf` of `account`, as a key device's `LeafBelowFloor` asked
+    /// and as Review and Sign's Build for leaf does.
+    pub fn rebuild_for_leaf(
+        &self,
+        wrapped: &[u8],
+        known: &[VectorContext],
+        account: &Pubkey,
+        leaf: u32,
+    ) -> wallet_flows::adapt::ForLeaf {
+        let tx = decode_v1_transaction(wrapped).unwrap();
+        run(wallet_flows::adapt::rebuild_for_leaf(
+            &self.node, &tx, known, account, leaf,
+        ))
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    fn rebuild_with(&self, wire: &[u8], local: bool) -> Adapted {
         let tx = decode_v1_transaction(wire).unwrap();
-        let plan = plan_adaptation(&tx, &self.wallets, None)
+        let mut plan = plan_adaptation(&tx, &self.wallets, None)
             .unwrap_or_else(|err| panic!("{err}"))
             .expect("a wallet without a key is asked to sign");
+        if local {
+            wallet_flows::adapt::raise_local_leaf_floors(
+                &mut plan,
+                &self.wallets,
+                &self.leaf_marks,
+            );
+        }
         let (adapted, _) = run(wallet_flows::adapt::rebuild(&self.node, &tx, &plan))
             .unwrap_or_else(|err| panic!("{err}"));
         adapted

@@ -90,7 +90,7 @@ impl Device {
     }
 
     /// Start again from what the stores hold.
-    fn restart(&mut self) {
+    pub(super) fn restart(&mut self) {
         self.vault = Vault::new(self.vault_file.clone());
         self.vault.unlock("pw").unwrap();
         self.marks = LeafMarks::open(self.marks_file.clone());

@@ -789,6 +789,7 @@ fn the_shape_says_what_checks_would_join() {
     );
     let signature = vec![0; SchemeId::Ed25519.signature_len()];
     let advance = crate::wallets::vector::advance(
+        &crate::wallets::vector::PENDING_MESSAGE,
         u64::MAX,
         &[crate::wallets::vector::AdvanceEntry {
             scheme: SchemeId::Ed25519,
@@ -798,7 +799,23 @@ fn the_shape_says_what_checks_would_join() {
         }],
     )
     .unwrap();
-    assert_eq!(shape(vec![advance, vote(pk(1))]), ApprovalShape::Other);
+    let beside = |rest: Instruction| {
+        let mut all = advance.clone();
+        all.push(rest);
+        all
+    };
+    assert_eq!(shape(beside(vote(pk(1)))), ApprovalShape::Other);
+    // The account's `Verify` and the `Advance` around a `Passthrough` that
+    // carries the vote are the wrap, not something beside the vote.
+    assert_eq!(
+        shape(beside(
+            passthrough(SchemeId::Ed25519, &key, &[vote(pda)]).unwrap()
+        )),
+        ApprovalShape::Open(OpenApproval {
+            in_passthrough: true,
+            ..carried(&[pda])
+        })
+    );
 }
 
 fn stored() -> VaultTransaction {
@@ -988,6 +1005,7 @@ fn a_vector_members_checks_go_inside_its_passthrough() {
                 account,
                 scheme: SchemeId::Ed25519,
                 key: key.clone(),
+                nonce: [0; 32],
                 next_key: None,
             }],
             hot,
@@ -1003,12 +1021,17 @@ fn a_vector_members_checks_go_inside_its_passthrough() {
     let again = wrap(&with);
     let approval = all_pinned(&again, &[member], false);
     assert_eq!(approval.check.0.len(), 2);
-    // The `Advance` and one `Passthrough`, which runs the buffer hash, the
-    // check by CPI for the account, and the vote: nothing else.
+    // The account's `Verify`, the `Advance` and one `Passthrough`, which
+    // runs the buffer hash, the check by CPI for the account, and the vote:
+    // nothing else.
     let explained = read(&again);
-    assert_eq!(explained.instructions.len(), 2);
-    assert_eq!(explained.instructions[0].data[0], ADVANCE_DISCRIMINATOR);
-    let runs = &explained.instructions[1]
+    assert_eq!(explained.instructions.len(), 3);
+    assert_eq!(
+        explained.instructions[0].program_id,
+        SchemeId::Ed25519.verifier()
+    );
+    assert_eq!(explained.instructions[1].data[0], ADVANCE_DISCRIMINATOR);
+    let runs = &explained.instructions[2]
         .inner
         .as_ref()
         .unwrap()

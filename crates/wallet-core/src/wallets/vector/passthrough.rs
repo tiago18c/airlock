@@ -11,8 +11,8 @@
 //! ```
 //!
 //! Nothing in it depends on a signer's scheme, so it reads the same with or
-//! without knowing the accounts. A hash-based key's next key is in the
-//! `Advance`, not here.
+//! without knowing the accounts. A hash-based key's next key is in its
+//! `Verify`, not here.
 
 use super::instructions::{check_inner, MAX_PASSTHROUGH_SIGNERS};
 use super::{VectorError, PROGRAM_ID};
@@ -25,7 +25,7 @@ pub const PASSTHROUGH_DISCRIMINATOR: u8 = 1;
 /// One account a `Passthrough` runs as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PassthroughSigner {
-    /// The Vector account, which the `Advance` lists.
+    /// The Vector account, which the transaction's advance lists.
     pub account: Pubkey,
     /// It signs as its system PDA, for what only a System account can do.
     pub system: bool,

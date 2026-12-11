@@ -3,7 +3,8 @@
 //! Two sets ship. The core, [`BUILTIN_IDLS`], is compiled into the binary:
 //! the programs the wallet's own code builds instructions for (System, Stake,
 //! Token, Token-2022, compute budget, the Ed25519 signer, the two Squads
-//! programs and the Squads clear signing program, Vector). The IDLs of third-party programs, such as Raydium and
+//! programs and the Squads clear signing program, Vector and its five
+//! verifiers). The IDLs of third-party programs, such as Raydium and
 //! Orca, are in `resources/idls/` and ship as one compressed file beside the
 //! binary (the `idl-pack` crate, read by [`crate::idl::pack`]). Both become
 //! [`EmbeddedIdl`]s in the catalog, and read the same from there.
@@ -48,6 +49,19 @@ use std::sync::Arc;
 
 pub const ED25519_SIGNER_PROGRAM_ID: Pubkey =
     Pubkey::from_str_const("EdSigVfK1DkeMrjFNDMjwfQaJPhPTtX7jW8uPv3oKEgN");
+
+// The verifier programs of Vector's schemes, as `wallets::vector::SchemeId`
+// names them (a test checks they agree).
+const VECTOR_ED25519_VERIFIER_ID: Pubkey =
+    solana_pubkey::pubkey!("HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM");
+const VECTOR_FALCON512_VERIFIER_ID: Pubkey =
+    solana_pubkey::pubkey!("BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU");
+const VECTOR_MLDSA44_VERIFIER_ID: Pubkey =
+    solana_pubkey::pubkey!("6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh");
+const VECTOR_WINTERNITZ_VERIFIER_ID: Pubkey =
+    solana_pubkey::pubkey!("4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc");
+const VECTOR_XMSS_VERIFIER_ID: Pubkey =
+    solana_pubkey::pubkey!("8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp");
 
 /// What an embedded file was made from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,10 +177,14 @@ const fn hex32(text: &str) -> [u8; 32] {
 
 const DISPLAY_NODES: &str = "Display nodes added by hand.";
 
+/// The `changes` of a file that is, byte for byte, the document it was made
+/// from.
+const UNCHANGED: &str = "None: the file is the one the program publishes.";
+
 /// In this order on a tie between two files carrying the same additional
 /// program: the earlier file's entry is read. Files of the IDL pack come
 /// after these.
-pub static BUILTIN_IDLS: [BuiltinIdl; 10] = [
+pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
     BuiltinIdl {
         program_id: SYSTEM_PROGRAM_ID,
         name: "system",
@@ -260,8 +278,10 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 10] = [
         name: "squadsClearSigning",
         json: include_str!("../../idls/squads-clear-signing.json"),
         networks: DEVNET,
-        // The Anchor IDL of squads-cs-poc e4bc65c, published with this
-        // program's address since the upgrade of 2026-12-10.
+        // Devnet's program-metadata account publishes the Anchor IDL of the
+        // build running there since 2026-12-11 (slot 531951820):
+        // squads-cs-poc's `idl/squads_clear_signing.json` at babe507 (branch
+        // assert-program-deploy-slot), which adds `assertProgramDeploySlot`.
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
@@ -272,6 +292,10 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 10] = [
                   and the instructions sysvar has its address as a default. Display nodes \
                   added by hand.",
     },
+    // Vector and its five verifiers publish, in their program-metadata
+    // accounts on devnet, the `idl/` files of github.com/tiago18c/vector at
+    // c196ab8 (branch airlock/adapter), display nodes included. These files
+    // are those bytes.
     BuiltinIdl {
         program_id: VECTOR_PROGRAM_ID,
         name: "vector",
@@ -280,9 +304,69 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 10] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "3d667563806876998f3823f2c6e6da32cfbf32501864f661f54f2ebf0f53237b",
+            "fb0ced6fff88fa5ab25190aa1a7cd8ce7ea0a9c5a70c37625b3340c84e4564d0",
         ),
-        changes: DISPLAY_NODES,
+        changes: UNCHANGED,
+    },
+    BuiltinIdl {
+        program_id: VECTOR_ED25519_VERIFIER_ID,
+        name: "vectorEd25519",
+        json: include_str!("../../idls/vector-ed25519.json"),
+        networks: DEVNET,
+        source: on_chain(
+            IdlNetwork::Devnet,
+            IdlOrigin::ProgramMetadata,
+            "fbb7e61ff19090079d17a608c5d837da463b2dd4d09bec8745f9f16d521b03ea",
+        ),
+        changes: UNCHANGED,
+    },
+    BuiltinIdl {
+        program_id: VECTOR_FALCON512_VERIFIER_ID,
+        name: "vectorFalcon512",
+        json: include_str!("../../idls/vector-falcon512.json"),
+        networks: DEVNET,
+        source: on_chain(
+            IdlNetwork::Devnet,
+            IdlOrigin::ProgramMetadata,
+            "dba833b10dca056cd6058cb520bfcfe786dd709865b7b1c33f55a5f481b1b90b",
+        ),
+        changes: UNCHANGED,
+    },
+    BuiltinIdl {
+        program_id: VECTOR_MLDSA44_VERIFIER_ID,
+        name: "vectorMldsa44",
+        json: include_str!("../../idls/vector-mldsa44.json"),
+        networks: DEVNET,
+        source: on_chain(
+            IdlNetwork::Devnet,
+            IdlOrigin::ProgramMetadata,
+            "3c5489d37f504009f945ea850192e174e261f71cf6ec6e576e3b3d6ac59018a7",
+        ),
+        changes: UNCHANGED,
+    },
+    BuiltinIdl {
+        program_id: VECTOR_WINTERNITZ_VERIFIER_ID,
+        name: "vectorWinternitz",
+        json: include_str!("../../idls/vector-winternitz.json"),
+        networks: DEVNET,
+        source: on_chain(
+            IdlNetwork::Devnet,
+            IdlOrigin::ProgramMetadata,
+            "2623a5fe2637513d6c319b6aa23646ec6e74a45505f0d75071ceeb76418427a2",
+        ),
+        changes: UNCHANGED,
+    },
+    BuiltinIdl {
+        program_id: VECTOR_XMSS_VERIFIER_ID,
+        name: "vectorXmss",
+        json: include_str!("../../idls/vector-xmss.json"),
+        networks: DEVNET,
+        source: on_chain(
+            IdlNetwork::Devnet,
+            IdlOrigin::ProgramMetadata,
+            "55fb02db286b56fc93881a50f29e4b3c25bc34b536840713f92058465c6b1df4",
+        ),
+        changes: UNCHANGED,
     },
 ];
 
@@ -398,18 +482,15 @@ mod tests {
         }
     }
 
-    /// An embedded file is never the document it was made from: that would
-    /// be a file taken unchanged, which needs no source.
+    /// An embedded file is the document it was made from only when it was
+    /// taken unchanged, and says so. Any other was changed after it was
+    /// read, so its bytes are not the chain's.
     #[test]
-    fn a_source_on_chain_is_not_the_file_itself() {
+    fn a_source_on_chain_is_the_file_itself_only_when_taken_unchanged() {
         for idl in &BUILTIN_IDLS {
             if let Some(source) = idl.source.chain() {
-                assert_ne!(
-                    source.sha256,
-                    crate::idl::catalog::sha256_bytes(idl.json.as_bytes()),
-                    "{}",
-                    idl.name
-                );
+                let same = source.sha256 == crate::idl::catalog::sha256_bytes(idl.json.as_bytes());
+                assert_eq!(same, idl.changes == UNCHANGED, "{}", idl.name);
                 assert!(
                     matches!(
                         source.account,
@@ -419,6 +500,21 @@ mod tests {
                     idl.name
                 );
             }
+        }
+    }
+
+    /// The verifier IDs written here are the ones the wallet signs for.
+    #[test]
+    fn the_vector_verifier_ids_are_the_schemes_verifiers() {
+        use crate::wallets::vector::SchemeId;
+        for (id, scheme) in [
+            (VECTOR_ED25519_VERIFIER_ID, SchemeId::Ed25519),
+            (VECTOR_FALCON512_VERIFIER_ID, SchemeId::Falcon512),
+            (VECTOR_MLDSA44_VERIFIER_ID, SchemeId::MlDsa44),
+            (VECTOR_WINTERNITZ_VERIFIER_ID, SchemeId::Winternitz),
+            (VECTOR_XMSS_VERIFIER_ID, SchemeId::Xmss),
+        ] {
+            assert_eq!(id, scheme.verifier());
         }
     }
 

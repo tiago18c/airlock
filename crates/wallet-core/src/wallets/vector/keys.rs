@@ -1,5 +1,7 @@
 //! New keys for Held Vector authorities, and the hash-based keys rebuilt
-//! from the 32-byte seeds the vault keeps.
+//! from the 32-byte seeds the vault keeps. Each is the key as its holder
+//! has it; the identity its account stores is derived from it
+//! ([`identity`](super::identity)).
 //!
 //! Seeds made here come from the OS (`OsRng`) on each call.
 //!
@@ -15,41 +17,11 @@ use chacha20::ChaCha20;
 use falcon_rust::falcon512;
 use fips204::ml_dsa_44;
 use fips204::traits::SerDes;
-use k256::ecdsa::SigningKey;
-use k256::elliptic_curve::Generate;
 use rand::RngCore;
 use solana_pubkey::Pubkey;
 use solana_winternitz::hazmat::SecretKey as WinternitzSecret;
 use solana_xmss::hazmat::SecretKey as XmssSecret;
 use std::str::FromStr;
-
-/// A new secp256k1 key for a Held Vector authority: public identity, then
-/// the 32-byte secret kept in the record.
-pub fn new_secp256k1_authority() -> (Vec<u8>, Vec<u8>) {
-    let key = SigningKey::generate();
-    (secp256k1_identity(&key), key.to_bytes().to_vec())
-}
-
-/// The 33-byte compressed public key a secp256k1 account is known by.
-///
-/// Derived here rather than through `vector_core`, whose helpers take an older
-/// k256's key type.
-pub(crate) fn secp256k1_identity(key: &SigningKey) -> Vec<u8> {
-    key.verifying_key().to_sec1_point(true).as_bytes().to_vec()
-}
-
-/// The 20-byte Ethereum address an EIP-191 account is known by.
-pub(crate) fn eip191_identity(key: &SigningKey) -> Vec<u8> {
-    let uncompressed = key.verifying_key().to_sec1_point(false);
-    vector_core::eth_address_from_pubkey(uncompressed.as_bytes()).to_vec()
-}
-
-/// A new EIP-191 key for a Held Vector authority: Ethereum address, then the
-/// 32-byte secret kept in the record.
-pub fn new_eip191_authority() -> (Vec<u8>, Vec<u8>) {
-    let key = SigningKey::generate();
-    (eip191_identity(&key), key.to_bytes().to_vec())
-}
 
 /// A new ML-DSA-44 key for a Held Vector authority: public key, then the
 /// private key bytes kept in the record.
@@ -119,11 +91,7 @@ pub fn new_rotating_key(scheme: SchemeId) -> Option<(Vec<u8>, Vec<u8>)> {
     match scheme {
         SchemeId::Winternitz => Some(new_winternitz_authority()),
         SchemeId::Xmss => Some(new_xmss_authority()),
-        SchemeId::Ed25519
-        | SchemeId::Eip191
-        | SchemeId::Secp256k1
-        | SchemeId::Falcon512
-        | SchemeId::MlDsa44 => None,
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
     }
 }
 
@@ -135,8 +103,6 @@ pub fn new_held_key(scheme: SchemeId) -> (Vec<u8>, Vec<u8>) {
             let key = KeypairSigner::new_random();
             (key.pubkey().to_bytes().to_vec(), key.seed_bytes().to_vec())
         }
-        SchemeId::Secp256k1 => new_secp256k1_authority(),
-        SchemeId::Eip191 => new_eip191_authority(),
         SchemeId::MlDsa44 => new_mldsa44_authority(),
         SchemeId::Falcon512 => new_falcon512_authority(),
         SchemeId::Winternitz => new_winternitz_authority(),
@@ -145,7 +111,10 @@ pub fn new_held_key(scheme: SchemeId) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// A key of `scheme` as a person pastes it: an Ed25519 key in base58, any
-/// other in hex, with or without `0x`.
+/// other in hex, with or without `0x`. A key no account could sign for (an
+/// Ed25519 key of small order or in a second encoding, a Falcon-512 key that
+/// does not prepare) is refused: the program would make an account of it all
+/// the same, and nothing could ever move what it holds.
 pub fn parse_public_key(scheme: SchemeId, text: &str) -> Result<Vec<u8>, VectorError> {
     let text = text.trim();
     let bad = || VectorError::BadKeyText {
@@ -156,12 +125,7 @@ pub fn parse_public_key(scheme: SchemeId, text: &str) -> Result<Vec<u8>, VectorE
             .map_err(|_| bad())?
             .to_bytes()
             .to_vec(),
-        SchemeId::Eip191
-        | SchemeId::Secp256k1
-        | SchemeId::Falcon512
-        | SchemeId::MlDsa44
-        | SchemeId::Winternitz
-        | SchemeId::Xmss => {
+        SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Winternitz | SchemeId::Xmss => {
             let hex = text
                 .strip_prefix("0x")
                 .or_else(|| text.strip_prefix("0X"))

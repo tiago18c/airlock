@@ -1,16 +1,20 @@
-//! Wrapping for Vector accounts, the places of their signatures, and signing
-//! them. That what is built here lands is proven in `flow-tests`.
+//! Wrapping for Vector accounts, the places of their signatures, the
+//! message they name, and signing them. That what is built here lands is
+//! proven in `flow-tests`.
 
 use super::*;
 use crate::fixtures::{blockhash, pk, transfer};
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use crate::tx::builder::{compile_v1, NonceSpec};
 use crate::wallets::vector::{
-    address, parse_passthrough, signer_digest, system_pda, verify, PassthroughSigner, SchemeId,
-    VectorError, VectorKey, VectorSigner, PROGRAM_ID,
+    address, advance_message, parse_passthrough, read_advance, signed_message, system_pda, verify,
+    PassthroughSigner, SchemeId, VectorError, VectorKey, VectorSigner, PENDING_MESSAGE, PROGRAM_ID,
 };
 use solana_instruction::{AccountMeta, Instruction};
 use solana_sdk_ids::sysvar;
+
+/// The nonce every account of these tests is at, unless one says.
+const NONCE: [u8; 32] = [4; 32];
 
 /// An Ed25519 key, the account it controls and that account's system PDA,
 /// the wallet's address.
@@ -37,6 +41,7 @@ impl Owner {
             account: self.account,
             scheme: SchemeId::Ed25519,
             key: self.key.pubkey().to_bytes().to_vec(),
+            nonce: NONCE,
             next_key: None,
         }
     }
@@ -103,11 +108,24 @@ fn each_run_of_vector_instructions_becomes_one_passthrough_in_place() {
     let native = tx.native_instructions();
     let programs: Vec<Pubkey> = native.iter().map(|ix| ix.program_id).collect();
     let system = crate::ids::SYSTEM_PROGRAM_ID;
-    assert_eq!(programs, vec![PROGRAM_ID, PROGRAM_ID, system, PROGRAM_ID]);
+    let verifier = SchemeId::Ed25519.verifier();
+    assert_eq!(
+        programs,
+        vec![verifier, verifier, PROGRAM_ID, PROGRAM_ID, system, PROGRAM_ID]
+    );
     // The Advance lists the accounts in the order they were given, and so
-    // does a Passthrough that runs as both.
+    // do the Verifys before it and a Passthrough that runs as both.
     assert_eq!(vector_accounts(&tx), vec![b.account, a.account]);
-    let runs: Vec<(Vec<Pubkey>, usize)> = [1, 3]
+    assert_eq!(native[0].accounts[0].pubkey, b.account);
+    assert_eq!(native[1].accounts[0].pubkey, a.account);
+    // Both Verifys name the message of the transaction at both nonces.
+    let read = read_advance(&native).unwrap();
+    assert_ne!(read.named_message, PENDING_MESSAGE);
+    assert_eq!(
+        read.named_message,
+        advance_message(&native, &pk(1), &[NONCE, NONCE]).unwrap()
+    );
+    let runs: Vec<(Vec<Pubkey>, usize)> = [3, 5]
         .map(|at| {
             let read = parse_passthrough(&native[at]).unwrap();
             let runs_as = read.signers.iter().map(|signer| signer.account).collect();
@@ -138,7 +156,7 @@ fn system_instructions_run_unchanged_as_the_system_pda() {
         solana_system_interface::instruction::create_account(&owner.address, &pk(7), 1, 0, &pk(6)),
     ];
     let tx = wrapped(&[&owner], site.clone());
-    let inner = parse_passthrough(&tx.native_instructions()[1]).unwrap();
+    let inner = parse_passthrough(&tx.native_instructions()[2]).unwrap();
     assert_eq!(inner.instructions, site);
     assert_eq!(
         inner.signers,
@@ -225,12 +243,14 @@ fn two_mldsa44_signatures_do_not_fit_in_a_v1_transaction() {
             account: a_account,
             scheme: SchemeId::MlDsa44,
             key: a,
+            nonce: NONCE,
             next_key: None,
         },
         VectorWrap {
             account: b_account,
             scheme: SchemeId::MlDsa44,
             key: b,
+            nonce: NONCE,
             next_key: None,
         },
     ];
@@ -243,15 +263,25 @@ fn two_mldsa44_signatures_do_not_fit_in_a_v1_transaction() {
 }
 
 #[test]
-fn a_signature_goes_where_the_context_or_the_length_alone_puts_it() {
-    use crate::wallets::vector::{advance, AdvanceEntry};
+fn a_signature_goes_where_its_verify_says_whatever_the_context() {
+    use crate::wallets::vector::{advance, xmss_next_key, AdvanceEntry};
     let ed = [7u8; 32];
-    let ml = vec![5u8; SchemeId::MlDsa44.key_len()];
-    let ed_account = address(&PROGRAM_ID, SchemeId::Ed25519, &ed).unwrap();
-    let ml_account = address(&PROGRAM_ID, SchemeId::MlDsa44, &ml).unwrap();
+    let falcon = crate::wallets::vector::new_falcon512_authority().0;
+    let xmss = crate::wallets::vector::new_xmss_authority().0;
+    let accounts = [
+        address(&PROGRAM_ID, SchemeId::Ed25519, &ed).unwrap(),
+        address(&PROGRAM_ID, SchemeId::Falcon512, &falcon).unwrap(),
+        address(&PROGRAM_ID, SchemeId::Xmss, &xmss).unwrap(),
+    ];
     let zeros = |scheme: SchemeId| vec![0u8; scheme.signature_len()];
-    let (ed_zeros, ml_zeros) = (zeros(SchemeId::Ed25519), zeros(SchemeId::MlDsa44));
-    let instruction = advance(
+    let next = xmss_next_key(&xmss, 3).unwrap();
+    let (ed_zeros, falcon_zeros, xmss_zeros) = (
+        zeros(SchemeId::Ed25519),
+        zeros(SchemeId::Falcon512),
+        zeros(SchemeId::Xmss),
+    );
+    let instructions = advance(
+        &PENDING_MESSAGE,
         u64::MAX,
         &[
             AdvanceEntry {
@@ -261,39 +291,53 @@ fn a_signature_goes_where_the_context_or_the_length_alone_puts_it() {
                 signature: &ed_zeros,
             },
             AdvanceEntry {
-                scheme: SchemeId::MlDsa44,
-                key: &ml,
+                scheme: SchemeId::Falcon512,
+                key: &falcon,
                 next_key: &[],
-                signature: &ml_zeros,
+                signature: &falcon_zeros,
+            },
+            AdvanceEntry {
+                scheme: SchemeId::Xmss,
+                key: &xmss,
+                next_key: &next,
+                signature: &xmss_zeros,
             },
         ],
     )
     .unwrap();
-    let tx = decoded(pk(1), vec![instruction]);
+    let tx = decoded(pk(1), instructions);
 
-    // 64 + 2,420 could as well be 2,420 + 64.
-    let unknown = authority_slots(&tx);
-    assert!(unknown.iter().all(|slot| slot.place.is_none()));
-    let one = [VectorContext {
-        account: ml_account,
-        scheme: SchemeId::MlDsa44,
-        nonce: None,
-        key: None,
-        leaf_floor: 0,
-    }];
-    let known = authority_slots_in(&tx, &AuthContext { vector: &one });
-    let places: Vec<_> = known
+    // Each in its own Verify, after the flag and the next key, with nothing
+    // known of any account.
+    let places: Vec<_> = authority_slots(&tx)
         .iter()
-        .map(|slot| (slot.address, slot.place))
+        .map(|slot| {
+            (
+                slot.address,
+                slot.instruction,
+                slot.place,
+                slot.next_key_len,
+            )
+        })
         .collect();
     assert_eq!(
         places,
-        vec![(ed_account, Some((9, 64))), (ml_account, Some((73, 2420)))]
+        vec![
+            (accounts[0], 0, Some((1, 64)), 0),
+            (accounts[1], 1, Some((1, 666)), 0),
+            (accounts[2], 2, Some((46, 1037)), 45),
+        ]
+    );
+    // What the XMSS account holds next is read from its Verify, with its
+    // scheme from the verifier.
+    assert_eq!(
+        advance_next_keys(&tx),
+        vec![(accounts[2], SchemeId::Xmss, next)]
     );
 }
 
 #[test]
-fn a_signature_made_here_verifies_over_the_digest_and_needs_the_nonce() {
+fn a_signature_made_here_verifies_over_the_message_and_needs_every_nonce() {
     let owner = Owner::new();
     let tx = wrapped(&[&owner], vec![transfer(owner.address, pk(5), 42)]);
     let keys = [owner.signer()];
@@ -301,27 +345,30 @@ fn a_signature_made_here_verifies_over_the_digest_and_needs_the_nonce() {
     let unknown = sign_vector_authorizations(&tx.wire, &keys, &AuthContext::default());
     assert_eq!(unknown.unwrap_err(), SignError::NoNonce(owner.account));
 
-    let nonce = [4u8; 32];
-    let known = [owner.context(nonce)];
+    // At another nonce than the wrap read, the message is not the one the
+    // Verify names, and nothing is signed.
+    let moved = [owner.context([5; 32])];
+    assert_eq!(
+        sign_vector_authorizations(&tx.wire, &keys, &AuthContext { vector: &moved }).unwrap_err(),
+        SignError::Vector(VectorError::MessageMismatch)
+    );
+
+    let known = [owner.context(NONCE)];
     let ctx = AuthContext { vector: &known };
     let signed = sign_vector_authorizations(&tx.wire, &keys, &ctx).unwrap();
     assert_eq!(signed.signed, 1);
     let after = decode_v1_transaction(&signed.wire).unwrap();
     let slot = authority_slots_in(&after, &ctx)[0];
     assert_eq!((slot.signed, slot.verified), (true, Some(true)));
+    // Known to be over another message than the one these nonces make.
+    let checked_at_moved = authority_slots_in(&after, &AuthContext { vector: &moved })[0];
+    assert_eq!(checked_at_moved.verified, Some(false));
 
     // The same signature, checked by hand.
-    let message =
-        crate::wallets::vector::advance_message(&after.native_instructions(), &pk(1)).unwrap();
-    let signature = &after.instructions[0].data[9..73];
+    let message = advance_message(&after.native_instructions(), &pk(1), &[NONCE]).unwrap();
+    let signature = &after.instructions[0].data[1..65];
     let key = owner.key.pubkey().to_bytes();
-    verify(
-        SchemeId::Ed25519,
-        &key,
-        &signer_digest(&message, &nonce, &owner.account, &[]),
-        signature,
-    )
-    .unwrap();
+    verify(SchemeId::Ed25519, &key, &message, &[], signature).unwrap();
     // Signed already, so a second press signs nothing.
     let again = sign_vector_authorizations(&signed.wire, &keys, &ctx).unwrap();
     assert_eq!((again.signed, again.wire), (0, signed.wire));
@@ -331,20 +378,13 @@ fn a_signature_made_here_verifies_over_the_digest_and_needs_the_nonce() {
 fn a_signature_from_another_device_is_checked_against_the_nonce_and_the_key() {
     let owner = Owner::new();
     let tx = wrapped(&[&owner], vec![transfer(owner.address, pk(5), 42)]);
-    let nonce = [4u8; 32];
-    let known = [owner.context(nonce)];
+    let known = [owner.context(NONCE)];
     let ctx = AuthContext { vector: &known };
-    let message =
-        crate::wallets::vector::advance_message(&tx.native_instructions(), &pk(1)).unwrap();
     let sign_at = |nonce: &[u8; 32]| {
+        let message = advance_message(&tx.native_instructions(), &pk(1), &[*nonce]).unwrap();
         owner
             .key
-            .try_sign_message(&crate::wallets::vector::signed_message(&signer_digest(
-                &message,
-                nonce,
-                &owner.account,
-                &[],
-            )))
+            .try_sign_message(&signed_message(&message))
             .unwrap()
             .as_ref()
             .to_vec()
@@ -357,15 +397,15 @@ fn a_signature_from_another_device_is_checked_against_the_nonce_and_the_key() {
     let stale = insert(&[3; 32], &sign_at(&[3; 32]), &ctx).unwrap_err();
     assert!(stale.to_string().contains("another nonce"), "{stale}");
     // Made over something else.
-    let wrong = insert(&nonce, &sign_at(&[3; 32]), &ctx).unwrap_err();
+    let wrong = insert(&NONCE, &sign_at(&[3; 32]), &ctx).unwrap_err();
     assert_eq!(
         wrong,
         SignError::Vector(VectorError::DoesNotVerify { scheme: "Ed25519" })
     );
     // Too short for its place.
-    assert!(insert(&nonce, &[1; 63], &ctx).is_err());
+    assert!(insert(&NONCE, &[1; 63], &ctx).is_err());
 
-    let placed = insert(&nonce, &sign_at(&nonce), &ctx).unwrap();
+    let placed = insert(&NONCE, &sign_at(&NONCE), &ctx).unwrap();
     let slot = authority_slots_in(&decode_v1_transaction(&placed.wire).unwrap(), &ctx)[0];
     assert_eq!((slot.signed, slot.verified), (true, Some(true)));
 
@@ -376,6 +416,50 @@ fn a_signature_from_another_device_is_checked_against_the_nonce_and_the_key() {
     // And the one that knows them finds it does not verify.
     let checked = authority_slots_in(&decode_v1_transaction(&blind.wire).unwrap(), &ctx)[0];
     assert_eq!(checked.verified, Some(false));
+}
+
+#[test]
+fn a_signature_is_not_checked_without_every_other_signers_nonce() {
+    let (a, b) = (Owner::new(), Owner::new());
+    let tx = wrapped(
+        &[&a, &b],
+        vec![transfer(a.address, pk(5), 1), transfer(b.address, pk(6), 2)],
+    );
+    let message = advance_message(&tx.native_instructions(), &pk(1), &[NONCE, NONCE]).unwrap();
+    let signature = b
+        .key
+        .try_sign_message(&signed_message(&message))
+        .unwrap()
+        .as_ref()
+        .to_vec();
+    // Only b's nonce and key are known here: written, not checked.
+    let only_b = [b.context(NONCE)];
+    let placed = insert_vector_signature(
+        &tx.wire,
+        &b.account,
+        &NONCE,
+        &signature,
+        &AuthContext { vector: &only_b },
+    )
+    .unwrap();
+    let after = decode_v1_transaction(&placed.wire).unwrap();
+    let slots = authority_slots_in(&after, &AuthContext { vector: &only_b });
+    assert_eq!((slots[1].signed, slots[1].verified), (true, None));
+    // With a's nonce too, it is.
+    let both = [a.context(NONCE), b.context(NONCE)];
+    let slots = authority_slots_in(&after, &AuthContext { vector: &both });
+    assert_eq!((slots[1].signed, slots[1].verified), (true, Some(true)));
+    // And one made over another message is refused there.
+    let mut bad = signature.clone();
+    bad[0] ^= 1;
+    assert!(insert_vector_signature(
+        &tx.wire,
+        &b.account,
+        &NONCE,
+        &bad,
+        &AuthContext { vector: &both }
+    )
+    .is_err());
 }
 
 /// Instructions next to each other that different Vector accounts sign run
@@ -402,26 +486,66 @@ fn adjacent_vector_instructions_share_one_passthrough() {
     let wire = wrap_for_vector(&tx, &both, pk(1), blockhash(2), 1_000).unwrap();
     let wrapped = decode_v1_transaction(&wire).unwrap();
     let native = wrapped.native_instructions();
-    // Advance, one Passthrough for the first three, the plain transfer, and
-    // a Passthrough for the last.
-    assert_eq!(native.len(), 4);
-    let first = parse_passthrough(&native[1]).unwrap();
+    // Two Verifys, the Advance, one Passthrough for the first three, the
+    // plain transfer, and a Passthrough for the last.
+    assert_eq!(native.len(), 6);
+    let first = parse_passthrough(&native[3]).unwrap();
     let runs_as: Vec<Pubkey> = first.signers.iter().map(|signer| signer.account).collect();
     assert_eq!(runs_as, vec![a.account, b.account]);
     assert_eq!(first.instructions.len(), 3);
-    assert_eq!(native[2].program_id, solana_system_interface::program::ID);
-    let last = parse_passthrough(&native[3]).unwrap();
+    assert_eq!(native[4].program_id, solana_system_interface::program::ID);
+    let last = parse_passthrough(&native[5]).unwrap();
     assert_eq!(last.signers.len(), 1);
     assert_eq!(last.signers[0].account, b.account);
 }
 
 #[test]
-fn a_note_moves_the_nonce_and_floor_but_not_the_scheme() {
+fn a_note_moves_the_nonce_and_floor_and_the_scheme_is_the_transactions() {
     use crate::transport::protocol::ContextAuthorization;
-    let (read, held, new) = (pk(60), pk(61), pk(62));
-    let note = |account: Pubkey, scheme: SchemeId| ContextAuthorization {
+    use crate::wallets::vector::{advance, xmss_next_key, AdvanceEntry};
+    let xmss = crate::wallets::vector::new_xmss_authority().0;
+    let falcon = crate::wallets::vector::new_falcon512_authority().0;
+    let ed = [7u8; 32];
+    let read = address(&PROGRAM_ID, SchemeId::Xmss, &xmss).unwrap();
+    let new = address(&PROGRAM_ID, SchemeId::Falcon512, &falcon).unwrap();
+    let held = address(&PROGRAM_ID, SchemeId::Ed25519, &ed).unwrap();
+    let next = xmss_next_key(&xmss, 1).unwrap();
+    let zeros = |scheme: SchemeId| vec![0u8; scheme.signature_len()];
+    let (xz, fz, ez) = (
+        zeros(SchemeId::Xmss),
+        zeros(SchemeId::Falcon512),
+        zeros(SchemeId::Ed25519),
+    );
+    let tx = decoded(
+        pk(1),
+        advance(
+            &PENDING_MESSAGE,
+            u64::MAX,
+            &[
+                AdvanceEntry {
+                    scheme: SchemeId::Xmss,
+                    key: &xmss,
+                    next_key: &next,
+                    signature: &xz,
+                },
+                AdvanceEntry {
+                    scheme: SchemeId::Falcon512,
+                    key: &falcon,
+                    next_key: &[],
+                    signature: &fz,
+                },
+                AdvanceEntry {
+                    scheme: SchemeId::Ed25519,
+                    key: &ed,
+                    next_key: &[],
+                    signature: &ez,
+                },
+            ],
+        )
+        .unwrap(),
+    );
+    let note = |account: Pubkey| ContextAuthorization {
         account: account.to_bytes(),
-        scheme: scheme.byte(),
         nonce: [4; 32],
         leaf_floor: 9,
     };
@@ -432,31 +556,283 @@ fn a_note_moves_the_nonce_and_floor_but_not_the_scheme() {
         key: Some(vec![2; 3]),
         leaf_floor: 0,
     }];
-    let recorded = |account: &Pubkey| (*account == held).then_some(SchemeId::Xmss);
+    let recorded_as =
+        |scheme: SchemeId| move |account: &Pubkey| (*account == held).then_some(scheme);
 
+    // An account the transaction does not advance is left out.
     overlay_note(
         &mut known,
-        &[note(read, SchemeId::Xmss), note(new, SchemeId::MlDsa44)],
-        recorded,
+        &tx,
+        &[note(read), note(new), note(pk(99))],
+        recorded_as(SchemeId::Ed25519),
     )
     .unwrap();
+    assert_eq!(known.len(), 2);
     assert_eq!(known[0].nonce, Some([4; 32]));
     assert_eq!(known[0].leaf_floor, 9);
     assert_eq!(known[0].key, Some(vec![2; 3]));
-    assert_eq!(known[1].account, new);
+    assert_eq!(
+        (known[1].account, known[1].scheme, known[1].key.clone()),
+        (new, SchemeId::Falcon512, None)
+    );
+    assert_eq!(notes_for(&tx, &[note(held)])[0].scheme, SchemeId::Ed25519);
 
-    // Another scheme than what was read, or than the wallet here, is
-    // refused, and nothing of that note is taken.
-    let before = known.clone();
-    for (account, scheme) in [(read, SchemeId::Ed25519), (held, SchemeId::Ed25519)] {
-        let mut changed = before.clone();
-        changed[0].leaf_floor = 0;
-        let refused = overlay_note(
-            &mut changed,
-            &[note(new, SchemeId::MlDsa44), note(account, scheme)],
-            recorded,
-        );
-        assert!(matches!(refused, Err(VectorError::NoteScheme(at)) if at == account));
-        assert_eq!(changed[0].leaf_floor, 0);
-    }
+    // A transaction that names another verifier than what was read, or than
+    // the wallet here, is refused, and nothing of that note is taken.
+    let mut read_as_ed = known.clone();
+    read_as_ed[0].scheme = SchemeId::Ed25519;
+    read_as_ed[0].leaf_floor = 0;
+    let refused = overlay_note(
+        &mut read_as_ed,
+        &tx,
+        &[note(new), note(read)],
+        recorded_as(SchemeId::Ed25519),
+    );
+    assert!(matches!(refused, Err(VectorError::NoteScheme(at)) if at == read));
+    assert_eq!(read_as_ed[0].leaf_floor, 0);
+    let mut changed = known.clone();
+    changed[0].leaf_floor = 0;
+    let refused = overlay_note(
+        &mut changed,
+        &tx,
+        &[note(read), note(held)],
+        recorded_as(SchemeId::Xmss),
+    );
+    assert!(matches!(refused, Err(VectorError::NoteScheme(at)) if at == held));
+    assert_eq!(changed[0].leaf_floor, 0);
+}
+
+#[test]
+fn a_note_carries_every_nonce_and_no_scheme() {
+    let owner = Owner::new();
+    let tx = wrapped(&[&owner], vec![transfer(owner.address, pk(5), 42)]);
+    let known = [owner.context(NONCE)];
+    let notes = authorizations_for_note(&known);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        (notes[0].account, notes[0].nonce),
+        (owner.account.to_bytes(), NONCE)
+    );
+    let back = VectorContext::from_note(&notes[0], &tx).unwrap();
+    assert_eq!(back.scheme, SchemeId::Ed25519);
+    assert_eq!((back.nonce, back.key.clone()), (Some(NONCE), None));
+    // With what the note says alone, another device signs.
+    let signed = sign_vector_authorizations(
+        &tx.wire,
+        &[owner.signer()],
+        &AuthContext { vector: &[back] },
+    )
+    .unwrap();
+    assert_eq!(signed.signed, 1);
+}
+
+#[test]
+fn an_xmss_wrap_names_the_leaf_after_the_floor_or_a_new_key_at_zero() {
+    use crate::wallets::vector::{split_xmss, XMSS_LEAVES};
+    let key = crate::wallets::vector::new_xmss_authority().0;
+    let named = xmss_keep(&key, 7).unwrap();
+    assert_eq!(split_xmss(&named), Some((key.as_slice(), 8)));
+    assert_eq!(xmss_leaf_named(&key, &named), Some(7));
+    assert_eq!(
+        xmss_keep(&key, XMSS_LEAVES - 1).unwrap_err(),
+        VectorError::TreeExhausted
+    );
+    let other = crate::wallets::vector::new_xmss_authority().0;
+    let rotated = xmss_rotate(&other).unwrap();
+    assert_eq!(split_xmss(&rotated), Some((other.as_slice(), 0)));
+    assert_eq!(xmss_leaf_named(&key, &rotated), None);
+    assert_eq!(xmss_leaf_named(&other, &rotated), None);
+}
+
+#[test]
+fn a_submit_signed_after_the_wrap_names_the_new_message() {
+    use crate::wallets::programmatic::{programmatic_signer_address, ExecutorNonce};
+    let owner = Owner::new();
+    let authority = KeypairSigner::new_random();
+    let programmatic = programmatic_signer_address(&authority.pubkey());
+    let site = decoded(
+        pk(1),
+        vec![
+            transfer(programmatic, pk(2), 5),
+            transfer(owner.address, pk(3), 6),
+        ],
+    );
+    let submitted = wrap_for_programmatic(
+        &site,
+        &[authority.pubkey()],
+        ExecutorNonce {
+            account: pk(9),
+            authority: programmatic,
+            value: blockhash(3),
+        },
+        pk(1),
+        blockhash(1),
+    )
+    .unwrap();
+    let wire = wrap_for_vector(
+        &decode_v1_transaction(&submitted).unwrap(),
+        &[owner.wrap()],
+        pk(1),
+        blockhash(2),
+        1_000,
+    )
+    .unwrap();
+    let named = |wire: &[u8]| {
+        let tx = decode_v1_transaction(wire).unwrap();
+        let read = read_advance(&tx.native_instructions()).unwrap();
+        let made = advance_message(&tx.native_instructions(), &pk(1), &[NONCE]).unwrap();
+        (read.named_message, made)
+    };
+    let (before, made) = named(&wire);
+    assert_eq!(before, made);
+    // The Vector key waits for the Submit.
+    let known = [owner.context(NONCE)];
+    let ctx = AuthContext { vector: &known };
+    assert_eq!(
+        sign_vector_authorizations(&wire, &[owner.signer()], &ctx)
+            .unwrap()
+            .signed,
+        0
+    );
+
+    // Without the nonce, the Verify still names the message from before.
+    let blind = sign_authorizations(&wire, &[&authority]).unwrap();
+    let (stale, made) = named(&blind.wire);
+    assert_eq!(stale, before);
+    assert_ne!(stale, made);
+    assert_eq!(
+        sign_vector_authorizations(&blind.wire, &[owner.signer()], &ctx).unwrap_err(),
+        SignError::Vector(VectorError::MessageMismatch)
+    );
+
+    // With it, the Verify names the message the Submit's signature makes,
+    // and the Vector key signs it.
+    let submitted = sign_authorizations_in(&wire, &[&authority], &ctx).unwrap();
+    let (renamed, made) = named(&submitted.wire);
+    assert_eq!(renamed, made);
+    assert_ne!(renamed, before);
+    let signed = sign_vector_authorizations(&submitted.wire, &[owner.signer()], &ctx).unwrap();
+    assert_eq!(signed.signed, 1);
+    let slot = authority_slots_in(&decode_v1_transaction(&signed.wire).unwrap(), &ctx)
+        .into_iter()
+        .find(|slot| slot.address == owner.account)
+        .unwrap();
+    assert_eq!(slot.verified, Some(true));
+}
+
+/// A key device that asked for another leaf: the transaction names it for
+/// the XMSS account, every `Verify` names the message that makes, and every
+/// signature made before is cleared, a co-signer's too. What the account
+/// may not sign with is refused before anything changes.
+#[test]
+fn an_xmss_account_is_named_at_the_leaf_its_key_device_asked_for() {
+    use crate::wallets::vector::{new_xmss_authority, split_xmss, XMSS_FORCE_ROTATE_USED};
+    let other = Owner::new();
+    let key = new_xmss_authority().0;
+    let account = address(&PROGRAM_ID, SchemeId::Xmss, &key).unwrap();
+    let xmss = VectorWrap {
+        account,
+        scheme: SchemeId::Xmss,
+        key: key.clone(),
+        nonce: NONCE,
+        next_key: Some(xmss_keep(&key, 3).unwrap()),
+    };
+    let site = decoded(
+        pk(1),
+        vec![
+            transfer(other.address, pk(5), 42),
+            transfer(system_pda(&account), pk(6), 7),
+        ],
+    );
+    let wire = wrap_for_vector(&site, &[other.wrap(), xmss], pk(1), blockhash(2), 1_000).unwrap();
+    let context = |floor: u32, held: &[u8]| VectorContext {
+        account,
+        scheme: SchemeId::Xmss,
+        nonce: Some(NONCE),
+        key: Some(held.to_vec()),
+        leaf_floor: floor,
+    };
+    let known = [other.context(NONCE), context(3, &key)];
+    let ctx = AuthContext { vector: &known };
+    // The co-signer signs first, and the fee payer's slot is filled.
+    let signed = sign_vector_authorizations(&wire, &[other.signer()], &ctx).unwrap();
+    assert_eq!(signed.signed, 1);
+    let tx = decode_v1_transaction(&signed.wire).unwrap();
+    assert_eq!(
+        xmss_leaves(&tx),
+        vec![XmssLeaf {
+            account,
+            leaf: 3,
+            signed: false
+        }]
+    );
+
+    let named = name_xmss_leaf(&tx, &ctx, &account, 9).unwrap();
+    let after = decode_v1_transaction(&named).unwrap();
+    assert_eq!(
+        xmss_leaves(&after),
+        vec![XmssLeaf {
+            account,
+            leaf: 9,
+            signed: false
+        }]
+    );
+    let read = read_advance(&after.native_instructions()).unwrap();
+    assert_eq!(
+        split_xmss(read.signer(&account).unwrap().next_key.as_deref().unwrap()),
+        Some((key.as_slice(), 10))
+    );
+    let made = advance_message(&after.native_instructions(), &pk(1), &[NONCE, NONCE]).unwrap();
+    assert_eq!(read.named_message, made);
+    assert!(read.signers.iter().all(|signer| !signer.signed()));
+    assert!(after.signers.iter().all(|slot| !slot.filled));
+    // Nothing else moved: the same instructions but the Verifys.
+    let without_verifys = |tx: &DecodedTx| {
+        let read = read_advance(&tx.native_instructions()).unwrap();
+        tx.native_instructions()
+            .into_iter()
+            .enumerate()
+            .filter(|(at, _)| !read.verifies().contains(at))
+            .map(|(_, ix)| ix)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(without_verifys(&after), without_verifys(&tx));
+    // The co-signer signs the new message.
+    let again = sign_vector_authorizations(&named, &[other.signer()], &ctx).unwrap();
+    assert_eq!(again.signed, 1);
+
+    // Below what the chain says is used.
+    assert_eq!(
+        name_xmss_leaf(&tx, &ctx, &account, 2).unwrap_err(),
+        SignError::Vector(VectorError::LeafBelowChain {
+            account,
+            leaf: 2,
+            lowest: 3
+        })
+    );
+    // Among the leaves kept for a rotation.
+    assert_eq!(
+        name_xmss_leaf(&tx, &ctx, &account, XMSS_FORCE_ROTATE_USED).unwrap_err(),
+        SignError::Vector(VectorError::LeafKeptForRotation {
+            account,
+            leaf: XMSS_FORCE_ROTATE_USED
+        })
+    );
+    // The account moved to another key since.
+    let moved = [other.context(NONCE), context(0, &new_xmss_authority().0)];
+    assert_eq!(
+        name_xmss_leaf(&tx, &AuthContext { vector: &moved }, &account, 9).unwrap_err(),
+        SignError::Vector(VectorError::KeyMoved(account))
+    );
+    // A co-signer's nonce is needed to name the message.
+    let without = [context(3, &key)];
+    assert_eq!(
+        name_xmss_leaf(&tx, &AuthContext { vector: &without }, &account, 9).unwrap_err(),
+        SignError::NoNonce(other.account)
+    );
+    // An account that keeps no XMSS key names no leaf.
+    assert_eq!(
+        name_xmss_leaf(&tx, &ctx, &other.account, 9).unwrap_err(),
+        SignError::Vector(VectorError::NoLeafNamed(other.account))
+    );
 }

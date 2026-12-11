@@ -65,11 +65,10 @@ pub enum ContextPinMatch {
 /// the bytes only when [`note_supplies_accounts`] says the pin allows it.
 ///
 /// `schemes` is what is known of each Vector account: from a context note's
-/// authorizations, a rebuild, or a wallet record. The `Advance` lays out its
-/// accounts by scheme, so the key a Winternitz or XMSS account moves to is
-/// read only when the schemes are known. `keys` are the keys accounts hold
-/// now, read from the chain, which tell an XMSS account keeping its key from
-/// one moving to another.
+/// authorizations, a rebuild, or a wallet record. `keys` are the keys
+/// accounts hold now, read from the chain. Neither is needed to read an
+/// advance any more: each account's `Verify` names its verifier, and what
+/// it holds next.
 #[derive(Clone, Debug, Default)]
 pub struct DisplayNote {
     pub pins: Vec<(Pubkey, [u8; 32])>,
@@ -250,19 +249,17 @@ pub struct RunsAs {
     pub account: Pubkey,
     /// It signs as its system PDA, this address, instead of as itself.
     pub system: Option<Pubkey>,
-    /// What the transaction's `Advance` does to the key that controls it.
+    /// What the transaction's advance does to the key that controls it.
     pub next_key: Option<NextKey>,
 }
 
 /// The key a Winternitz or XMSS account signs with after the transaction, as
-/// its `Advance` names it.
+/// its `Verify` names it. An XMSS account that keeps its key, at its next
+/// leaf, has none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NextKey {
-    /// A new key takes over the account.
+    /// A new key takes over the account: 41 bytes, as its holder has it.
     Replaces(Vec<u8>),
-    /// An XMSS key that replaces the one the account holds unless it is that
-    /// same key, which is not known here.
-    Names(Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -8,7 +8,7 @@ use crate::transport::protocol::{
     ContextAccount, ContextAuthorization, ContextPin, ProtocolError, TxContext, MAX_ACCOUNTS,
 };
 use crate::tx::decode::DecodedTx;
-use crate::wallets::relay::{authorizations_for_note, VectorContext};
+use crate::wallets::relay::{authorizations_for_note, notes_for, VectorContext};
 use solana_pubkey::Pubkey;
 use std::collections::HashMap;
 
@@ -23,7 +23,9 @@ pub fn context_note(store: &dyn IdlCatalog, tx: &DecodedTx) -> Result<TxContext,
 }
 
 /// [`context_note`], also carrying what `known` says of each Vector account
-/// so another device can place and sign their authorizations.
+/// so another device can sign their authorizations: the nonce of each, which
+/// every signer needs of every other, and its leaf floor. Each account's
+/// scheme is in the transaction, the verifier of its `Verify`.
 pub fn context_note_for(
     store: &dyn IdlCatalog,
     tx: &DecodedTx,
@@ -38,12 +40,7 @@ pub fn context_note_with(
     tx: &DecodedTx,
     authorizations: &[ContextAuthorization],
 ) -> Result<TxContext, ProtocolError> {
-    let note = DisplayNote::default().with_vector_schemes(
-        &authorizations
-            .iter()
-            .filter_map(VectorContext::from_note)
-            .collect::<Vec<_>>(),
-    );
+    let note = DisplayNote::default().with_vector_schemes(&notes_for(tx, authorizations));
     let pins: Vec<ContextPin> = programs_of(store, tx, &note)
         .iter()
         .filter_map(|line| {
@@ -95,13 +92,9 @@ pub fn display_note(tx: &DecodedTx, context: Option<&TxContext>) -> DisplayNote 
                 .iter()
                 .map(|account| (Pubkey::new_from_array(account.pubkey), account.data.clone()))
                 .collect(),
-            schemes: context
-                .authorizations
-                .iter()
-                .filter_map(|authorization| {
-                    VectorContext::from_note(authorization)
-                        .map(|known| (known.account, known.scheme))
-                })
+            schemes: notes_for(tx, &context.authorizations)
+                .into_iter()
+                .map(|known: VectorContext| (known.account, known.scheme))
                 .collect(),
             // A note carries no keys.
             keys: HashMap::new(),
@@ -188,29 +181,64 @@ mod tests {
     }
 
     #[test]
-    fn a_note_carries_vector_authorizations_without_their_keys() {
-        use crate::wallets::relay::VectorContext;
-        use crate::wallets::vector::SchemeId;
+    fn a_note_carries_vector_authorizations_without_their_keys_or_schemes() {
+        use crate::wallets::relay::{wrap_for_vector, VectorContext, VectorWrap};
+        use crate::wallets::vector::{address, SchemeId, PROGRAM_ID};
 
         let payer = Pubkey::new_from_array([1; 32]);
-        let other = Pubkey::new_from_array([2; 32]);
-        let tx = decode_v1_transaction(&unsigned(payer, other)).unwrap();
+        let key = [9u8; 32];
+        let account = address(&PROGRAM_ID, SchemeId::Ed25519, &key).unwrap();
+        let site = decode_v1_transaction(
+            &compile(
+                payer,
+                vec![transfer(
+                    crate::wallets::vector::system_pda(&account),
+                    payer,
+                    5,
+                )],
+            )
+            .wire,
+        )
+        .unwrap();
+        let wire = wrap_for_vector(
+            &site,
+            &[VectorWrap {
+                account,
+                scheme: SchemeId::Ed25519,
+                key: key.to_vec(),
+                nonce: [4; 32],
+                next_key: None,
+            }],
+            payer,
+            crate::fixtures::blockhash(2),
+            1_000,
+        )
+        .unwrap();
+        let tx = decode_v1_transaction(&wire).unwrap();
         let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new());
         let known = [VectorContext {
-            account: Pubkey::new_from_array([3; 32]),
+            account,
             scheme: SchemeId::Ed25519,
             nonce: Some([4; 32]),
-            key: Some(vec![9; 32]),
+            key: Some(key.to_vec()),
             leaf_floor: 7,
         }];
 
         let context = context_note_for(&store, &tx, &known).unwrap();
         assert_eq!(context.authorizations.len(), 1);
-        assert_eq!(context.authorizations[0].scheme, SchemeId::Ed25519.byte());
         assert_eq!(context.authorizations[0].nonce, [4; 32]);
         assert_eq!(context.authorizations[0].leaf_floor, 7);
-        let back = VectorContext::from_note(&context.authorizations[0]).unwrap();
+        // The scheme comes back from the transaction's Verify.
+        let back = VectorContext::from_note(&context.authorizations[0], &tx).unwrap();
         assert_eq!(back.key, None);
         assert_eq!(back.nonce, Some([4; 32]));
+        assert_eq!(back.scheme, SchemeId::Ed25519);
+        assert_eq!(
+            display_note(&tx, Some(&context)).schemes.get(&account),
+            Some(&SchemeId::Ed25519)
+        );
+        // For a transaction that does not advance the account, a note says
+        // nothing of it.
+        assert!(VectorContext::from_note(&context.authorizations[0], &site).is_none());
     }
 }

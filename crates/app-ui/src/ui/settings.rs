@@ -272,7 +272,7 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
                     }
                 }
                 p { class: "hint wordy",
-                    "A Vector wallet is an account of the Vector program, controlled by a key of one of several schemes: Ed25519, secp256k1, an Ethereum address, or a post-quantum key. The program is new. Off, the app does not offer Vector wallets to add, does not show them to sites, and does not build transactions for them. Vector wallets already added stay listed, and a transaction that uses one is still explained."
+                    "A Vector wallet is an account of the Vector program, controlled by a key of one of several schemes: Ed25519 or a post-quantum key (Falcon-512, ML-DSA-44, Winternitz or XMSS). The program is new. Off, the app does not offer Vector wallets to add, does not show them to sites, and does not build transactions for them. Vector wallets already added stay listed, and a transaction that uses one is still explained."
                 }
             }
 

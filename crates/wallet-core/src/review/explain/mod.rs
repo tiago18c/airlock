@@ -7,8 +7,8 @@
 //! Squads vault, what a Squads clear signing check says a proposal holds, a
 //! Vector `Passthrough`, a transaction added to a Realms proposal. Those are
 //! opened and explained the same way, level by level.
-//! Each opens from its own bytes. What a Vector `Advance` does to a
-//! hash-based key is read with the accounts' schemes, when they are known.
+//! Each opens from its own bytes. What a Vector advance does to a hash-based
+//! key is read from the `Verify` of each account, which its verifier names.
 
 use crate::idl::catalog::{IdlCatalog, IdlCheck, IdlOrigin};
 use crate::tx::decode::DecodedTx;
@@ -17,9 +17,11 @@ use crate::wallets::programmatic::{
     message_instructions, programmatic_signer_address, Execution, Submission, SubmitRole,
     ED25519_SIGNER_PROGRAM_ID,
 };
-use crate::wallets::relay::{advance_next_keys, AuthContext, VectorContext};
 use crate::wallets::squads::{ProposalCheck, StoredTransaction, SyncExecution};
-use crate::wallets::vector::{parse_passthrough, SchemeId, PASSTHROUGH_DISCRIMINATOR, PROGRAM_ID};
+use crate::wallets::vector::{
+    advance_valid_until, parse_passthrough, read_advance, split_xmss, NEVER_EXPIRES,
+    PASSTHROUGH_DISCRIMINATOR, PROGRAM_ID,
+};
 use codama_dynamic_client::{
     get_instruction_display, required_accounts_for_display, IntentBody, IntentSpan, ProgramClient,
 };
@@ -48,33 +50,31 @@ fn is_vector_passthrough(instruction: &Instruction) -> bool {
         && instruction.data.first() == Some(&PASSTHROUGH_DISCRIMINATOR)
 }
 
-/// What the transaction's `Advance` does to the key of each Winternitz and
-/// XMSS account it lists, as far as its layout can be read: from the schemes
-/// in `note`, or from the data's length when that allows one reading.
-fn key_changes(tx: &DecodedTx, note: &DisplayNote) -> HashMap<Pubkey, NextKey> {
-    let known: Vec<VectorContext> = note
-        .schemes
-        .iter()
-        .map(|(account, scheme)| VectorContext {
-            account: *account,
-            scheme: *scheme,
-            nonce: None,
-            key: note.keys.get(account).cloned(),
-            leaf_floor: 0,
-        })
-        .collect();
-    advance_next_keys(tx, &AuthContext { vector: &known })
+/// What the transaction's advance does to the key of each Winternitz and
+/// XMSS account it lists, as each account's `Verify` names it. A Winternitz
+/// account always moves to the key named. An XMSS account names itself at a
+/// leaf: the same key at the leaf after the one that signs, which changes
+/// nothing a person needs to see, or another key at leaf 0, which takes over
+/// (the verifier refuses any other).
+fn key_changes(tx: &DecodedTx) -> HashMap<Pubkey, NextKey> {
+    let Ok(advance) = read_advance(&tx.native_instructions()) else {
+        return HashMap::new();
+    };
+    advance
+        .signers
         .into_iter()
-        .filter_map(|(account, scheme, next)| {
-            let change = match (scheme, note.keys.get(&account)) {
-                // XMSS names the key it holds to keep it.
-                (SchemeId::Xmss, Some(current)) if *current == next => return None,
-                (SchemeId::Xmss, Some(_)) => NextKey::Replaces(next),
-                (SchemeId::Xmss, None) => NextKey::Names(next),
-                // A Winternitz key signs once, so the account always moves.
-                _ => NextKey::Replaces(next),
+        .filter_map(|signer| {
+            let next = signer.next_key?;
+            let scheme = signer.scheme?;
+            let change = if scheme.always_rotates() {
+                NextKey::Replaces(next)
+            } else {
+                match split_xmss(&next)? {
+                    (key, 0) => NextKey::Replaces(key.to_vec()),
+                    (_, _) => return None,
+                }
             };
-            Some((account, change))
+            Some((signer.account, change))
         })
         .collect()
 }
@@ -227,7 +227,7 @@ pub fn explain_with_note(
     let native = tx.native_instructions();
     let programs = programs_of(store, tx, note);
     let mut clients = Clients::new();
-    let changes = key_changes(tx, note);
+    let changes = key_changes(tx);
     let instructions = native
         .iter()
         .map(|instruction| explain_nested(store, &mut clients, instruction, note, &changes, 0))
@@ -446,7 +446,7 @@ fn explain_one(
         .checked_sub(parsed.unread)
         .map(|read| instruction.data[read..].to_vec())
         .unwrap_or_default();
-    Some(IdlExplanation {
+    let mut explanation = IdlExplanation {
         unnamed_accounts,
         undescribed_bytes,
         idl_sha256: *sha256,
@@ -464,5 +464,64 @@ fn explain_one(
             .collect(),
         accounts_needed: required_accounts_for_display(client.root(), &parsed),
         accounts,
-    })
+    };
+    if is_never_expiring_advance(instruction) {
+        say_never_expires(&mut explanation);
+    }
+    Some(explanation)
+}
+
+/// A Vector `Advance` whose `valid_until` is [`NEVER_EXPIRES`]: the one a
+/// Winternitz or XMSS account signs.
+fn is_never_expiring_advance(instruction: &Instruction) -> bool {
+    instruction.program_id == PROGRAM_ID
+        && advance_valid_until(&instruction.data) == Some(NEVER_EXPIRES)
+}
+
+/// What the IDL says of an `Advance` that never expires, said as that: its
+/// sentence and its field name `u64::MAX` as a slot, which no slot reaches.
+/// The sentence loses "until slot …" and says the authorization never
+/// expires; the field reads "Never expires".
+fn say_never_expires(explanation: &mut IdlExplanation) {
+    const NEVER: &str = "Never expires";
+    let slot = group_thousands(&NEVER_EXPIRES.to_string());
+    for field in &mut explanation.fields {
+        if field.value == slot || field.value == NEVER_EXPIRES.to_string() {
+            field.value = NEVER.into();
+        }
+    }
+    let Some(spans) = explanation.spans.as_mut() else {
+        return;
+    };
+    let Some(at) = spans.iter().position(|span| {
+        matches!(span, IntentSpan::Value(value) if value.placeholder.ends_with("validUntil"))
+    }) else {
+        return;
+    };
+    spans.remove(at);
+    let before = at
+        .checked_sub(1)
+        .and_then(|before| match spans.get_mut(before) {
+            Some(IntentSpan::Text(text)) => Some(text),
+            _ => None,
+        });
+    match before {
+        Some(text) if text.trim_end().ends_with("until slot") => {
+            let kept = text.trim_end().trim_end_matches("until slot").trim_end();
+            *text = format!("{kept}, and the authorization never expires");
+        }
+        _ => spans.insert(
+            at,
+            IntentSpan::Text(" (the authorization never expires)".into()),
+        ),
+    }
+    explanation.interpolated_intent = Some(
+        spans
+            .iter()
+            .map(|span| match span {
+                IntentSpan::Text(text) => text.as_str(),
+                IntentSpan::Value(value) => value.primary.as_str(),
+            })
+            .collect(),
+    );
 }

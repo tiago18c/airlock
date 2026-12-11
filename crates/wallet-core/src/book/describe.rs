@@ -12,7 +12,7 @@ use crate::ids::{
     COMPUTE_BUDGET_PROGRAM_ID, MEMO_PROGRAM_ID, REALMS_GOVERNANCE_PROGRAM_ID,
     SQUADS_SMART_ACCOUNT_PROGRAM_ID, SQUADS_V4_PROGRAM_ID,
 };
-use crate::wallets::vector::PROGRAM_ID as VECTOR_PROGRAM_ID;
+use crate::wallets::vector::{SchemeId, PROGRAM_ID as VECTOR_PROGRAM_ID};
 use crate::wallets::{WalletClass, WalletKind, WalletSummary};
 use solana_pubkey::Pubkey;
 use std::collections::HashMap;
@@ -503,6 +503,23 @@ const PROGRAM_DISPLAY_NAMES: &[(Pubkey, &str)] = &[
         "Squads Smart Account Program",
     ),
     (VECTOR_PROGRAM_ID, "Vector Program"),
+    (
+        SchemeId::Ed25519.verifier(),
+        "Vector Ed25519 Verifier Program",
+    ),
+    (
+        SchemeId::Falcon512.verifier(),
+        "Vector Falcon-512 Verifier Program",
+    ),
+    (
+        SchemeId::MlDsa44.verifier(),
+        "Vector ML-DSA-44 Verifier Program",
+    ),
+    (
+        SchemeId::Winternitz.verifier(),
+        "Vector Winternitz Verifier Program",
+    ),
+    (SchemeId::Xmss.verifier(), "Vector XMSS Verifier Program"),
     // The three memo programs read the same data. The shipped files declare
     // v1 and v4 for the `Memo1…` and `Memo4…` addresses; the code calls the
     // one in between, the one the app writes memos with, both v2 and v3, so

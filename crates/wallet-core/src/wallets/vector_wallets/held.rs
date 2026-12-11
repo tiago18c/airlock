@@ -11,7 +11,6 @@ use crate::wallets::vector::{
 use falcon_rust::falcon512::SecretKey as FalconSecret;
 use fips204::ml_dsa_44::{self, PrivateKey as MlDsaPrivate};
 use fips204::traits::SerDes;
-use k256::ecdsa::SigningKey;
 use solana_pubkey::Pubkey;
 
 impl VectorSigner {
@@ -47,14 +46,6 @@ impl VectorSigner {
                     .and_then(|other| other.signer().ok())
                     .ok_or_else(|| VectorError::SignedElsewhere(wallet.label.clone()))?;
                 Self::Ed25519(key)
-            }
-            (SchemeId::Secp256k1, Authority::Held { secret, .. }) => {
-                let key = SigningKey::from_slice(&secret.0).map_err(|_| bad_held())?;
-                Self::Secp256k1(key)
-            }
-            (SchemeId::Eip191, Authority::Held { secret, .. }) => {
-                let key = SigningKey::from_slice(&secret.0).map_err(|_| bad_held())?;
-                Self::Eip191(key)
             }
             (SchemeId::MlDsa44, Authority::Held { secret, .. }) => {
                 let bytes: zeroize::Zeroizing<[u8; ml_dsa_44::SK_LEN]> = zeroize::Zeroizing::new(

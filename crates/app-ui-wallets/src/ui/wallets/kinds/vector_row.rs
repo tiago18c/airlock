@@ -570,7 +570,7 @@ pub(super) fn VectorFacts(
                             p { class: "lede",
                                 "On the online device, scan this on Review and Sign or paste the text there. It stores the key on this wallet, and the next transaction moves the account to it. It is a public key, never a secret."
                             }
-                            PayloadShare { objects: vec![QrObject::PublicKey { scheme: scheme.byte(), key }],
+                            PayloadShare { objects: vec![QrObject::PublicKey { verifier: scheme.verifier().to_bytes(), key }],
                                 button { class: "ghost",
                                     onclick: move |_| show_next.set(false),
                                     "Close"

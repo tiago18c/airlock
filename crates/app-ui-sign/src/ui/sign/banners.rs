@@ -89,9 +89,66 @@ pub(in crate::ui) fn RefreshBlockhash(only_way: bool) -> Element {
         button {
             class: if only_way { "warn solid" } else { "" },
             disabled: busy(),
-            title: "A transaction is only accepted for about 30 seconds after its blockhash. An authorization inside it does not expire.",
+            title: "A transaction is only accepted for about 30 seconds after its blockhash. An authorization inside it does not cover the blockhash, so it stays.",
             onclick: move |_| refresh_loaded(session, busy),
             if busy() { "Rebuilding…" } else { "Rebuild on a fresh blockhash" }
+        }
+    }
+}
+
+/// For each XMSS account that keeps its key and has not signed, the leaf
+/// the transaction has it sign with, and a way to build it for another: the
+/// one the device that holds the key named when it refused this one. Folded
+/// away, since it is needed only after such a refusal.
+#[component]
+pub(in crate::ui) fn BuildForLeaf(leaves: Vec<wallet_core::relay::XmssLeaf>) -> Element {
+    let open = use_signal(|| false);
+    rsx! {
+        crate::ui::Accordion { title: "Build for another XMSS leaf", open,
+            for leaf in leaves {
+                LeafRow { key: "{leaf.account}", account: leaf.account, named: leaf.leaf }
+            }
+        }
+    }
+}
+
+#[component]
+fn LeafRow(account: Pubkey, named: u32) -> Element {
+    let session = use_context::<Session>();
+    let mut typed = use_signal(String::new);
+    let busy = session.forms.sign.rebuilding;
+    let asked = typed()
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|asked| *asked != named);
+    // The wallet is known by its address, the account's system PDA.
+    let wallet = wallet_core::vector::system_pda(&account);
+    rsx! {
+        p { class: "muted",
+            "This transaction has "
+            Address { pubkey: wallet }
+            " sign with leaf {named} of its key. When the device that holds the key refuses it and names another leaf, build it for that one. Signatures made before are cleared."
+        }
+        div { class: "btn-row",
+            label { "Leaf the key device named"
+                input {
+                    r#type: "number",
+                    inputmode: "numeric",
+                    min: "0",
+                    value: "{typed}",
+                    oninput: move |evt| typed.set(evt.value()),
+                }
+            }
+            button { class: "sm",
+                disabled: asked.is_none() || busy(),
+                onclick: move |_| {
+                    if let Some(leaf) = asked {
+                        build_for_leaf(session, account, leaf);
+                    }
+                },
+                if busy() { "Building…" } else { "Build for leaf" }
+            }
         }
     }
 }
@@ -228,68 +285,6 @@ pub(in crate::ui) fn SignerList(
         ul { class: "book-list",
             for (i, line) in outer {
                 SignerRow { key: "{i}", line, inspect, share }
-            }
-        }
-    }
-}
-
-/// `tick` changes every second while the clock runs, so this redraws.
-/// Paste box for an EIP-191 Vector authority whose key is an Ethereum wallet.
-#[component]
-pub(in crate::ui) fn PersonalSignBox(tx: std::rc::Rc<DecodedTx>, status: SigningStatus) -> Element {
-    let session = use_context::<Session>();
-    let mut pasted = use_signal(String::new);
-    let form = session.forms.sign;
-    let known = (form.vector)();
-    let vector_here = session.local_vector_accounts();
-    let pending = status.lines.iter().find_map(|line| {
-        let wallet_core::SignerKey::Authority(wallet_core::relay::AuthorityId::Vector(account)) =
-            line.key
-        else {
-            return None;
-        };
-        if line.state == SignerState::Signed || vector_here.contains(&account) {
-            return None;
-        }
-        let ctx = wallet_core::relay::AuthContext { vector: &known };
-        let digest = wallet_core::relay::personal_sign_digest(&tx, &account, &ctx).ok()?;
-        Some((account, digest))
-    });
-    let Some((account, digest)) = pending else {
-        return rsx! {};
-    };
-    // What the program checks: personal_sign of "vector:" and the digest.
-    let digest_hex = format!(
-        "0x{}",
-        hex::encode(wallet_core::vector::signed_message(&digest))
-    );
-    rsx! {
-        div { class: "callout",
-            h4 { "Ethereum personal_sign" }
-            p {
-                "Sign these 39 bytes with personal_sign (\"vector:\" and the digest, as bytes, not as hex text), then paste the 65-byte signature."
-            }
-            p { class: "mono", "{digest_hex}" }
-            CopyButton { text: digest_hex.clone() }
-            label { "Signature"
-                input {
-                    r#type: "text",
-                    class: "mono",
-                    placeholder: "0x… 65-byte signature",
-                    value: "{pasted}",
-                    oninput: move |evt| pasted.set(evt.value()),
-                }
-            }
-            div { class: "btn-row",
-                button {
-                    class: "primary",
-                    disabled: pasted().trim().is_empty(),
-                    onclick: move |_| {
-                        apply_personal_sign(session, account, pasted());
-                        pasted.set(String::new());
-                    },
-                    "Add signature"
-                }
             }
         }
     }

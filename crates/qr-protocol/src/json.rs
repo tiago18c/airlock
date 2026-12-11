@@ -43,7 +43,8 @@ enum Object {
         accounts: Vec<Account>,
     },
     PublicKey {
-        scheme: u8,
+        #[serde(with = "b58")]
+        verifier: [u8; PUBKEY_BYTES],
         #[serde(with = "b64")]
         key: Vec<u8>,
     },
@@ -54,7 +55,8 @@ enum Object {
     KeyRotation {
         #[serde(with = "b58")]
         account: [u8; PUBKEY_BYTES],
-        scheme: u8,
+        #[serde(with = "b58")]
+        verifier: [u8; PUBKEY_BYTES],
         #[serde(with = "b64")]
         next_key: Vec<u8>,
         signed: Vec<NonceSignature>,
@@ -63,7 +65,8 @@ enum Object {
     AccountState {
         #[serde(with = "b58")]
         account: [u8; PUBKEY_BYTES],
-        scheme: u8,
+        #[serde(with = "b58")]
+        verifier: [u8; PUBKEY_BYTES],
         #[serde(with = "hex32")]
         nonce: [u8; 32],
         leaf_floor: u32,
@@ -111,7 +114,6 @@ struct Pin {
 struct Authorization {
     #[serde(with = "b58")]
     account: [u8; PUBKEY_BYTES],
-    scheme: u8,
     #[serde(with = "hex32")]
     nonce: [u8; 32],
     leaf_floor: u32,
@@ -136,7 +138,7 @@ struct NonceSignature {
 }
 
 /// A wallet key: an address in base58, a Vector account's key in base64
-/// under its scheme, a programmatic signer's authority in base58, or a
+/// under its scheme's verifier in base58, a programmatic signer's authority in base58, or a
 /// Squads multisig account in base58 under its program and vault.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "camelCase", deny_unknown_fields)]
@@ -150,7 +152,8 @@ enum Key {
     Vector {
         #[serde(default)]
         label: String,
-        scheme: u8,
+        #[serde(with = "b58")]
+        verifier: [u8; PUBKEY_BYTES],
         #[serde(with = "b64")]
         key: Vec<u8>,
     },
@@ -211,7 +214,6 @@ impl From<&QrObject> for Object {
                     .into_iter()
                     .map(|one| Authorization {
                         account: one.account,
-                        scheme: one.scheme,
                         nonce: one.nonce,
                         leaf_floor: one.leaf_floor,
                     })
@@ -225,7 +227,7 @@ impl From<&QrObject> for Object {
                     })
                     .collect(),
             },
-            QrObject::PublicKey { scheme, key } => Object::PublicKey { scheme, key },
+            QrObject::PublicKey { verifier, key } => Object::PublicKey { verifier, key },
             QrObject::WalletKeys(keys) => Object::WalletKeys {
                 keys: keys
                     .into_iter()
@@ -235,9 +237,9 @@ impl From<&QrObject> for Object {
                             // Checked to be an address before it is written.
                             key: key.key.try_into().unwrap_or_default(),
                         },
-                        KeyRole::Vector { scheme } => Key::Vector {
+                        KeyRole::Vector { verifier } => Key::Vector {
                             label: key.label,
-                            scheme,
+                            verifier,
                             key: key.key,
                         },
                         KeyRole::Programmatic => Key::Programmatic {
@@ -255,7 +257,7 @@ impl From<&QrObject> for Object {
             },
             QrObject::KeyRotation(rotation) => Object::KeyRotation {
                 account: rotation.account,
-                scheme: rotation.scheme,
+                verifier: rotation.verifier,
                 next_key: rotation.next_key,
                 signed: rotation
                     .signed
@@ -268,7 +270,7 @@ impl From<&QrObject> for Object {
             },
             QrObject::AccountState(state) => Object::AccountState {
                 account: state.account,
-                scheme: state.scheme,
+                verifier: state.verifier,
                 nonce: state.nonce,
                 leaf_floor: state.leaf_floor,
                 key: state.key,
@@ -320,7 +322,6 @@ impl From<Object> for QrObject {
                     .into_iter()
                     .map(|one| ContextAuthorization {
                         account: one.account,
-                        scheme: one.scheme,
                         nonce: one.nonce,
                         leaf_floor: one.leaf_floor,
                     })
@@ -333,7 +334,7 @@ impl From<Object> for QrObject {
                     })
                     .collect(),
             }),
-            Object::PublicKey { scheme, key } => QrObject::PublicKey { scheme, key },
+            Object::PublicKey { verifier, key } => QrObject::PublicKey { verifier, key },
             Object::WalletKeys { keys } => QrObject::WalletKeys(
                 keys.into_iter()
                     .map(|key| match key {
@@ -342,8 +343,12 @@ impl From<Object> for QrObject {
                             label,
                             key: key.to_vec(),
                         },
-                        Key::Vector { label, scheme, key } => WalletKey {
-                            role: KeyRole::Vector { scheme },
+                        Key::Vector {
+                            label,
+                            verifier,
+                            key,
+                        } => WalletKey {
+                            role: KeyRole::Vector { verifier },
                             label,
                             key,
                         },
@@ -367,12 +372,12 @@ impl From<Object> for QrObject {
             ),
             Object::KeyRotation {
                 account,
-                scheme,
+                verifier,
                 next_key,
                 signed,
             } => QrObject::KeyRotation(KeyRotation {
                 account,
-                scheme,
+                verifier,
                 next_key,
                 signed: signed
                     .into_iter()
@@ -384,13 +389,13 @@ impl From<Object> for QrObject {
             }),
             Object::AccountState {
                 account,
-                scheme,
+                verifier,
                 nonce,
                 leaf_floor,
                 key,
             } => QrObject::AccountState(AccountState {
                 account,
-                scheme,
+                verifier,
                 nonce,
                 leaf_floor,
                 key,

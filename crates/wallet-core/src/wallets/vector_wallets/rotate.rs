@@ -28,7 +28,7 @@ use crate::wallets::record::Authority;
 use crate::wallets::relay::VectorContext;
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    rotation_message, signer_digest, SchemeId, VectorAccount, VectorSigner, XMSS_LEAVES,
+    rotation_message, xmss_next_key, SchemeId, VectorAccount, VectorSigner, XMSS_LEAVES,
 };
 use solana_pubkey::Pubkey;
 use wallet_vault::store::VaultStore;
@@ -110,12 +110,13 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
         })
         .ok_or(LeafError::NoWallet)?;
 
-    let message = rotation_message(SchemeId::Xmss, &created_with, &next_key)
-        .map_err(|err| LeafError::Rotation(err.to_string()))?;
+    // The `Verify` names the next key at its first leaf.
+    let named = xmss_next_key(&next_key, 0).map_err(|err| LeafError::Rotation(err.to_string()))?;
     let digests: Vec<[u8; 32]> = nonces
         .iter()
-        .map(|nonce| signer_digest(&message, nonce, &account, &next_key))
-        .collect();
+        .map(|nonce| rotation_message(SchemeId::Xmss, &created_with, &named, nonce))
+        .collect::<Result<_, _>>()
+        .map_err(|err| LeafError::Rotation(err.to_string()))?;
     marks
         .note_rotation(&account, &next_key, &digests)
         .map_err(LeafError::Mark)?;
@@ -153,7 +154,7 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
     }
     Ok(KeyRotation {
         account: account.to_bytes(),
-        scheme: SchemeId::Xmss.byte(),
+        verifier: SchemeId::Xmss.verifier().to_bytes(),
         next_key,
         signed,
     })
@@ -164,7 +165,7 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
 pub fn account_state(address: &Pubkey, read: &VectorAccount, created_with: &[u8]) -> AccountState {
     AccountState {
         account: address.to_bytes(),
-        scheme: read.scheme.byte(),
+        verifier: read.scheme.verifier().to_bytes(),
         nonce: read.nonce,
         leaf_floor: read.next_leaf().unwrap_or(0),
         key: read
@@ -208,7 +209,7 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
         .kind
         .vector_settings()
         .map(|settings| settings.scheme)
-        .filter(|scheme| scheme.byte() == state.scheme && scheme.is_stateful())
+        .filter(|scheme| scheme.verifier().to_bytes() == state.verifier && scheme.is_stateful())
         .ok_or_else(|| LeafError::NotStateful(label.clone()))?;
     // More leaves than a key has is not something a chain says. Taken, it
     // would count every leaf of the key as used here, for good.

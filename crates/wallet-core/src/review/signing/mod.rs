@@ -3,8 +3,9 @@
 //!
 //! Two kinds of signature can be asked for. A *transaction* signature covers
 //! the whole message. An *authorization* signature covers the message inside a
-//! programmatic signer's `Submit`, or for a Vector account the transaction
-//! without its signatures, and is stored in the transaction's data. So
+//! programmatic signer's `Submit`, or for a Vector account the message of
+//! its advance (every instruction but the signers' `Verify`s, and every
+//! signer's nonce), and is stored in the transaction's data. So
 //! authorizations are signed first, and a transaction signature is only worth
 //! making once every authorization is in place.
 
@@ -171,7 +172,8 @@ pub struct SigningStatus {
     /// nothing can be signed or placed for them until it does.
     pub unplaced_authorizations: usize,
     /// Vector signatures that are in place but could not be checked, because
-    /// the context lacks the account's nonce or key.
+    /// the context lacks the account's key, or the nonce of one of the
+    /// advance's signers (the message covers every signer's).
     pub unverified_authorizations: usize,
 }
 
@@ -360,13 +362,13 @@ pub fn signing_status_in(tx: &DecodedTx, local: &LocalKeys, ctx: &AuthContext) -
     let is_vector =
         |line: &SignerLine| matches!(line.key, SignerKey::Authority(AuthorityId::Vector(_)));
     // A programmatic `Submit` has to be signed before any Vector key: the
-    // Vector digest covers those signatures.
+    // Vector message covers those signatures.
     let submit_open = lines.iter().any(|line| {
         matches!(line.key, SignerKey::Authority(AuthorityId::Ed25519(_)))
             && line.state != SignerState::Signed
     });
     // A stateful (XMSS) key signs last: hold it until every other authority
-    // is already Signed, so its leaf is not spent on a declined Advance.
+    // is already Signed, so its leaf is not spent on a declined advance.
     let others_open = lines
         .iter()
         .any(|line| line.state != SignerState::Signed && !stateful(line));

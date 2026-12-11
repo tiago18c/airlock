@@ -98,11 +98,9 @@ fn magic(scheme: SchemeId) -> Result<&'static [u8], VectorError> {
         SchemeId::MlDsa44 => Ok(b"ML-DSA-44 seed"),
         SchemeId::Falcon512 => Ok(b"Falcon-512 seed"),
         SchemeId::Xmss => Ok(b"Vector XMSS seed"),
-        SchemeId::Winternitz | SchemeId::Secp256k1 | SchemeId::Eip191 => {
-            Err(VectorError::CannotSign {
-                scheme: scheme.label(),
-            })
-        }
+        SchemeId::Winternitz => Err(VectorError::CannotSign {
+            scheme: scheme.label(),
+        }),
     }
 }
 
@@ -136,12 +134,9 @@ pub fn phrase_seed(
         // Solana's usual path, so the key is the one a seed phrase wallet has
         // at the account of the same number.
         SchemeId::Ed25519 => vec![SOLANA_PURPOSE, SOLANA_COIN, index, 0],
-        SchemeId::MlDsa44
-        | SchemeId::Falcon512
-        | SchemeId::Xmss
-        | SchemeId::Winternitz
-        | SchemeId::Secp256k1
-        | SchemeId::Eip191 => vec![WALLET, PARENT, index],
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
+            vec![WALLET, PARENT, index]
+        }
     };
     let (mut key, mut chain) = node(magic(scheme)?, phrase, &path)?;
     chain.zeroize();
@@ -149,7 +144,7 @@ pub fn phrase_seed(
         // An elliptic curve's private key is the node's key, as in SLIP-0010.
         SchemeId::Ed25519 => key,
         SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => key_seed(&key),
-        SchemeId::Winternitz | SchemeId::Secp256k1 | SchemeId::Eip191 => {
+        SchemeId::Winternitz => {
             unreachable!("no magic string, so refused above")
         }
     };
@@ -234,7 +229,7 @@ pub fn phrase_key(
             xmss_from_seed(&seed)?.verifying_key().to_bytes().to_vec(),
             seed.to_vec(),
         ),
-        SchemeId::Winternitz | SchemeId::Secp256k1 | SchemeId::Eip191 => {
+        SchemeId::Winternitz => {
             unreachable!("no magic string, so refused above")
         }
     };
