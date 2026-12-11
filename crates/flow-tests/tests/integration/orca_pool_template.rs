@@ -6,9 +6,13 @@
 //! 32896, the one for pools over the whole price range. The pool is created
 //! once with token A's mint sorting first and once with token B's, and the
 //! pool, its vaults, the position, the wallet's token accounts and the
-//! tick arrays are read back.
+//! tick arrays are read back. A swap is then made in the pool, since a
+//! pool whose tick arrays were wrong would be created and never trade: the
+//! two mint orders start it on either side of tick 0, so between them the
+//! swaps run in both tick arrays.
 
 use crate::support::templates::TemplateDesk;
+use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
 use wallet_core::{
     IdlNetwork, KeypairSigner, WalletSigner, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
@@ -23,6 +27,9 @@ const LOWER_TICK: i32 = -427_648;
 const UPPER_TICK: i32 = 427_648;
 const LOWER_ARRAY: &str = "-2894848";
 const UPPER_ARRAY: &str = "0";
+const MEMO: Pubkey = Pubkey::from_str_const("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+/// What a swap pays the pool's liquidity, in millionths: this fee tier's 1%.
+const FEE_RATE: u128 = 10_000;
 
 fn token_balance(desk: &TemplateDesk, account: &Pubkey) -> u64 {
     let data = desk.data(account);
@@ -177,6 +184,77 @@ fn a_pool_is_created(a_first: bool) {
         let array = pda(&[b"tick_array", pool.as_ref(), start.as_bytes()]);
         assert!(desk.exists(&array), "the tick array starting at {start}");
     }
+
+    // A swap of a tenth of token 0's deposit for token 1, as Orca's own
+    // clients send it: `swapV2`, selling token 0 with no price limit. It
+    // starts in the tick array that holds the pool's tick, which is the
+    // upper one from tick 0 up, and may run on into the lower one.
+    let at_or_above_zero = sqrt_price >= 1u128 << 64;
+    let array = |start: &str| pda(&[b"tick_array", pool.as_ref(), start.as_bytes()]);
+    let first = array(if at_or_above_zero {
+        UPPER_ARRAY
+    } else {
+        LOWER_ARRAY
+    });
+    let paid = deposit(&token_0) / 10;
+    let mut data = vec![43, 4, 237, 11, 26, 201, 30, 98];
+    data.extend_from_slice(&paid.to_le_bytes());
+    data.extend_from_slice(&0u64.to_le_bytes()); // the least to take out: any
+    data.extend_from_slice(&0u128.to_le_bytes()); // no price limit
+    data.extend_from_slice(&[1, 1, 0]); // the amount is paid in, token 0 for token 1, no extra accounts
+    let swap = Instruction {
+        program_id: ORCA,
+        accounts: vec![
+            AccountMeta::new_readonly(TOKEN_PROGRAM_ID, false),
+            AccountMeta::new_readonly(TOKEN_PROGRAM_ID, false),
+            AccountMeta::new_readonly(MEMO, false),
+            AccountMeta::new_readonly(me, true),
+            AccountMeta::new(pool, false),
+            AccountMeta::new_readonly(token_0, false),
+            AccountMeta::new_readonly(token_1, false),
+            AccountMeta::new(mine(&token_0), false),
+            AccountMeta::new(vault_0.pubkey(), false),
+            AccountMeta::new(mine(&token_1), false),
+            AccountMeta::new(vault_1.pubkey(), false),
+            AccountMeta::new(first, false),
+            AccountMeta::new(array(LOWER_ARRAY), false),
+            AccountMeta::new(array(LOWER_ARRAY), false),
+            AccountMeta::new(pda(&[b"oracle", pool.as_ref()]), false),
+        ],
+        data,
+    };
+    let before = [
+        token_balance(&desk, &vault_0.pubkey()),
+        token_balance(&desk, &vault_1.pubkey()),
+        token_balance(&desk, &mine(&token_0)),
+        token_balance(&desk, &mine(&token_1)),
+    ];
+    desk.node
+        .chain()
+        .send_keeping_calls(&[&desk.wallet], vec![swap])
+        .unwrap_or_else(|failure| panic!("{:?}", failure.meta.logs));
+    let after = [
+        token_balance(&desk, &vault_0.pubkey()),
+        token_balance(&desk, &vault_1.pubkey()),
+        token_balance(&desk, &mine(&token_0)),
+        token_balance(&desk, &mine(&token_1)),
+    ];
+    // The wallet pays all of it and the pool's vault takes it. What comes
+    // out is what a constant product gives for the amount less the fee,
+    // within a millionth: the pool has one position over its whole range.
+    assert_eq!(after[0] - before[0], paid);
+    assert_eq!(before[2] - after[2], paid);
+    let got = after[3] - before[3];
+    assert_eq!(before[1] - after[1], got);
+    let (x, y) = (u128::from(before[0]), u128::from(before[1]));
+    let net = u128::from(paid) * (1_000_000 - FEE_RATE) / 1_000_000;
+    let expected = y * net / (x + net);
+    assert!(
+        u128::from(got).abs_diff(expected) <= expected / 1_000_000 + 1,
+        "{got} for {expected}"
+    );
+    // The price of token 0 fell.
+    assert!(u128_at(&desk.data(&pool), 65) < sqrt_price);
 
     let sentences = desk.sentences(&landed.instructions);
     assert_eq!(sentences.len(), 13);
