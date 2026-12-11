@@ -20,16 +20,13 @@
 //!
 //! A Vector account verifies `solana-winternitz` keys, whose secrets are
 //! sampled from a stream fed by a 32-byte seed ([`xmss_from_seed`], as for a
-//! seed made at random). What that seed is depends on the
-//! [`PhraseDerivation`]:
+//! seed made at random). That seed is the node's key put through SLIP-0174's
+//! key pair generation step: the counter mode KDF of NIST SP 800-108 with
+//! HMAC-SHA512 and an empty label and context. A node's key is then only
+//! ever an HMAC key, of its children and of this step.
 //!
-//! - [`PhraseDerivation::Slip0174`], for every wallet made now: the node's
-//!   key goes through SLIP-0174's key pair generation step, the counter mode
-//!   KDF of NIST SP 800-108 with HMAC-SHA512 and an empty label and context,
-//!   and the 32 bytes that come out are the seed. A node's key is then only
-//!   ever an HMAC key, of its children and of this step.
-//! - [`PhraseDerivation::NodeKey`], for wallets made by Airlock 0.4.0 and
-//!   earlier: the node's key is the seed itself.
+//! Airlock 0.4.0 and earlier used the node's key as the seed, so the same
+//! words made other keys there. Those keys are not made here.
 //!
 //! SLIP-0174 names no stateful hash-based scheme, so the magic string is
 //! ours, in its `"<algorithm> seed"` form. It is also not Winterwallet's, so
@@ -37,7 +34,7 @@
 //!
 //! `phrase_tests` pins all of it: SLIP-0174's own vectors run through the
 //! same code under its ML-DSA-44 magic string, Winterwallet's under its own,
-//! and a known answer for each derivation of ours. Changing any step changes
+//! and a known answer for ours. Changing any step changes
 //! every key made from a phrase.
 
 use super::keys::xmss_from_seed;
@@ -45,7 +42,6 @@ use super::scheme::SchemeId;
 use super::VectorError;
 use bip39::{Language, Mnemonic};
 use hmac::{Hmac, Mac};
-use serde::{Deserialize, Serialize};
 use sha2::Sha512;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -57,31 +53,6 @@ pub const PHRASE_SEARCH_AHEAD: u32 = 64;
 const WALLET: u32 = 0;
 /// Always 0, as in Winterwallet's CLI.
 const PARENT: u32 = 0;
-
-/// What the seed of a key is, given its node of the phrase's tree. A wallet
-/// keeps the one it was made with: the other one makes other keys, and so
-/// another account.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PhraseDerivation {
-    /// The node's key itself. Airlock 0.4.0 and earlier, and so what a
-    /// record that names no derivation has.
-    #[default]
-    NodeKey,
-    /// The node's key expanded by SLIP-0174's key pair generation step.
-    Slip0174,
-}
-
-impl PhraseDerivation {
-    /// The derivation of a wallet made now.
-    pub const NEW: Self = Self::Slip0174;
-
-    /// Whether this is the derivation of Airlock 0.4.0 and earlier, which a
-    /// record leaves out.
-    pub fn is_node_key(&self) -> bool {
-        *self == Self::NodeKey
-    }
-}
 
 /// The magic string of `scheme`'s master node, for a scheme whose key
 /// moves on.
@@ -121,15 +92,11 @@ pub fn normalize_key_phrase(phrase: &str) -> Result<String, VectorError> {
 pub fn phrase_seed(
     phrase: &str,
     scheme: SchemeId,
-    derivation: PhraseDerivation,
     index: u32,
 ) -> Result<Zeroizing<[u8; 32]>, VectorError> {
     let (mut key, mut chain) = node(magic(scheme)?, phrase, &[WALLET, PARENT, index])?;
     chain.zeroize();
-    let seed = match derivation {
-        PhraseDerivation::NodeKey => key,
-        PhraseDerivation::Slip0174 => key_seed(&key),
-    };
+    let seed = key_seed(&key);
     key.zeroize();
     Ok(Zeroizing::new(seed))
 }
@@ -187,10 +154,9 @@ fn hardened_child(key: &[u8; 32], chain: &[u8; 32], index: u32) -> ([u8; 32], [u
 pub fn phrase_key(
     phrase: &str,
     scheme: SchemeId,
-    derivation: PhraseDerivation,
     index: u32,
 ) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), VectorError> {
-    let seed = phrase_seed(phrase, scheme, derivation, index)?;
+    let seed = phrase_seed(phrase, scheme, index)?;
     let public = xmss_from_seed(&seed)?.verifying_key().to_bytes().to_vec();
     Ok((public, seed))
 }
@@ -201,12 +167,11 @@ pub fn phrase_key(
 pub fn find_phrase_key(
     phrase: &str,
     scheme: SchemeId,
-    derivation: PhraseDerivation,
     key: &[u8],
     upto: u32,
 ) -> Result<u32, VectorError> {
     for index in 0..=upto {
-        if phrase_key(phrase, scheme, derivation, index)?.0 == key {
+        if phrase_key(phrase, scheme, index)?.0 == key {
             return Ok(index);
         }
     }

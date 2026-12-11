@@ -3,83 +3,59 @@ use sha2::{Digest, Sha256};
 
 const PHRASE: &str =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-const OLD: PhraseDerivation = PhraseDerivation::NodeKey;
-const NEW: PhraseDerivation = PhraseDerivation::Slip0174;
-
 #[test]
 fn a_phrase_makes_the_same_keys_every_time_and_pins_them() {
-    assert_eq!(PhraseDerivation::NEW, NEW);
-    assert_eq!(PhraseDerivation::default(), OLD);
-    for (derivation, pinned_seed, pinned_key) in [
-        (OLD, PINNED_OLD_SEED_0, PINNED_OLD_KEY_0_HASH),
-        (NEW, PINNED_NEW_SEED_0, PINNED_NEW_KEY_0_HASH),
-    ] {
-        let first = phrase_seed(PHRASE, SchemeId::Xmss, derivation, 0).unwrap();
-        let second = phrase_seed(PHRASE, SchemeId::Xmss, derivation, 1).unwrap();
-        assert_ne!(first, second);
-        assert_eq!(
-            first,
-            phrase_seed(PHRASE, SchemeId::Xmss, derivation, 0).unwrap()
-        );
-        // Only a scheme whose key moves on is made from a phrase, and each
-        // has its own magic string.
-        assert!(phrase_seed(PHRASE, SchemeId::Winternitz, derivation, 0).is_err());
-        // Spacing does not matter; the words do.
-        let spaced = PHRASE.replace(' ', "   ");
-        assert_eq!(
-            first,
-            phrase_seed(&spaced, SchemeId::Xmss, derivation, 0).unwrap()
-        );
+    let first = phrase_seed(PHRASE, SchemeId::Xmss, 0).unwrap();
+    let second = phrase_seed(PHRASE, SchemeId::Xmss, 1).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(first, phrase_seed(PHRASE, SchemeId::Xmss, 0).unwrap());
+    // Only a scheme whose key moves on is made from a phrase, and each has
+    // its own magic string.
+    assert!(phrase_seed(PHRASE, SchemeId::Winternitz, 0).is_err());
+    // Spacing does not matter; the words do.
+    let spaced = PHRASE.replace(' ', "   ");
+    assert_eq!(first, phrase_seed(&spaced, SchemeId::Xmss, 0).unwrap());
 
-        // Pinned: changing the derivation changes every key made from a
-        // phrase.
-        assert_eq!(hex::encode(first), pinned_seed);
-        let (public, _) = phrase_key(PHRASE, SchemeId::Xmss, derivation, 0).unwrap();
-        assert_eq!(&hex::encode(Sha256::digest(&public))[..16], pinned_key);
-    }
+    // Pinned: changing the derivation changes every key made from a phrase.
+    assert_eq!(hex::encode(first), PINNED_SEED_0);
+    let (public, _) = phrase_key(PHRASE, SchemeId::Xmss, 0).unwrap();
+    assert_eq!(
+        &hex::encode(Sha256::digest(&public))[..16],
+        PINNED_KEY_0_HASH
+    );
 }
 
-/// Airlock 0.4.0 and earlier: these two must never change.
-const PINNED_OLD_SEED_0: &str = "ed626d6c3921e6f9d30fa3b3ae7e826bf21fca1c2e449cf66c76776bfe084a5e";
-const PINNED_OLD_KEY_0_HASH: &str = "61ecd8d18a520f32";
-const PINNED_NEW_SEED_0: &str = "d7e7dc860f11524a57b1c980776c4e47ac24e16c82329ab5dd164de8bc84912a";
-const PINNED_NEW_KEY_0_HASH: &str = "f2246cdb16220731";
+const PINNED_SEED_0: &str = "d7e7dc860f11524a57b1c980776c4e47ac24e16c82329ab5dd164de8bc84912a";
+const PINNED_KEY_0_HASH: &str = "f2246cdb16220731";
 
 #[test]
-fn the_new_seed_is_the_old_one_through_slip_0174s_key_generation_step() {
-    for index in [0, 1, 7] {
-        let old = phrase_seed(PHRASE, SchemeId::Xmss, OLD, index).unwrap();
-        let new = phrase_seed(PHRASE, SchemeId::Xmss, NEW, index).unwrap();
-        assert_eq!(*new, key_seed(&old));
-        assert_ne!(new, old);
-    }
+fn the_seed_is_the_nodes_key_through_slip_0174s_key_generation_step() {
+    // The node's key itself was the seed in Airlock 0.4.0 and earlier, and
+    // this is its known answer from then.
+    let (key, _) = node(b"Vector XMSS seed", PHRASE, &[0, 0, 0]).unwrap();
+    assert_eq!(
+        hex::encode(key),
+        "ed626d6c3921e6f9d30fa3b3ae7e826bf21fca1c2e449cf66c76776bfe084a5e"
+    );
+    let seed = phrase_seed(PHRASE, SchemeId::Xmss, 0).unwrap();
+    assert_eq!(*seed, key_seed(&key));
+    assert_ne!(*seed, key);
 }
 
 #[test]
 fn the_key_an_account_holds_is_found_again_by_its_number() {
-    for derivation in [OLD, NEW] {
-        let (second, _) = phrase_key(PHRASE, SchemeId::Xmss, derivation, 1).unwrap();
-        assert_eq!(
-            find_phrase_key(PHRASE, SchemeId::Xmss, derivation, &second, 2),
-            Ok(1)
-        );
-        assert_eq!(
-            find_phrase_key(PHRASE, SchemeId::Xmss, derivation, &second, 0),
-            Err(VectorError::NotFromPhrase { searched: 0 })
-        );
-    }
-    // A key of one derivation is not among the other's.
-    let (old, _) = phrase_key(PHRASE, SchemeId::Xmss, OLD, 1).unwrap();
+    let (second, _) = phrase_key(PHRASE, SchemeId::Xmss, 1).unwrap();
+    assert_eq!(find_phrase_key(PHRASE, SchemeId::Xmss, &second, 2), Ok(1));
     assert_eq!(
-        find_phrase_key(PHRASE, SchemeId::Xmss, NEW, &old, 2),
-        Err(VectorError::NotFromPhrase { searched: 2 })
+        find_phrase_key(PHRASE, SchemeId::Xmss, &second, 0),
+        Err(VectorError::NotFromPhrase { searched: 0 })
     );
 }
 
 #[test]
 fn a_bad_phrase_and_a_key_that_never_moves_are_refused() {
     assert_eq!(
-        phrase_seed("abandon abandon", SchemeId::Xmss, NEW, 0),
+        phrase_seed("abandon abandon", SchemeId::Xmss, 0),
         Err(VectorError::BadPhrase)
     );
     let bad_checksum = PHRASE.replace("about", "abandon");
@@ -87,7 +63,7 @@ fn a_bad_phrase_and_a_key_that_never_moves_are_refused() {
         normalize_key_phrase(&bad_checksum),
         Err(VectorError::BadPhrase)
     );
-    assert!(phrase_key(PHRASE, SchemeId::MlDsa44, NEW, 0).is_err());
+    assert!(phrase_key(PHRASE, SchemeId::MlDsa44, 0).is_err());
     assert_eq!(new_key_phrase().split_whitespace().count(), 24);
 }
 

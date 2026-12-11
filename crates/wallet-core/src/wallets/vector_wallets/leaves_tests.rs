@@ -7,8 +7,8 @@ use crate::wallets::record::WalletRecord;
 use crate::wallets::record::{Authority, WalletKind};
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    winternitz_from_seed, PhraseDerivation, SchemeId, VectorSigner, PROGRAM_ID,
-    XMSS_FORCE_ROTATE_USED, XMSS_LEAVES, XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES,
+    winternitz_from_seed, SchemeId, VectorSigner, PROGRAM_ID, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES,
+    XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES,
 };
 use solana_pubkey::Pubkey;
 use std::sync::Arc;
@@ -528,15 +528,8 @@ const PHRASE: &str =
 /// A device the wallet was typed into again from its recovery phrase.
 fn restored_device() -> (Device, Vec<u8>) {
     let mut device = Device::new(0);
-    let record = WalletRecord::vector_from_phrase(
-        "Tree",
-        SchemeId::Xmss,
-        PROGRAM_ID,
-        PHRASE,
-        PhraseDerivation::NEW,
-        true,
-    )
-    .unwrap();
+    let record =
+        WalletRecord::vector_from_phrase("Tree", SchemeId::Xmss, PROGRAM_ID, PHRASE, true).unwrap();
     device.wallet = record.id;
     device.account = record.vector_account().unwrap();
     device

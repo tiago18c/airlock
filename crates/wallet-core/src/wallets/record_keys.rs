@@ -118,12 +118,11 @@ impl WalletRecord {
                     } => {
                         *next_secret = None;
                         *retired_secret = None;
-                        // The number of the key, how it is derived and whether
-                        // it was restored are no secret; the words are.
+                        // The number of the key and whether it was restored
+                        // are no secret; the words are.
                         if let Some(KeyPhrase {
                             words,
                             index: _,
-                            derivation: _,
                             restored: _,
                         }) = phrase
                         {
