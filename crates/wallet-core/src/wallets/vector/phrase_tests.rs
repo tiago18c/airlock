@@ -195,12 +195,12 @@ fn an_ed25519_key_is_slip_0010s() {
         *secret,
         phrase_seed(PHRASE, SchemeId::Ed25519, 0).unwrap().to_vec()
     );
-    let (key, _) = node(b"ed25519 seed", PHRASE, &[0, 0, 0]).unwrap();
+    let (key, _) = node(b"ed25519 seed", PHRASE, &[44, 501, 0, 0]).unwrap();
     assert_eq!(*secret, key);
-    assert_eq!(
-        public,
-        KeypairSigner::from_seed(&key).unwrap().pubkey().to_bytes()
-    );
+    // It is the key a seed phrase wallet has at Solana's usual path.
+    let usual = crate::keys::derive::keypair_at(PHRASE, "", "m/44'/501'/0'/0'").unwrap();
+    assert_eq!(public, solana_signer::Signer::pubkey(&usual).to_bytes());
+    assert_eq!(*secret, usual.secret_bytes().to_vec());
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn the_keys_that_never_move_are_pinned_and_apart() {
     }
 }
 
-const PINNED_ED25519: &str = "ad20240aea5fba6c";
+const PINNED_ED25519: &str = "07c9c96b7616d460";
 const PINNED_MLDSA44: &str = "5fd88fd3b7cd4157";
 const PINNED_FALCON512: &str = "5cb35bfd66718789";
 

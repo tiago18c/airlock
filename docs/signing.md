@@ -501,11 +501,11 @@ An XMSS key made here comes from a 24-word recovery phrase, after Blueshift's Wi
 
 #### Recovery phrases (Ed25519, ML-DSA-44, Falcon-512)
 
-A key of these schemes made here comes from a 24-word recovery phrase too, through the same tree as XMSS under the magic string the [SLIP-0174 draft](https://github.com/paxosglobal/slips/blob/fcdc257d0b7b2362f4035100cdace368dc22074b/slip-0174.md) gives the scheme. The key never moves, so it is always key number 0, at `m/0'/0'/0'`. The vault keeps the words beside the key.
+A key of these schemes made here comes from a 24-word recovery phrase too, through the same tree as XMSS under the magic string the [SLIP-0174 draft](https://github.com/paxosglobal/slips/blob/fcdc257d0b7b2362f4035100cdace368dc22074b/slip-0174.md) gives the scheme. The key never moves, so it is always key number 0: at `m/0'/0'/0'` for ML-DSA-44 and Falcon-512, and at Solana's usual `m/44'/501'/0'/0'` for Ed25519. The vault keeps the words beside the key.
 
 | Scheme | Magic string | The key |
 | --- | --- | --- |
-| Ed25519 | `"ed25519 seed"` | The node's key is the private key, as in SLIP-0010. |
+| Ed25519 | `"ed25519 seed"` | The node's key is the private key, as in SLIP-0010. It is the key a seed phrase wallet has at its first account: the same words in any Solana wallet hold the key that controls the Vector account. |
 | ML-DSA-44 | `"ML-DSA-44 seed"` | The node's key through the key pair generation step is ξ of FIPS 204's `ML-DSA.KeyGen_internal`. |
 | Falcon-512 | `"Falcon-512 seed"` | The node's key through the same step seeds `falcon-rust`'s key generation. |
 

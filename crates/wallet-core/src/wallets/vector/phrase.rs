@@ -24,7 +24,7 @@
 //!
 //! | Scheme | Magic string | The key |
 //! | --- | --- | --- |
-//! | Ed25519 | `"ed25519 seed"` | The node's key is the private key, as in SLIP-0010. |
+//! | Ed25519 | `"ed25519 seed"` | The node's key is the private key, as in SLIP-0010. Its path is not the one above but Solana's, `m/44'/501'/0'/0'`. |
 //! | ML-DSA-44 | `"ML-DSA-44 seed"` | The key seed is ξ of `ML-DSA.KeyGen_internal` (FIPS 204). |
 //! | Falcon-512 | `"Falcon-512 seed"` | The key seed feeds `falcon-rust`'s seeded key generation. |
 //! | XMSS | `"Vector XMSS seed"` | The key seed feeds the stream below. |
@@ -34,8 +34,10 @@
 //! and an empty label and context. A node's key is then only ever an HMAC
 //! key, of its children and of this step.
 //!
-//! Ed25519 and ML-DSA-44 are SLIP-0174's to the last byte: another wallet
-//! that follows the draft makes the same keys at `m/0'/0'/0'`. Falcon-512 is
+//! Ed25519 and ML-DSA-44 are SLIP-0174's to the last byte. An Ed25519 key
+//! is the one any Solana wallet makes of the same words at its first
+//! account, and another wallet that follows the draft makes the same
+//! ML-DSA-44 key at `m/0'/0'/0'`. Falcon-512 is
 //! not: the draft feeds key generation from a SHAKE256 stream, as Falcon's
 //! reference code does, while `falcon-rust` seeds a generator of its own, so
 //! the key is this library's. The draft itself lists no Falcon public keys,
@@ -77,6 +79,11 @@ pub const PHRASE_SEARCH_AHEAD: u32 = 64;
 const WALLET: u32 = 0;
 /// Always 0, as in Winterwallet's CLI.
 const PARENT: u32 = 0;
+
+/// BIP-44's purpose and Solana's coin type: an Ed25519 key is at
+/// `m/44'/501'/account'/0'`, where Solana wallets look for it.
+const SOLANA_PURPOSE: u32 = 44;
+const SOLANA_COIN: u32 = 501;
 
 /// Whether a key of `scheme` kept here is made from a recovery phrase.
 pub fn made_from_phrase(scheme: SchemeId) -> bool {
@@ -125,7 +132,18 @@ pub fn phrase_seed(
     scheme: SchemeId,
     index: u32,
 ) -> Result<Zeroizing<[u8; 32]>, VectorError> {
-    let (mut key, mut chain) = node(magic(scheme)?, phrase, &[WALLET, PARENT, index])?;
+    let path = match scheme {
+        // Solana's usual path, so the key is the one a seed phrase wallet has
+        // at the account of the same number.
+        SchemeId::Ed25519 => vec![SOLANA_PURPOSE, SOLANA_COIN, index, 0],
+        SchemeId::MlDsa44
+        | SchemeId::Falcon512
+        | SchemeId::Xmss
+        | SchemeId::Winternitz
+        | SchemeId::Secp256k1
+        | SchemeId::Eip191 => vec![WALLET, PARENT, index],
+    };
+    let (mut key, mut chain) = node(magic(scheme)?, phrase, &path)?;
     chain.zeroize();
     let seed = match scheme {
         // An elliptic curve's private key is the node's key, as in SLIP-0010.
