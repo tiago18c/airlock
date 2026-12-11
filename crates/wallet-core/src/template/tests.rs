@@ -1098,6 +1098,9 @@ fn every_builtin_template_checks_on_every_network_its_programs_run_on() {
             // Raydium's constant-product program on devnet. Mainnet's is another
             // address.
             "create-raydium-pool" => vec![(Devnet, true)],
+            // Orca's Whirlpool program has one address, and its IDL ships for
+            // both networks it runs on.
+            "create-orca-pool" => vec![(Mainnet, true), (Devnet, true)],
             "create-token" => IdlNetwork::ALL
                 .into_iter()
                 .map(|network| (network, network == Mainnet))

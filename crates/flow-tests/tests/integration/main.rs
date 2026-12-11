@@ -9,6 +9,7 @@ mod metadata_templates;
 mod migrate;
 mod mixed_approvals;
 mod offline_nonce;
+mod orca_pool_template;
 mod programmatic_squads;
 mod proposal_activate_cancel;
 mod proposal_close;

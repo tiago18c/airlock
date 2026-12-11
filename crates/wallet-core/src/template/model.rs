@@ -159,6 +159,96 @@ pub enum Function {
     /// `<time>`: a Unix time in seconds, as given, refused from
     /// [`MAX_UNIX_SECONDS`] on: a time in milliseconds lands there.
     UnixSeconds,
+    /// `<config> <mint a> <mint b> <tick spacing>`: the Orca Whirlpool pool
+    /// of two mints, given in address order, at that tick spacing.
+    OrcaPoolOf,
+    /// `<config> <tick spacing>`: the fee tier an Orca config keeps for a
+    /// tick spacing.
+    OrcaFeeTierOf,
+    /// `<position mint>`: the Orca position its mint stands for.
+    OrcaPositionOf,
+    /// `<pool> <tick spacing>`: the tick array of an Orca pool that holds
+    /// the lowest tick a position can start at.
+    OrcaLowerTickArrayOf,
+    /// `<pool> <tick spacing>`: the tick array of an Orca pool that holds
+    /// the highest tick a position can end at.
+    OrcaUpperTickArrayOf,
+    /// `<amount a> <amount b>`: the price at which `<amount a>` of an Orca
+    /// pool's token A is worth `<amount b>` of its token B, as the square
+    /// root the pool keeps.
+    OrcaSqrtPrice,
+    /// `<most of a> <most of b> <price>`: an Orca deposit of as much of
+    /// each token as the two amounts allow, only at that price, as JSON.
+    OrcaDeposit,
+}
+
+/// The lowest and highest tick an Orca Whirlpool pool has.
+const ORCA_MAX_TICK: i32 = 443_636;
+/// How many ticks one of an Orca pool's tick arrays holds.
+const ORCA_TICKS_IN_ARRAY: i32 = 88;
+/// The lowest and highest price an Orca pool takes, as it keeps them.
+const ORCA_MIN_SQRT_PRICE: u128 = 4_295_048_016;
+const ORCA_MAX_SQRT_PRICE: u128 = 79_226_673_515_401_279_992_447_579_055;
+
+/// The ticks a position over the whole range of an Orca pool of
+/// `tick_spacing` runs between: the outermost ones the spacing divides.
+/// `None` for a spacing of 0.
+pub(crate) fn orca_full_range(tick_spacing: u16) -> Option<(i32, i32)> {
+    let spacing = i32::from(tick_spacing);
+    let upper = ORCA_MAX_TICK.checked_div(spacing)? * spacing;
+    Some((-upper, upper))
+}
+
+/// The first tick of the tick array that holds `tick` in an Orca pool of
+/// `tick_spacing`. `None` for a spacing of 0.
+pub(crate) fn orca_tick_array_start(tick: i32, tick_spacing: u16) -> Option<i32> {
+    let span = i32::from(tick_spacing).checked_mul(ORCA_TICKS_IN_ARRAY)?;
+    Some(tick.checked_div_euclid(span)? * span)
+}
+
+/// The square root of the price at which `amount_a` base units of an Orca
+/// pool's token A are worth `amount_b` of its token B, with 64 binary places,
+/// rounded down, as the pool keeps its price. `None` when either amount is
+/// 0 or more than a token account holds, or the price is outside what a
+/// pool takes.
+pub(crate) fn orca_sqrt_price(amount_a: u128, amount_b: u128) -> Option<u128> {
+    let limit = u128::from(u64::MAX);
+    if amount_a == 0 || amount_b == 0 || amount_a > limit || amount_b > limit {
+        return None;
+    }
+    // The largest `root` whose square times A is at most B times 2^128,
+    // found one bit at a time. Both amounts fit 64 bits, so the root fits 96.
+    let fits = |root: u128| {
+        // root² as (high, low), then times A, against (B, 0).
+        let (low, high) = (root & limit, root >> 64);
+        let cross = low * high;
+        let (mid, carry) = (low * low).overflowing_add(cross << 65);
+        let square_high = high * high + (cross >> 63) + u128::from(carry);
+        // (square_high, mid) × A, kept as three 64-bit parts and a carry.
+        let part0 = (mid & limit) * amount_a;
+        let part1 = (mid >> 64) * amount_a + (part0 >> 64);
+        let part2 = (square_high & limit) * amount_a + (part1 >> 64);
+        let part3 = (square_high >> 64) * amount_a + (part2 >> 64);
+        // B × 2^128 has B in the third part and nothing below or above.
+        if part3 != 0 {
+            return false;
+        }
+        match (part2 & limit).cmp(&amount_b) {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Greater => false,
+            std::cmp::Ordering::Equal => part1 & limit == 0 && part0 & limit == 0,
+        }
+    };
+    let mut root = 0u128;
+    for bit in (0..96).rev() {
+        let next = root | (1 << bit);
+        if fits(next) {
+            root = next;
+        }
+    }
+    (ORCA_MIN_SQRT_PRICE..=ORCA_MAX_SQRT_PRICE)
+        .contains(&root)
+        .then_some(root)
 }
 
 /// The first Unix time `unix-seconds` refuses: 100,000,000,000 seconds is
@@ -184,7 +274,7 @@ pub(crate) enum ValueType {
 }
 
 impl Function {
-    pub const ALL: [Function; 23] = [
+    pub const ALL: [Function; 30] = [
         Self::NewKeypair,
         Self::AssociatedTokenAccount,
         Self::Token2022MintSpace,
@@ -208,6 +298,13 @@ impl Function {
         Self::GreaterAddress,
         Self::WhenLesser,
         Self::UnixSeconds,
+        Self::OrcaPoolOf,
+        Self::OrcaFeeTierOf,
+        Self::OrcaPositionOf,
+        Self::OrcaLowerTickArrayOf,
+        Self::OrcaUpperTickArrayOf,
+        Self::OrcaSqrtPrice,
+        Self::OrcaDeposit,
     ];
 
     /// The name a file writes it by.
@@ -236,6 +333,13 @@ impl Function {
             Self::GreaterAddress => "greater-address",
             Self::WhenLesser => "when-lesser",
             Self::UnixSeconds => "unix-seconds",
+            Self::OrcaPoolOf => "orca-pool-of",
+            Self::OrcaFeeTierOf => "orca-fee-tier-of",
+            Self::OrcaPositionOf => "orca-position-of",
+            Self::OrcaLowerTickArrayOf => "orca-lower-tick-array-of",
+            Self::OrcaUpperTickArrayOf => "orca-upper-tick-array-of",
+            Self::OrcaSqrtPrice => "orca-sqrt-price",
+            Self::OrcaDeposit => "orca-deposit",
         }
     }
 
@@ -262,13 +366,20 @@ impl Function {
             | Self::SoleCreator
             | Self::UnverifiedCollection
             | Self::StreamEscrowOf
-            | Self::TreeConfigOf => &[Address],
+            | Self::TreeConfigOf
+            | Self::OrcaPositionOf => &[Address],
             Self::RentFor | Self::UnixSeconds => &[Integer],
             Self::BaseUnits => &[Amount, Integer],
             Self::TreeDepth | Self::TreeBuffer => &[Shape],
             Self::MerkleTreeSpace => &[Shape, Integer],
             Self::LesserAddress | Self::GreaterAddress => &[Address, Address],
             Self::WhenLesser => &[Address, Address, Integer, Integer],
+            Self::OrcaPoolOf => &[Address, Address, Address, Integer],
+            Self::OrcaFeeTierOf | Self::OrcaLowerTickArrayOf | Self::OrcaUpperTickArrayOf => {
+                &[Address, Integer]
+            }
+            Self::OrcaSqrtPrice => &[Integer, Integer],
+            Self::OrcaDeposit => &[Integer, Integer, Integer],
         }
     }
 
@@ -292,6 +403,14 @@ impl Function {
             Self::LesserAddress | Self::GreaterAddress => "two addresses",
             Self::WhenLesser => "two addresses and the two numbers to choose between",
             Self::UnixSeconds => "a Unix time in seconds",
+            Self::OrcaPoolOf => "an Orca config, two mints in address order and a tick spacing",
+            Self::OrcaFeeTierOf => "an Orca config and a tick spacing",
+            Self::OrcaPositionOf => "a position's mint",
+            Self::OrcaLowerTickArrayOf | Self::OrcaUpperTickArrayOf => {
+                "an Orca pool and its tick spacing"
+            }
+            Self::OrcaSqrtPrice => "an amount of token A and the amount of token B it is worth",
+            Self::OrcaDeposit => "the most of token A, the most of token B and a price",
         }
     }
 
@@ -306,7 +425,12 @@ impl Function {
             | Self::StreamEscrowOf
             | Self::TreeConfigOf
             | Self::LesserAddress
-            | Self::GreaterAddress => ValueType::Address,
+            | Self::GreaterAddress
+            | Self::OrcaPoolOf
+            | Self::OrcaFeeTierOf
+            | Self::OrcaPositionOf
+            | Self::OrcaLowerTickArrayOf
+            | Self::OrcaUpperTickArrayOf => ValueType::Address,
             Self::Token2022MintSpace
             | Self::Token2022MintFundedSpace
             | Self::RentFor
@@ -316,9 +440,10 @@ impl Function {
             | Self::TreeBuffer
             | Self::MerkleTreeSpace
             | Self::WhenLesser
-            | Self::UnixSeconds => ValueType::Integer,
+            | Self::UnixSeconds
+            | Self::OrcaSqrtPrice => ValueType::Integer,
             Self::TokenProgramOf => ValueType::Program,
-            Self::SoleCreator | Self::UnverifiedCollection => ValueType::Json,
+            Self::SoleCreator | Self::UnverifiedCollection | Self::OrcaDeposit => ValueType::Json,
         }
     }
 
@@ -332,6 +457,24 @@ impl Function {
                 Some(format!(r#"{{"verified":false,"key":"{address}"}}"#))
             }
             _ => None,
+        }
+    }
+
+    /// The JSON `orca-deposit` writes: Orca's `byTokenAmounts` method, which
+    /// lets the pool take as much of each token as the two amounts allow,
+    /// and only while its price is exactly `sqrt_price`.
+    pub(crate) fn orca_deposit_json(most_a: u128, most_b: u128, sqrt_price: u128) -> String {
+        format!(
+            r#"{{"byTokenAmounts":{{"tokenMaxA":"{most_a}","tokenMaxB":"{most_b}","minSqrtPrice":"{sqrt_price}","maxSqrtPrice":"{sqrt_price}"}}}}"#
+        )
+    }
+
+    /// What a function of [`ValueType::Json`] writes, with nothing in it
+    /// yet, to check that the field it is bound to takes its shape.
+    pub(crate) fn json_sample(self) -> Option<String> {
+        match self {
+            Self::OrcaDeposit => Some(Self::orca_deposit_json(0, 0, 0)),
+            _ => self.json_for(&Pubkey::default()),
         }
     }
 }

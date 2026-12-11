@@ -110,6 +110,12 @@ export const PROGRAMS = [
     sha256: "30a9273dda17d7b3513889af1dab1185d9facc4756a6edf36c42f30ba228d8d1",
   },
   {
+    // Orca's Whirlpool pools, the devnet deployment.
+    file: "orca_whirlpool.so",
+    address: "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+    sha256: "219b75e84661e6011dd12f7dbfc9e06357c45751f7d4641fc8bddd3bf829d3c4",
+  },
+  {
     // Metaplex Token Metadata, frozen since its deploy of 2025-11-17. Devnet
     // runs another build.
     file: "mpl_token_metadata.so",

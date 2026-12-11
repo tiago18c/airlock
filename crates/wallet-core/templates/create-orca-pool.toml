@@ -1,0 +1,162 @@
+format = 1
+name = "Create an Orca pool"
+summary = "Two new tokens, a supply of each minted to this wallet, and an Orca Whirlpool pool that takes a deposit of each across the whole price range. The pool orders the mints by address."
+
+[programs]
+associated_token = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+orca = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
+system = "11111111111111111111111111111111"
+token = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+token2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+
+[[input]]
+name = "decimals_a"
+label = "Decimals of token A"
+hint = "How many decimal places an amount of token A has."
+default = "9"
+
+[[input]]
+name = "decimals_b"
+label = "Decimals of token B"
+hint = "How many decimal places an amount of token B has."
+default = "9"
+
+[[input]]
+name = "authority"
+label = "Mint authority"
+hint = "Can mint more of either token."
+default = "$wallet"
+
+[[input]]
+name = "freeze_authority"
+label = "Freeze authority"
+hint = "Can freeze accounts of either token. Leave blank for none."
+optional = true
+
+[[input]]
+name = "supply_a"
+label = "Supply of token A"
+hint = "Minted to this wallet, in token A's own units."
+
+[[input]]
+name = "supply_b"
+label = "Supply of token B"
+hint = "Minted to this wallet, in token B's own units."
+
+[[input]]
+name = "deposit_a"
+label = "Deposit of token A"
+hint = "The most added to the pool from this wallet, in token A's own units. The two deposits set the pool's starting price, and the pool takes as much of each as fits that price, which can leave a few base units of one in the wallet. It cannot be more than the supply."
+
+[[input]]
+name = "deposit_b"
+label = "Deposit of token B"
+hint = "The most added to the pool from this wallet, in token B's own units. It cannot be more than the supply."
+
+[[input]]
+name = "config"
+label = "Orca config"
+hint = "The set of fee tiers the pool belongs to. Devnet's is filled in until you change it; mainnet's is 2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ. The pool takes its tier for pools over the whole price range (tick spacing 32896), which charges 1% of a swap in both."
+default = "FcrweFY1G9HJAHG5inkGB6pKg1HZ6x9UC2WioAfWrGkR"
+
+[values]
+account_0 = "associated-token-account $wallet $mint_0 $token"
+account_1 = "associated-token-account $wallet $mint_1 $token"
+account_a = "associated-token-account $wallet $mint_a $token"
+account_b = "associated-token-account $wallet $mint_b $token"
+amount_0 = "when-lesser $mint_a $mint_b $base_a $base_b"
+amount_1 = "when-lesser $mint_a $mint_b $base_b $base_a"
+base_a = "base-units $deposit_a $decimals_a"
+base_b = "base-units $deposit_b $decimals_b"
+deposit = "orca-deposit $amount_0 $amount_1 $price"
+fee_tier = "orca-fee-tier-of $config 32896"
+lamports = "rent-for 82"
+mint_0 = "lesser-address $mint_a $mint_b"
+mint_1 = "greater-address $mint_a $mint_b"
+mint_a = "new-keypair"
+mint_b = "new-keypair"
+pool = "orca-pool-of $config $mint_0 $mint_1 32896"
+position = "orca-position-of $position_mint"
+position_account = "associated-token-account $wallet $position_mint $token2022"
+position_mint = "new-keypair"
+price = "orca-sqrt-price $amount_0 $amount_1"
+tick_array_lower = "orca-lower-tick-array-of $pool 32896"
+tick_array_upper = "orca-upper-tick-array-of $pool 32896"
+vault_0 = "new-keypair"
+vault_1 = "new-keypair"
+
+[[block]]
+program = "$system"
+instruction = "createAccount"
+accounts = { newAccount = "$mint_a", payer = "$fee-payer" }
+arguments = { lamports = "$lamports", programAddress = "$token", space = "82" }
+
+[[block]]
+program = "$token"
+instruction = "initializeMint2"
+accounts = { mint = "$mint_a" }
+arguments = { decimals = "$decimals_a", freezeAuthority = "$freeze_authority", mintAuthority = "$authority" }
+
+[[block]]
+program = "$associated_token"
+instruction = "createAssociatedTokenIdempotent"
+accounts = { mint = "$mint_a", owner = "$wallet", payer = "$fee-payer" }
+
+[[block]]
+program = "$token"
+instruction = "mintToChecked"
+accounts = { mint = "$mint_a", mintAuthority = "$authority", token = "$account_a" }
+arguments = { amount = "$supply_a", decimals = "$decimals_a" }
+
+[[block]]
+program = "$system"
+instruction = "createAccount"
+accounts = { newAccount = "$mint_b", payer = "$fee-payer" }
+arguments = { lamports = "$lamports", programAddress = "$token", space = "82" }
+
+[[block]]
+program = "$token"
+instruction = "initializeMint2"
+accounts = { mint = "$mint_b" }
+arguments = { decimals = "$decimals_b", freezeAuthority = "$freeze_authority", mintAuthority = "$authority" }
+
+[[block]]
+program = "$associated_token"
+instruction = "createAssociatedTokenIdempotent"
+accounts = { mint = "$mint_b", owner = "$wallet", payer = "$fee-payer" }
+
+[[block]]
+program = "$token"
+instruction = "mintToChecked"
+accounts = { mint = "$mint_b", mintAuthority = "$authority", token = "$account_b" }
+arguments = { amount = "$supply_b", decimals = "$decimals_b" }
+
+[[block]]
+program = "$orca"
+instruction = "initializePoolV2"
+accounts = { feeTier = "$fee_tier", funder = "$fee-payer", tokenMintA = "$mint_0", tokenMintB = "$mint_1", tokenProgramA = "$token", tokenProgramB = "$token", tokenVaultA = "$vault_0", tokenVaultB = "$vault_1", whirlpoolsConfig = "$config" }
+arguments = { initialSqrtPrice = "$price", tickSpacing = "32896" }
+
+[[block]]
+program = "$orca"
+instruction = "initializeDynamicTickArray"
+accounts = { funder = "$fee-payer", tickArray = "$tick_array_lower", whirlpool = "$pool" }
+arguments = { idempotent = "false", startTickIndex = "-2894848" }
+
+[[block]]
+program = "$orca"
+instruction = "initializeDynamicTickArray"
+accounts = { funder = "$fee-payer", tickArray = "$tick_array_upper", whirlpool = "$pool" }
+arguments = { idempotent = "false", startTickIndex = "0" }
+
+[[block]]
+program = "$orca"
+instruction = "openPositionWithTokenExtensions"
+accounts = { funder = "$fee-payer", owner = "$wallet", positionMint = "$position_mint", positionTokenAccount = "$position_account", whirlpool = "$pool" }
+arguments = { tickLowerIndex = "-427648", tickUpperIndex = "427648", withTokenMetadataExtension = "true" }
+
+[[block]]
+program = "$orca"
+instruction = "increaseLiquidityByTokenAmountsV2"
+accounts = { position = "$position", positionAuthority = "$wallet", positionTokenAccount = "$position_account", tickArrayLower = "$tick_array_lower", tickArrayUpper = "$tick_array_upper", tokenMintA = "$mint_0", tokenMintB = "$mint_1", tokenOwnerAccountA = "$account_0", tokenOwnerAccountB = "$account_1", tokenProgramA = "$token", tokenProgramB = "$token", tokenVaultA = "$vault_0", tokenVaultB = "$vault_1", whirlpool = "$pool" }
+arguments = { method = "$deposit" }

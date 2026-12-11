@@ -376,6 +376,7 @@ async fn the_filter_reads_names_and_summaries() {
             "Create a compressed NFT tree",
             "Mint a compressed NFT",
             "Create a Raydium pool",
+            "Create an Orca pool",
         ]
     );
     // "extensions" is only in a summary.

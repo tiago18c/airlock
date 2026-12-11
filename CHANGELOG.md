@@ -11,6 +11,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ### Added
 
+- **A Create an Orca pool template**, on mainnet and devnet. It creates two tokens, mints a supply of each to the wallet in use, and opens an Orca Whirlpool pool between them with one position over the whole price range, depositing the amounts you give. You type the supply and the deposit in each token's own units; the two deposits set the pool's starting price, and Orca may leave a few of a token's smallest units in the wallet. The pool lines the two mints up by address, so you do not have to, and the pool, position and tick array addresses are worked out for you. Devnet's Orca config is filled in until you change it, and the config's hint gives mainnet's; the pool uses the 1% fee tier for pools over the whole range.
 - **Review and Sign reads the clear signing program's deploy slot check** on devnet: "Checks that program … was last deployed in slot …", the slot `solana program show` prints.
 - **Back to proposals after a Squads vote lands.** Once an approval, rejection, execution or close made from Proposals has landed, the dialog offers Back to proposals, which opens the same multisig's Proposals again for the next one.
 
