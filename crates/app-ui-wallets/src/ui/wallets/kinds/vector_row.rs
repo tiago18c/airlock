@@ -399,7 +399,11 @@ pub(super) fn VectorFacts(
         if let Some((index, restored)) = phrase {
             p { class: "wallet-fact",
                 span { class: "muted", "Recovery phrase" }
-                span { "signs with key number {index}" }
+                if scheme.is_stateful() {
+                    span { "signs with key number {index}" }
+                } else {
+                    span { "makes this wallet's key" }
+                }
             }
             if restored {
                 p { class: "warn",

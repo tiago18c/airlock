@@ -499,6 +499,21 @@ An XMSS key made here comes from a 24-word recovery phrase, after Blueshift's Wi
 - **A key it did not expect.** Taking an account state on any wallet made from a phrase, a key other than the next one this device made means another copy of the phrase moved the account, or this device was told of a move that never happened. Leaves of that key may have signed elsewhere, so the wallet is marked restored, as above: it signs only a move to the key after it, at its last leaf.
 - **What the state is worth.** It is read by the online device. A wrong key or nonce makes the key device sign what fails on chain. It cannot make a leaf sign twice, and a key made from the phrase can always be made again. A wrong nonce shown to a restored wallet costs it one of its four attempts. A leaf floor above the 256 leaves a key has is refused. One within them is taken as it is, and a wrong one counts leaves as used that were not.
 
+#### Recovery phrases (Ed25519, ML-DSA-44, Falcon-512)
+
+A key of these schemes made here comes from a 24-word recovery phrase too, through the same tree as XMSS under the magic string the [SLIP-0174 draft](https://github.com/paxosglobal/slips/blob/fcdc257d0b7b2362f4035100cdace368dc22074b/slip-0174.md) gives the scheme. The key never moves, so it is always key number 0, at `m/0'/0'/0'`. The vault keeps the words beside the key.
+
+| Scheme | Magic string | The key |
+| --- | --- | --- |
+| Ed25519 | `"ed25519 seed"` | The node's key is the private key, as in SLIP-0010. |
+| ML-DSA-44 | `"ML-DSA-44 seed"` | The node's key through the key pair generation step is ξ of FIPS 204's `ML-DSA.KeyGen_internal`. |
+| Falcon-512 | `"Falcon-512 seed"` | The node's key through the same step seeds `falcon-rust`'s key generation. |
+
+- **Ed25519 and ML-DSA-44 are the draft's to the last byte.** Tests run its vectors down to the public key, so another wallet that follows the draft makes the same keys from the same words at that path.
+- **Falcon-512 is this library's.** The draft feeds key generation from a SHAKE256 stream, as Falcon's reference code does, and `falcon-rust` seeds a generator of its own. The words bring the key back in Airlock, and a known-answer test pins it. They do not make the same key in another wallet, and a change to `falcon-rust`'s key generation would change it here.
+- **Restoring** makes the same key, which signs as it did: there are no leaves a lost copy could have spent, so nothing has to rotate first and the wallet is not marked restored.
+- **Secp256k1, an Ethereum address and Winternitz** keys made here are still drawn from the OS's randomness, and have no phrase.
+
 #### Moving wallets between devices
 
 A key made on the airgap device reaches the online device by its public key alone. Nothing secret is exported.

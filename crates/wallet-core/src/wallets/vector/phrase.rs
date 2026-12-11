@@ -1,5 +1,6 @@
-//! Hash-based keys made from a recovery phrase, so that a lost device's
-//! keys can be made again, and the one an account holds found again.
+//! Keys made from a recovery phrase, so that a lost device's keys can be
+//! made again, and for a scheme whose key moves on, the one an account holds
+//! found again.
 //!
 //! The tree is SLIP-0010's for a key that is a byte sequence, which
 //! SLIP-0174 (a draft: <https://github.com/paxosglobal/slips/blob/fcdc257d0b7b2362f4035100cdace368dc22074b/slip-0174.md>)
@@ -11,36 +12,59 @@
 //! with `child` the number of the key and `parent` 0, and so do we:
 //!
 //! ```text
-//! master = HMAC-SHA512("Vector XMSS seed", bip39_seed)
+//! master = HMAC-SHA512(magic, bip39_seed)
 //!   └── wallet'  0
 //!        └── parent'  0
 //!             └── child'  0 for the key the account is made with, then one
-//!                         more for each key it moves to
+//!                         more for each key it moves to (XMSS only)
 //! ```
 //!
-//! A Vector account verifies `solana-winternitz` keys, whose secrets are
-//! sampled from a stream fed by a 32-byte seed ([`xmss_from_seed`], as for a
-//! seed made at random). That seed is the node's key put through SLIP-0174's
-//! key pair generation step: the counter mode KDF of NIST SP 800-108 with
-//! HMAC-SHA512 and an empty label and context. A node's key is then only
-//! ever an HMAC key, of its children and of this step.
+//! What a node becomes is the scheme's, as SLIP-0174 has it where it names
+//! the scheme:
 //!
-//! Airlock 0.4.0 and earlier used the node's key as the seed, so the same
-//! words made other keys there. Those keys are not made here.
+//! | Scheme | Magic string | The key |
+//! | --- | --- | --- |
+//! | Ed25519 | `"ed25519 seed"` | The node's key is the private key, as in SLIP-0010. |
+//! | ML-DSA-44 | `"ML-DSA-44 seed"` | The key seed is ξ of `ML-DSA.KeyGen_internal` (FIPS 204). |
+//! | Falcon-512 | `"Falcon-512 seed"` | The key seed feeds `falcon-rust`'s seeded key generation. |
+//! | XMSS | `"Vector XMSS seed"` | The key seed feeds the stream below. |
 //!
-//! SLIP-0174 names no stateful hash-based scheme, so the magic string is
-//! ours, in its `"<algorithm> seed"` form. It is also not Winterwallet's, so
+//! The key seed is the node's key put through SLIP-0174's key pair
+//! generation step: the counter mode KDF of NIST SP 800-108 with HMAC-SHA512
+//! and an empty label and context. A node's key is then only ever an HMAC
+//! key, of its children and of this step.
+//!
+//! Ed25519 and ML-DSA-44 are SLIP-0174's to the last byte: another wallet
+//! that follows the draft makes the same keys at `m/0'/0'/0'`. Falcon-512 is
+//! not: the draft feeds key generation from a SHAKE256 stream, as Falcon's
+//! reference code does, while `falcon-rust` seeds a generator of its own, so
+//! the key is this library's. The draft itself lists no Falcon public keys,
+//! since they depend on the implementation.
+//!
+//! A Vector account verifies `solana-winternitz` XMSS keys, whose secrets
+//! are sampled from a stream fed by a 32-byte seed ([`xmss_from_seed`], as
+//! for a seed made at random), and the key seed is that seed. SLIP-0174
+//! names no stateful hash-based scheme, so XMSS's magic string is ours, in
+//! the draft's `"<algorithm> seed"` form. It is also not Winterwallet's, so
 //! one phrase used in both apps shares no node.
 //!
-//! `phrase_tests` pins all of it: SLIP-0174's own vectors run through the
-//! same code under its ML-DSA-44 magic string, Winterwallet's under its own,
-//! and a known answer for ours. Changing any step changes
+//! Airlock 0.4.0 and earlier made only XMSS keys from a phrase, and used the
+//! node's key as the seed, so the same words made other keys there. Those
+//! keys are not made here.
+//!
+//! `phrase_tests` pins all of it: SLIP-0174's own vectors for ML-DSA-44 and
+//! Ed25519 down to the public key, Winterwallet's under its magic string,
+//! and a known answer for each of XMSS and Falcon-512. Changing any step changes
 //! every key made from a phrase.
 
 use super::keys::xmss_from_seed;
 use super::scheme::SchemeId;
 use super::VectorError;
+use crate::keys::signer::{KeypairSigner, WalletSigner};
 use bip39::{Language, Mnemonic};
+use falcon_rust::falcon512;
+use fips204::ml_dsa_44;
+use fips204::traits::{KeyGen, SerDes};
 use hmac::{Hmac, Mac};
 use sha2::Sha512;
 use zeroize::{Zeroize, Zeroizing};
@@ -54,19 +78,24 @@ const WALLET: u32 = 0;
 /// Always 0, as in Winterwallet's CLI.
 const PARENT: u32 = 0;
 
-/// The magic string of `scheme`'s master node, for a scheme whose key
-/// moves on.
+/// Whether a key of `scheme` kept here is made from a recovery phrase.
+pub fn made_from_phrase(scheme: SchemeId) -> bool {
+    magic(scheme).is_ok()
+}
+
+/// The magic string of `scheme`'s master node: SLIP-0174's where it names
+/// the scheme, and ours for XMSS.
 fn magic(scheme: SchemeId) -> Result<&'static [u8], VectorError> {
     match scheme {
+        SchemeId::Ed25519 => Ok(b"ed25519 seed"),
+        SchemeId::MlDsa44 => Ok(b"ML-DSA-44 seed"),
+        SchemeId::Falcon512 => Ok(b"Falcon-512 seed"),
         SchemeId::Xmss => Ok(b"Vector XMSS seed"),
-        SchemeId::Winternitz
-        | SchemeId::Ed25519
-        | SchemeId::Secp256k1
-        | SchemeId::Eip191
-        | SchemeId::MlDsa44
-        | SchemeId::Falcon512 => Err(VectorError::CannotSign {
-            scheme: scheme.label(),
-        }),
+        SchemeId::Winternitz | SchemeId::Secp256k1 | SchemeId::Eip191 => {
+            Err(VectorError::CannotSign {
+                scheme: scheme.label(),
+            })
+        }
     }
 }
 
@@ -88,7 +117,9 @@ pub fn normalize_key_phrase(phrase: &str) -> Result<String, VectorError> {
     Ok(joined)
 }
 
-/// The 32-byte seed of key number `index` of `scheme`, made from `phrase`.
+/// The 32 bytes key number `index` of `scheme` is generated from, made from
+/// `phrase`: the Ed25519 private key, and SLIP-0174's key seed for the
+/// others.
 pub fn phrase_seed(
     phrase: &str,
     scheme: SchemeId,
@@ -96,7 +127,14 @@ pub fn phrase_seed(
 ) -> Result<Zeroizing<[u8; 32]>, VectorError> {
     let (mut key, mut chain) = node(magic(scheme)?, phrase, &[WALLET, PARENT, index])?;
     chain.zeroize();
-    let seed = key_seed(&key);
+    let seed = match scheme {
+        // An elliptic curve's private key is the node's key, as in SLIP-0010.
+        SchemeId::Ed25519 => key,
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => key_seed(&key),
+        SchemeId::Winternitz | SchemeId::Secp256k1 | SchemeId::Eip191 => {
+            unreachable!("no magic string, so refused above")
+        }
+    };
     key.zeroize();
     Ok(Zeroizing::new(seed))
 }
@@ -150,15 +188,39 @@ fn hardened_child(key: &[u8; 32], chain: &[u8; 32], index: u32) -> ([u8; 32], [u
 }
 
 /// Key number `index` of `scheme` made from `phrase`: its public key, then
-/// the seed a record keeps for it, wiped when dropped.
+/// the secret a record keeps for it, as [`super::new_held_key`] gives one
+/// made at random, wiped when dropped. A scheme whose key never moves has
+/// only key number 0.
 pub fn phrase_key(
     phrase: &str,
     scheme: SchemeId,
     index: u32,
-) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), VectorError> {
+) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), VectorError> {
     let seed = phrase_seed(phrase, scheme, index)?;
-    let public = xmss_from_seed(&seed)?.verifying_key().to_bytes().to_vec();
-    Ok((public, seed))
+    let (public, secret) = match scheme {
+        SchemeId::Ed25519 => {
+            let key = KeypairSigner::from_seed(&*seed).map_err(|_| VectorError::CannotSign {
+                scheme: scheme.label(),
+            })?;
+            (key.pubkey().to_bytes().to_vec(), seed.to_vec())
+        }
+        SchemeId::MlDsa44 => {
+            let (public, secret) = ml_dsa_44::KG::keygen_from_seed(&seed);
+            (public.into_bytes().to_vec(), secret.into_bytes().to_vec())
+        }
+        SchemeId::Falcon512 => {
+            let (secret, public) = falcon512::keygen(*seed);
+            (public.to_bytes(), secret.to_bytes())
+        }
+        SchemeId::Xmss => (
+            xmss_from_seed(&seed)?.verifying_key().to_bytes().to_vec(),
+            seed.to_vec(),
+        ),
+        SchemeId::Winternitz | SchemeId::Secp256k1 | SchemeId::Eip191 => {
+            unreachable!("no magic string, so refused above")
+        }
+    };
+    Ok((public, Zeroizing::new(secret)))
 }
 
 /// The number of the key `phrase` makes that is `key`, trying `0` to

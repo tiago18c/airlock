@@ -177,3 +177,32 @@ fn an_account_on_a_key_this_device_did_not_move_it_to_counts_as_restored() {
         );
     }
 }
+
+#[test]
+fn a_key_that_never_moves_made_from_a_phrase_is_never_restored_and_takes_no_next_key() {
+    const PHRASE: &str =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    for scheme in [SchemeId::Ed25519, SchemeId::MlDsa44, SchemeId::Falcon512] {
+        // Typed in again: the same key, which signs as it did. Only a key
+        // that runs out of signatures has to move first.
+        let made =
+            WalletRecord::vector_from_phrase("Words", scheme, PROGRAM_ID, PHRASE, false).unwrap();
+        let mut again =
+            WalletRecord::vector_from_phrase("Words", scheme, PROGRAM_ID, PHRASE, true).unwrap();
+        assert_eq!(made.kind, again.kind, "{scheme:?}");
+        assert_eq!(
+            again.vector_phrase().map(|p| (p.index, p.restored)),
+            Some((0, false))
+        );
+        assert_eq!(
+            again.prepare_vector_next_key(),
+            Err(RotationError::KeepsItsKey(scheme.label()))
+        );
+    }
+    // No phrase makes a key of these.
+    for scheme in [SchemeId::Secp256k1, SchemeId::Eip191, SchemeId::Winternitz] {
+        assert!(
+            WalletRecord::vector_from_phrase("Words", scheme, PROGRAM_ID, PHRASE, false).is_err()
+        );
+    }
+}
