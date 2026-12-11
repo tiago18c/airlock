@@ -546,7 +546,7 @@ fn a_key_that_never_moves_made_from_a_phrase_signs_and_signs_again_once_restored
         let mut desk = Desk::new();
         let account = desk.add_phrase("Words", scheme, PHRASE);
         let receiver = KeypairSigner::new_random().pubkey();
-        let mut send = |desk: &mut Desk| {
+        let send = |desk: &mut Desk| {
             let adapted = desk.rebuild(
                 account.address,
                 vec![transfer(&account.address, &receiver, SOL / 8)],
