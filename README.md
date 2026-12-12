@@ -10,6 +10,7 @@ A Solana wallet that keeps preparing a transaction apart from signing it. An onl
 
 - **Solana transactions:** browser requests and Sign-screen paste accept legacy, v0 and v1. A hot-only request can be signed as is; anything else is converted to v1 (wire prefix `0x81`, SIMD-0385). The QR handoff (QRS1) stays v1 only; scanning a non-v1 QR is refused.
 - **Wallet kinds:** hot (private key or seed phrase), offline (the key is on another device), Ed25519 programmatic signer, Vector wallet (once turned on in Settings), Squads multisig (v4 and smart account), and hardware: Ledger, Trezor and Keystone once **Pre-release hardware wallets** is on in Settings, and the Seed Vault of a Saga or Seeker on Android.
+- **Accounts:** a recovery phrase is kept once, as an account, and its hot key, programmatic signer and Vector wallets, at number 0 and at each sub-account, are added from it with nothing typed again. Wallets lists accounts, multisigs and wallets of their own in one list, with an account's wallets under it. An account's public keys move to another device as one object, and the phrase stays where it is. See [docs/signing.md](docs/signing.md#accounts).
 - **Online and offline:** the online app (`airlock`, on the desktop and in a browser), and `airlock-offline`, a desktop build which opens no connection of its own, and cannot simulate or submit. That is what it does, not something it is unable to do: its window is a WebView, and its UI library brings network code along. On Windows it starts the WebView with its background traffic (component updates, variations, pings) turned off and every request but loopback sent to a proxy that is not there, so the WebView opens no connection either. Keeping it on a device with no network is still what keeps it offline. Airlock for Android is one app that runs in either mode, chosen on the first launch and in Settings.
 - **Browser bridge:** desktop. It answers `connect`, `disconnect`, `signTransaction`, `signAndSendTransaction`, `signAndSendAllTransactions`, `signMessage` and `signIn`. One request holds one to 16 transactions, which go back together. Every other method returns `not_implemented`. On Android, online, Mobile Wallet Adapter requests from other apps and from sites in Chrome are read into the same requests and go through the same checks and modals ([docs/android.md](docs/android.md#requests-from-other-apps-mobile-wallet-adapter)).
 
@@ -191,7 +192,7 @@ A screen collects input and shows state. To do something, it calls an action in 
 - `wallet-core` is the domain: address book, keys, transactions, IDLs, wallet kinds, and the review of a transaction before it is signed. It defines the `SolanaRpc` port and opens no socket.
 - `wallet-flows` holds the use cases. Each takes a `SolanaRpc` and plain data, and returns plain data, so it runs the same behind a screen and against the fake node in its tests.
 - `wallet-rpc` implements `SolanaRpc` and is the only crate that talks to a node: Agave's `solana-client` on desktop, the vendored `solana-client-wasm` in a browser.
-- `wallet-vault` seals whatever document it is given (Argon2id at 256 MiB and three passes, then XChaCha20-Poly1305) and wipes secrets. It does not know what a wallet is.
+- `wallet-vault` seals whatever document it is given (Argon2id at 256 MiB and three passes, then XChaCha20-Poly1305) and wipes secrets. It does not know what a wallet is. A document names its format, and may read one older format and bring it up as it is unlocked (`Document::READS` and `upgrade`): the vault is at format 4, and reads format 3 to group the wallets of one recovery phrase into an account.
 - `qr-protocol` is the QRS1 format. It knows bytes, not Solana.
 - `qr-codec` draws and reads QR codes, with no dependencies. `qr-codec-wasm` builds its scanner into the WebAssembly module the camera loop runs.
 - `hw-protocol` is what Ledger, Trezor and Keystone devices say, as bytes, with no I/O. `hw-transport` is the only crate that opens one: HID for a Ledger and USB for a Trezor on desktop, both over USB on Android. `ur-codec` is the BC-UR encoding of a Keystone's QR codes.
@@ -214,8 +215,8 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 | `crates/app-desktop` | Desktop services: tray, window, OS toasts, and the browser bridge listener and request modals |
 | `crates/app-mobile` | Android services over JNI: the private folder, links, online or offline, the Seed Vault, USB hardware wallets and Mobile Wallet Adapter requests |
 | `crates/app-core` | The app's state, saving and logging, with no UI and no network |
-| `crates/wallet-core` | Domain. Groups: `book`, `keys`, `tx`, `idl`, `wallets`, `review`, `edit` (a transaction read back into Build's blocks), `template` (Build's templates, and the ones that ship), `transport` |
-| `crates/wallet-flows` | Use cases: refresh, compile, simulate, send, stake, Squads, programmatic signers, Vector wallets, hardware wallets, templates, rebuilds for wallets without a key |
+| `crates/wallet-core` | Domain. Groups: `book`, `keys`, `tx`, `idl`, `wallets` (accounts in `seeds.rs`, `seed_ops.rs`, `seed_adopt.rs`, `seed_status.rs` and `shared_keys.rs`), `review`, `edit` (a transaction read back into Build's blocks), `template` (Build's templates, and the ones that ship), `transport` |
+| `crates/wallet-flows` | Use cases: refresh, compile, simulate, send, stake, Squads, programmatic signers, Vector wallets and closing one, what the chain has at an account's addresses, hardware wallets, templates, rebuilds for wallets without a key |
 | `crates/wallet-rpc` | The node client, and the WebSocket feed of wallet activity |
 | `crates/tokens-api` | Prices and token checks from the Tokens API, for the Portfolio |
 | `crates/wallet-vault` | Password seal, secret wiping, and stores |
@@ -248,6 +249,7 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 | [docs/templates.md](docs/templates.md) | Templates on Build: the TOML format, how one is checked and expanded, and the templates that ship |
 | [docs/android.md](docs/android.md) | Airlock for Android: how it is put together, the Seed Vault, Mobile Wallet Adapter, building and running |
 | [docs/design-system.md](docs/design-system.md) | Tokens and components shared by the app and the extension popup |
+| [docs/plan-seed-accounts.md](docs/plan-seed-accounts.md) | How accounts made from one recovery phrase were planned and built, and what is still open |
 | [docs/releasing.md](docs/releasing.md) | Tagging, building and publishing a release, and what each file of a release is |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability, and what is in scope |
 | [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) | Where each shipped IDL file comes from, and its licence |
