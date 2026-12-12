@@ -1385,15 +1385,24 @@ const vectorCloseScreen = async () => {
   }
   // The account's Key pays for its Vector wallets.
   await airdrop(keyAddress, 5);
-  /** Add kind `name` of the account from the list's line of kinds not added. */
+  /** Add kind `name` of the account from the + on its card's header. */
   const addKind = (name, of = ACCOUNT) => run(`
     const t = ${JSON.stringify(WALLETS)};
     const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify(of)}));
     if (!account()) return 'no account ${of}';
-    const kind = () => [...account().querySelectorAll(t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === ${JSON.stringify(name)});
-    if (!kind()) return 'no ${name} to add';
-    button(t.kindAdd, kind()).click();
-    if (!await until(() => !kind(), 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    // The account's rows of that kind: one more once it is added.
+    const rows = () => [...account().querySelectorAll(t.row)].filter((r) => r.querySelector(t.rowKind)?.innerText.trim() === ${JSON.stringify(name)}).length;
+    const had = rows();
+    const plus = account().querySelector(t.accountHead + ' ' + t.plus);
+    if (!plus) return 'no + on ${of}';
+    plus.click();
+    const kind = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === ${JSON.stringify(name)}));
+    if (!kind || kind.disabled) {
+      document.querySelector('.pane-menu-backdrop')?.click();
+      return 'no ${name} to add';
+    }
+    kind.click();
+    if (!await until(() => rows() > had, 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
     await w(1000);
     return 'ok';
   `);
