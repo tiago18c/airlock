@@ -7,6 +7,11 @@
 //! with a line of the kinds not added yet. Every entry carries a chip that
 //! says what holds it, which the header's filter narrows the list by.
 //!
+//! A wallet one key controls is listed under that key: a programmatic signer
+//! or a Vector wallet whose authority is a standalone key here sits under
+//! that key's row, and one whose authority is a wallet of an account sits
+//! under that wallet's number, after the wallets at paths of their own.
+//!
 //! What the list is made of is worked out here from the summaries and the
 //! accounts the session gives; nothing here derives a key or an address.
 
@@ -45,9 +50,10 @@ pub(in crate::ui) enum Holder {
     Offline,
     /// A key on a hardware wallet.
     Hardware,
-    /// A Vector wallet whose key is in its own record or elsewhere.
+    /// A Vector wallet whose key is in its own record or elsewhere: none
+    /// that a key here controls, which is listed under that key.
     Vector,
-    /// A programmatic signer of a standalone key.
+    /// A programmatic signer whose key is not in this vault.
     Signer,
 }
 
@@ -84,8 +90,8 @@ impl Holder {
             Holder::Key => "Keys kept in this vault, each on its own",
             Holder::Offline => "Keys kept on another device, which signs what this one prepares",
             Holder::Hardware => "Keys on a hardware wallet",
-            Holder::Vector => "Vector wallets that are not of an account",
-            Holder::Signer => "Programmatic signers that are not of an account",
+            Holder::Vector => "Vector wallets that hold their own key, or whose key is elsewhere",
+            Holder::Signer => "Programmatic signers whose key is not in this vault",
         }
     }
 }
@@ -132,14 +138,20 @@ pub(in crate::ui) fn chip_of(wallet: &WalletSummary) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::ui) enum Entry {
     Account(AccountView),
-    Wallet(Box<WalletSummary>),
+    Wallet {
+        wallet: Box<WalletSummary>,
+        /// The signers and Vector wallets this wallet's key controls, in
+        /// the order they were added. Empty for any wallet but a key.
+        under: Vec<WalletSummary>,
+    },
 }
 
 impl Entry {
+    /// What holds the entry. What is listed under it goes with it.
     pub(in crate::ui) fn holder(&self) -> Holder {
         match self {
             Entry::Account(_) => Holder::Seed,
-            Entry::Wallet(wallet) => holder_of(wallet),
+            Entry::Wallet { wallet, .. } => holder_of(wallet),
         }
     }
 }
@@ -164,6 +176,10 @@ pub(in crate::ui) struct NumberView {
     pub kinds: Vec<(SeedKind, WalletSummary)>,
     /// Wallets of this number at a path of their own: not one of its kinds.
     pub paths: Vec<WalletSummary>,
+    /// Signers and Vector wallets of no account whose authority is a wallet
+    /// of this number: added before the account was, or by hand. They are
+    /// not the account's, so removing it keeps them.
+    pub controlled: Vec<WalletSummary>,
 }
 
 impl NumberView {
@@ -230,37 +246,111 @@ pub(in crate::ui) fn kinds_offered(vector: bool) -> Vec<SeedKind> {
 /// The list: accounts, multisigs and standalone wallets, in the order they
 /// were added. An account stands where its first wallet was added; one with
 /// no wallet yet comes last, in the order of the accounts.
+///
+/// A signer or a Vector wallet that a key here controls is no entry of its
+/// own: it is listed under that key, or under the key's number when the key
+/// is of an account. See [`controller`].
 pub(in crate::ui) fn entries(wallets: &[WalletSummary], seeds: &[SeedRecord]) -> Vec<Entry> {
-    let of_account = |wallet: &WalletSummary| {
-        wallet
-            .source
-            .as_ref()
-            .filter(|source| seeds.iter().any(|seed| seed.id == source.seed))
-            .map(|source| source.seed)
-    };
+    // Where each wallet a key controls goes, by the wallet's place.
+    let controllers: Vec<Option<Controller>> = wallets
+        .iter()
+        .map(|wallet| controller(wallet, wallets, seeds))
+        .collect();
     let mut out = Vec::new();
     let mut placed: Vec<SeedId> = Vec::new();
-    for wallet in wallets {
-        match of_account(wallet) {
+    for (wallet, controlled) in wallets.iter().zip(&controllers) {
+        if controlled.is_some() {
+            continue;
+        }
+        match of_account(wallet, seeds) {
             Some(seed) if placed.contains(&seed) => {}
             Some(seed) => {
                 placed.push(seed);
                 if let Some(record) = seeds.iter().find(|record| record.id == seed) {
-                    out.push(Entry::Account(account_view(record, wallets)));
+                    out.push(Entry::Account(account_view(record, wallets, &controllers)));
                 }
             }
-            None => out.push(Entry::Wallet(Box::new(wallet.clone()))),
+            None => out.push(Entry::Wallet {
+                under: wallets
+                    .iter()
+                    .zip(&controllers)
+                    .filter(|(_, controlled)| **controlled == Some(Controller::Key(wallet.id)))
+                    .map(|(other, _)| other.clone())
+                    .collect(),
+                wallet: Box::new(wallet.clone()),
+            }),
         }
     }
     for record in seeds {
         if !placed.contains(&record.id) {
-            out.push(Entry::Account(account_view(record, wallets)));
+            out.push(Entry::Account(account_view(record, wallets, &controllers)));
         }
     }
     out
 }
 
-fn account_view(record: &SeedRecord, wallets: &[WalletSummary]) -> AccountView {
+/// The account of this vault a wallet is of, when it is of one.
+fn of_account(wallet: &WalletSummary, seeds: &[SeedRecord]) -> Option<SeedId> {
+    wallet
+        .source
+        .as_ref()
+        .filter(|source| seeds.iter().any(|seed| seed.id == source.seed))
+        .map(|source| source.seed)
+}
+
+/// Where a wallet listed under a key is listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Controller {
+    /// Under this standalone key's row.
+    Key(WalletId),
+    /// Under this number of an account, after its wallets at paths of their
+    /// own.
+    Number(SeedId, u32),
+}
+
+/// Where `wallet` is listed when a key here controls it: a programmatic
+/// signer or a Vector wallet of no account, whose authority is a wallet of
+/// this vault that holds a key (here, on another device or on a hardware
+/// wallet). `None` when it is an entry of its own, or a kind of an account.
+fn controller(
+    wallet: &WalletSummary,
+    wallets: &[WalletSummary],
+    seeds: &[SeedRecord],
+) -> Option<Controller> {
+    if of_account(wallet, seeds).is_some() {
+        return None;
+    }
+    let authority = match wallet.contract.as_ref()? {
+        WalletKind::Programmatic {
+            protocol: Protocol::Ed25519Signer { .. } | Protocol::Vector { .. },
+            authority,
+            ..
+        } => authority.wallet()?,
+        WalletKind::Squads { .. }
+        | WalletKind::Offline { .. }
+        | WalletKind::Keypair { .. }
+        | WalletKind::Seed { .. }
+        | WalletKind::Hardware { .. } => return None,
+    };
+    let key = wallets
+        .iter()
+        .find(|other| other.id == authority && other.id != wallet.id)?;
+    match key.class {
+        WalletClass::Hot | WalletClass::Offline | WalletClass::Hardware => {}
+        // A wallet with no key of its own controls nothing.
+        WalletClass::SmartContract => return None,
+    }
+    Some(match of_account(key, seeds) {
+        Some(seed) => Controller::Number(seed, key.source.as_ref()?.sub),
+        None => Controller::Key(key.id),
+    })
+}
+
+fn account_view(
+    record: &SeedRecord,
+    wallets: &[WalletSummary],
+    controllers: &[Option<Controller>],
+) -> AccountView {
     let mine: Vec<&WalletSummary> = wallets
         .iter()
         .filter(|wallet| {
@@ -268,6 +358,14 @@ fn account_view(record: &SeedRecord, wallets: &[WalletSummary]) -> AccountView {
                 .source
                 .as_ref()
                 .is_some_and(|source| source.seed == record.id)
+        })
+        .collect();
+    let controlled: Vec<(u32, &WalletSummary)> = wallets
+        .iter()
+        .zip(controllers)
+        .filter_map(|(wallet, controlled)| match (*controlled)? {
+            Controller::Number(seed, sub) if seed == record.id => Some((sub, wallet)),
+            Controller::Number(..) | Controller::Key(_) => None,
         })
         .collect();
     let mut indices: Vec<u32> = record.subs.iter().map(|sub| sub.index).collect();
@@ -300,6 +398,11 @@ fn account_view(record: &SeedRecord, wallets: &[WalletSummary]) -> AccountView {
                 sub: record.sub(index).cloned(),
                 kinds,
                 paths,
+                controlled: controlled
+                    .iter()
+                    .filter(|(sub, _)| *sub == index)
+                    .map(|(_, wallet)| (*wallet).clone())
+                    .collect(),
             }
         })
         .collect();

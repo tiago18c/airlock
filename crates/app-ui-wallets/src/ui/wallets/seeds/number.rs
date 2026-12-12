@@ -5,8 +5,8 @@ use super::*;
 use wallet_core::default_label;
 
 /// The rows of one number, as items of the list it is nested in: its kinds'
-/// wallets, the line of kinds not added, then its wallets at a path of their
-/// own.
+/// wallets, the line of kinds not added, its wallets at a path of their own,
+/// then the signers and Vector wallets of no account its keys control.
 #[component]
 pub(in crate::ui) fn NumberItems(
     seed: SeedId,
@@ -28,6 +28,9 @@ pub(in crate::ui) fn NumberItems(
         }
         KindsLine { seed, account_label, number: number.clone(), held }
         for wallet in number.paths.clone() {
+            WalletEntry { key: "{wallet.id}", current: is_current(current, &wallet), wallet }
+        }
+        for wallet in number.controlled.clone() {
             WalletEntry { key: "{wallet.id}", current: is_current(current, &wallet), wallet }
         }
     }

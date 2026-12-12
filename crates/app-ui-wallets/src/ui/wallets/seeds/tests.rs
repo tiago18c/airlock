@@ -150,6 +150,7 @@ fn the_default_is_the_key_until_another_added_one_is_chosen() {
         sub: Some(zero.clone()),
         kinds: wallets,
         paths: Vec::new(),
+        controlled: Vec::new(),
     };
     let only_key = vec![(SeedKind::Key, key.clone())];
     let both = vec![(SeedKind::Key, key), (SeedKind::Signer, signer)];
@@ -176,6 +177,7 @@ fn a_closed_kind_is_closed_only_where_it_cannot_be_added_again() {
         sub: Some(zero),
         kinds: Vec::new(),
         paths: Vec::new(),
+        controlled: Vec::new(),
     };
     assert!(number.closed(xmss), "XMSS signs nothing it signed before");
     assert!(!number.closed(falcon), "a stateless key may come back");
@@ -259,4 +261,202 @@ fn vector_kinds_are_offered_only_while_vector_wallets_are() {
     assert!(!on.contains(&SeedKind::Vector {
         scheme: SchemeId::Winternitz
     }));
+}
+
+/// A programmatic signer whose authority is the wallet `key`.
+fn signer_of(n: u8, key: &WalletSummary) -> WalletSummary {
+    let kind = WalletRecord::programmatic("Signer", key.address.unwrap(), Some(key.id)).kind;
+    wallet(n, WalletClass::SmartContract, Some(kind))
+}
+
+/// A Vector · Ed25519 wallet held by `authority`.
+fn vector_of(n: u8, authority: wallet_core::Authority) -> WalletSummary {
+    let kind = WalletRecord::vector(
+        "Vector",
+        SchemeId::Ed25519,
+        wallet_core::vector::PROGRAM_ID,
+        pk(n).to_bytes().to_vec(),
+        authority,
+    )
+    .kind;
+    wallet(n, WalletClass::SmartContract, Some(kind))
+}
+
+/// The ids under each entry that is a wallet, by the entry's id.
+fn nested(list: &[Entry]) -> Vec<(WalletId, Vec<WalletId>)> {
+    list.iter()
+        .filter_map(|entry| match entry {
+            Entry::Wallet { wallet, under } => {
+                Some((wallet.id, under.iter().map(|w| w.id).collect()))
+            }
+            Entry::Account(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_signer_is_listed_under_the_standalone_key_that_controls_it() {
+    let ledger = wallet(1, WalletClass::Hardware, None);
+    let signer = signer_of(2, &ledger);
+    let list = entries(&[ledger.clone(), signer.clone()], &[]);
+    assert_eq!(nested(&list), [(ledger.id, vec![signer.id])]);
+    assert_eq!(list[0].holder(), Holder::Hardware);
+}
+
+#[test]
+fn a_vector_ed25519_wallet_is_listed_under_its_key() {
+    let hot = wallet(1, WalletClass::Hot, None);
+    let offline = wallet(2, WalletClass::Offline, None);
+    let vector = vector_of(3, wallet_core::Authority::Wallet { wallet: hot.id });
+    let held_offline = vector_of(4, wallet_core::Authority::Wallet { wallet: offline.id });
+    let list = entries(
+        &[
+            hot.clone(),
+            offline.clone(),
+            vector.clone(),
+            held_offline.clone(),
+        ],
+        &[],
+    );
+    assert_eq!(
+        nested(&list),
+        [
+            (hot.id, vec![vector.id]),
+            (offline.id, vec![held_offline.id])
+        ]
+    );
+}
+
+#[test]
+fn a_vector_wallet_that_holds_its_key_or_has_it_elsewhere_stays_an_entry() {
+    let hot = wallet(1, WalletClass::Hot, None);
+    let held = vector_of(
+        2,
+        wallet_core::Authority::Held {
+            secret: wallet_core::SecretBytes(Vec::new()),
+            next_leaf: 0,
+        },
+    );
+    let outside = vector_of(3, wallet_core::Authority::Outside);
+    let list = entries(&[hot.clone(), held.clone(), outside.clone()], &[]);
+    assert_eq!(
+        nested(&list),
+        [(hot.id, vec![]), (held.id, vec![]), (outside.id, vec![])]
+    );
+    assert_eq!(chip_of(&held), "vector");
+}
+
+#[test]
+fn a_signer_whose_authority_is_not_here_stays_an_entry() {
+    let hot = wallet(1, WalletClass::Hot, None);
+    // Its authority wallet was removed, or never was in this vault.
+    let gone = wallet(9, WalletClass::Hot, None);
+    let orphan = signer_of(2, &gone);
+    let outside = wallet(
+        3,
+        WalletClass::SmartContract,
+        Some(WalletRecord::programmatic("Signer", pk(7), None).kind),
+    );
+    // A multisig holds no key, so a signer it would be the authority of is
+    // listed on its own.
+    let multisig = wallet(4, WalletClass::SmartContract, Some(signer_kind(8)));
+    let of_contract = signer_of(5, &multisig);
+    let wallets = [
+        hot.clone(),
+        orphan.clone(),
+        outside.clone(),
+        multisig.clone(),
+        of_contract.clone(),
+    ];
+    let list = entries(&wallets, &[]);
+    let ids: Vec<WalletId> = nested(&list).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(
+        ids,
+        [hot.id, orphan.id, outside.id, multisig.id, of_contract.id]
+    );
+    assert!(nested(&list).iter().all(|(_, under)| under.is_empty()));
+    assert_eq!(list[1].holder(), Holder::Signer);
+}
+
+#[test]
+fn a_signer_of_an_accounts_key_that_is_not_its_kind_goes_under_the_account() {
+    let treasury = seed("Treasury", vec![sub(0), sub(1)]);
+    let key = of(
+        wallet(1, WalletClass::Hot, None),
+        treasury.id,
+        0,
+        Some(SeedKind::Key),
+    );
+    let payroll = of(
+        wallet(2, WalletClass::Hot, None),
+        treasury.id,
+        1,
+        Some(SeedKind::Key),
+    );
+    let custom = of(wallet(3, WalletClass::Hot, None), treasury.id, 1, None);
+    // Added by hand, before the account was: no account's kind.
+    let early = signer_of(4, &payroll);
+    let vector = vector_of(5, wallet_core::Authority::Wallet { wallet: key.id });
+    let hot = wallet(6, WalletClass::Hot, None);
+    let wallets = vec![
+        early.clone(),
+        key,
+        payroll,
+        custom.clone(),
+        vector.clone(),
+        hot.clone(),
+    ];
+    let list = entries(&wallets, std::slice::from_ref(&treasury));
+
+    let holders: Vec<Holder> = list.iter().map(Entry::holder).collect();
+    assert_eq!(holders, [Holder::Seed, Holder::Key]);
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    assert_eq!(account.numbers[0].controlled, [vector]);
+    assert_eq!(account.numbers[1].paths, [custom]);
+    assert_eq!(account.numbers[1].controlled, [early]);
+}
+
+#[test]
+fn the_filter_keeps_what_is_nested_with_its_entry() {
+    let hot = wallet(1, WalletClass::Hot, None);
+    let ledger = wallet(2, WalletClass::Hardware, None);
+    let signer = signer_of(3, &ledger);
+    let list = entries(&[hot, ledger.clone(), signer.clone()], &[]);
+    let hardware: Vec<&Entry> = list
+        .iter()
+        .filter(|entry| entry.holder() == Holder::Hardware)
+        .collect();
+    assert_eq!(hardware.len(), 1);
+    let Entry::Wallet { wallet, under } = hardware[0] else {
+        panic!("a wallet");
+    };
+    assert_eq!((wallet.id, under.len()), (ledger.id, 1));
+    assert_eq!(under[0].id, signer.id);
+    // A nested signer is no entry, so the filter offers no "signer".
+    assert!(list.iter().all(|entry| entry.holder() != Holder::Signer));
+}
+
+#[test]
+fn an_entry_stands_where_it_was_added_and_what_is_under_it_keeps_its_order() {
+    // Added before their key, and a wallet in between.
+    let ledger = wallet(1, WalletClass::Hardware, None);
+    let second = vector_of(2, wallet_core::Authority::Wallet { wallet: ledger.id });
+    let multisig = wallet(3, WalletClass::SmartContract, Some(signer_kind(8)));
+    let first = signer_of(4, &ledger);
+    let wallets = [
+        second.clone(),
+        multisig.clone(),
+        ledger.clone(),
+        first.clone(),
+    ];
+    let list = entries(&wallets, &[]);
+    assert_eq!(
+        nested(&list),
+        [
+            (multisig.id, vec![]),
+            (ledger.id, vec![second.id, first.id])
+        ]
+    );
 }

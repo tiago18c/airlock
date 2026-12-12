@@ -52,7 +52,8 @@ pub fn WalletsPanel() -> Element {
     let current = session.selected_wallet();
     seeds::SeedWork::provide();
     // One list, in the order entries were added: accounts, with their
-    // wallets under them, beside multisigs and standalone wallets.
+    // wallets under them, beside multisigs and standalone wallets. A signer
+    // or a Vector wallet a key here controls is listed under that key.
     let entries = seeds::entries(&all, &view.seeds);
     // The filter offers the chips the list has, once it has two of them.
     let mut filter = use_signal(|| None::<seeds::Holder>);
@@ -175,12 +176,36 @@ pub fn WalletsPanel() -> Element {
                             seeds::Entry::Account(account) => rsx! {
                                 seeds::AccountEntry { key: "{account.seed.id}", account, current }
                             },
-                            seeds::Entry::Wallet(wallet) => rsx! {
+                            seeds::Entry::Wallet { wallet, under } if under.is_empty() => rsx! {
                                 seeds::WalletEntry {
                                     key: "{wallet.id}",
                                     current: current == Some(wallet.id),
                                     chip: Some(seeds::chip_of(&wallet)),
                                     wallet: *wallet,
+                                }
+                            },
+                            // A key with the signers and Vector wallets it
+                            // controls nested under it, on the rail an
+                            // account's wallets have.
+                            seeds::Entry::Wallet { wallet, under } => rsx! {
+                                li { class: "seed-entry", key: "{wallet.id}",
+                                    ul { class: "tree",
+                                        seeds::WalletEntry {
+                                            current: current == Some(wallet.id),
+                                            chip: Some(seeds::chip_of(&wallet)),
+                                            wallet: (*wallet).clone(),
+                                        }
+                                    }
+                                    ul { class: "tree seed-nest",
+                                        aria_label: "Controlled by {wallet.label}",
+                                        for nested in under {
+                                            seeds::WalletEntry {
+                                                key: "{nested.id}",
+                                                current: current == Some(nested.id),
+                                                wallet: nested,
+                                            }
+                                        }
+                                    }
                                 }
                             },
                         }
