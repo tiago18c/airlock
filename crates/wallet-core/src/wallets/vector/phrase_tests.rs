@@ -1,4 +1,5 @@
 use super::*;
+use crate::keys::derive::sub_account_path;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use fips204::ml_dsa_44;
 use fips204::traits::{KeyGen, SerDes};
@@ -255,5 +256,130 @@ fn the_tree_is_winterwallets_step_for_step() {
             66, 231, 115, 99, 93, 127, 202, 150, 2, 62, 233, 121, 122, 138, 241, 229, 8, 138, 133,
             41, 125, 139, 108, 9, 227, 127, 80, 87, 189, 114, 145, 60,
         ]
+    );
+}
+
+fn key_hash(public: &[u8]) -> String {
+    hex::encode(Sha256::digest(public))[..16].to_string()
+}
+
+#[test]
+fn the_phrase_functions_are_the_tree_at_sub_account_0_with_no_passphrase() {
+    let seed = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    for scheme in [
+        SchemeId::Ed25519,
+        SchemeId::MlDsa44,
+        SchemeId::Falcon512,
+        SchemeId::Xmss,
+    ] {
+        assert_eq!(
+            phrase_key(PHRASE, scheme, 0).unwrap(),
+            tree_key(&seed, scheme, 0, 0).unwrap(),
+            "{scheme:?}"
+        );
+    }
+    // A phrase's Ed25519 number is the sub-account, and XMSS's the key.
+    assert_eq!(
+        phrase_key(PHRASE, SchemeId::Ed25519, 2).unwrap(),
+        tree_key(&seed, SchemeId::Ed25519, 2, 0).unwrap()
+    );
+    assert_eq!(
+        phrase_key(PHRASE, SchemeId::Xmss, 2).unwrap(),
+        tree_key(&seed, SchemeId::Xmss, 0, 2).unwrap()
+    );
+    assert!(tree_key(&seed, SchemeId::Winternitz, 0, 0).is_err());
+}
+
+#[test]
+fn sub_account_1_of_each_scheme_is_pinned_and_apart_from_0() {
+    let seed = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    for (scheme, pinned) in [
+        (SchemeId::Ed25519, PINNED_SUB1_ED25519),
+        (SchemeId::MlDsa44, PINNED_SUB1_MLDSA44),
+        (SchemeId::Falcon512, PINNED_SUB1_FALCON512),
+        (SchemeId::Xmss, PINNED_SUB1_XMSS),
+    ] {
+        let (public, secret) = tree_key(&seed, scheme, 1, 0).unwrap();
+        assert_eq!(public.len(), scheme.key_len(), "{scheme:?}");
+        assert_eq!(key_hash(&public), pinned, "{scheme:?}");
+        let (zero, zero_secret) = tree_key(&seed, scheme, 0, 0).unwrap();
+        assert_ne!(public, zero, "{scheme:?}");
+        assert_ne!(secret, zero_secret, "{scheme:?}");
+    }
+    // The next XMSS key of sub-account 1 is neither its first nor
+    // sub-account 0's second.
+    let (next, _) = tree_key(&seed, SchemeId::Xmss, 1, 1).unwrap();
+    assert_eq!(key_hash(&next), PINNED_SUB1_XMSS_1);
+    assert_ne!(next, tree_key(&seed, SchemeId::Xmss, 0, 1).unwrap().0);
+    assert_ne!(next, tree_key(&seed, SchemeId::Xmss, 1, 0).unwrap().0);
+    // Ed25519 at sub-account 1 is the key Solana wallets have at their
+    // second account.
+    let (public, secret) = tree_key(&seed, SchemeId::Ed25519, 1, 0).unwrap();
+    let (at, address) = seed.ed25519_at(&sub_account_path(1)).unwrap();
+    assert_eq!(public, address.to_bytes());
+    assert_eq!(*secret, at);
+}
+
+const PINNED_SUB1_ED25519: &str = "00d3dcefefb8e7a3";
+const PINNED_SUB1_MLDSA44: &str = "94bbc12eb034dc1f";
+const PINNED_SUB1_FALCON512: &str = "6fb03475e0e08ba1";
+const PINNED_SUB1_XMSS: &str = "612da746a528746a";
+const PINNED_SUB1_XMSS_1: &str = "95cf031e342a9459";
+
+#[test]
+fn a_passphrase_changes_every_schemes_key() {
+    let plain = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    let guarded = Bip39Seed::from_phrase(PHRASE, "TREZOR").unwrap();
+    assert_ne!(plain.as_bytes(), guarded.as_bytes());
+    assert_ne!(plain.mark(), guarded.mark());
+    for (scheme, pinned) in [
+        (SchemeId::Ed25519, PINNED_PASS_ED25519),
+        (SchemeId::MlDsa44, PINNED_PASS_MLDSA44),
+        (SchemeId::Falcon512, PINNED_PASS_FALCON512),
+        (SchemeId::Xmss, PINNED_PASS_XMSS),
+    ] {
+        for sub in [0, 1] {
+            let (public, secret) = tree_key(&guarded, scheme, sub, 0).unwrap();
+            let (other, other_secret) = tree_key(&plain, scheme, sub, 0).unwrap();
+            assert_ne!(public, other, "{scheme:?} at {sub}");
+            assert_ne!(secret, other_secret, "{scheme:?} at {sub}");
+        }
+        let (public, _) = tree_key(&guarded, scheme, 0, 0).unwrap();
+        assert_eq!(key_hash(&public), pinned, "{scheme:?}");
+    }
+}
+
+const PINNED_PASS_ED25519: &str = "a7200963b93c7ef5";
+const PINNED_PASS_MLDSA44: &str = "b566c2714d972486";
+const PINNED_PASS_FALCON512: &str = "be792d83069f5545";
+const PINNED_PASS_XMSS: &str = "8ab2e7e6d329c2b4";
+
+#[test]
+fn the_ed25519_tree_key_is_the_seed_phrase_wallets_at_every_sub_account() {
+    for passphrase in ["", "secret"] {
+        let seed = Bip39Seed::from_phrase(PHRASE, passphrase).unwrap();
+        for sub in [0, 1, 7] {
+            let usual = crate::keys::derive::keypair_at(PHRASE, passphrase, &sub_account_path(sub))
+                .unwrap();
+            let (public, secret) = tree_key(&seed, SchemeId::Ed25519, sub, 0).unwrap();
+            assert_eq!(public, solana_signer::Signer::pubkey(&usual).to_bytes());
+            assert_eq!(*secret, usual.secret_bytes().to_vec());
+        }
+    }
+}
+
+#[test]
+fn a_key_of_a_sub_account_is_found_again_by_its_number() {
+    let seed = Bip39Seed::from_phrase(PHRASE, "x").unwrap();
+    let (second, _) = tree_key(&seed, SchemeId::Xmss, 3, 1).unwrap();
+    assert_eq!(find_tree_key(&seed, SchemeId::Xmss, 3, &second, 2), Ok(1));
+    assert_eq!(
+        find_tree_key(&seed, SchemeId::Xmss, 0, &second, 2),
+        Err(VectorError::NotFromPhrase { searched: 2 })
+    );
+    let (falcon, _) = tree_key(&seed, SchemeId::Falcon512, 3, 0).unwrap();
+    assert_eq!(
+        find_tree_key(&seed, SchemeId::Falcon512, 3, &falcon, 0),
+        Ok(0)
     );
 }
