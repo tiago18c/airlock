@@ -469,7 +469,7 @@ impl Session {
     /// account rotates into it.
     pub fn prepare_rotating_next_key(&self, id: WalletId) -> Result<(), RotationError> {
         self.change_vault("prepare_rotating_next_key", |data| {
-            data.vector_wallet_mut(id)?.prepare_vector_next_key()
+            data.prepare_vector_next_key(id)
         })
     }
 

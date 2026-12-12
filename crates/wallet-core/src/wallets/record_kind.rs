@@ -4,12 +4,33 @@
 use crate::ids::WalletId;
 use crate::wallets::hardware::{DeviceSeen, HardwareVendor};
 use crate::wallets::record::{
-    KeyPhrase, OfflinePath, Protocol, VectorSettings, WalletClass, WalletKind,
+    KeyPhrase, OfflinePath, Protocol, VectorSettings, WalletClass, WalletKind, WalletRecord,
 };
+use crate::wallets::seeds::SeedKind;
 use crate::wallets::squads::{
     Squad, SquadChanges, SquadConfig, SquadState, SquadsMember, PERMISSION_ALL,
 };
 use solana_pubkey::Pubkey;
+
+impl WalletRecord {
+    /// Which kind of an account this wallet is, when it was made from one.
+    /// `None` for a standalone wallet. It follows from the wallet's kind: a
+    /// key, here or on another device, is the Key.
+    pub fn seed_kind(&self) -> Option<SeedKind> {
+        self.source.as_ref()?;
+        match &self.kind {
+            WalletKind::Keypair { .. }
+            | WalletKind::Seed { .. }
+            | WalletKind::Offline { .. }
+            | WalletKind::Hardware { .. } => Some(SeedKind::Key),
+            WalletKind::Programmatic { protocol, .. } => match protocol {
+                Protocol::Ed25519Signer { .. } => Some(SeedKind::Signer),
+                Protocol::Vector { scheme, .. } => Some(SeedKind::Vector { scheme: *scheme }),
+            },
+            WalletKind::Squads { .. } => None,
+        }
+    }
+}
 
 impl WalletKind {
     /// The vault holds a key that signs for this wallet's own address.

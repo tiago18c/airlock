@@ -38,7 +38,14 @@ const LAYERS: &[&[&str]] = &[
         "vault",
         "listing",
     ],
-    &["import", "roster", "route", "proposals", "relay"],
+    &[
+        "import",
+        "roster",
+        "seed_ops",
+        "route",
+        "proposals",
+        "relay",
+    ],
     &["vector_wallets", "adapt", "enroll", "shared_keys"],
     &["describe", "portfolio", "review", "explorer", "edit"],
 ];

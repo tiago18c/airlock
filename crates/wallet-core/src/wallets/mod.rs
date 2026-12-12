@@ -17,6 +17,7 @@ mod record_tests;
 pub mod relay;
 pub(crate) mod roster;
 pub(crate) mod route;
+pub(crate) mod seed_ops;
 pub(crate) mod seeds;
 pub mod shared_keys;
 pub mod squads;
@@ -38,5 +39,6 @@ pub use roster::{
     signer_of, RosterError, ShareableAccount, WalletSummary,
 };
 pub use route::{signing_route, RouteError, RouteStep, SigningRoute};
+pub use seed_ops::{default_label, SeedWallets, SEED_SCHEMES};
 pub use seeds::{SchemeKey, SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
 pub use vault::{Vault, VaultData};
