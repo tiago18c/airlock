@@ -169,6 +169,37 @@ fn a_custom_path_keeps_it_and_the_plain_one_is_its_number() {
     let account = account(&data, id);
     assert_eq!(subs(account), [0, 3, 5]);
     assert!(account.subs[0].opened.is_empty());
+    // The wallet at a path of its own is of number 5 and is not its Key.
+    assert_eq!(record(&data, ids[0]).seed_kind(), Some(SeedKind::Key));
+    assert_eq!(record(&data, ids[1]).seed_kind(), None);
+    assert!(account.sub(5).unwrap().opened.is_empty());
+    assert_eq!(data.seed_wallet(id, 5, SeedKind::Key), None);
+    assert_eq!(
+        data.summary_of(record(&data, ids[1])),
+        "Recovery phrase 1 5 · m/44'/501'/5'"
+    );
+}
+
+#[test]
+fn the_key_of_a_number_is_added_beside_a_wallet_at_a_path_of_its_own() {
+    let short = seed_wallet("Short", ABANDON, None, "m/44'/501'/1'");
+    let short_id = short.id;
+    let mut data = upgraded(vec![short]);
+    let id = data.seeds[0].id;
+
+    let added = data.open_kind(id, 1, SeedKind::Signer, "Signer").unwrap();
+    assert_eq!(added.len(), 2, "the Key, then its signer");
+    let key = record(&data, added[0]);
+    assert_ne!(key.id, short_id);
+    assert_eq!(key.address(), Some(key_at(ABANDON, "", "m/44'/501'/1'/0'")));
+    assert_eq!(data.seed_wallet(id, 1, SeedKind::Key), Some(added[0]));
+    // The signer is of the Key's address, and names the Key as who signs.
+    let open = data.seeds[0].sub(1).unwrap();
+    assert_eq!(key.address(), Some(open.ed25519));
+    assert_eq!(
+        source(&data, short_id),
+        Some((id, 1, Some("m/44'/501'/1'".into())))
+    );
 }
 
 #[test]
@@ -205,12 +236,18 @@ fn of_two_wallets_of_the_same_key_the_first_takes_it() {
     let again = seed_wallet("Again", ABANDON, None, "");
     // Another key, at the same number.
     let short = seed_wallet("Short", ABANDON, None, "m/44'/501'/0'");
-    let (again_before, short_before) = (again.clone(), short.clone());
-    let first_id = first.id;
+    let again_before = again.clone();
+    let (first_id, short_id) = (first.id, short.id);
     let data = upgraded(vec![first, again, short]);
-    assert_eq!(source(&data, first_id).map(|at| at.1), Some(0));
+    let id = data.seeds[0].id;
+    assert_eq!(source(&data, first_id), Some((id, 0, None)));
     assert_eq!(data.wallets[1], again_before);
-    assert_eq!(data.wallets[2], short_before);
+    // A key at a path of its own takes nobody's place.
+    assert_eq!(
+        source(&data, short_id),
+        Some((id, 0, Some("m/44'/501'/0'".into())))
+    );
+    assert_eq!(data.seeds[0].subs[0].opened, [SeedKind::Key]);
 }
 
 #[test]
@@ -355,5 +392,5 @@ fn the_signer_and_vector_wallet_of_a_key_taken_in_go_with_it() {
             }
         ]
     );
-    assert_eq!(account(&data, a).sub(4).unwrap().opened, [SeedKind::Key]);
+    assert!(account(&data, a).sub(4).unwrap().opened.is_empty());
 }

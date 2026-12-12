@@ -73,7 +73,9 @@ struct Grouping<'a> {
 
 impl Grouping<'_> {
     /// A `WalletKind::Seed` record whose words make its own address becomes
-    /// a key of its account, with no words. Answers its source when it did.
+    /// a key of its account, with no words: the Key of its number when its
+    /// path is `m/44'/501'/n'/0'`, and otherwise a wallet of that number
+    /// that keeps its path. Answers its source when it did.
     fn adopt_seed_wallet(&mut self, wallet: &mut WalletRecord) -> Option<SeedSource> {
         let WalletKind::Seed {
             mnemonic,
@@ -100,12 +102,20 @@ impl Grouping<'_> {
         if wallet.address() != Some(derived) {
             return None;
         }
+        // The Key of a number is the key at `m/44'/501'/n'/0'`. A wallet at
+        // another path of that number is taken in with its path, beside the
+        // Key and not in its place.
+        let own_path = (path != sub_account_path(sub)).then_some(path);
         let account = self.account_of(&seed)?;
-        if self.taken(account, sub, SeedKind::Key) {
-            return None;
+        if own_path.is_none() {
+            if self.taken(account, sub, SeedKind::Key) {
+                return None;
+            }
+            self.open(account, &seed, sub, Some(SeedKind::Key))?;
+            self.keys.insert(wallet.id, (account, sub));
+        } else {
+            self.open(account, &seed, sub, None)?;
         }
-        self.open(account, &seed, sub, SeedKind::Key)?;
-        self.keys.insert(wallet.id, (account, sub));
         wallet.kind = WalletKind::Keypair {
             secret_seed: SecretBytes(secret.to_vec()),
             pubkey: Some(derived),
@@ -113,7 +123,7 @@ impl Grouping<'_> {
         Some(SeedSource {
             seed: account,
             sub,
-            path: (path != sub_account_path(sub)).then_some(path),
+            path: own_path,
         })
     }
 
@@ -167,7 +177,7 @@ impl Grouping<'_> {
         if self.taken(account, 0, kind) {
             return None;
         }
-        self.open(account, &seed, 0, kind)?;
+        self.open(account, &seed, 0, Some(kind))?;
         if scheme != SchemeId::Ed25519 {
             if let Some(open) = self.sub_mut(account, 0) {
                 open.keep_vector_key(scheme, first);
@@ -265,13 +275,22 @@ impl Grouping<'_> {
         Some(id)
     }
 
-    /// Open number `sub` of the account when it is not, and note `kind` there.
-    fn open(&mut self, account: SeedId, seed: &Bip39Seed, sub: u32, kind: SeedKind) -> Option<()> {
+    /// Open number `sub` of the account when it is not, and note `kind`
+    /// there, when the wallet taken in is one of its kinds.
+    fn open(
+        &mut self,
+        account: SeedId,
+        seed: &Bip39Seed,
+        sub: u32,
+        kind: Option<SeedKind>,
+    ) -> Option<()> {
         if self.sub_mut(account, sub).is_none() {
             let open = SubAccount::new(seed, sub).ok()?;
             self.record_mut(account)?.insert_sub(open);
         }
-        self.sub_mut(account, sub)?.note_opened(kind);
+        if let Some(kind) = kind {
+            self.sub_mut(account, sub)?.note_opened(kind);
+        }
         Some(())
     }
 

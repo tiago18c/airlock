@@ -248,7 +248,9 @@ pub struct SeedSource {
     pub seed: SeedId,
     /// 0 for the account's own keys.
     pub sub: u32,
-    /// The Ed25519 path, when it is not `m/44'/501'/sub'/0'`.
+    /// The Ed25519 path, when it is not `m/44'/501'/sub'/0'`. A wallet with
+    /// one is listed under its account and number, and is not the Key
+    /// there: see `WalletRecord::seed_kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
 }
