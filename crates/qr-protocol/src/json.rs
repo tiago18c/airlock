@@ -2,7 +2,7 @@
 //!
 //! One object is a JSON object, several are an array of them, each tagged by
 //! `"type"`. Addresses and Ed25519 signatures are base58, as Solana prints
-//! them. SHA-256 digests and nonces are hex. Bytes of any other length (a
+//! them. SHA-256 digests, nonces and an account's mark are hex. Bytes of any other length (a
 //! wire, a key, a signature of another scheme, account data) are base64.
 //!
 //! ```json
@@ -72,6 +72,14 @@ enum Object {
         leaf_floor: u32,
         #[serde(with = "b64")]
         key: Vec<u8>,
+    },
+    SeedKeys {
+        #[serde(default)]
+        label: String,
+        #[serde(with = "hex16")]
+        mark: [u8; 16],
+        sub: u32,
+        keys: Vec<Key>,
     },
 }
 
@@ -229,31 +237,7 @@ impl From<&QrObject> for Object {
             },
             QrObject::PublicKey { verifier, key } => Object::PublicKey { verifier, key },
             QrObject::WalletKeys(keys) => Object::WalletKeys {
-                keys: keys
-                    .into_iter()
-                    .map(|key| match key.role {
-                        KeyRole::Address => Key::Address {
-                            label: key.label,
-                            // Checked to be an address before it is written.
-                            key: key.key.try_into().unwrap_or_default(),
-                        },
-                        KeyRole::Vector { verifier } => Key::Vector {
-                            label: key.label,
-                            verifier,
-                            key: key.key,
-                        },
-                        KeyRole::Programmatic => Key::Programmatic {
-                            label: key.label,
-                            key: key.key.try_into().unwrap_or_default(),
-                        },
-                        KeyRole::Squads { program, vault } => Key::Squads {
-                            label: key.label,
-                            program,
-                            vault,
-                            key: key.key.try_into().unwrap_or_default(),
-                        },
-                    })
-                    .collect(),
+                keys: keys.into_iter().map(Key::from).collect(),
             },
             QrObject::KeyRotation(rotation) => Object::KeyRotation {
                 account: rotation.account,
@@ -274,6 +258,12 @@ impl From<&QrObject> for Object {
                 nonce: state.nonce,
                 leaf_floor: state.leaf_floor,
                 key: state.key,
+            },
+            QrObject::SeedKeys(seed) => Object::SeedKeys {
+                label: seed.label,
+                mark: seed.mark,
+                sub: seed.sub,
+                keys: seed.keys.into_iter().map(Key::from).collect(),
             },
         }
     }
@@ -335,41 +325,9 @@ impl From<Object> for QrObject {
                     .collect(),
             }),
             Object::PublicKey { verifier, key } => QrObject::PublicKey { verifier, key },
-            Object::WalletKeys { keys } => QrObject::WalletKeys(
-                keys.into_iter()
-                    .map(|key| match key {
-                        Key::Address { label, key } => WalletKey {
-                            role: KeyRole::Address,
-                            label,
-                            key: key.to_vec(),
-                        },
-                        Key::Vector {
-                            label,
-                            verifier,
-                            key,
-                        } => WalletKey {
-                            role: KeyRole::Vector { verifier },
-                            label,
-                            key,
-                        },
-                        Key::Programmatic { label, key } => WalletKey {
-                            role: KeyRole::Programmatic,
-                            label,
-                            key: key.to_vec(),
-                        },
-                        Key::Squads {
-                            label,
-                            program,
-                            vault,
-                            key,
-                        } => WalletKey {
-                            role: KeyRole::Squads { program, vault },
-                            label,
-                            key: key.to_vec(),
-                        },
-                    })
-                    .collect(),
-            ),
+            Object::WalletKeys { keys } => {
+                QrObject::WalletKeys(keys.into_iter().map(WalletKey::from).collect())
+            }
             Object::KeyRotation {
                 account,
                 verifier,
@@ -400,6 +358,80 @@ impl From<Object> for QrObject {
                 leaf_floor,
                 key,
             }),
+            Object::SeedKeys {
+                label,
+                mark,
+                sub,
+                keys,
+            } => QrObject::SeedKeys(SeedKeys {
+                label,
+                mark,
+                sub,
+                keys: keys.into_iter().map(WalletKey::from).collect(),
+            }),
+        }
+    }
+}
+
+impl From<WalletKey> for Key {
+    fn from(key: WalletKey) -> Self {
+        match key.role {
+            KeyRole::Address => Key::Address {
+                label: key.label,
+                // Checked to be an address before it is written.
+                key: key.key.try_into().unwrap_or_default(),
+            },
+            KeyRole::Vector { verifier } => Key::Vector {
+                label: key.label,
+                verifier,
+                key: key.key,
+            },
+            KeyRole::Programmatic => Key::Programmatic {
+                label: key.label,
+                key: key.key.try_into().unwrap_or_default(),
+            },
+            KeyRole::Squads { program, vault } => Key::Squads {
+                label: key.label,
+                program,
+                vault,
+                key: key.key.try_into().unwrap_or_default(),
+            },
+        }
+    }
+}
+
+impl From<Key> for WalletKey {
+    fn from(key: Key) -> Self {
+        match key {
+            Key::Address { label, key } => WalletKey {
+                role: KeyRole::Address,
+                label,
+                key: key.to_vec(),
+            },
+            Key::Vector {
+                label,
+                verifier,
+                key,
+            } => WalletKey {
+                role: KeyRole::Vector { verifier },
+                label,
+                key,
+            },
+            Key::Programmatic { label, key } => WalletKey {
+                role: KeyRole::Programmatic,
+                label,
+                key: key.to_vec(),
+            },
+            Key::Squads {
+                label,
+                program,
+                vault,
+                key,
+            } => WalletKey {
+                role: KeyRole::Squads { program, vault },
+                label,
+                key: key.to_vec(),
+            },
         }
     }
 }
@@ -461,6 +493,22 @@ mod hex32 {
         bytes
             .try_into()
             .map_err(|_| D::Error::custom("expected 32 bytes in hex"))
+    }
+}
+
+mod hex16 {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8; 16], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex::encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 16], D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let bytes = hex::decode(&text).map_err(D::Error::custom)?;
+        bytes
+            .try_into()
+            .map_err(|_| D::Error::custom("expected 16 bytes in hex"))
     }
 }
 

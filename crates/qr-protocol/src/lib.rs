@@ -24,8 +24,9 @@
 //! The payload is one or more typed objects (see [`QrObject`]): a
 //! transaction (Solana v1 wire), a signature with what it signs, a context
 //! note for a transaction, a public key, the keys of wallets another device
-//! holds, a key rotation, or the state of an account. A transaction and its
-//! note travel together as one payload, or each on its own.
+//! holds, a key rotation, the state of an account, or the keys of an
+//! account at one sub-account. A transaction and its note travel together
+//! as one payload, or each on its own.
 //!
 //! As text, a payload is JSON ([`payload_json`]), and a transaction alone is
 //! its wire in base64, as other tools print one.
@@ -46,10 +47,10 @@ pub use assemble::{Assembler, Collected, Collector, FrameSeen};
 pub use frame::{clamp_chunk_size, crc32, encode_frames, hex_id, parse_frame, transfer_id, Frame};
 pub use json::{parse_payload_json, payload_json};
 pub use object::{
-    decode_object, decode_payload, encode_object, encode_payload, encode_wallet_keys, AccountState,
-    ContextAccount, ContextAuthorization, ContextPin, KeyRole, KeyRotation, QrObject,
-    RotationSignature, Signed, TxContext, WalletKey, MAX_ACCOUNTS, MAX_AUTHORIZATIONS,
-    MAX_KEY_LABEL, MAX_OBJECTS, MAX_PINS, MAX_ROTATION_NONCES, MAX_WALLET_KEYS,
+    decode_object, decode_payload, encode_object, encode_payload, encode_seed_keys,
+    encode_wallet_keys, AccountState, ContextAccount, ContextAuthorization, ContextPin, KeyRole,
+    KeyRotation, QrObject, RotationSignature, SeedKeys, Signed, TxContext, WalletKey, MAX_ACCOUNTS,
+    MAX_AUTHORIZATIONS, MAX_KEY_LABEL, MAX_OBJECTS, MAX_PINS, MAX_ROTATION_NONCES, MAX_WALLET_KEYS,
 };
 pub use text::parse_payload_text;
 
@@ -100,7 +101,7 @@ pub enum ProtocolError {
     #[error("two codes of this transfer at one place differ; scan it again")]
     ConflictingFrame,
     #[error(
-        "payload is not a transaction, a signature, a context note, a public key, wallet keys, a key rotation or an account state"
+        "payload is not a transaction, a signature, a context note, a public key, wallet keys, a key rotation, an account state or an account's keys"
     )]
     BadObject,
     #[error("expected one object, and this payload holds {0}")]

@@ -1,6 +1,6 @@
 //! The typed objects a transfer carries: a transaction, a signature, a
-//! context note, a public key, the keys of wallets, a key rotation or the
-//! state of an account.
+//! context note, a public key, the keys of wallets, a key rotation, the
+//! state of an account or the keys of an account at one sub-account.
 
 use super::*;
 use wincode::config::{Config, Configuration};
@@ -166,6 +166,26 @@ pub enum QrObject {
     /// Kind 7. What the chain says of an account, read by another device.
     #[wincode(tag = 7)]
     AccountState(AccountState),
+    /// Kind 8. The public keys of one account at one sub-account number,
+    /// with what names the account, for another device to group them as
+    /// this one does.
+    #[wincode(tag = 8)]
+    SeedKeys(SeedKeys),
+}
+
+/// Kind 8. The public keys of the account named by `mark` at sub-account
+/// `sub`. The keys are as a wallet keys object carries them.
+#[derive(Debug, Clone, PartialEq, Eq, SchemaWrite, SchemaRead)]
+pub struct SeedKeys {
+    /// What the other device calls the account, at most [`MAX_KEY_LABEL`]
+    /// bytes.
+    pub label: String,
+    /// What names the account. It is public: it is made from the account's
+    /// seed and gives nothing of it away.
+    pub mark: [u8; 16],
+    /// The sub-account number; 0 is the account itself.
+    pub sub: u32,
+    pub keys: Vec<WalletKey>,
 }
 
 /// Kind 7. Where an account is: what its next signature is made over, the
@@ -252,20 +272,7 @@ impl QrObject {
             QrObject::Signature(_) => Ok(()),
             QrObject::Context(context) => context.check(),
             QrObject::PublicKey { key, .. } => bytes(key, false),
-            QrObject::WalletKeys(keys) => {
-                if keys.is_empty() {
-                    return Err(ProtocolError::BadObject);
-                }
-                at_most(keys.len(), MAX_WALLET_KEYS)?;
-                keys.iter().try_for_each(|key| {
-                    at_most(key.label.len(), MAX_KEY_LABEL)?;
-                    bytes(&key.key, false)?;
-                    if key.role.is_address() && key.key.len() != PUBKEY_BYTES {
-                        return Err(ProtocolError::BadObject);
-                    }
-                    Ok(())
-                })
-            }
+            QrObject::WalletKeys(keys) => check_wallet_keys(keys),
             QrObject::KeyRotation(rotation) => {
                 bytes(&rotation.next_key, false)?;
                 if rotation.signed.is_empty() {
@@ -278,8 +285,29 @@ impl QrObject {
                     .try_for_each(|signed| bytes(&signed.signature, false))
             }
             QrObject::AccountState(state) => bytes(&state.key, false),
+            QrObject::SeedKeys(seed) => {
+                at_most(seed.label.len(), MAX_KEY_LABEL)?;
+                check_wallet_keys(&seed.keys)
+            }
         }
     }
+}
+
+/// One to [`MAX_WALLET_KEYS`] keys, each with a label within its limit, a
+/// key that is not empty, and 32 bytes for an address.
+fn check_wallet_keys(keys: &[WalletKey]) -> Result<(), ProtocolError> {
+    if keys.is_empty() {
+        return Err(ProtocolError::BadObject);
+    }
+    at_most(keys.len(), MAX_WALLET_KEYS)?;
+    keys.iter().try_for_each(|key| {
+        at_most(key.label.len(), MAX_KEY_LABEL)?;
+        bytes(&key.key, false)?;
+        if key.role.is_address() && key.key.len() != PUBKEY_BYTES {
+            return Err(ProtocolError::BadObject);
+        }
+        Ok(())
+    })
 }
 
 fn at_most(len: usize, max: usize) -> Result<(), ProtocolError> {
@@ -353,13 +381,7 @@ pub fn decode_object(payload: &[u8]) -> Result<QrObject, ProtocolError> {
 /// order given. Labels are cut to [`MAX_KEY_LABEL`] bytes on a character
 /// boundary. Empty when `keys` is.
 pub fn encode_wallet_keys(keys: &[WalletKey]) -> Result<Vec<QrObject>, ProtocolError> {
-    let keys: Vec<WalletKey> = keys
-        .iter()
-        .map(|key| WalletKey {
-            label: short_label(&key.label).to_string(),
-            ..key.clone()
-        })
-        .collect();
+    let keys: Vec<WalletKey> = keys.iter().map(short_key).collect();
     let fits = |part: &[WalletKey]| {
         part.len() <= MAX_WALLET_KEYS && encode_object(&QrObject::WalletKeys(part.to_vec())).is_ok()
     };
@@ -385,6 +407,27 @@ pub fn encode_wallet_keys(keys: &[WalletKey]) -> Result<Vec<QrObject>, ProtocolE
         objects.push(QrObject::WalletKeys(part));
     }
     Ok(objects)
+}
+
+/// The payload of a transfer that carries the keys of one sub-account, as
+/// one object: a sub-account is a handful of keys, so it is not split, and
+/// one that does not fit a payload is refused. Labels, the account's and
+/// each key's, are cut to [`MAX_KEY_LABEL`] bytes on a character boundary.
+pub fn encode_seed_keys(seed: &SeedKeys) -> Result<Vec<u8>, ProtocolError> {
+    encode_object(&QrObject::SeedKeys(SeedKeys {
+        label: short_label(&seed.label).to_string(),
+        mark: seed.mark,
+        sub: seed.sub,
+        keys: seed.keys.iter().map(short_key).collect(),
+    }))
+}
+
+/// `key` with its label cut as [`short_label`] cuts it.
+fn short_key(key: &WalletKey) -> WalletKey {
+    WalletKey {
+        label: short_label(&key.label).to_string(),
+        ..key.clone()
+    }
 }
 
 /// `label` cut to at most [`MAX_KEY_LABEL`] bytes, on a character boundary.
