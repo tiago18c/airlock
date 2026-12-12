@@ -17,10 +17,12 @@ The browser request modal and other desktop-only screens can be driven without a
 
 ```bash
 cargo build -p airlock -p bridge-host
-node scripts/drive-desktop.mjs <outdir> [transfer|unread|batch|realms ...]
+node scripts/drive-desktop.mjs <outdir> [transfer|unread|batch|realms|wallets ...]
 ```
 
 It sends one `signTransaction` request per scenario, screenshots the modal into `<outdir>/<scenario>.png`, prints its buttons and rejects the request. With `DRIVE_REVIEW=1` it also opens each request on Review and Sign and screenshots that page into `<outdir>/<scenario>-review.png`. Add a scenario to its `scenarios` table for a transaction of your own. For the before screenshots, build `main` and run it into another folder.
+
+The `wallets` scenario sends no request and runs only when named. Beside the wallet from a private key that every run adds, it adds two accounts of the public test phrase (`abandon` × 23, `art`) through Add wallet, Existing wallet, Seed phrase, screenshots the Wallets screen into `<outdir>/wallets.png`, then opens Add wallet again on its seed phrase form and screenshots it into `<outdir>/wallets-add.png`. It is how the before and after screenshots of the Wallets screen and the Add wallet dialog are taken: build `main` and run it into one folder, then build the branch and run it into another. The button texts, field labels and selectors it depends on are in its `WALLETS` table: a pull request that renames them updates that table.
 
 It needs a debug build: a release build drops every `WEBVIEW2_*` and `WEBKIT_INSPECTOR_*` variable at start, so the debugging port below is never opened.
 

@@ -1,6 +1,7 @@
 // Drives the desktop app through browser sign requests, without a browser or
-// the extension, and screenshots the request modal. See "Driving the desktop
-// app" in AGENTS.md.
+// the extension, and screenshots the request modal. The `wallets` scenario
+// screenshots the Wallets screen and the Add wallet dialog instead. See
+// "Driving the desktop app" in AGENTS.md.
 //
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
@@ -10,7 +11,7 @@
 // and the app runs on a virtual display (Xvfb) when there is no DISPLAY, so a
 // machine with no screen can run it; `xdotool` sizes the window. Each scenario
 // writes <outdir>/<scenario>.png and prints the modal's buttons. With no
-// scenario named, every one runs. The app gets its own vault, webview profile
+// scenario named, every sign request runs; `wallets` runs only when named. The app gets its own vault, webview profile
 // and bridge pipe or socket, so an Airlock already running is left alone.
 // DRIVE_PORT picks the debugging port (9555).
 //
@@ -352,13 +353,17 @@ const scenarios = {
 // there for the rest of the run.
 const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
+// Scenarios that send no request and drive a screen of the app. They run
+// after the sign requests, and only when named.
+const screens = new Set(["wallets"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
-  if (!scenarios[name]) {
-    console.error(`unknown scenario ${name}; one of: ${Object.keys(scenarios).join(", ")}`);
+  if (!scenarios[name] && !screens.has(name)) {
+    console.error(`unknown scenario ${name}; one of: ${[...Object.keys(scenarios), ...screens].join(", ")}`);
     process.exit(2);
   }
 }
+const signing = chosen.length ? chosen.filter((name) => scenarios[name]) : Object.keys(scenarios);
 
 // ---- app ----
 
@@ -578,6 +583,88 @@ if (wallet !== "ok") {
   stop(1);
 }
 
+/** Screenshot the window as it is. */
+const shotPage = async (path) => writeFileSync(path, await capture());
+
+// ---- wallets: the Wallets screen and the Add wallet dialog ----
+
+// What the scenario reads on the Wallets screen and in Add wallet. The pull
+// requests that change them change this table.
+const WALLETS = {
+  nav: "Wallets", // the sidebar's button, under `nav.nav`
+  add: "Add wallet", // opens the dialog
+  existing: "Existing wallet", // the dialog's tab
+  seedKind: "Seed phrase", // the kind under it
+  label: "Label", // field
+  phrase: "Seed phrase", // field, a textarea
+  derived: ".derive-list .derive-row input[type=checkbox]", // one per account
+  save: "Add selected",
+  cancel: "Cancel",
+  dialog: ".modal.add-wallet",
+};
+// The public test phrase. Never fund what it makes.
+const PHRASE = "abandon ".repeat(23) + "art";
+
+const walletsScreen = async () => {
+  const t = JSON.stringify(WALLETS);
+  // Open Add wallet on Existing wallet, Seed phrase.
+  const openSeedForm = `
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog: ' + buttons();
+    button(t.existing, dialog)?.click();
+    await w(300);
+    button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+    if (!await until(() => field(t.phrase, dialog)?.querySelector('textarea'))) return 'no ' + t.phrase + ' field: ' + buttons();
+  `;
+  const added = await run(`
+    const t = ${t};
+    const nav = [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === t.nav);
+    if (!nav) return 'no ' + t.nav + ' in ' + buttons();
+    nav.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add + ': ' + buttons();
+    ${openSeedForm}
+    type(field(t.label, dialog).querySelector('input'), 'Seed');
+    type(field(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    // The accounts it derives, the first one ticked: tick the second too.
+    const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 2 && b; });
+    if (!boxes) return 'no derived accounts';
+    if (!boxes[0].checked) boxes[0].click();
+    if (!boxes[1].checked) boxes[1].click();
+    await w(300);
+    const addresses = [...dialog.querySelectorAll('.derive-row code')].map((c) => c.innerText.trim()).filter((s) => !s.startsWith('m/')).slice(0, 2);
+    button(t.save, dialog).click();
+    if (!await until(() => !document.querySelector(t.dialog))) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+    await w(1000);
+    const seen = (a) => document.body.innerText.includes(a.slice(0, 4));
+    return addresses.length === 2 && addresses.every(seen) ? 'ok' : 'not seen: ' + addresses.join(', ');
+  `);
+  if (added !== "ok") {
+    console.error(`wallets: ${added}`);
+    stop(1);
+  }
+  await evaluate(`(() => { window.scrollTo(0, 0); document.querySelector('section.page')?.scrollTo?.(0, 0); return 1; })()`);
+  await shotPage(join(out, "wallets.png"));
+  const opened = await run(`
+    const t = ${t};
+    ${openSeedForm}
+    await w(800);
+    return 'ok';
+  `);
+  if (opened !== "ok") {
+    console.error(`wallets: ${opened}`);
+    stop(1);
+  }
+  await shotPage(join(out, "wallets-add.png"));
+  await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
+  console.log("wallets: wallets.png, wallets-add.png");
+};
+
+if (!signing.length) {
+  if (chosen.includes("wallets")) await walletsScreen();
+  stop(0);
+}
+
 // ---- bridge-host ----
 
 host = spawn(exe("bridge-host"), [], { env, stdio: ["pipe", "pipe", "ignore"] });
@@ -637,9 +724,6 @@ const shotModal = async (path) => {
   writeFileSync(path, await capture({ x: r.x - 8, y: r.y - 8, width: r.w + 16, height: r.h + 16 }));
 };
 
-/** Screenshot the window as it is. */
-const shotPage = async (path) => writeFileSync(path, await capture());
-
 await shotModal(join(out, "connect.png"));
 await run(`button('Approve')?.click(); await w(800); return 1;`);
 if (!(await replyTo("connect-1", 5000))?.result?.accounts?.length) {
@@ -670,7 +754,7 @@ const useMainnet = async () => {
 };
 
 let n = 0;
-for (const name of chosen.length ? chosen : Object.keys(scenarios)) {
+for (const name of signing) {
   const id = `${(++n).toString(16).padStart(4, "a")}-${name}`;
   if (onMainnet.has(name) && !mainnet) await useMainnet();
   frame({
@@ -708,4 +792,5 @@ for (const name of chosen.length ? chosen : Object.keys(scenarios)) {
   const reply = await replyTo(id, 5000);
   if (reply?.error?.code !== "rejected") console.log(`${name}: reply ${JSON.stringify(reply)}`);
 }
+if (chosen.includes("wallets")) await walletsScreen();
 stop(0);
