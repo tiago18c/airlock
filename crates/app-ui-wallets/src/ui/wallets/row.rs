@@ -4,7 +4,17 @@ use super::*;
 
 /// One hot, offline or hardware wallet on the Wallets pane.
 #[component]
-pub(in crate::ui) fn WalletRow(wallet: WalletSummary, current: bool) -> Element {
+pub(in crate::ui) fn WalletRow(
+    wallet: WalletSummary,
+    current: bool,
+    /// What holds an entry of the list, beside its name: "key", "offline",
+    /// "hardware". `None` for a wallet listed under its account.
+    #[props(default)]
+    chip: Option<String>,
+    /// It is the default wallet of its account or sub-account.
+    #[props(default)]
+    is_default: bool,
+) -> Element {
     let session = use_context::<Session>();
     let id = wallet.id;
     let can_sign = wallet.class == WalletClass::Hot;
@@ -54,6 +64,12 @@ pub(in crate::ui) fn WalletRow(wallet: WalletSummary, current: bool) -> Element 
                     subtitle: String::new(),
                     short: phone,
                     title_after: rsx! {
+                        if let Some(chip) = chip {
+                            span { class: "chip kind", "{chip}" }
+                        }
+                        if is_default {
+                            crate::ui::wallets::seeds::DefaultChip {}
+                        }
                         if current {
                             CurrentChip {}
                         }

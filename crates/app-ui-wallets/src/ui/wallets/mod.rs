@@ -1,14 +1,12 @@
 use super::lock::VaultUnlock;
 use crate::state::forms::{AddWalletMode, SendOpen, WalletForm};
-use crate::state::session::{Session, Tab, WalletSummary};
+use crate::state::session::{Session, WalletSummary};
 use crate::ui::wallets::kinds::{
-    ContractWalletRow, CurrentChip, ExportKeysModal, HardwareForm, KeyImportForm, OfflineForm,
-    ProgrammaticForm, SquadsForm, VectorForm, WalletRowMenu,
+    CurrentChip, ExportKeysModal, HardwareForm, KeyImportForm, OfflineForm, ProgrammaticForm,
+    SquadsForm, VectorForm, WalletRowMenu,
 };
 use crate::ui::Empty;
-use crate::ui::{
-    format_sol, ActionSheet, AddressHeader, CopyButton, Glyph, HelpTip, Icon, PaneMenu,
-};
+use crate::ui::{format_sol, ActionSheet, AddressHeader, CopyButton, Glyph, Icon, PaneMenu};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use wallet_core::{
@@ -24,6 +22,7 @@ mod rename;
 mod row;
 mod seed_import;
 mod seed_new;
+pub(in crate::ui) mod seeds;
 
 pub(in crate::ui) use add_modal::*;
 pub(in crate::ui) use add_state::*;
@@ -48,19 +47,24 @@ pub fn WalletsPanel() -> Element {
     let form = session.forms.wallet;
     let mut modal_open = form.modal_open;
     let mut export_open = use_signal(|| false);
-    let all = (session.wallets)().summaries.clone();
+    let view = (session.wallets)();
+    let all = view.summaries.clone();
     let current = session.selected_wallet();
-    let of_class = |class: WalletClass| -> Vec<WalletSummary> {
-        all.iter()
-            .filter(|wallet| wallet.class == class)
-            .cloned()
-            .collect()
-    };
-    let hot = of_class(WalletClass::Hot);
-    let offline = of_class(WalletClass::Offline);
-    let hardware = of_class(WalletClass::Hardware);
-    let contracts = of_class(WalletClass::SmartContract);
-    // A phone lists only the groups that hold a wallet.
+    seeds::SeedWork::provide();
+    // One list, in the order entries were added: accounts, with their
+    // wallets under them, beside multisigs and standalone wallets.
+    let entries = seeds::entries(&all, &view.seeds);
+    // The filter offers the chips the list has, once it has two of them.
+    let mut filter = use_signal(|| None::<seeds::Holder>);
+    let present: Vec<seeds::Holder> = seeds::Holder::ALL
+        .into_iter()
+        .filter(|holder| entries.iter().any(|entry| entry.holder() == *holder))
+        .collect();
+    let chosen = filter().filter(|holder| present.contains(holder));
+    let shown: Vec<seeds::Entry> = entries
+        .into_iter()
+        .filter(|entry| chosen.is_none_or(|holder| entry.holder() == holder))
+        .collect();
     let phone = app_ui_kit::ui::use_phone_layout();
     // What reads the chain and sends is only offered in the online build.
     let online = crate::state::use_network().is_some();
@@ -146,86 +150,41 @@ pub fn WalletsPanel() -> Element {
                     }
                 }
 
-                if !hot.is_empty() {
-                    h3 { class: "group-title wallets-group",
-                        "Hot wallets"
-                        HelpTip { text: "A hot wallet's private key or seed phrase is stored in this device's vault, so the app can sign with it here." }
-                    }
-                    ul { class: "tree",
-                        for wallet in hot {
-                            WalletRow { key: "{wallet.id}", current: current == Some(wallet.id), wallet }
+                if present.len() > 1 {
+                    div { class: "chip-row wallet-filter", role: "group", aria_label: "Filter",
+                        button {
+                            class: if chosen.is_none() { "tab on" } else { "tab" },
+                            onclick: move |_| filter.set(None),
+                            "All"
                         }
-                    }
-                }
-
-                if !phone || !offline.is_empty() {
-                h3 { class: "group-title wallets-group",
-                    "Offline wallets"
-                    HelpTip { text: "An offline wallet is the address of a key kept on another device. This device prepares its transactions and the other one signs them, from a QR code or pasted text. A hot wallet can pay its fees, and a programmatic signer lets it act without signing a transaction itself." }
-                }
-                if offline.is_empty() {
-                    Empty {
-                        glyph: Glyph::Snowflake,
-                        compact: true,
-                        text: "No offline wallets yet. Add the address of a key kept on another device to prepare its transactions here.",
-                    }
-                }
-                ul { class: "tree",
-                    for wallet in offline {
-                        WalletRow { key: "{wallet.id}", current: current == Some(wallet.id), wallet }
-                    }
-                }
-                }
-
-                if !phone || !hardware.is_empty() {
-                h3 { class: "group-title wallets-group",
-                    "Hardware wallets"
-                    HelpTip { text: "A hardware wallet keeps its key on a separate signing device that is plugged in or paired when it is time to sign." }
-                }
-                if hardware.is_empty() {
-                    if session.hardware_offered().is_empty() {
-                        Empty {
-                            glyph: Glyph::Device,
-                            compact: true,
-                            text: "No hardware wallets yet. They can be added once their pre-release support is on.",
-                            button { class: "sm",
-                                title: "Go to Settings and turn on Pre-release hardware wallets, to add one",
-                                onclick: move |_| session.goto(Tab::Settings),
-                                "Turn on in Settings"
+                        for holder in present.clone() {
+                            button {
+                                class: if chosen == Some(holder) { "tab on" } else { "tab" },
+                                key: "{holder.word()}",
+                                title: holder.title(),
+                                onclick: move |_| filter.set(Some(holder)),
+                                "{holder.word()}"
                             }
                         }
-                    } else {
-                        Empty {
-                            glyph: Glyph::Device,
-                            compact: true,
-                            text: "No hardware wallets yet. Add one with Add wallet, Hardware or Seed Vault.",
-                        }
                     }
-                }
-                ul { class: "tree",
-                    for wallet in hardware {
-                        WalletRow { key: "{wallet.id}", current: current == Some(wallet.id), wallet }
-                    }
-                }
                 }
 
-                if !phone || !contracts.is_empty() {
-                h3 { class: "group-title wallets-group",
-                    "Smart contract wallets"
-                    HelpTip { text: "A smart contract wallet has no key of its own. A program on chain decides who may act: a programmatic signer acts when its authority key signs a message, and a Squads multisig acts when enough of its members approve." }
-                }
-                if contracts.is_empty() {
-                    Empty {
-                        glyph: Glyph::Safe,
-                        compact: true,
-                        text: "No smart contract wallets yet. Add a programmatic signer to sign offline and let a hot wallet pay, or a Squads multisig to share control.",
+                ul { class: "tree wallet-list",
+                    for entry in shown {
+                        match entry {
+                            seeds::Entry::Account(account) => rsx! {
+                                seeds::AccountEntry { key: "{account.seed.id}", account, current }
+                            },
+                            seeds::Entry::Wallet(wallet) => rsx! {
+                                seeds::WalletEntry {
+                                    key: "{wallet.id}",
+                                    current: current == Some(wallet.id),
+                                    chip: Some(seeds::chip_of(&wallet)),
+                                    wallet: *wallet,
+                                }
+                            },
+                        }
                     }
-                }
-                ul { class: "tree",
-                    for wallet in contracts {
-                        ContractWalletRow { key: "{wallet.id}", current: current == Some(wallet.id), wallet }
-                    }
-                }
                 }
             }
         }

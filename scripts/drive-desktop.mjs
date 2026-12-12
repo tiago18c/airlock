@@ -1,7 +1,10 @@
 // Drives the desktop app through browser sign requests, without a browser or
 // the extension, and screenshots the request modal. The `wallets` scenario
-// screenshots the Wallets screen and the Add wallet dialog instead. See
-// "Driving the desktop app" in AGENTS.md.
+// screenshots the Wallets screen and the Add wallet dialog instead: named
+// alone, it opens the app-core tests' vault of the format before accounts,
+// adds a kind and a sub-account to the account it becomes, and shoots the
+// whole list at the window's width and, copied into a frame, at a phone's.
+// See "Driving the desktop app" in AGENTS.md.
 //
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
@@ -364,6 +367,12 @@ for (const name of chosen) {
   }
 }
 const signing = chosen.length ? chosen.filter((name) => scenarios[name]) : Object.keys(scenarios);
+// The `wallets` scenario alone starts from the vault the app-core tests keep
+// in the format before accounts (its password is in `old_files.rs`), which
+// this build groups into an account on unlock. With sign requests it starts
+// from a new vault, as they do.
+const FIXTURE = join(root, "crates", "app-core", "tests", "fixtures");
+const fromFixture = !signing.length && chosen.includes("wallets");
 
 // ---- app ----
 
@@ -376,12 +385,18 @@ for (const name of ["airlock", "bridge-host"]) {
 }
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+if (fromFixture) {
+  mkdirSync(join(out, "data"), { recursive: true });
+  for (const name of ["vault.json", "workspace.json", "holdings.json"]) {
+    writeFileSync(join(out, "data", name), readFileSync(join(FIXTURE, name)));
+  }
+}
 // Linux, with no display: a virtual one, larger than the window.
 let xvfb;
 let display = process.env.DISPLAY;
 if (!windows && !display) {
   display = await new Promise((resolve) => {
-    xvfb = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], {
+    xvfb = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x3200x24", "-nolisten", "tcp"], {
       stdio: ["ignore", "ignore", "ignore", "pipe"],
     });
     xvfb.on("error", () => resolve(null));
@@ -516,26 +531,30 @@ const capture = async (clip) => {
 };
 await send("Page.enable");
 await send("Runtime.enable");
-if (windows) {
-  await send("Emulation.setDeviceMetricsOverride", { ...VIEW, deviceScaleFactor: 1, mobile: false });
-} else {
+/** Size the page to `view` (`width`, `height`). */
+const resize = async (view) => {
+  if (windows) {
+    await send("Emulation.setDeviceMetricsOverride", { ...view, deviceScaleFactor: 1, mobile: false });
+    return;
+  }
   // The window is sized from outside, twice: the second time by what the
   // first left the page short of, which is the window's own menu bar.
   const xdotool = (...args) => spawnSync("xdotool", args, { env, encoding: "utf8" });
   const id = xdotool("search", "--onlyvisible", "--name", "^Airlock$").stdout?.split("\n")[0];
   if (!id) {
     console.error("the window was not found, so it keeps its size: sudo apt-get install xdotool");
-  } else {
-    let { width, height } = VIEW;
-    for (let i = 0; i < 2; i++) {
-      xdotool("windowsize", "--sync", id, String(width), String(height));
-      await sleep(700);
-      const page = await evaluate(`({ width: innerWidth, height: innerHeight })`);
-      width += VIEW.width - page.width;
-      height += VIEW.height - page.height;
-    }
+    return;
   }
-}
+  let { width, height } = view;
+  for (let i = 0; i < 2; i++) {
+    xdotool("windowsize", "--sync", id, String(width), String(height));
+    await sleep(700);
+    const page = await evaluate(`({ width: innerWidth, height: innerHeight })`);
+    width += view.width - page.width;
+    height += view.height - page.height;
+  }
+};
+await resize(VIEW);
 for (let i = 0; i < 60; i++) {
   await sleep(500);
   if (await evaluate(`!!document.querySelector('button')`)) break;
@@ -563,13 +582,20 @@ const helpers = `
 const run = (body) => evaluate(`(async () => { ${helpers} ${body} })()`);
 
 const wallet = await run(`
-  for (const p of document.querySelectorAll('input[type=password]')) type(p, 'correct horse battery');
+  for (const p of document.querySelectorAll('input[type=password]')) type(p, ${JSON.stringify(fromFixture ? "fixture-password" : "correct horse battery")});
   await w(200);
-  button('Create vault')?.click();
+  (button('Create vault') ?? button('Unlock'))?.click();
+  // A vault that has wallets opens elsewhere: go to Wallets.
+  await until(() => !document.querySelector('input[type=password]'));
+  if (!await until(() => button('Add wallet'), 3000)) {
+    [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === 'Wallets')?.click();
+  }
   if (!await until(() => button('Add wallet'))) return 'no Add wallet: ' + buttons();
   button('Add wallet').click();
+  if (!await until(() => modal())) return 'no Add wallet dialog';
   await w(500);
   button('Private key', modal())?.click();
+  if (!await until(() => field('Label', modal()))) return 'no Label field';
   await w(300);
   type(field('Label', modal()).querySelector('input'), 'Main');
   type(field('Private key', modal()).querySelector('textarea'), '${seed.toString("hex")}');
@@ -601,9 +627,29 @@ const WALLETS = {
   save: "Add selected",
   cancel: "Cancel",
   dialog: ".modal.add-wallet",
+  // The list: an account, its heading line, a sub-account and its line, and
+  // the line of the kinds an account or sub-account does not have yet.
+  account: ".seed-entry",
+  accountHead: ".seed-head",
+  sub: ".seed-sub",
+  subHead: ".seed-sub-head",
+  kind: ".seed-kinds .seed-kind", // one kind not added
+  kindName: ".seed-kind-name",
+  kindAdd: "Add", // its button
+  signer: "Signer", // the kind added by the scenario
+  menu: "More actions", // a row's three dots, by its accessible name
+  addSub: "Add sub-account", // in an account's menu
+  nameSub: "Name", // in a sub-account's menu
+  subName: "Payroll",
+  nameSave: "Save",
+  reading: "reading…", // a status still being read
 };
 // The public test phrase. Never fund what it makes.
 const PHRASE = "abandon ".repeat(23) + "art";
+// A phone's width, for the second shot of the list. The desktop window
+// is never narrower than 720px, so the list is copied into a frame this
+// wide, with the page's own stylesheets, where the phone's rules apply.
+const PHONE = 400;
 
 const walletsScreen = async () => {
   const t = JSON.stringify(WALLETS);
@@ -623,6 +669,8 @@ const walletsScreen = async () => {
     if (!nav) return 'no ' + t.nav + ' in ' + buttons();
     nav.click();
     if (!await until(() => button(t.add))) return 'no ' + t.add + ': ' + buttons();
+    // The fixture's seed wallets are of this phrase already.
+    if (${fromFixture}) return 'ok';
     ${openSeedForm}
     type(field(t.label, dialog).querySelector('input'), 'Seed');
     type(field(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
@@ -643,8 +691,89 @@ const walletsScreen = async () => {
     console.error(`wallets: ${added}`);
     stop(1);
   }
-  await evaluate(`(() => { window.scrollTo(0, 0); document.querySelector('section.page')?.scrollTo?.(0, 0); return 1; })()`);
+  // With accounts on the list: add a kind, name a sub-account and add one.
+  // A build without them lists the same wallets in its own way.
+  const accounts = await run(`
+    const t = ${t};
+    // The account's row is drawn again as it changes: look it up each time.
+    const account = () => document.querySelector(t.account);
+    if (!account()) return 'no account on the list';
+    const menu = (head) => head.querySelector('[aria-label="' + t.menu + '"]');
+    const item = (text) => [...document.querySelectorAll('.pane-menu-list button, .more-item')].find((b) => b.innerText.trim() === text && visible(b));
+    const kind = (name) => [...account().querySelectorAll(t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === name);
+    // The account's own Signer: the first Signer still to add is number 0's.
+    const signer = kind(t.signer);
+    if (!signer) return 'no ' + t.signer + ' to add';
+    const signers = () => [...account().querySelectorAll(t.kind)].filter((k) => k.querySelector(t.kindName)?.innerText.trim() === t.signer).length;
+    const left = signers();
+    button(t.kindAdd, signer).click();
+    if (!await until(() => signers() < left, 30000)) return t.signer + ' was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    // Sub-account 1 is named.
+    const sub = () => account().querySelector(t.sub);
+    if (!sub()) return 'no sub-account';
+    menu(sub().querySelector(t.subHead)).click();
+    await w(300);
+    item(t.nameSub)?.click();
+    const name = await until(() => modal()?.querySelector('input[type=text]'));
+    if (!name) return 'no name dialog';
+    // The field takes the current name as it opens: type after that.
+    await w(500);
+    type(name, t.subName);
+    await w(200);
+    button(t.nameSave, modal()).click();
+    if (!await until(() => sub().querySelector(t.subHead).innerText.includes(t.subName))) return 'not named';
+    // And one more sub-account.
+    const before = account().querySelectorAll(t.sub).length;
+    menu(account().querySelector(t.accountHead)).click();
+    await w(300);
+    item(t.addSub)?.click();
+    if (!await until(() => account().querySelectorAll(t.sub).length > before, 30000)) return 'no sub-account added: ' + (account().querySelector('.error')?.innerText ?? '');
+    // What the chain has, read once per number.
+    await until(() => !document.body.innerText.includes(t.reading), 180000);
+    await w(500);
+    return 'ok';
+  `);
+  console.log(`wallets: accounts: ${accounts}`);
+  const top = `(() => { window.scrollTo(0, 0); document.querySelector('section.page')?.scrollTo?.(0, 0); document.querySelector('main')?.scrollTo?.(0, 0); return 1; })()`;
+  // The whole list in one shot: the page as tall as its content.
+  const tall = async (width) => {
+    const height = await evaluate(`Math.min(3000, Math.max(900, document.querySelector('section.page')?.scrollHeight + 120 || 0))`);
+    await resize({ width, height });
+    await evaluate(top);
+    await sleep(500);
+  };
+  await tall(VIEW.width);
   await shotPage(join(out, "wallets.png"));
+  // The list as it is now, in a frame as wide as a phone.
+  const frame = await run(`
+    const page = document.querySelector('section.page');
+    if (!page) return null;
+    const head = [...document.querySelectorAll('link[rel=stylesheet], style')].map((e) => e.outerHTML).join('');
+    const theme = document.documentElement.getAttribute('data-theme');
+    const f = document.createElement('iframe');
+    f.id = 'drive-phone';
+    f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE}px;height:3000px;border:0;z-index:99999;background:var(--bg)';
+    document.body.appendChild(f);
+    // Written into a blank frame, which shares the page's origin, so the
+    // stylesheets load as they do for the page.
+    const doc = await until(() => f.contentDocument, 5000);
+    if (!doc) return null;
+    doc.open();
+    doc.write('<!doctype html><html' + (theme ? ' data-theme="' + theme + '"' : '') + '><head><meta name="viewport" content="width=device-width">' + head + '</head><body><div class="app"><main class="main">' + page.outerHTML + '</main></div></body></html>');
+    doc.close();
+    if (!await until(() => f.contentDocument?.querySelector('section.page'), 5000)) return null;
+    await w(1200);
+    const h = Math.min(3000, f.contentDocument.querySelector('section.page').scrollHeight + 32);
+    f.style.height = h + 'px';
+    await w(300);
+    return { x: 0, y: 0, width: ${PHONE}, height: h };
+  `);
+  if (frame) {
+    writeFileSync(join(out, "wallets-phone.png"), await capture(frame));
+    await evaluate(`(() => { document.getElementById('drive-phone')?.remove(); return 1; })()`);
+  }
+  await resize(VIEW);
+  await evaluate(top);
   const opened = await run(`
     const t = ${t};
     ${openSeedForm}
@@ -657,7 +786,7 @@ const walletsScreen = async () => {
   }
   await shotPage(join(out, "wallets-add.png"));
   await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
-  console.log("wallets: wallets.png, wallets-add.png");
+  console.log("wallets: wallets.png, wallets-phone.png, wallets-add.png");
 };
 
 if (!signing.length) {
