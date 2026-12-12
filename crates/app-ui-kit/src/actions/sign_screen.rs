@@ -570,6 +570,10 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
             "These are the keys of wallets on another device. Add them on Wallets: Add wallet, then From another device."
                 .into(),
         )),
+        QrObject::SeedKeys(_) => error.set(Some(
+            "These are the keys of an account on another device. Add them on Wallets: Add wallet, then From another device."
+                .into(),
+        )),
     }
 }
 

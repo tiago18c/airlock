@@ -305,12 +305,27 @@ pub fn KeyImportForm(on_done: EventHandler<()>) -> Element {
     let mut take = move |objects: Vec<QrObject>| {
         let mut arrived = Vec::new();
         for object in objects {
-            let QrObject::WalletKeys(keys) = object else {
-                error.set(Some(
-                    "That is not an export of wallet keys. On the other device, use Export public key on a wallet, or Export public keys on Wallets."
-                        .into(),
-                ));
-                return;
+            let keys = match object {
+                QrObject::WalletKeys(keys) => keys,
+                QrObject::SeedKeys(_) => {
+                    error.set(Some(
+                        "That is an export of an account's keys, which this form does not take yet. On the other device, use Export public key on each of its wallets."
+                            .into(),
+                    ));
+                    return;
+                }
+                QrObject::Transaction(_)
+                | QrObject::Signature(_)
+                | QrObject::Context(_)
+                | QrObject::PublicKey { .. }
+                | QrObject::KeyRotation(_)
+                | QrObject::AccountState(_) => {
+                    error.set(Some(
+                        "That is not an export of wallet keys. On the other device, use Export public key on a wallet, or Export public keys on Wallets."
+                            .into(),
+                    ));
+                    return;
+                }
             };
             arrived.extend(keys);
         }

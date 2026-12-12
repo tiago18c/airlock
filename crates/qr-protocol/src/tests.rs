@@ -551,6 +551,161 @@ fn an_account_state_round_trips() {
     assert_eq!(decode_object(&encoded).unwrap(), object);
 }
 
+/// The keys of sub-account 1 of an account: an Ed25519 address and a key of
+/// each post-quantum scheme.
+fn sub_account() -> SeedKeys {
+    SeedKeys {
+        label: "Main".into(),
+        mark: [8; 16],
+        sub: 1,
+        keys: vec![
+            WalletKey {
+                role: KeyRole::Address,
+                label: "Main 1".into(),
+                key: vec![1; PUBKEY_BYTES],
+            },
+            // ML-DSA-44.
+            WalletKey {
+                role: KeyRole::Vector { verifier: [2; 32] },
+                label: "Main 1 ML-DSA".into(),
+                key: vec![3; 1312],
+            },
+            // Falcon-512.
+            WalletKey {
+                role: KeyRole::Vector { verifier: [4; 32] },
+                label: "Main 1 Falcon".into(),
+                key: vec![5; 897],
+            },
+            // XMSS.
+            WalletKey {
+                role: KeyRole::Vector { verifier: [6; 32] },
+                label: "Main 1 XMSS".into(),
+                key: vec![7; 41],
+            },
+        ],
+    }
+}
+
+#[test]
+fn a_sub_account_fits_one_transfer_and_comes_back_whole() {
+    let seed = sub_account();
+    let payload = encode_seed_keys(&seed).unwrap();
+    // Count, then kind 8.
+    assert_eq!(payload[..3], [1, 0, 8]);
+    assert!(payload.len() < 2600, "{}", payload.len());
+    assert_eq!(
+        decode_object(&transfer(&payload)).unwrap(),
+        QrObject::SeedKeys(seed.clone())
+    );
+    assert_eq!(
+        encode_object(&QrObject::SeedKeys(seed.clone())).unwrap(),
+        payload
+    );
+}
+
+#[test]
+fn seed_keys_labels_are_cut_on_a_character_boundary() {
+    let mut seed = sub_account();
+    seed.label = "é".repeat(40);
+    seed.keys[0].label = "é".repeat(40);
+    let QrObject::SeedKeys(back) = decode_object(&encode_seed_keys(&seed).unwrap()).unwrap() else {
+        panic!("seed keys");
+    };
+    assert_eq!(back.label, "é".repeat(MAX_KEY_LABEL / 2));
+    assert_eq!(back.keys[0].label, "é".repeat(MAX_KEY_LABEL / 2));
+    assert_eq!(back.keys[1..], seed.keys[1..]);
+    assert_eq!((back.mark, back.sub), (seed.mark, seed.sub));
+}
+
+#[test]
+fn a_sub_account_that_does_not_fit_a_payload_is_refused() {
+    let mut seed = sub_account();
+    seed.keys = (0..MAX_WALLET_KEYS as u8)
+        .map(|n| WalletKey {
+            role: KeyRole::Vector { verifier: [2; 32] },
+            label: String::new(),
+            key: vec![n; 1312],
+        })
+        .collect();
+    assert!(matches!(
+        encode_seed_keys(&seed),
+        Err(ProtocolError::TooLarge { .. })
+    ));
+}
+
+#[test]
+fn malformed_seed_keys_are_refused() {
+    let with = |change: &dyn Fn(&mut SeedKeys)| {
+        let mut seed = sub_account();
+        change(&mut seed);
+        encode_object(&QrObject::SeedKeys(seed))
+    };
+    // No keys.
+    assert_eq!(
+        with(&|seed| seed.keys.clear()),
+        Err(ProtocolError::BadObject)
+    );
+    // More keys than an object holds.
+    assert_eq!(
+        with(&|seed| {
+            seed.keys = (0..=MAX_WALLET_KEYS as u8)
+                .map(|n| WalletKey {
+                    role: KeyRole::Address,
+                    label: String::new(),
+                    key: vec![n; PUBKEY_BYTES],
+                })
+                .collect()
+        }),
+        Err(ProtocolError::BadObject)
+    );
+    // An account label longer than a label may be, and a key's.
+    assert_eq!(
+        with(&|seed| seed.label = "x".repeat(MAX_KEY_LABEL + 1)),
+        Err(ProtocolError::BadObject)
+    );
+    assert_eq!(
+        with(&|seed| seed.keys[1].label = "x".repeat(MAX_KEY_LABEL + 1)),
+        Err(ProtocolError::BadObject)
+    );
+    // An empty key.
+    assert_eq!(
+        with(&|seed| seed.keys[2].key.clear()),
+        Err(ProtocolError::BadObject)
+    );
+    // An address that is not 32 bytes.
+    assert_eq!(
+        with(&|seed| {
+            seed.keys[0].key.pop();
+        }),
+        Err(ProtocolError::BadObject)
+    );
+    // The same refusals on the way in.
+    let mut long = sub_account();
+    long.label = "x".repeat(MAX_KEY_LABEL + 1);
+    assert_eq!(
+        decode_object(&wincode_long_label(&long)),
+        Err(ProtocolError::BadObject)
+    );
+    long.label.pop();
+    assert_eq!(
+        decode_object(&wincode_long_label(&long)).unwrap(),
+        QrObject::SeedKeys(long)
+    );
+}
+
+/// A payload holding `seed` as written, past the checks `encode_object`
+/// makes: the account label goes in with no length check.
+fn wincode_long_label(seed: &SeedKeys) -> Vec<u8> {
+    let mut short = seed.clone();
+    short.label = String::new();
+    let mut bytes = encode_object(&QrObject::SeedKeys(short)).unwrap();
+    // Count (2), kind (1), then the label's length (2) and bytes.
+    let at = 2 + 1;
+    bytes[at..at + 2].copy_from_slice(&(seed.label.len() as u16).to_le_bytes());
+    bytes.splice(at + 2..at + 2, seed.label.bytes());
+    bytes
+}
+
 /// One of every kind, each field set to something it can be told apart by.
 fn every_kind() -> Vec<QrObject> {
     vec![
@@ -628,6 +783,23 @@ fn every_kind() -> Vec<QrObject> {
             nonce: [24; 32],
             leaf_floor: 25,
             key: vec![26; 41],
+        }),
+        QrObject::SeedKeys(SeedKeys {
+            label: "Main".into(),
+            mark: [29; 16],
+            sub: 3,
+            keys: vec![
+                WalletKey {
+                    role: KeyRole::Address,
+                    label: "Main 3".into(),
+                    key: vec![30; PUBKEY_BYTES],
+                },
+                WalletKey {
+                    role: KeyRole::Vector { verifier: [6; 32] },
+                    label: String::new(),
+                    key: vec![31; 41],
+                },
+            ],
         }),
     ]
 }
@@ -716,6 +888,35 @@ fn json_names_keys_as_solana_prints_them() {
             "key": bs58::encode([17u8; 32]).into_string(),
         })
     );
+
+    // An account's keys: its mark in hex, its sub-account a number, and its
+    // keys as wallet keys name them.
+    let seed = QrObject::SeedKeys(SeedKeys {
+        label: "Main".into(),
+        mark: [9; 16],
+        sub: 2,
+        keys: vec![WalletKey {
+            role: KeyRole::Vector { verifier: [6; 32] },
+            label: "Quantum".into(),
+            key: vec![7; 41],
+        }],
+    });
+    let value: serde_json::Value = serde_json::from_str(&payload_json(&[seed]).unwrap()).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "type": "seedKeys",
+            "label": "Main",
+            "mark": hex::encode([9u8; 16]),
+            "sub": 2,
+            "keys": [{
+                "role": "vector",
+                "label": "Quantum",
+                "verifier": bs58::encode([6u8; 32]).into_string(),
+                "key": b64(&[7; 41]),
+            }],
+        })
+    );
 }
 
 #[test]
@@ -744,6 +945,15 @@ fn json_that_breaks_a_rule_is_refused() {
     // An empty list of objects, and an empty key list.
     assert_eq!(parse_payload_json("[]"), Err(ProtocolError::Empty));
     refused(r#"{"type":"walletKeys","keys":[]}"#);
+    let mark = hex::encode([5u8; 16]);
+    refused(&format!(
+        r#"{{"type":"seedKeys","label":"Main","mark":"{mark}","sub":0,"keys":[]}}"#
+    ));
+    // A mark is 16 bytes.
+    refused(&format!(
+        r#"{{"type":"seedKeys","label":"Main","mark":"{}","sub":0,"keys":[{{"role":"address","key":"{pubkey}"}}]}}"#,
+        hex::encode([5u8; 32])
+    ));
     refused("{ not json");
     // A scheme as a byte, as version 2 wrote it, is not read.
     refused(r#"{"type":"publicKey","scheme":6,"key":"AQID"}"#);
