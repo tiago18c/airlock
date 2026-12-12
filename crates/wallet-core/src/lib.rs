@@ -68,7 +68,8 @@ pub use idl::{
 };
 pub use keys::{
     concrete_path, derive_batch, new_phrase, path_has_wildcard, secret_seed_from_import,
-    DerivedAccount, KeypairSigner, WalletSigner, DERIVE_BATCH, SOLANA_PATH_TEMPLATE,
+    sub_account_of, sub_account_path, Bip39Seed, DerivedAccount, KeypairSigner, WalletSigner,
+    DERIVE_BATCH, SOLANA_PATH_TEMPLATE,
 };
 pub use phrase::{Part, Phrase};
 pub use review::{

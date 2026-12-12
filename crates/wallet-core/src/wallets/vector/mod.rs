@@ -77,8 +77,8 @@ pub use passthrough::{
     PassthroughSigner, PASSTHROUGH_DISCRIMINATOR,
 };
 pub use phrase::{
-    find_phrase_key, made_from_phrase, new_key_phrase, normalize_key_phrase, phrase_key,
-    phrase_seed, PHRASE_SEARCH_AHEAD,
+    find_phrase_key, find_tree_key, made_from_phrase, new_key_phrase, normalize_key_phrase,
+    phrase_key, phrase_seed, tree_key, PHRASE_SEARCH_AHEAD,
 };
 pub use scheme::{
     address, address_of_identity, identity, seed, split_xmss, wallet_address, xmss_next_key,

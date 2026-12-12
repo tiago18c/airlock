@@ -4,8 +4,8 @@
 //!
 //! The tree is SLIP-0010's for a key that is a byte sequence, which
 //! SLIP-0174 (a draft: <https://github.com/paxosglobal/slips/blob/fcdc257d0b7b2362f4035100cdace368dc22074b/slip-0174.md>)
-//! carries over to post-quantum schemes: a standard BIP-39 seed (PBKDF2, no
-//! passphrase), a master node of `HMAC-SHA512(magic, seed)` with one magic
+//! carries over to post-quantum schemes: a standard BIP-39 seed (PBKDF2,
+//! [`Bip39Seed`]), a master node of `HMAC-SHA512(magic, seed)` with one magic
 //! string per scheme, and hardened-only children. Blueshift's Winterwallet
 //! (<https://github.com/blueshift-gg/winterwallet>, `core/src/keypair.rs`
 //! at `672fc67`) walks the same tree along `wallet' / parent' / child'`,
@@ -13,7 +13,7 @@
 //!
 //! ```text
 //! master = HMAC-SHA512(magic, bip39_seed)
-//!   └── wallet'  0
+//!   └── wallet'  the sub-account: 0 for an account's own keys
 //!        └── parent'  0
 //!             └── child'  0 for the key the account is made with, then one
 //!                         more for each key it moves to (XMSS only)
@@ -24,7 +24,7 @@
 //!
 //! | Scheme | Magic string | The key |
 //! | --- | --- | --- |
-//! | Ed25519 | `"ed25519 seed"` | The node's key is the private key, as in SLIP-0010. Its path is not the one above but Solana's, `m/44'/501'/0'/0'`. |
+//! | Ed25519 | `"ed25519 seed"` | The node's key is the private key, as in SLIP-0010. Its path is not the one above but Solana's, `m/44'/501'/sub'/0'`. |
 //! | ML-DSA-44 | `"ML-DSA-44 seed"` | The key seed is ξ of `ML-DSA.KeyGen_internal` (FIPS 204). |
 //! | Falcon-512 | `"Falcon-512 seed"` | The key seed feeds `falcon-rust`'s seeded key generation. |
 //! | XMSS | `"Vector XMSS seed"` | The key seed feeds the stream below. |
@@ -50,6 +50,12 @@
 //! the draft's `"<algorithm> seed"` form. It is also not Winterwallet's, so
 //! one phrase used in both apps shares no node.
 //!
+//! [`tree_key`] makes any key of the tree from a seed, a sub-account and
+//! a key number. The phrase functions ([`phrase_key`] and the others) take
+//! the words, no passphrase and sub-account 0, as they did before
+//! sub-accounts: their number is the key's for the post-quantum schemes and
+//! the account of `m/44'/501'/n'/0'` for Ed25519.
+//!
 //! Airlock 0.4.0 and earlier made only XMSS keys from a phrase, and used the
 //! node's key as the seed, so the same words made other keys there. Those
 //! keys are not made here.
@@ -62,6 +68,7 @@
 use super::keys::xmss_from_seed;
 use super::scheme::SchemeId;
 use super::VectorError;
+use crate::keys::derive::Bip39Seed;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use bip39::{Language, Mnemonic};
 use falcon_rust::falcon512;
@@ -75,7 +82,7 @@ use zeroize::{Zeroize, Zeroizing};
 /// the key an account holds.
 pub const PHRASE_SEARCH_AHEAD: u32 = 64;
 
-/// The wallet a phrase's keys are made under. One phrase, one wallet.
+/// The wallet the phrase functions make a phrase's keys under: sub-account 0.
 const WALLET: u32 = 0;
 /// Always 0, as in Winterwallet's CLI.
 const PARENT: u32 = 0;
@@ -122,46 +129,82 @@ pub fn normalize_key_phrase(phrase: &str) -> Result<String, VectorError> {
     Ok(joined)
 }
 
+/// Where key number `index` of the phrase functions sits in the key tree,
+/// as `(sub, index)` for [`tree_key`]. They predate sub-accounts and keep
+/// what they made then: for Ed25519 their number is the account of
+/// `m/44'/501'/n'/0'`, which is the sub-account, and for the other schemes
+/// it is the number of the key under wallet 0.
+fn phrase_position(scheme: SchemeId, index: u32) -> (u32, u32) {
+    match scheme {
+        SchemeId::Ed25519 => (index, 0),
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
+            (WALLET, index)
+        }
+    }
+}
+
+/// The BIP-39 seed of `phrase` with no passphrase, as the phrase functions
+/// have always made it.
+fn phrase_bip39_seed(phrase: &str) -> Result<Bip39Seed, VectorError> {
+    Bip39Seed::from_phrase(phrase, "").map_err(|_| VectorError::BadPhrase)
+}
+
 /// The 32 bytes key number `index` of `scheme` is generated from, made from
 /// `phrase`: the Ed25519 private key, and SLIP-0174's key seed for the
-/// others.
+/// others. See [`phrase_position`] for what `index` is.
 pub fn phrase_seed(
     phrase: &str,
     scheme: SchemeId,
     index: u32,
 ) -> Result<Zeroizing<[u8; 32]>, VectorError> {
-    let path = match scheme {
-        // Solana's usual path, so the key is the one a seed phrase wallet has
-        // at the account of the same number.
-        SchemeId::Ed25519 => vec![SOLANA_PURPOSE, SOLANA_COIN, index, 0],
+    magic(scheme)?;
+    let seed = phrase_bip39_seed(phrase)?;
+    let (sub, index) = phrase_position(scheme, index);
+    tree_seed(&seed, scheme, sub, index)
+}
+
+/// The hardened path of key `index` of sub-account `sub` under `scheme`'s
+/// master node. Ed25519 follows Solana's usual path, so its key is the one
+/// a seed phrase wallet has at the account of the same number, and
+/// `index` is the last step, which wallets leave at 0.
+fn tree_path(scheme: SchemeId, sub: u32, index: u32) -> Vec<u32> {
+    match scheme {
+        SchemeId::Ed25519 => vec![SOLANA_PURPOSE, SOLANA_COIN, sub, index],
         SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
-            vec![WALLET, PARENT, index]
+            vec![sub, PARENT, index]
         }
-    };
-    let (mut key, mut chain) = node(magic(scheme)?, phrase, &path)?;
+    }
+}
+
+/// The 32 bytes key `index` of sub-account `sub` of `scheme` is generated
+/// from, made from `seed`.
+fn tree_seed(
+    seed: &Bip39Seed,
+    scheme: SchemeId,
+    sub: u32,
+    index: u32,
+) -> Result<Zeroizing<[u8; 32]>, VectorError> {
+    let magic = magic(scheme)?;
+    let (key, mut chain) = node_of_seed(magic, seed.as_bytes(), &tree_path(scheme, sub, index));
+    let key = Zeroizing::new(key);
     chain.zeroize();
-    let seed = match scheme {
+    let out = match scheme {
         // An elliptic curve's private key is the node's key, as in SLIP-0010.
-        SchemeId::Ed25519 => key,
+        SchemeId::Ed25519 => *key,
         SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => key_seed(&key),
         SchemeId::Winternitz => {
             unreachable!("no magic string, so refused above")
         }
     };
-    key.zeroize();
-    Ok(Zeroizing::new(seed))
+    Ok(Zeroizing::new(out))
 }
 
 /// The node at the hardened `path` under the master node of `magic`, as
 /// key and chain code, for the BIP-39 seed of `phrase`.
+#[cfg(test)]
 fn node(magic: &[u8], phrase: &str, path: &[u32]) -> Result<([u8; 32], [u8; 32]), VectorError> {
-    let phrase = Zeroizing::new(normalize_key_phrase(phrase)?);
-    let mnemonic = Mnemonic::parse_in_normalized(Language::English, &phrase)
-        .map_err(|_| VectorError::BadPhrase)?;
-    let mut seed = mnemonic.to_seed("");
-    let found = node_of_seed(magic, &seed, path);
-    seed.zeroize();
-    Ok(found)
+    let seed = phrase_bip39_seed(phrase)?;
+    Ok(node_of_seed(magic, seed.as_bytes(), path))
 }
 
 /// The node at the hardened `path` under the master node of `magic` and
@@ -200,40 +243,84 @@ fn hardened_child(key: &[u8; 32], chain: &[u8; 32], index: u32) -> ([u8; 32], [u
     ))
 }
 
-/// Key number `index` of `scheme` made from `phrase`: its public key, then
-/// the secret a record keeps for it, as [`super::new_held_key`] gives one
-/// made at random, wiped when dropped. A scheme whose key never moves has
-/// only key number 0.
-pub fn phrase_key(
-    phrase: &str,
+/// Key `index` of sub-account `sub` of `scheme`, made from `seed`: its
+/// public key, then the secret a record keeps for it, as
+/// [`super::new_held_key`] gives one made at random, wiped when dropped.
+///
+/// `sub` is the `wallet'` step of the post-quantum trees (`m/sub'/0'/index'`)
+/// and the account of `m/44'/501'/sub'/0'` for Ed25519. Only an XMSS key
+/// moves on, to the next `index`; the app uses key 0 of the other schemes.
+/// For Ed25519 `index` is the last step of the path.
+pub fn tree_key(
+    seed: &Bip39Seed,
     scheme: SchemeId,
+    sub: u32,
     index: u32,
 ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), VectorError> {
-    let seed = phrase_seed(phrase, scheme, index)?;
+    let seed = tree_seed(seed, scheme, sub, index)?;
     let (public, secret) = match scheme {
         SchemeId::Ed25519 => {
             let key = KeypairSigner::from_seed(&*seed).map_err(|_| VectorError::CannotSign {
                 scheme: scheme.label(),
             })?;
-            (key.pubkey().to_bytes().to_vec(), seed.to_vec())
+            (
+                key.pubkey().to_bytes().to_vec(),
+                Zeroizing::new(seed.to_vec()),
+            )
         }
         SchemeId::MlDsa44 => {
             let (public, secret) = ml_dsa_44::KG::keygen_from_seed(&seed);
-            (public.into_bytes().to_vec(), secret.into_bytes().to_vec())
+            (
+                public.into_bytes().to_vec(),
+                Zeroizing::new(secret.into_bytes().to_vec()),
+            )
         }
         SchemeId::Falcon512 => {
             let (secret, public) = falcon512::keygen(*seed);
-            (public.to_bytes(), secret.to_bytes())
+            (public.to_bytes(), Zeroizing::new(secret.to_bytes()))
         }
         SchemeId::Xmss => (
             xmss_from_seed(&seed)?.verifying_key().to_bytes().to_vec(),
-            seed.to_vec(),
+            Zeroizing::new(seed.to_vec()),
         ),
         SchemeId::Winternitz => {
             unreachable!("no magic string, so refused above")
         }
     };
-    Ok((public, Zeroizing::new(secret)))
+    Ok((public, secret))
+}
+
+/// The number of the key of sub-account `sub` that `seed` makes that is
+/// `key`, trying `0` to `upto`, as Winterwallet's `recover` does. Every key
+/// is rebuilt to compare, so this takes a moment.
+pub fn find_tree_key(
+    seed: &Bip39Seed,
+    scheme: SchemeId,
+    sub: u32,
+    key: &[u8],
+    upto: u32,
+) -> Result<u32, VectorError> {
+    for index in 0..=upto {
+        if tree_key(seed, scheme, sub, index)?.0 == key {
+            return Ok(index);
+        }
+    }
+    Err(VectorError::NotFromPhrase { searched: upto })
+}
+
+/// Key number `index` of `scheme` made from `phrase` with no passphrase:
+/// its public key, then the secret a record keeps for it, as [`tree_key`]
+/// gives it. See [`phrase_position`] for what `index` is. A scheme whose
+/// key never moves has only key number 0.
+pub fn phrase_key(
+    phrase: &str,
+    scheme: SchemeId,
+    index: u32,
+) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), VectorError> {
+    magic(scheme)?;
+    let seed = phrase_bip39_seed(phrase)?;
+    let (sub, index) = phrase_position(scheme, index);
+    tree_key(&seed, scheme, sub, index)
 }
 
 /// The number of the key `phrase` makes that is `key`, trying `0` to
@@ -245,9 +332,12 @@ pub fn find_phrase_key(
     key: &[u8],
     upto: u32,
 ) -> Result<u32, VectorError> {
-    for index in 0..=upto {
-        if phrase_key(phrase, scheme, index)?.0 == key {
-            return Ok(index);
+    magic(scheme)?;
+    let seed = phrase_bip39_seed(phrase)?;
+    for number in 0..=upto {
+        let (sub, index) = phrase_position(scheme, number);
+        if tree_key(&seed, scheme, sub, index)?.0 == key {
+            return Ok(number);
         }
     }
     Err(VectorError::NotFromPhrase { searched: upto })
