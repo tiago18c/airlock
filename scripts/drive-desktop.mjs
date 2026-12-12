@@ -653,6 +653,8 @@ const PHRASE = "abandon ".repeat(23) + "art";
 // is never narrower than 720px, so the list is copied into a frame this
 // wide, with the page's own stylesheets, where the phone's rules apply.
 const PHONE_WIDTH = 400;
+// Another public test phrase, for words that are no account here yet.
+const PHRASE_2 = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 
 const walletsScreen = async () => {
   const t = JSON.stringify(WALLETS);
@@ -852,6 +854,8 @@ const addWalletScreen = async () => {
     const close = async () => { const d = document.querySelector(t.dialog); if (!d) return; button(t.cancel, d)?.click(); await until(() => !document.querySelector(t.dialog)); };
     const open = async (tab, kind) => {
       await close();
+      document.body.scrollTop = 0;
+      document.documentElement.scrollTop = 0;
       button(t.add).click();
       const dialog = await until(() => document.querySelector(t.dialog));
       if (!dialog) return null;
@@ -880,27 +884,32 @@ const addWalletScreen = async () => {
     nav(t.nav).click();
     return await until(() => button(t.add)) ? 'ok' : 'no ' + t.add;
   `);
-  const typePhrase = `
+  const typePhrase = (phrase) => `
     const dialog = await open(t.existing, t.seedKind);
     if (!dialog) return 'no dialog';
     type(first(t.label, dialog).querySelector('input'), 'Treasury');
-    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(phrase)});
     if (!await until(() => dialog.querySelectorAll(t.derived).length >= 2)) return 'no derived accounts';
     await w(800);
     // From the passphrase down: the choice of what the words make, and the
     // numbers or accounts to add.
-    first([t.passphrase], dialog)?.scrollIntoView({ block: 'start' });
+    // The dialog's body scrolls, and nothing around it.
+    const body = dialog.querySelector('.add-wallet-body');
+    const from = first([t.passphrase], dialog);
+    if (body && from) body.scrollTop += from.getBoundingClientRect().top - body.getBoundingClientRect().top;
     await w(300);
   `;
   const shots = async (suffix, addAccount, clip) => {
     const shot = async (name) => writeFileSync(join(out, `add-${name}${suffix}.png`), await capture(clip));
     await step("seed new", `return await open(t.create, t.seedKind) ? 'ok' : 'no dialog';`);
     await shot("seed-new");
-    await step("seed typed", `${typePhrase} return 'ok';`);
+    // Words that are no account here yet: on the second pass the first
+    // phrase already is one.
+    await step("seed typed", `${typePhrase(addAccount ? PHRASE : PHRASE_2)} return 'ok';`);
     await shot("seed-typed");
     if (addAccount) {
       await step("add account", `
-        ${typePhrase}
+        ${typePhrase(PHRASE)}
         const boxes = dialog.querySelectorAll(t.derived);
         if (!boxes[1].checked) boxes[1].click();
         await w(300);
@@ -911,7 +920,7 @@ const addWalletScreen = async () => {
       `);
     }
     // The same words again: their account is here.
-    await step("seed here", `${typePhrase} return 'ok';`);
+    await step("seed here", `${typePhrase(PHRASE)} return 'ok';`);
     await shot("seed-here");
     for (const [kind, name] of [[ADD.vectorKind, "vector"], [ADD.signerKind, "signer"]]) {
       await step(name, `
