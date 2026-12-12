@@ -1,4 +1,4 @@
-//! The authorization of the Ed25519 signer program: one `Submit` instruction
+//! The authorization of the Ed25519 signer program: one `Execute` instruction
 //! that names its authorities and holds a place for each one's signature.
 
 use super::*;
@@ -7,17 +7,17 @@ use crate::transport::handoff::SignatureObject;
 use crate::transport::protocol::Signed;
 use crate::tx::builder::compile_message;
 use crate::wallets::programmatic::{
-    fill_submit_signature, programmatic_signer_address, Authorization, ExecutorNonce, Submission,
+    fill_submit_signature, programmatic_signer_address, Authorization, SignerNonce, Submission,
     SubmitRole, ED25519_SIGNER_PROGRAM_ID,
 };
 use solana_signature::Signature;
 use std::collections::BTreeMap;
 
 /// Compute units added to a transaction's limit when it is wrapped, for the
-/// signature check, the nonce and the two extra calls on the way in.
+/// signature check, the nonce and the extra call on the way in.
 pub const RELAY_OVERHEAD_CU: u32 = 100_000;
 
-/// Every authority the transaction's `Submit` instructions name.
+/// Every authority the transaction's `Execute` instructions name.
 pub(super) fn slots(tx: &DecodedTx) -> Vec<AuthoritySlot> {
     submissions(tx)
         .flat_map(|(instruction, submission)| {
@@ -42,7 +42,12 @@ fn submissions(tx: &DecodedTx) -> impl Iterator<Item = (usize, Submission)> + '_
         .iter()
         .enumerate()
         .filter(|(_, instruction)| instruction.program_id == ED25519_SIGNER_PROGRAM_ID)
-        .filter_map(|(index, instruction)| Some((index, Submission::parse(&instruction.data)?)))
+        .filter_map(|(index, instruction)| {
+            Some((
+                index,
+                Submission::parse_parts(&instruction.accounts, &instruction.data)?,
+            ))
+        })
 }
 
 /// Sign every unsigned authorization that one of `signers` is the authority of.
@@ -55,7 +60,7 @@ pub fn sign_authorizations(
 }
 
 /// [`sign_authorizations`], with what `ctx` says of the Vector accounts: a
-/// new `Submit` signature voids their signatures, and with every signer's
+/// new `Execute` signature voids their signatures, and with every signer's
 /// nonce the `Verify`s are made to name the new message.
 pub fn sign_authorizations_in(
     wire: &[u8],
@@ -81,7 +86,7 @@ pub fn sign_authorizations_in(
         }
         Ok(())
     })?;
-    // The Vector message covers each `Submit`'s signature: the Vector
+    // The Vector message covers each `Execute`'s signature: the Vector
     // signatures made before are void, and the `Verify`s name a new message.
     let wire = if signed > 0 {
         super::vector::after_change(wire, ctx)?
@@ -95,11 +100,11 @@ pub fn sign_authorizations_in(
     })
 }
 
-/// Write an authorization signature made elsewhere into the first `Submit`
+/// Write an authorization signature made elsewhere into the first `Execute`
 /// that is waiting for it. It is checked against the authorization message.
 ///
 /// Any Vector signatures already in the transaction are cleared: the Vector
-/// message covers the `Submit`'s data, so they no longer hold. With every
+/// message covers the `Execute`'s data, so they no longer hold. With every
 /// Vector signer's nonce in the context, the `Verify`s name the new message.
 pub fn insert_authority_signature(
     wire: &[u8],
@@ -223,14 +228,14 @@ pub fn programmatic_signers_of(tx: &DecodedTx, authorities: &[Pubkey]) -> Vec<(P
 ///
 /// The instructions from the first that those addresses sign to the last
 /// move, unchanged and in order, into one authorization that consumes
-/// `nonce`, and a single `Submit` takes their place. An instruction between
+/// `nonce`, and a single `Execute` takes their place. An instruction between
 /// them that they do not sign moves too, so nothing runs out of order, and
 /// so does a Squads clear signing `verifyBufferHash` or `verifyProposalCpi`
 /// anywhere in `tx`
 /// (`crate::wallets::squads::moves_into_authorization`).
 /// Instructions before the first and after the last stay at the top level,
 /// where a Vector wrap can still cover them. When every instruction is
-/// wrapped, the new transaction is only that `Submit`.
+/// wrapped, the new transaction is only that `Execute`.
 ///
 /// The new transaction is paid for by `relay_payer` and lives on
 /// `blockhash`. Ordinary keys the instructions need still sign it. The
@@ -240,7 +245,7 @@ pub fn programmatic_signers_of(tx: &DecodedTx, authorities: &[Pubkey]) -> Vec<(P
 pub fn wrap_for_programmatic(
     tx: &DecodedTx,
     authorities: &[Pubkey],
-    nonce: ExecutorNonce,
+    nonce: SignerNonce,
     relay_payer: Pubkey,
     blockhash: Hash,
 ) -> Result<Vec<u8>, WrapError> {
@@ -265,7 +270,7 @@ pub fn wrap_for_programmatic(
     let mut before = tx.native_instructions();
     // A Squads clear signing check by CPI, and a buffer hash, move in with
     // them: the program runs the check only in the list that holds the vote,
-    // and the authority signs only what the `Submit` carries, so a check
+    // and the authority signs only what the `Execute` carries, so a check
     // left beside it could be dropped after it signed.
     let signed_by_programmatic = |instruction: &solana_instruction::Instruction| {
         crate::wallets::squads::moves_into_authorization(instruction)
@@ -285,14 +290,8 @@ pub fn wrap_for_programmatic(
         .unwrap_or_default();
     let after = before.split_off(end + 1);
     let wrapped = before.split_off(start);
-    // The execution message needs a first signer. Nothing is charged to it,
-    // so keep the transaction's own when it is a programmatic signer.
-    let first = tx
-        .fee_payer()
-        .filter(|payer| addresses.contains(payer))
-        .unwrap_or(used[0].1);
     let signing: Vec<Pubkey> = used.iter().map(|(authority, _)| *authority).collect();
-    let authorization = Authorization::new(first, &wrapped, &signing, nonce)?;
+    let authorization = Authorization::new(&wrapped, &signing, nonce)?;
     let submit = authorization.submit_instruction_unsigned(&BTreeMap::new())?;
     let instructions: Vec<_> = before
         .into_iter()
@@ -311,11 +310,16 @@ fn fill(
     authority: &Pubkey,
     signature: &Signature,
 ) -> Result<(), SignError> {
-    let data = &mut message
+    let keys = message.account_keys.clone();
+    let compiled = message
         .instructions
         .get_mut(instruction)
-        .ok_or_else(|| SignError::Message("the transaction has no such instruction".into()))?
-        .data;
-    fill_submit_signature(data, authority, signature)
+        .ok_or_else(|| SignError::Message("the transaction has no such instruction".into()))?;
+    let keys: Vec<Pubkey> = compiled
+        .accounts
+        .iter()
+        .filter_map(|index| keys.get(usize::from(*index)).copied())
+        .collect();
+    fill_submit_signature(&keys, &mut compiled.data, authority, signature)
         .map_err(|err| SignError::Message(err.to_string()))
 }

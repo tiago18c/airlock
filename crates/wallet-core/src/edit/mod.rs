@@ -4,7 +4,7 @@
 //! form of its program's IDL, filled in, when that form builds the same
 //! bytes and accounts again; its program, accounts and bytes otherwise. An
 //! instruction that carries others (a Squads stored transaction, a Vector
-//! `Passthrough`, a programmatic signer's `Submit`) is opened, and what it
+//! `Passthrough`, a programmatic signer's `Execute`) is opened, and what it
 //! carries is read the same way, level by level. The nonce advance and the
 //! compute budget go back to Build's own fields.
 //!

@@ -3,9 +3,7 @@ use crate::idl::catalog::{IdlStore, MemoryBodies};
 use crate::ids::SYSTEM_PROGRAM_ID;
 use crate::tx::builder::{compile_v1, compile_v1_budget, ComputeBudgetSpec};
 use crate::tx::decode::decode_v1_transaction;
-use crate::wallets::programmatic::{
-    message_instructions, programmatic_signer_address, Execution, ExecutorNonce, Submission,
-};
+use crate::wallets::programmatic::{programmatic_signer_address, SignerNonce, Submission};
 use crate::wallets::relay::{wrap_for_programmatic, wrap_for_vector, VectorWrap};
 use crate::wallets::squads::{Squad, StoredTransaction};
 use solana_hash::Hash;
@@ -175,7 +173,7 @@ fn a_payment_inside_a_squads_store_inside_a_submit_is_edited_in_place() {
     let wrapped = wrap_for_programmatic(
         &decode_v1_transaction(&built.wire).unwrap(),
         &[authority],
-        ExecutorNonce {
+        SignerNonce {
             account: pk(8),
             authority: member,
             value: Hash::new_from_array([3; 32]),
@@ -225,15 +223,11 @@ fn a_payment_inside_a_squads_store_inside_a_submit_is_edited_in_place() {
     let edited = build(&store, &opened.instructions[0]);
     assert_ne!(edited, submit);
 
-    let submission = Submission::parse(&edited.data).unwrap();
+    let submission = Submission::parse(&edited).unwrap();
     // The old authorization signature does not cover this.
     assert!(submission.authorities().all(|(_, signed)| !signed));
-    let [execute] = message_instructions(&submission.message)
-        .try_into()
-        .unwrap();
-    let execution = Execution::parse(&execute).unwrap();
-    assert_eq!(execution.nonce_account, pk(8));
-    let [store_tx] = execution.instructions().try_into().unwrap();
+    assert_eq!(submission.nonce().account, pk(8));
+    let [store_tx] = submission.instructions().try_into().unwrap();
     let stored = StoredTransaction::parse(&store_tx).unwrap();
     assert_eq!(stored.vault, vault);
     assert_eq!(

@@ -2,14 +2,14 @@
 //!
 //! Build compiles an ordinary transaction in which a programmatic signer's
 //! address is a required signer. No key can sign for that address. The panel
-//! rebuilds the transaction around a `Submit`, the authority signs the
+//! rebuilds the transaction around an `Execute`, the authority signs the
 //! authorization (here on a second device, returning only a signature), the
 //! hot wallet signs the result, and the exact bytes go to the chain.
 
 use crate::support::node::Node;
 use crate::support::{carried, logs, Chain, SOL};
 use std::sync::Mutex;
-use wallet_core::programmatic::{create_executor_nonce, programmatic_signer_address};
+use wallet_core::programmatic::{create_signer_nonce, programmatic_signer_address};
 use wallet_core::protocol::QrObject;
 use wallet_core::relay::{
     accept_signature, authority_signature_objects, authority_slots, programmatic_signers_of,
@@ -37,7 +37,7 @@ impl Desk {
         let authority = KeypairSigner::new_random();
         let address = programmatic_signer_address(&authority.pubkey());
         chain.fund(&hot.pubkey(), 10 * SOL);
-        let (nonce, create) = create_executor_nonce(
+        let (nonce, create) = create_signer_nonce(
             &hot.pubkey(),
             &hot.pubkey(),
             "airlock",

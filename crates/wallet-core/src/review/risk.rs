@@ -316,6 +316,9 @@ mod tests {
                 kind: crate::review::explain::InnerKind::Authorization {
                     authorities: Vec::new(),
                     forwarded: Vec::new(),
+                    nonce_account: Pubkey::default(),
+                    nonce_authority: Pubkey::default(),
+                    nonce_value: Default::default(),
                 },
                 instructions: vec![approval(None)],
             }),

@@ -88,7 +88,7 @@ impl Desk {
         chain.fund(&wallet.pubkey(), 100 * SOL);
 
         // Two builds that run: the one deployed and the one to deploy.
-        let old_code = program_file("nonce.so");
+        let old_code = program_file("mpl_noop.so");
         let new_code = program_file("ed25519_signer.so");
         let program = KeypairSigner::new_random().pubkey();
         let room = old_code.len().max(new_code.len());

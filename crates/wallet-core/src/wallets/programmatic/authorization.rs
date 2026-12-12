@@ -10,11 +10,10 @@ use super::*;
 /// transaction paid for by any wallet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Authorization {
-    /// What the executor runs. Its lifetime field holds the nonce value.
-    pub execution: v1::Message,
-    /// What the authorities sign. Its only instruction is the executor call.
+    /// What the authorities sign and the program runs: `ConsumeNonce`, then
+    /// the instructions. Its lifetime field holds the nonce value.
     pub message: v1::Message,
-    pub nonce: ExecutorNonce,
+    pub nonce: SignerNonce,
     /// Keys that sign the authorization message. Their derived addresses become signers.
     pub authorities: Vec<Pubkey>,
     /// Keys the instructions use directly as signers. They sign the relay transaction.
@@ -23,15 +22,10 @@ pub struct Authorization {
 
 impl Authorization {
     /// Wrap `instructions` for `authorities`.
-    ///
-    /// `payer` is listed first in the execution message. Nothing is charged to
-    /// it. The message format requires a first writable signer, so pass a
-    /// programmatic signer address or a forwarded signer.
     pub fn new(
-        payer: Pubkey,
         instructions: &[Instruction],
         authorities: &[Pubkey],
-        nonce: ExecutorNonce,
+        nonce: SignerNonce,
     ) -> Result<Self, ProgrammaticError> {
         if instructions.is_empty() {
             return Err(ProgrammaticError::NoInstructions);
@@ -46,58 +40,36 @@ impl Authorization {
             return Err(ProgrammaticError::NoAuthorities);
         }
 
-        let execution = v1::Message::try_compile_with_config(
-            &payer,
-            instructions,
-            nonce.value,
-            TransactionConfig::empty(),
-        )
-        .map_err(|err| ProgrammaticError::Message(err.to_string()))?;
-        check_limits(&execution)?;
-
-        let execution_signers =
-            &execution.account_keys[..usize::from(execution.header.num_required_signatures)];
+        // Every address something signs as: the nonce authority, and the
+        // signers of the instructions.
+        let signing: BTreeSet<Pubkey> = instructions
+            .iter()
+            .flat_map(|instruction| &instruction.accounts)
+            .filter(|meta| meta.is_signer)
+            .map(|meta| meta.pubkey)
+            .chain(std::iter::once(nonce.authority))
+            .collect();
         let derived: BTreeMap<Pubkey, Pubkey> = authorities
             .iter()
             .map(|authority| (programmatic_signer_address(authority), *authority))
             .collect();
         for (address, authority) in &derived {
-            if *address != nonce.authority && !execution_signers.contains(address) {
+            if !signing.contains(address) {
                 return Err(ProgrammaticError::UnusedAuthority {
                     authority: *authority,
                     derived: *address,
                 });
             }
         }
-        // A signer the executor uses that no authority derives must be a real
-        // key. It signs the relay transaction, and Submit passes that on.
-        let forwarded: Vec<Pubkey> = execution_signers
-            .iter()
-            .chain(std::iter::once(&nonce.authority))
-            .filter(|address| !derived.contains_key(*address))
-            .copied()
-            .collect::<BTreeSet<_>>()
+        // A signer that no authority derives must be a real key. It signs
+        // the relay transaction, and Execute passes that on.
+        let forwarded: Vec<Pubkey> = signing
             .into_iter()
+            .filter(|address| !derived.contains_key(address))
             .collect();
-        let signers: Vec<Pubkey> = authorities
-            .iter()
-            .chain(&forwarded)
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        if signers.len() > usize::from(MAX_SIGNATURES) {
-            return Err(ProgrammaticError::TooManySigners {
-                count: signers.len(),
-            });
-        }
 
-        let execute = execute_instruction(&nonce, &execution);
-        let message = authorization_message(&execute, &signers)?;
-        check_limits(&message)?;
-
+        let message = authorization_message(&nonce, instructions, &authorities)?;
         Ok(Self {
-            execution,
             message,
             nonce,
             authorities,
@@ -112,21 +84,17 @@ impl Authorization {
 
     /// The nonce value once this has executed.
     ///
-    /// It depends only on the current value and on this exact execution
-    /// message, so it is known before anything is submitted. An authorization
-    /// built against it can only execute after this one. The executor's
-    /// transition signer is part of it, so only the executor running this
-    /// message reaches it.
-    pub fn next_nonce(&self) -> ExecutorNonce {
-        let commitment = sha256(&[&self.execution.serialize()]);
+    /// It depends only on the current value and on this exact message, so it
+    /// is known before anything is submitted. An authorization built against
+    /// it can only execute after this one.
+    pub fn next_nonce(&self) -> SignerNonce {
         let value = derive_next_nonce(
-            &EXECUTOR_NONCE_PROGRAM_ID,
+            &ED25519_SIGNER_PROGRAM_ID,
             &self.nonce.account,
             &self.nonce.value,
-            &EXECUTOR_TRANSITION_SIGNER,
-            &commitment,
+            &sha256(&[&self.signing_bytes()]),
         );
-        ExecutorNonce {
+        SignerNonce {
             value: Hash::new_from_array(value),
             ..self.nonce
         }
@@ -146,7 +114,7 @@ impl Authorization {
             .map_err(|err| ProgrammaticError::Message(err.to_string()))
     }
 
-    /// The `Submit` instruction for a relay transaction.
+    /// The `Execute` instruction for a relay transaction.
     ///
     /// Every authority needs a signature here. Every forwarded signer is marked
     /// as a signer of the instruction, so it has to sign the relay transaction.
@@ -176,26 +144,45 @@ impl Authorization {
         let bytes = self.signing_bytes();
         let required = usize::from(self.message.header.num_required_signatures);
 
-        let mut data = vec![SUBMIT_TAG, required as u8];
-        for signer in &self.message.account_keys[..required] {
+        let mut places = Vec::new();
+        let mut relay = Vec::new();
+        for (index, signer) in self.message.account_keys[..required].iter().enumerate() {
+            if self.forwarded.contains(signer) {
+                relay.push(index as u8);
+            }
             if !self.authorities.contains(signer) {
-                data.push(0);
                 continue;
             }
-            data.push(1);
-            match signatures.get(signer) {
+            let signature = match signatures.get(signer) {
                 Some(signature) => {
                     if !signature.verify(signer.as_ref(), &bytes) {
                         return Err(ProgrammaticError::BadSignature(*signer));
                     }
-                    data.extend_from_slice(signature.as_ref());
+                    <[u8; SIGNATURE_BYTES]>::from(*signature)
                 }
-                None if leave_room => data.extend_from_slice(&[0u8; SIGNATURE_BYTES]),
+                None if leave_room => [0u8; SIGNATURE_BYTES],
                 None => return Err(ProgrammaticError::MissingSignature(*signer)),
-            }
+            };
+            places.push((index as u8, signature));
         }
-        data.extend_from_slice(&bytes);
 
+        // The nonce account and what the instructions name keep the
+        // message's write flag. A signer only the message names, such as an
+        // authority listed first, takes no write lock.
+        let nonce_index = self
+            .message
+            .instructions
+            .first()
+            .and_then(|consume| consume.accounts.get(1))
+            .copied();
+        let named: BTreeSet<u8> = self
+            .message
+            .instructions
+            .iter()
+            .skip(1)
+            .flat_map(|instruction| instruction.accounts.iter().copied())
+            .chain(nonce_index)
+            .collect();
         let accounts = self
             .message
             .account_keys
@@ -204,115 +191,221 @@ impl Authorization {
             .map(|(index, key)| AccountMeta {
                 pubkey: *key,
                 is_signer: self.forwarded.contains(key),
-                is_writable: is_writable(&self.message, index),
+                is_writable: named.contains(&(index as u8)) && is_writable(&self.message, index),
             })
             .collect();
         Ok(Instruction {
             program_id: ED25519_SIGNER_PROGRAM_ID,
             accounts,
-            data,
+            data: execute_data(&places, &relay, &self.message),
         })
     }
 }
 
-/// The envelope the authorities sign around `execute`.
-///
-/// Account order: signers that `execute` writes to, the other signers,
-/// writable accounts, the executor program, read-only accounts. It carries no
-/// blockhash and no fee settings because it is never a transaction itself.
-pub(super) fn authorization_message(
-    execute: &Instruction,
-    signers: &[Pubkey],
-) -> Result<v1::Message, ProgrammaticError> {
-    let (writable_signers, readonly_signers): (Vec<Pubkey>, Vec<Pubkey>) =
-        signers.iter().partition(|signer| {
-            execute
-                .accounts
-                .iter()
-                .any(|meta| meta.is_writable && meta.pubkey == **signer)
-        });
-    // The format needs one writable signer. When `execute` writes to none, the
-    // first carries the flag. The flag alone grants nothing.
-    let writable_signer_count = writable_signers.len().max(1);
-
-    let mut writable = Vec::new();
-    let mut readonly = Vec::new();
-    for meta in &execute.accounts {
-        if signers.contains(&meta.pubkey) || meta.pubkey == execute.program_id {
-            continue;
-        }
-        let list = if meta.is_writable {
-            &mut writable
-        } else {
-            &mut readonly
-        };
-        if !list.contains(&meta.pubkey) {
-            list.push(meta.pubkey);
-        }
+/// The `ConsumeNonce` marker every authorization message starts with. It is
+/// never run: it puts the program, the nonce authority and the nonce account
+/// in the signed bytes.
+pub(super) fn consume_nonce(nonce: &SignerNonce) -> Instruction {
+    Instruction {
+        program_id: ED25519_SIGNER_PROGRAM_ID,
+        accounts: vec![
+            AccountMeta::new_readonly(nonce.authority, true),
+            AccountMeta::new(nonce.account, false),
+        ],
+        data: vec![CONSUME_NONCE_TAG],
     }
-    readonly.retain(|key| !writable.contains(key));
-
-    let account_keys: Vec<Pubkey> = writable_signers
-        .into_iter()
-        .chain(readonly_signers)
-        .chain(writable)
-        .chain(std::iter::once(execute.program_id))
-        .chain(readonly.iter().copied())
-        .collect();
-    if account_keys.len() > usize::from(MAX_ADDRESSES) {
-        return Err(ProgrammaticError::TooManyAccounts {
-            count: account_keys.len(),
-        });
-    }
-    let instructions = AccountKeys::new(&account_keys, None)
-        .try_compile_instructions(std::slice::from_ref(execute))
-        .map_err(|err| ProgrammaticError::Message(err.to_string()))?;
-
-    let header = MessageHeader {
-        num_required_signatures: signers.len() as u8,
-        num_readonly_signed_accounts: signers.len().saturating_sub(writable_signer_count) as u8,
-        num_readonly_unsigned_accounts: readonly.len().saturating_add(1) as u8,
-    };
-    Ok(v1::Message::new(
-        header,
-        TransactionConfig::empty(),
-        Hash::default(),
-        account_keys,
-        instructions,
-    ))
 }
 
-pub(super) fn check_limits(message: &v1::Message) -> Result<(), ProgrammaticError> {
-    let count = message.account_keys.len();
-    if count > usize::from(MAX_ADDRESSES) {
-        return Err(ProgrammaticError::TooManyAccounts { count });
+/// The message the authorities sign: `ConsumeNonce`, then `instructions`,
+/// with `nonce`'s value as its lifetime and no fee settings, because it is
+/// never a transaction itself.
+///
+/// Account order: writable signers, the other signers, writable accounts,
+/// read-only accounts, each in the order they are first named. The format
+/// needs a first writable signer that is no program. When the instructions
+/// write to no signer, a signer they do not name carries the flag: the nonce
+/// authority, else the first authority. No instruction is handed that
+/// account, so the flag grants nothing.
+pub(super) fn authorization_message(
+    nonce: &SignerNonce,
+    instructions: &[Instruction],
+    authorities: &[Pubkey],
+) -> Result<v1::Message, ProgrammaticError> {
+    struct Named {
+        key: Pubkey,
+        signer: bool,
+        writable: bool,
+        program: bool,
+        in_instructions: bool,
     }
+    let consume = consume_nonce(nonce);
+    let mut named: Vec<Named> = Vec::new();
+    let mut name = |entry: Named| match named.iter_mut().find(|known| known.key == entry.key) {
+        Some(known) => {
+            known.signer |= entry.signer;
+            known.writable |= entry.writable;
+            known.program |= entry.program;
+            known.in_instructions |= entry.in_instructions;
+        }
+        None => named.push(entry),
+    };
+    for (instruction, in_instructions) in std::iter::once((&consume, false))
+        .chain(instructions.iter().map(|instruction| (instruction, true)))
+    {
+        for meta in &instruction.accounts {
+            name(Named {
+                key: meta.pubkey,
+                signer: meta.is_signer,
+                writable: meta.is_writable,
+                program: false,
+                in_instructions,
+            });
+        }
+        name(Named {
+            key: instruction.program_id,
+            signer: false,
+            writable: false,
+            program: true,
+            in_instructions: false,
+        });
+    }
+    for authority in authorities {
+        name(Named {
+            key: *authority,
+            signer: true,
+            writable: false,
+            program: false,
+            in_instructions: false,
+        });
+    }
+    if named.len() > usize::from(MAX_ADDRESSES) {
+        return Err(ProgrammaticError::TooManyAccounts { count: named.len() });
+    }
+    let signers = named.iter().filter(|entry| entry.signer).count();
+    if signers > usize::from(MAX_SIGNATURES) {
+        return Err(ProgrammaticError::TooManySigners { count: signers });
+    }
+
+    if !named
+        .iter()
+        .any(|entry| entry.signer && entry.writable && !entry.program)
+    {
+        let first = named
+            .iter_mut()
+            .find(|entry| entry.signer && !entry.program && !entry.in_instructions)
+            .ok_or_else(|| {
+                ProgrammaticError::Message(
+                    "The instructions write to no signer, and name every signer without writing to it, so the authorization has no first signer."
+                        .into(),
+                )
+            })?;
+        first.writable = true;
+    }
+    // Stable, so each group keeps the order its accounts were named in. A
+    // program that is also a writable signer goes after the others, since
+    // the first account cannot be a program.
+    named.sort_by_key(|entry| {
+        (
+            !entry.signer,
+            !entry.writable,
+            entry.signer && entry.writable && entry.program,
+        )
+    });
+
+    let count = |pick: fn(&Named) -> bool| named.iter().filter(|entry| pick(entry)).count() as u8;
+    let header = MessageHeader {
+        num_required_signatures: count(|entry| entry.signer),
+        num_readonly_signed_accounts: count(|entry| entry.signer && !entry.writable),
+        num_readonly_unsigned_accounts: count(|entry| !entry.signer && !entry.writable),
+    };
+    let account_keys: Vec<Pubkey> = named.iter().map(|entry| entry.key).collect();
+    let keys = solana_message::AccountKeys::new(&account_keys, None);
+    let mut compiled = keys
+        .try_compile_instructions(std::slice::from_ref(&consume))
+        .map_err(|err| ProgrammaticError::Message(err.to_string()))?;
+    compiled.extend(
+        keys.try_compile_instructions(instructions)
+            .map_err(|err| ProgrammaticError::Message(err.to_string()))?,
+    );
+    let message = v1::Message::new(
+        header,
+        TransactionConfig::empty(),
+        nonce.value,
+        account_keys,
+        compiled,
+    );
     message
         .validate()
-        .map_err(|err| ProgrammaticError::Message(err.to_string()))
+        .map_err(|err| ProgrammaticError::Message(err.to_string()))?;
+    Ok(message)
+}
+
+/// The data of an `Execute`: a signature for each authority with its place
+/// among the message's signers, the places of the signers that sign the
+/// relay transaction, then the message without its account keys, which are
+/// the instruction's accounts.
+pub(super) fn execute_data(
+    signatures: &[(u8, [u8; SIGNATURE_BYTES])],
+    relay: &[u8],
+    message: &v1::Message,
+) -> Vec<u8> {
+    let mut data = vec![EXECUTE_TAG, signatures.len() as u8];
+    for (index, signature) in signatures {
+        data.push(*index);
+        data.extend_from_slice(signature);
+    }
+    data.push(relay.len() as u8);
+    data.extend_from_slice(relay);
+    data.extend_from_slice(&[
+        message.header.num_required_signatures,
+        message.header.num_readonly_signed_accounts,
+        message.header.num_readonly_unsigned_accounts,
+    ]);
+    data.extend_from_slice(message.lifetime_specifier.as_ref());
+    data.push(message.instructions.len() as u8);
+    for instruction in &message.instructions {
+        data.push(instruction.program_id_index);
+        short_len(&mut data, instruction.accounts.len());
+        data.extend_from_slice(&instruction.accounts);
+        short_len(&mut data, instruction.data.len());
+        data.extend_from_slice(&instruction.data);
+    }
+    data
+}
+
+/// A length as Solana's compact u16: seven bits a byte, low bits first.
+fn short_len(out: &mut Vec<u8>, len: usize) {
+    let mut rest = len as u16;
+    loop {
+        let byte = (rest & 0x7f) as u8;
+        rest >>= 7;
+        if rest == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
 }
 
 pub(super) fn is_writable(message: &v1::Message, index: usize) -> bool {
     message.is_maybe_writable_with_reserved_addresses(index, None::<&std::collections::HashSet<_>>)
 }
 
-/// The nonce program's `derive_next_nonce`: what a nonce account holds after
-/// an advance from `value`, signed by `transition_signer`, committing to
-/// `commitment`.
+/// The program's `derive_execute_nonce`: what a nonce account holds after an
+/// `Execute` of the message whose hash is `message_hash` moved it on from
+/// `value`.
 pub(super) fn derive_next_nonce(
     program_id: &Pubkey,
     nonce_account: &Pubkey,
     value: &Hash,
-    transition_signer: &Pubkey,
-    commitment: &[u8; 32],
+    message_hash: &[u8; 32],
 ) -> [u8; 32] {
     sha256(&[
-        NONCE_STEP_TAG,
+        NONCE_EXECUTE_TAG,
         program_id.as_ref(),
         nonce_account.as_ref(),
         value.as_ref(),
-        transition_signer.as_ref(),
-        commitment,
+        message_hash,
     ])
 }
 

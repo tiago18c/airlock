@@ -96,9 +96,9 @@ pub(crate) fn proposal_shapes_with(
 /// An order of `voters`' approvals that keeps the instructions of members
 /// without a key together, by what they sign through (see
 /// [`MemberKind::advances`]). Every instruction a programmatic member signs
-/// sits next to the others, so one `Submit` carries them without running
+/// sits next to the others, so one `Execute` carries them without running
 /// anything out of order. When `vector_too`, so does every instruction a
-/// Vector member signs, so one `Passthrough` carries them and the `Submit`
+/// Vector member signs, so one `Passthrough` carries them and the `Execute`
 /// does not split them.
 ///
 /// The instructions are create and propose by `creator` when it is set, the

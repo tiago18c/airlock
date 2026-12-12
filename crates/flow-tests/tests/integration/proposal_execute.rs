@@ -18,7 +18,7 @@ use solana_pubkey::Pubkey;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use wallet_core::adapt::plan_adaptation;
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::proposals::{
     available_action, chosen_members, executor_instead, MemberKind, NoAction, ProposalAction,
     ProposalEntry, ProposalRequest, Stored,
@@ -509,7 +509,7 @@ fn a_programmatic_member_executes_through_its_authorization() {
         let authority = KeypairSigner::new_random();
         let mut signer = WalletRecord::programmatic("Signer", authority.pubkey(), None);
         let member = signer.address().unwrap();
-        let (nonce, create_nonce) = create_executor_nonce(
+        let (nonce, create_nonce) = create_signer_nonce(
             &fees.pubkey(),
             &fees.pubkey(),
             "airlock",
@@ -518,7 +518,7 @@ fn a_programmatic_member_executes_through_its_authorization() {
         )
         .unwrap();
         chain.send(&[&fees], create_nonce.to_vec()).unwrap();
-        signer.kind.set_executor_nonce(Some(nonce));
+        signer.kind.set_signer_nonce(Some(nonce));
         let members = [
             (voter.pubkey(), PERMISSION_ALL),
             (member, PERMISSION_EXECUTE),

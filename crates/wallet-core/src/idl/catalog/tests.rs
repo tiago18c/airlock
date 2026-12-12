@@ -584,23 +584,6 @@ fn the_associated_token_program_is_read_from_the_token_idl() {
     assert_eq!(ata.name, "associatedToken");
     assert_eq!(ata.host, Some(crate::ids::TOKEN_PROGRAM_ID));
     assert_eq!(ata.origin, IdlOrigin::Builtin);
-    for (program_id, name) in [
-        (
-            crate::wallets::programmatic::MESSAGE_EXECUTOR_PROGRAM_ID,
-            "messageExecutor",
-        ),
-        (
-            crate::wallets::programmatic::EXECUTOR_NONCE_PROGRAM_ID,
-            "nonce",
-        ),
-    ] {
-        let record = record(&store, program_id).unwrap();
-        assert_eq!(record.name, name);
-        assert_eq!(
-            record.host,
-            Some(crate::idl::builtin::ED25519_SIGNER_PROGRAM_ID)
-        );
-    }
     // Embedded files and the programs they carry are still not exported.
     assert_eq!(store.export_files().unwrap().len(), 1);
 }
@@ -618,10 +601,6 @@ fn each_network_reads_the_embedded_files_of_the_programs_that_run_there() {
     assert!(has(&store, ORCA_WHIRLPOOL_PROGRAM_ID));
     assert!(has(&store, REALMS_GOVERNANCE_PROGRAM_ID));
     assert!(has(&store, crate::idl::builtin::ED25519_SIGNER_PROGRAM_ID));
-    assert!(has(
-        &store,
-        crate::wallets::programmatic::EXECUTOR_NONCE_PROGRAM_ID
-    ));
 
     store.set_network(IdlNetwork::Mainnet);
     assert_eq!(store.network(), IdlNetwork::Mainnet);
@@ -630,11 +609,6 @@ fn each_network_reads_the_embedded_files_of_the_programs_that_run_there() {
     assert!(has(&store, ORCA_WHIRLPOOL_PROGRAM_ID));
     assert!(has(&store, REALMS_GOVERNANCE_PROGRAM_ID));
     assert!(!has(&store, crate::idl::builtin::ED25519_SIGNER_PROGRAM_ID));
-    // Its companions go with it.
-    assert!(!has(
-        &store,
-        crate::wallets::programmatic::EXECUTOR_NONCE_PROGRAM_ID
-    ));
     assert!(has(&store, crate::ids::ASSOCIATED_TOKEN_PROGRAM_ID));
     assert!(store
         .program_client(&RAYDIUM_CLMM_MAINNET_PROGRAM_ID)
@@ -762,14 +736,9 @@ fn embedded_files_made_from_the_chain_carry_their_source() {
     assert_eq!(system.source, None);
     assert_eq!(system.compared_account(), IdlOrigin::Anchor);
     // The companions of a file share its source, as they share its checks.
-    let nonce = record(
-        &store,
-        crate::wallets::programmatic::EXECUTOR_NONCE_PROGRAM_ID,
-    )
-    .unwrap();
-    let signer = record(&store, crate::idl::builtin::ED25519_SIGNER_PROGRAM_ID).unwrap();
-    assert_eq!(nonce.source, signer.source);
-    assert!(signer.source.is_some());
+    let token = record(&store, crate::ids::TOKEN_PROGRAM_ID).unwrap();
+    let ata = record(&store, crate::ids::ASSOCIATED_TOKEN_PROGRAM_ID).unwrap();
+    assert_eq!(ata.source, token.source);
 }
 
 #[test]

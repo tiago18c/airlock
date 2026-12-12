@@ -16,7 +16,7 @@ use solana_pubkey::Pubkey;
 use std::future::Future;
 use std::sync::Mutex;
 use wallet_core::adapt::plan_adaptation;
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::proposals::{
     chosen_members, combined_approval, combined_instructions, CombinedApproval, ProposalEntry,
 };
@@ -53,14 +53,14 @@ fn hot_wallet(label: &str, key: &KeypairSigner) -> WalletRecord {
 /// A programmatic signer whose authority key is on another device.
 fn signer_wallet(label: &str, authority: &KeypairSigner, nonce: Option<Pubkey>) -> WalletRecord {
     let mut wallet = WalletRecord::programmatic(label, authority.pubkey(), None);
-    wallet.kind.set_executor_nonce(nonce);
+    wallet.kind.set_signer_nonce(nonce);
     wallet
 }
 
-/// Create the executor nonce account of the programmatic signer `wallet`,
+/// Create the signer nonce account of the programmatic signer `wallet`,
 /// paid by `payer`, and note it on the wallet.
 fn give_nonce(chain: &mut Chain, payer: &KeypairSigner, wallet: &mut WalletRecord) -> Pubkey {
-    let (nonce, create) = create_executor_nonce(
+    let (nonce, create) = create_signer_nonce(
         &payer.pubkey(),
         &payer.pubkey(),
         "airlock",
@@ -69,7 +69,7 @@ fn give_nonce(chain: &mut Chain, payer: &KeypairSigner, wallet: &mut WalletRecor
     )
     .unwrap();
     chain.send(&[payer], create.to_vec()).unwrap();
-    wallet.kind.set_executor_nonce(Some(nonce));
+    wallet.kind.set_signer_nonce(Some(nonce));
     nonce
 }
 
@@ -367,7 +367,7 @@ fn a_hot_key_member_and_a_programmatic_member_share_one_transaction() {
             give_nonce(&mut chain, &fees, &mut other);
             let members = [acting.address().unwrap(), other.address().unwrap()];
             // With the signer first it also executes, after the hot key's
-            // vote: both of its instructions sit in one `Submit`.
+            // vote: both of its instructions sit in one `Execute`.
             let choice = if signer_first {
                 (other.id, vec![acting.id])
             } else {

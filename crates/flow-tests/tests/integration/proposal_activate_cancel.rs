@@ -29,7 +29,7 @@ use crate::support::{carried, logs, Chain, SOL};
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 use wallet_core::adapt::plan_adaptation;
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::proposals::{
     available_action, available_cancel, member_choices, CancelVote, NoAction, ProposalAction,
     ProposalRequest,
@@ -445,7 +445,7 @@ fn programmatic_cancel(program: SquadsProgram, grow: bool, fund_member: Option<u
     let config = funded(&mut chain);
     let mut signer = WalletRecord::programmatic("Signer", authority.pubkey(), None);
     let member = signer.address().unwrap();
-    let (nonce, create_nonce) = create_executor_nonce(
+    let (nonce, create_nonce) = create_signer_nonce(
         &fees.pubkey(),
         &fees.pubkey(),
         "airlock",
@@ -454,7 +454,7 @@ fn programmatic_cancel(program: SquadsProgram, grow: bool, fund_member: Option<u
     )
     .unwrap();
     chain.send(&[&fees], create_nonce.to_vec()).unwrap();
-    signer.kind.set_executor_nonce(Some(nonce));
+    signer.kind.set_signer_nonce(Some(nonce));
     if let Some(lamports) = fund_member {
         chain.fund(&member, lamports);
     }

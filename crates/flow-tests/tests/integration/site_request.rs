@@ -20,7 +20,7 @@ use wallet_core::adapt::{
     plan_adaptation, plan_adaptation_with, plan_payer_swap, swap_fee_payer, AdaptError, AdaptPlan,
     Adapted, AdaptedStep, HeldBack,
 };
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::squads::{
     Squad, SquadsMember, SquadsProgram, SquadsSetup, PERMISSION_ALL, PERMISSION_VOTE,
 };
@@ -65,7 +65,7 @@ impl App {
         signer.kind.set_fee_payer(Some(hot_wallet.id));
 
         // The Wallets screen creates the nonce account and stores its address.
-        let (nonce, create) = create_executor_nonce(
+        let (nonce, create) = create_signer_nonce(
             &hot.pubkey(),
             &hot.pubkey(),
             "airlock",
@@ -74,7 +74,7 @@ impl App {
         )
         .unwrap();
         chain.send(&[&hot], create.to_vec()).unwrap();
-        signer.kind.set_executor_nonce(Some(nonce));
+        signer.kind.set_signer_nonce(Some(nonce));
 
         Self {
             chain,

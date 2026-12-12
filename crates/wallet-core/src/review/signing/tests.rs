@@ -4,7 +4,7 @@ use crate::keys::signer::KeypairSigner;
 use crate::tx::builder::compile_v1;
 use crate::tx::decode::decode_v1_transaction;
 use crate::wallets::hardware::HardwareVendor;
-use crate::wallets::programmatic::{programmatic_signer_address, ExecutorNonce};
+use crate::wallets::programmatic::{programmatic_signer_address, SignerNonce};
 use crate::wallets::relay::wrap_for_programmatic;
 
 fn states(status: &SigningStatus) -> Vec<SignerState> {
@@ -73,7 +73,7 @@ fn wrapped_for(hot: &KeypairSigner, authorities: &[&KeypairSigner]) -> Vec<u8> {
     wrap_for_programmatic(
         &decode_v1_transaction(&built.wire).unwrap(),
         &keys,
-        ExecutorNonce {
+        SignerNonce {
             account: pk(9),
             authority: addresses[0],
             value: blockhash(3),
@@ -343,7 +343,7 @@ fn only_the_keys_a_transaction_asks_for_are_asked_for() {
     // Unreadable bytes ask for nothing.
     assert!(keys_asked_for(b"not a transaction").is_err());
 
-    // A `Submit`'s authority signs an authorization, and is not among the
+    // An `Execute`'s authority signs an authorization, and is not among the
     // transaction's signers.
     let payer = KeypairSigner::new_random();
     let authority = KeypairSigner::new_random();
@@ -352,7 +352,7 @@ fn only_the_keys_a_transaction_asks_for_are_asked_for() {
     let wrapped = wrap_for_programmatic(
         &decode_v1_transaction(&inner).unwrap(),
         &[authority.pubkey()],
-        ExecutorNonce {
+        SignerNonce {
             account: pk(9),
             authority: address,
             value: blockhash(3),

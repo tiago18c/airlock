@@ -27,7 +27,7 @@ use solana_pubkey::Pubkey;
 use std::sync::Mutex;
 use wallet_core::adapt::{plan_adaptation, AdaptPlan, Adapted};
 use wallet_core::program_code::{buffer_hash, BPF_LOADER_UPGRADEABLE_ID};
-use wallet_core::programmatic::{create_executor_nonce, programmatic_signer_address};
+use wallet_core::programmatic::{create_signer_nonce, programmatic_signer_address};
 use wallet_core::squads::{
     compile_with_checks, place_checks, BufferHashCheck, CheckForm, ClearSigningAccepts,
     ProposalCheck, ProposalStatus, Squad, SquadsMember, SquadsSetup, StoredAccount,
@@ -243,22 +243,14 @@ fn stored_of(node: &Node, squad: &Squad, index: u64) -> VaultTransaction {
 }
 
 /// The instructions the top-level instruction at `at` of `wire` runs, read
-/// from its bytes: what a `Passthrough` carries, or what a `Submit`'s
-/// `Execute` carries.
+/// from its bytes: what a `Passthrough` carries, or what a programmatic
+/// signer's `Execute` carries.
 fn runs_in(wire: &[u8], at: usize) -> Vec<ExplainedIx> {
     let tx = decode_v1_transaction(wire).unwrap();
     let explained = explain_transaction(&NoIdls, &tx);
     let inner = explained.instructions[at].inner.clone().expect("a carrier");
     match inner.kind {
-        InnerKind::Passthrough { .. } => inner.instructions,
-        InnerKind::Authorization { .. } => {
-            assert_eq!(inner.instructions.len(), 1, "one Execute");
-            inner.instructions[0]
-                .inner
-                .clone()
-                .expect("an Execute")
-                .instructions
-        }
+        InnerKind::Passthrough { .. } | InnerKind::Authorization { .. } => inner.instructions,
         other => panic!("{other:?}"),
     }
 }
@@ -531,7 +523,7 @@ fn an_approval_on_a_durable_nonce_carrying_what_the_proposal_holds_lands() {
 
 /// A multisig of `a` and the programmatic signer `b` is the authority of,
 /// which needs both, with three SOL in its vault, and the wallets Sign
-/// knows: `a`, which pays, and the signer, with its executor nonce.
+/// knows: `a`, which pays, and the signer, with its signer nonce.
 struct ProgrammaticDesk {
     desk: Desk,
     member: Pubkey,
@@ -545,7 +537,7 @@ impl ProgrammaticDesk {
         let mut signer = WalletRecord::programmatic("Signer", desk.b.pubkey(), None);
         {
             let mut chain = desk.node.chain();
-            let (nonce, create) = create_executor_nonce(
+            let (nonce, create) = create_signer_nonce(
                 &desk.a.pubkey(),
                 &desk.a.pubkey(),
                 "airlock",
@@ -554,7 +546,7 @@ impl ProgrammaticDesk {
             )
             .unwrap();
             chain.send(&[&desk.a], create.to_vec()).unwrap();
-            signer.kind.set_executor_nonce(Some(nonce));
+            signer.kind.set_signer_nonce(Some(nonce));
         }
         let wallets = vec![
             WalletRecord::from_keypair_seed("Fees", desk.a.seed_bytes()),
@@ -625,7 +617,7 @@ fn a_programmatic_members_approval_carrying_what_the_proposal_holds_lands() {
     let with = desk.with_checks(1).unwrap_or_else(|err| panic!("{err}"));
     assert!(with.adapted.is_some());
     assert!(with.approval.pins_vote_of(&member));
-    // The transaction is one `Submit`, and what it runs is the check by CPI
+    // The transaction is one `Execute`, and what it runs is the check by CPI
     // for the member and the vote, nothing else.
     let tx = decode_v1_transaction(&with.wire).unwrap();
     assert_eq!(tx.native_instructions().len(), 1);
@@ -655,7 +647,7 @@ fn a_programmatic_members_approval_carrying_anything_else_is_refused_by_the_chai
     let vote = desk.desk.squad.approve(1, &member);
     let honest = desk.check(1);
 
-    // Another amount than the one stored: the `Submit` is instruction 0.
+    // Another amount than the one stored: the `Execute` is instruction 0.
     let mut amount = honest.clone();
     amount.instructions[0] = desk.desk.payment(2 * SOL);
     let wire = desk
@@ -664,7 +656,7 @@ fn a_programmatic_members_approval_carrying_anything_else_is_refused_by_the_chai
     assert_eq!(runs_in(&wire, 0).len(), 2);
     refused_with(&desk.send(&wire).unwrap_err(), 0, 6020);
 
-    // Another program's instruction in the list the `Submit` runs.
+    // Another program's instruction in the list the `Execute` runs.
     let other = solana_system_interface::instruction::transfer(
         &desk.desk.a.pubkey(),
         &desk.desk.c.pubkey(),
@@ -676,7 +668,7 @@ fn a_programmatic_members_approval_carrying_anything_else_is_refused_by_the_chai
     assert_eq!(runs_in(&wire, 0).len(), 3);
     refused_with(&desk.send(&wire).unwrap_err(), 0, 6022);
 
-    // The check at the top, beside the `Submit`: the member cannot sign
+    // The check at the top, beside the `Execute`: the member cannot sign
     // there, so the program refuses it before it reads anything (Anchor's
     // `AccountNotSigner`).
     let carried = desk.rebuilt(vec![vote.clone()]);
@@ -696,7 +688,7 @@ fn a_programmatic_members_approval_carrying_anything_else_is_refused_by_the_chai
     refused_with(&desk.send(&wire).unwrap_err(), 0, 3010);
 
     // A `verifyProposal` in place of the check by CPI stays at the top,
-    // where it refuses the `Submit` beside it.
+    // where it refuses the `Execute` beside it.
     let top = ProposalCheck {
         form: CheckForm::TopLevel,
         ..honest.clone()
@@ -716,7 +708,7 @@ fn a_programmatic_members_approval_carrying_anything_else_is_refused_by_the_chai
 #[test]
 fn a_check_by_cpi_at_the_top_is_refused_by_the_chain() {
     // A member that signs with its own key, so the check can be signed at
-    // the top: the program wants it run by a `Submit` or a `Passthrough`.
+    // the top: the program wants it run by an `Execute` or a `Passthrough`.
     let desk = Desk::new();
     desk.propose(1, &[desk.payment(SOL)]);
     let b = desk.b.pubkey();
@@ -735,10 +727,10 @@ fn a_proposal_too_large_for_a_programmatic_members_approval_leaves_it_as_it_was(
     let big = Instruction {
         program_id: KeypairSigner::new_random().pubkey(),
         accounts: vec![AccountMeta::new(desk.desk.vault, true)],
-        data: vec![7; 3_000],
+        data: vec![7; 3_400],
     };
     desk.desk.propose(1, &[big]);
-    // The checks fit beside the vote at the top, but not in a `Submit`.
+    // The checks fit beside the vote at the top, but not in an `Execute`.
     let plain = desk.desk.compiled(vec![
         desk.check(1).instruction(&[]),
         desk.desk.squad.approve(1, &desk.member),

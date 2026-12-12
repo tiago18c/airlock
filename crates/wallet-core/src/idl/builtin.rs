@@ -26,8 +26,7 @@
 //!
 //! Some files carry other programs in `additionalPrograms`, and the catalog
 //! reads those too: the associated-token program from `token.json` (and
-//! `token-2022.json`), the message executor and its nonce program from
-//! `ed25519-programmatic-signer.json`. The associated-token entry is fuller
+//! `token-2022.json`). The associated-token entry is fuller
 //! than the program's own `idl.json`: its payer, associated account and token
 //! program have defaults, so the form derives the address. The Token and
 //! Token-2022 entries are the same apart from that token program default, so
@@ -48,7 +47,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 pub const ED25519_SIGNER_PROGRAM_ID: Pubkey =
-    Pubkey::from_str_const("EdSigVfK1DkeMrjFNDMjwfQaJPhPTtX7jW8uPv3oKEgN");
+    Pubkey::from_str_const("Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm");
 
 // The verifier programs of Vector's schemes, as `wallets::vector::SchemeId`
 // names them (a test checks they agree).
@@ -227,21 +226,12 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
     },
     BuiltinIdl {
         program_id: ED25519_SIGNER_PROGRAM_ID,
-        name: "ed25519Signer",
+        name: "ed25519ProgrammaticSigner",
         json: include_str!("../../idls/ed25519-programmatic-signer.json"),
         networks: DEVNET,
-        source: on_chain(
-            IdlNetwork::Devnet,
-            IdlOrigin::ProgramMetadata,
-            "4f46c00d60e55bc29ee34157d7fb976f5e5dce3701cbc29b765d573b9ae24dde",
-        ),
-        // Devnet's published IDL predates the transition signer (upstream
-        // #127 and #128, deployed on devnet 2026-11-09), so the file is the
-        // repository's `idl.json` at 2b2cc7f. It carries the additional
-        // programs and the display nodes this file used to add by hand.
-        changes: "The message executor and its nonce program added to `additionalPrograms`, \
-                  and display nodes added. Then brought to the repository's IDL at 2b2cc7f, \
-                  which adds the transition signer the executor and nonce program now take.",
+        // The repository's `idl.json` at 634671a, byte for byte.
+        source: repository("https://github.com/solana-program/ed25519-programmatic-signer"),
+        changes: "",
     },
     BuiltinIdl {
         program_id: SQUADS_V4_PROGRAM_ID,
@@ -279,13 +269,14 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
         json: include_str!("../../idls/squads-clear-signing.json"),
         networks: DEVNET,
         // Devnet's program-metadata account publishes the Anchor IDL of the
-        // build running there since 2026-12-11 (slot 531951820):
-        // squads-cs-poc's `idl/squads_clear_signing.json` at babe507 (branch
-        // assert-program-deploy-slot), which adds `assertProgramDeploySlot`.
+        // build running there since 2026-12-12 (slot 532185883):
+        // squads-cs-poc's `idl/squads_clear_signing.json` at 48fb039 (branch
+        // assert-program-deploy-slot), which reads a programmatic signer's
+        // vote from the `Execute` of the signer program at Ed255nx6….
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "44baf4e72040820cb0812bb78feb7272fb9fe11fe847f7917e09c8cbad188b9f",
+            "1fa631e555b0c84c910713f0c2c75e8a41bfb3d15d9194546198531d740e709f",
         ),
         changes: "Converted from Anchor to Codama. `verifyProposal` and `verifyProposalCpi` \
                   declare the address lookup tables they read as a remaining-accounts group, \
@@ -430,7 +421,7 @@ mod tests {
     use crate::idl::build::{idl_instruction_form, IdlBuildInput};
     use crate::idl::catalog::{IdlStore, MemoryBodies};
     use crate::idl::draft::IdlDraft;
-    use crate::wallets::programmatic::{create_executor_nonce, EXECUTOR_NONCE_PROGRAM_ID};
+    use crate::wallets::programmatic::create_signer_nonce;
     use codama_dynamic_client::ProgramClient;
     use codama_nodes::Node;
     use std::sync::Arc;
@@ -690,10 +681,15 @@ mod tests {
                 "createAssociatedTokenIdempotent"
             );
         }
+    }
 
-        let nonce = store.program_client(&EXECUTOR_NONCE_PROGRAM_ID).unwrap();
+    /// The signer program holds its own nonce accounts.
+    #[test]
+    fn a_signer_nonce_is_initialized_by_the_signer_program() {
+        let store = catalog();
+        let signer = store.program_client(&ED25519_SIGNER_PROGRAM_ID).unwrap();
         let (_, [_, initialize]) =
-            create_executor_nonce(&pk(1), &pk(1), "nonce", &pk(2), 1_000_000).unwrap();
-        assert_eq!(parsed_name(&nonce, &initialize), "initialize");
+            create_signer_nonce(&pk(1), &pk(1), "nonce", &pk(2), 1_000_000).unwrap();
+        assert_eq!(parsed_name(&signer, &initialize), "initializeNonce");
     }
 }

@@ -336,7 +336,7 @@ pub(super) fn write(
 }
 
 /// `tx` after something its Vector accounts sign changed, such as a
-/// `Submit` signature written in: every Vector signature is cleared, since
+/// `Execute` signature written in: every Vector signature is cleared, since
 /// it was over another message, and the `Verify`s are made to name the new
 /// message when `ctx` holds every signer's nonce. Without them the old
 /// message stays named, and a Vector key asked to sign refuses until the

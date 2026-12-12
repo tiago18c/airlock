@@ -646,7 +646,7 @@ fn an_xmss_wrap_names_the_leaf_after_the_floor_or_a_new_key_at_zero() {
 
 #[test]
 fn a_submit_signed_after_the_wrap_names_the_new_message() {
-    use crate::wallets::programmatic::{programmatic_signer_address, ExecutorNonce};
+    use crate::wallets::programmatic::{programmatic_signer_address, SignerNonce};
     let owner = Owner::new();
     let authority = KeypairSigner::new_random();
     let programmatic = programmatic_signer_address(&authority.pubkey());
@@ -660,7 +660,7 @@ fn a_submit_signed_after_the_wrap_names_the_new_message() {
     let submitted = wrap_for_programmatic(
         &site,
         &[authority.pubkey()],
-        ExecutorNonce {
+        SignerNonce {
             account: pk(9),
             authority: programmatic,
             value: blockhash(3),
@@ -685,7 +685,7 @@ fn a_submit_signed_after_the_wrap_names_the_new_message() {
     };
     let (before, made) = named(&wire);
     assert_eq!(before, made);
-    // The Vector key waits for the Submit.
+    // The Vector key waits for the Execute.
     let known = [owner.context(NONCE)];
     let ctx = AuthContext { vector: &known };
     assert_eq!(
@@ -705,7 +705,7 @@ fn a_submit_signed_after_the_wrap_names_the_new_message() {
         SignError::Vector(VectorError::MessageMismatch)
     );
 
-    // With it, the Verify names the message the Submit's signature makes,
+    // With it, the Verify names the message the Execute's signature makes,
     // and the Vector key signs it.
     let submitted = sign_authorizations_in(&wire, &[&authority], &ctx).unwrap();
     let (renamed, made) = named(&submitted.wire);

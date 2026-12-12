@@ -137,11 +137,13 @@ fn a_programmatic_member_runs_it_at_once_through_its_authorization() {
     assert_eq!(signer_keys(&rebuilt), vec![d.payer.pubkey()]);
     assert!(is_plain_account(&rebuilt, &vault));
     assert!(is_plain_account(&rebuilt, &d.address));
-    // Submit carries Execute, which carries the one execution.
-    let submission = Submission::parse(&rebuilt.instructions[0].data).unwrap();
-    let run = Execution::parse(&submission.execute().unwrap())
-        .unwrap()
-        .instructions();
+    // The signer's Execute carries the one execution.
+    let submission = Submission::parse_parts(
+        &rebuilt.instructions[0].accounts,
+        &rebuilt.instructions[0].data,
+    )
+    .unwrap();
+    let run = submission.instructions();
     assert_eq!(run.len(), 1);
     let sync = SyncExecution::parse(&run[0]).unwrap();
     assert_eq!(sync.instructions, tx.native_instructions());
@@ -182,10 +184,12 @@ fn a_programmatic_creator_and_a_hot_member_run_it_at_once() {
     );
     let rebuilt = decode_v1_transaction(&adapted.wire).unwrap();
     assert!(signer_keys(&rebuilt).contains(&cosigner.pubkey()));
-    let submission = Submission::parse(&rebuilt.instructions[0].data).unwrap();
-    let run = Execution::parse(&submission.execute().unwrap())
-        .unwrap()
-        .instructions();
+    let submission = Submission::parse_parts(
+        &rebuilt.instructions[0].accounts,
+        &rebuilt.instructions[0].data,
+    )
+    .unwrap();
+    let run = submission.instructions();
     let [execute] = &run[..] else {
         panic!("{run:?}");
     };

@@ -187,14 +187,14 @@ idlSha256 = "1a2e18158513353622cb6e39c075dc06731af76975af33df1468966d24e1ca95"
 reviewed = "2026-11-09"
 
 [[builds]]
-# ed25519Signer (core). The build deployed on 2026-11-09 with the transition signer. The file is the repository's idl.json at the commit below, byte for byte; the IDL the program publishes on devnet predates this build. The commit is the one the IDL was read at, not a reproduced build. On 2026-12-10 the upgrade authority is Er2XDqGaDAyuEaRAxqxkkQudfZfdy5CnXXo7CrDRr6C4; the executable is the one reviewed.
-programId = "EdSigVfK1DkeMrjFNDMjwfQaJPhPTtX7jW8uPv3oKEgN"
+# ed25519ProgrammaticSigner (core). The one program that replaced the signer, message executor and nonce programs, last deployed at slot 531637368 (not reproduced with solana-verify). The file is the repository's idl.json at the commit below, byte for byte. The flow tests run execute and initializeNonce against this executable; withdrawNonce and closeNonce are not run here. On 2026-12-12 the upgrade authority is 8pEc9HbSo4bVbVcTZsxAirzYRVLBJ4Jtr18PzEy7pkzf.
+programId = "Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm"
 network = "devnet"
-programHash = "09709abcaef2b0d973290b98676f366b7aa8de5ca5328b73c89baa87d30f05f0"
-authority = "Er2XDqGaDAyuEaRAxqxkkQudfZfdy5CnXXo7CrDRr6C4"
-idlSha256 = "80a901dfa1a61916a9b9ad30314d6617d8baa4c6788805b135c36d93c03b5309"
-source = { repo = "https://github.com/solana-program/ed25519-programmatic-signer", commit = "2b2cc7f178e27f5d0884483e9cef4aa9384eef63" }
-reviewed = "2026-12-10"
+programHash = "c2bd9deb86ec7154ac073bc23cbcfad0b8bccf9fe1ba75c068f0a4cab9c1370e"
+authority = "8pEc9HbSo4bVbVcTZsxAirzYRVLBJ4Jtr18PzEy7pkzf"
+idlSha256 = "a4a562a8396ce870fde846d67fdd7b9cc14a620005ebbfc9b5d90dffc1fcf7a4"
+source = { repo = "https://github.com/solana-program/ed25519-programmatic-signer", commit = "634671a44d86bcb5c030bcaefffd726703c2a873" }
+reviewed = "2026-12-12"
 
 [[builds]]
 # loaderV3 (pack). Built into the validator. Every instruction the IDL lists is UpgradeableLoaderInstruction 0 to 7 of solana-loader-v3-interface, with its account order; the account states are UpgradeableLoaderState.
@@ -275,14 +275,14 @@ idlSha256 = "0328455cdcd62d02cb286e0b5a12ea5cdd37f26746e7d54a1ef5208567a5d53c"
 reviewed = "2026-11-09"
 
 [[builds]]
-# squadsClearSigning (core). Upgraded in place on 2026-12-11 at slot 531951820 (not reproduced with solana-verify), from babe507 on the branch assert-program-deploy-slot, which targets the Vector program at DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib. Every instruction the IDL lists is in this binary by name, assertProgramDeploySlot included. The file is converted from the IDL its program-metadata account publishes, which is that commit's idl/squads_clear_signing.json byte for byte.
+# squadsClearSigning (core). Upgraded in place on 2026-12-12 at slot 532185883 (not reproduced with solana-verify), from 48fb039 on the branch assert-program-deploy-slot, which targets the signer program at Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm and the Vector program at DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib. Every instruction the IDL lists is in this binary by name, assertProgramDeploySlot included. The file is converted from the IDL its program-metadata account publishes, which is that commit's idl/squads_clear_signing.json byte for byte.
 programId = "7xs3LhQjKoCGfXm2qst7LUhismrG1bGxz5Jw6AHij7eu"
 network = "devnet"
-programHash = "d1c9be76ceb55f8b655c7e6965f54cea1628ff362fd79e8b8c0288ba1bb4ba43"
+programHash = "d975fc6aef21c704a7884dbda17ab23128fea054ce6953cbac66a6837516cb36"
 authority = "4NQjumUQG6YTRTvnhy9PYBftD55JwyYJrozNwQR67gDX"
-idlSha256 = "a8fc6e1f82879363dca6373e7d33828b20022a93fd7d29b74ca2b33aea5f0678"
-source = { repo = "https://github.com/tiago18c/squads-cs-poc", commit = "babe5071e2bc04be9b1614c677dc9bf73c71cbfe" }
-reviewed = "2026-12-11"
+idlSha256 = "3015df41c9e3d3835ccf0fcfa256d4b4cd7a582ae165a2ce19f19b4e5d83865c"
+source = { repo = "https://github.com/tiago18c/squads-cs-poc", commit = "48fb0393b05142cd6c2c85ddc780a8aeb8f992ce" }
+reviewed = "2026-12-12"
 
 [[builds]]
 # squadsMultisigProgram (core). Every instruction the IDL lists is in this binary by name. Since 2026-11-19 the IDL words three sentences differently: a cancellation is a vote to cancel, and closing a finished proposal's accounts names the proposal and where the rent goes. Only display text changed; the instructions, accounts and arguments are the ones reviewed.

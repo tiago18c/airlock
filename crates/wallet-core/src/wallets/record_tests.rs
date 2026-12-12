@@ -17,6 +17,28 @@ fn debug_does_not_print_secrets() {
     assert!(!shown.contains("abab"));
 }
 
+/// A record made for the three signer programs kept the old nonce program's
+/// account as `nonce`. The signer program holds its own, so that one is
+/// dropped and Settings offers to create one again.
+#[test]
+fn a_nonce_account_of_the_signer_programs_before_is_not_read() {
+    let key = Pubkey::new_from_array([1; 32]);
+    let mut signer = WalletRecord::programmatic("Signer", key, None);
+    signer
+        .kind
+        .set_signer_nonce(Some(Pubkey::new_from_array([7; 32])));
+    let mut saved = serde_json::to_value(&signer).unwrap();
+    let protocol = saved["kind"]["protocol"].as_object_mut().unwrap();
+    let account = protocol.remove("signerNonce").unwrap();
+    protocol.insert("nonce".into(), account);
+    let loaded: WalletRecord = serde_json::from_value(saved).unwrap();
+    assert_eq!(loaded.kind.signer_nonce(), None);
+    assert_eq!(
+        loaded.kind,
+        WalletRecord::programmatic("Signer", key, None).kind
+    );
+}
+
 #[test]
 fn a_programmatic_signer_of_either_protocol_survives_being_stored() {
     let key = Pubkey::new_from_array([1; 32]);
@@ -24,7 +46,7 @@ fn a_programmatic_signer_of_either_protocol_survives_being_stored() {
     let mut signer = WalletRecord::programmatic("Signer", key, Some(hot));
     signer
         .kind
-        .set_executor_nonce(Some(Pubkey::new_from_array([7; 32])));
+        .set_signer_nonce(Some(Pubkey::new_from_array([7; 32])));
     let vector = WalletRecord::vector(
         "Quantum",
         SchemeId::MlDsa44,
@@ -114,12 +136,12 @@ fn the_wallets_that_approve_together_are_listed_once_and_never_the_acting_member
     wallet.kind.set_member_wallet(Some(a));
     assert_eq!(approvers(&wallet), (Some(a), vec![b], None));
 
-    // Neither is the executor nonce a multisig's to have.
+    // Neither is the signer nonce a multisig's to have.
     let mut plain = multisig();
     plain
         .kind
-        .set_executor_nonce(Some(Pubkey::new_from_array([7; 32])));
-    assert_eq!(plain.kind.executor_nonce(), None);
+        .set_signer_nonce(Some(Pubkey::new_from_array([7; 32])));
+    assert_eq!(plain.kind.signer_nonce(), None);
 
     // These settings belong to a multisig only.
     let mut signer = WalletRecord::programmatic("Signer", Pubkey::new_from_array([1; 32]), None);

@@ -43,10 +43,13 @@ fn a_programmatic_signer_that_was_made_to_pay_gets_its_hot_wallet() {
         ED25519_SIGNER_PROGRAM_ID
     );
     // What runs is what the site asked for.
-    let submission = Submission::parse(&rebuilt.instructions[0].data).unwrap();
-    let execution = Execution::parse(&submission.execute().unwrap()).unwrap();
-    assert_eq!(execution.instructions(), tx.native_instructions());
-    assert_eq!(execution.nonce_value, blockhash(7));
+    let submission = Submission::parse_parts(
+        &rebuilt.instructions[0].accounts,
+        &rebuilt.instructions[0].data,
+    )
+    .unwrap();
+    assert_eq!(submission.instructions(), tx.native_instructions());
+    assert_eq!(submission.nonce().value, blockhash(7));
 
     // This device holds both keys, so it signs all of it: the authorization,
     // then the transaction.
@@ -93,7 +96,7 @@ fn the_acting_hot_wallet_pays_when_none_was_chosen() {
         Err(AdaptError::NoNonce("Cold".into()))
     );
     if let Some(wallet) = d.wallets.last_mut() {
-        wallet.kind.set_executor_nonce(Some(pk(91)));
+        wallet.kind.set_signer_nonce(Some(pk(91)));
     }
     assert_eq!(
         plan_adaptation(&tx, &d.wallets, None),
@@ -116,7 +119,7 @@ fn second_signer(d: &mut Desk, nonce: Option<Pubkey>) -> (KeypairSigner, Pubkey)
     let authority = KeypairSigner::new_random();
     let mut wallet = WalletRecord::programmatic("Second", authority.pubkey(), None);
     wallet.kind.set_fee_payer(Some(d.payer_id));
-    wallet.kind.set_executor_nonce(nonce);
+    wallet.kind.set_signer_nonce(nonce);
     let address = wallet.address().unwrap();
     d.wallets.insert(0, wallet);
     (authority, address)
@@ -160,7 +163,7 @@ fn several_programmatic_signers_share_one_authorization_on_the_nonce_one_of_them
 
     // With no nonce on either, the first is the one named.
     for wallet in &mut d.wallets {
-        wallet.kind.set_executor_nonce(None);
+        wallet.kind.set_signer_nonce(None);
     }
     assert_eq!(
         plan_adaptation(&tx, &d.wallets, None),

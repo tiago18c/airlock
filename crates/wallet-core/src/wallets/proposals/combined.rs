@@ -23,7 +23,7 @@ pub enum MemberKind {
     Offline,
     /// A programmatic signer. Its authority signs the authorization.
     Programmatic {
-        /// It has an executor nonce account, which can order the authorization.
+        /// It has an signer nonce account, which can order the authorization.
         has_nonce: bool,
     },
     /// A Vector wallet. Its key signs the message of the transaction's
@@ -44,7 +44,7 @@ impl MemberKind {
     }
 
     /// Which authorization it signs through, for a member without a key of
-    /// its own: `Some(false)` a `Submit`, `Some(true)` an advance.
+    /// its own: `Some(false)` an `Execute`, `Some(true)` an advance.
     pub(crate) fn advances(self) -> Option<bool> {
         match self {
             Self::Programmatic { .. } => Some(false),
@@ -214,7 +214,7 @@ pub fn combined_approval(
     if programmatic && !ordered {
         return None;
     }
-    // One `Submit` carries every programmatic member's instructions, so
+    // One `Execute` carries every programmatic member's instructions, so
     // they sit together. Without a create step some order always does. The
     // Vector members' sit together too when they can, for one `Passthrough`.
     let advances = |address: &Pubkey| {

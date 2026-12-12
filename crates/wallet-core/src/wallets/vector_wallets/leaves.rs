@@ -982,7 +982,7 @@ pub fn reserve_recovery_leaf<V: VaultStore, M: VaultStore>(
 /// lying note would otherwise spend every leaf below the floor.
 ///
 /// `signers` are the keys that sign in the same press. The Vector message
-/// covers each `Submit`'s signature, so the `Submit`s they are the authority
+/// covers each `Execute`'s signature, so the `Execute`s they are the authority
 /// of are signed first, here too: an Ed25519 signature is the same every
 /// time, so the digest recorded is the one the press signs.
 pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(

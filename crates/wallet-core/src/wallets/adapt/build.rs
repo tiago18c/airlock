@@ -279,7 +279,7 @@ impl AdaptPlan {
             current =
                 decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
         } else {
-            // Programmatic first so a Vector wrap can cover the `Submit`.
+            // Programmatic first so a Vector wrap can cover the `Execute`.
             if let Some(planned) = &self.nonce {
                 let (wire, wrap_steps) = wrap_programmatic_plans(
                     self,
@@ -543,7 +543,7 @@ fn compile_and_wrap<'a>(
         })
     });
 
-    // Programmatic first: its `Submit` is left at the top level for the
+    // Programmatic first: its `Execute` is left at the top level for the
     // Vector wrap to cover. The Vector message includes that signature.
     let mut wrap_steps = Vec::new();
     let mut context_local = Vec::new();
@@ -578,7 +578,7 @@ fn compile_and_wrap<'a>(
 }
 
 /// `shape` with its approvals in an order where every instruction a
-/// programmatic member signs sits next to the others, for one `Submit`, and
+/// programmatic member signs sits next to the others, for one `Execute`, and
 /// every instruction a Vector member signs too when some order does, for one
 /// `Passthrough`. When the executor makes that impossible, another member
 /// that may execute takes its place. `None` when none keeps the programmatic
@@ -793,8 +793,8 @@ fn wrap_programmatic_plans<'a>(
     let nonce = read(&planned.account)
         .ok_or_else(|| AdaptError::NotOnChain(format!("The nonce account of {}", planned.owner)))?;
     let nonce = Some(nonce)
-        .filter(|account| account.owner == EXECUTOR_NONCE_PROGRAM_ID)
-        .and_then(|account| ExecutorNonce::parse(planned.account, &account.data))
+        .filter(|account| account.owner == ED25519_SIGNER_PROGRAM_ID)
+        .and_then(|account| SignerNonce::parse(planned.account, &account.data))
         .ok_or_else(|| AdaptError::Unreadable(format!("the nonce account of {}", planned.owner)))?;
     if !programmatic
         .iter()

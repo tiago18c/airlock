@@ -1344,7 +1344,7 @@ async fn a_ledger_authority_signs_its_authorization_then_the_payer_signs_the_rel
     let wrapped = wallet_core::relay::wrap_for_programmatic(
         &decode_v1_transaction(&plain).unwrap(),
         &[screen.key],
-        wallet_core::programmatic::ExecutorNonce {
+        wallet_core::programmatic::SignerNonce {
             account: pk(9),
             authority: address,
             value: solana_hash::Hash::new_from_array([4; 32]),

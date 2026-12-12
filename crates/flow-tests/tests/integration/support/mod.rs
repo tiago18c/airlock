@@ -7,10 +7,7 @@ use solana_account::Account;
 use solana_pubkey::Pubkey;
 use solana_transaction::versioned::VersionedTransaction;
 use std::path::PathBuf;
-use wallet_core::programmatic::{
-    ExecutorNonce, ED25519_SIGNER_PROGRAM_ID, EXECUTOR_NONCE_LEN, EXECUTOR_NONCE_PROGRAM_ID,
-    MESSAGE_EXECUTOR_PROGRAM_ID,
-};
+use wallet_core::programmatic::{SignerNonce, ED25519_SIGNER_PROGRAM_ID, SIGNER_NONCE_LEN};
 use wallet_core::squads::SquadsProgram;
 use wallet_core::{
     apply_local_signatures, compile_v1_budget, ComputeBudgetSpec, Instruction, KeypairSigner,
@@ -109,8 +106,6 @@ impl Chain {
             .with_blockhash_check(true);
         for (program_id, file) in [
             (ED25519_SIGNER_PROGRAM_ID, "ed25519_signer.so"),
-            (MESSAGE_EXECUTOR_PROGRAM_ID, "message_executor.so"),
-            (EXECUTOR_NONCE_PROGRAM_ID, "nonce.so"),
             (SquadsProgram::V4.program_id(), "squads_multisig.so"),
             (
                 SquadsProgram::SmartAccount.program_id(),
@@ -334,11 +329,11 @@ impl Chain {
 
     pub fn nonce_rent(&self) -> u64 {
         self.svm
-            .minimum_balance_for_rent_exemption(EXECUTOR_NONCE_LEN)
+            .minimum_balance_for_rent_exemption(SIGNER_NONCE_LEN)
     }
 
-    pub fn nonce(&self, account: &Pubkey) -> ExecutorNonce {
-        ExecutorNonce::parse(*account, &self.data(account)).expect("an initialized nonce account")
+    pub fn nonce(&self, account: &Pubkey) -> SignerNonce {
+        SignerNonce::parse(*account, &self.data(account)).expect("an initialized nonce account")
     }
 
     /// Compile with `wallet-core`, sign with `signers`, and run the exact wire

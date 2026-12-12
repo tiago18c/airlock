@@ -45,9 +45,10 @@ pub fn ContractWalletRow(wallet: WalletSummary, current: bool) -> Element {
     );
     // An Ed25519 signer acts through a nonce account of its own.
     let wants_nonce = !is_vector
-        && wallet.contract.as_ref().is_some_and(|kind| {
-            kind.signer_authority().is_some() && kind.executor_nonce().is_none()
-        });
+        && wallet
+            .contract
+            .as_ref()
+            .is_some_and(|kind| kind.signer_authority().is_some() && kind.signer_nonce().is_none());
     let vector = vector_facts(&wallet, &wallets);
     // The program's account, which keeps the key and nonce; the card's
     // address is its system PDA, where the funds are.

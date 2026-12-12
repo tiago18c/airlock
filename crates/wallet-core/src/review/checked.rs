@@ -9,17 +9,16 @@
 //!
 //! - the check runs when the vote runs: it is one of the transaction's own
 //!   instructions, or carried in one that runs what it carries now (a
-//!   programmatic signer's `Submit`, the executor's `Execute` in it, a Vector
-//!   `Passthrough`). A list that is only stored, a Squads vault transaction,
+//!   programmatic signer's `Execute`, a Vector `Passthrough`). A list that is only stored, a Squads vault transaction,
 //!   a Realms proposal's or the one inside a check, runs some other time: a
 //!   check or a vote in it pins nothing and is pinned by nothing;
 //! - the check cannot be taken out of what the vote's member signs. A key
 //!   that signs the transaction signs all of it, and so does a Vector
 //!   wallet's key, which signs every instruction of the transaction but the
 //!   signers' `Verify`s (`crate::wallets::vector::advance_message`). A programmatic signer's
-//!   authority signs only what its `Submit` carries: a check beside the
-//!   `Submit` could be dropped by whoever sends it after the authority signed,
-//!   so for a vote inside a `Submit` only a check inside the same `Submit`
+//!   authority signs only what its `Execute` carries: a check beside the
+//!   `Execute` could be dropped by whoever sends it after the authority signed,
+//!   so for a vote inside an `Execute` only a check inside the same `Execute`
 //!   counts.
 //!
 //! Those two are the floor. On top of them, a check pins only a vote it can
@@ -28,8 +27,8 @@
 //! - a `verifyProposal` looks among the transaction's own instructions, so
 //!   it pins a vote there, and only when it is one of them itself;
 //! - a `verifyProposalCpi` looks in the list that runs it, and runs only
-//!   when that list is what a top-level `Submit` (through its `Execute`) or a
-//!   top-level `Passthrough` runs, and its member is an address that carrier
+//!   when that list is what a top-level `Execute` of a programmatic signer
+//!   or a top-level `Passthrough` runs, and its member is an address that carrier
 //!   signs as. It pins a vote in that same list. A `Passthrough` that is not
 //!   the transaction's only Vector instruction beside `Advance`s runs none.
 //!
@@ -106,7 +105,7 @@ impl IxPlace {
 }
 
 /// What signs for an instruction's signer: `None`, the whole transaction, or
-/// only what the `Submit` at that place carries.
+/// only what the `Execute` at that place carries.
 type Coverage = Option<IxPlace>;
 
 fn covers(coverage: &Coverage, place: &IxPlace) -> bool {
@@ -212,21 +211,18 @@ struct SeenExecute {
 /// The carrier whose list is being read.
 #[derive(Clone, Default)]
 struct RunBy {
-    /// The addresses it signs as: its authorities' for a `Submit` and the
-    /// `Execute` in it, its accounts or their system PDAs for a
+    /// The addresses it signs as: its authorities' for a programmatic
+    /// signer's `Execute`, its accounts or their system PDAs for a
     /// `Passthrough`.
     signs_as: Vec<Pubkey>,
-    /// A list `verifyProposalCpi` runs in: what a top-level `Submit` runs
-    /// through its `Execute`, or a top-level `Passthrough` that is the
+    /// A list `verifyProposalCpi` runs in: what a top-level `Execute` of a
+    /// programmatic signer runs, or a top-level `Passthrough` that is the
     /// transaction's only Vector instruction beside `Advance`s.
     driver: bool,
-    /// For a `Submit`'s own list, which holds its `Execute`: whether the
-    /// `Submit` is one of the transaction's own instructions.
-    submit_at_top: Option<bool>,
 }
 
 /// `list`, carried at `outer` (the transaction's own when `None`) by
-/// `run_by`, which runs. `submits` are the `Submit`s around it, innermost
+/// `run_by`, which runs. `submits` are the `Execute`s around it, innermost
 /// last, each with the addresses its authorities sign as.
 /// `one_passthrough`: the transaction holds no Vector instruction but
 /// `Advance`s and at most one other.
@@ -238,8 +234,8 @@ fn scan(
     one_passthrough: bool,
     found: &mut Scan,
 ) {
-    // A signer that is one of a `Submit`'s authorities signs only what that
-    // `Submit` carries. Any other signer signs the transaction.
+    // A signer that is one of an `Execute`'s authorities signs only what that
+    // `Execute` carries. Any other signer signs the transaction.
     let coverage = |signer: &Pubkey| -> Coverage {
         submits
             .iter()
@@ -329,34 +325,13 @@ fn scan(
                 around.push((place.clone(), addresses.clone()));
                 let run_by = RunBy {
                     signs_as: addresses,
-                    driver: false,
-                    submit_at_top: Some(outer.is_none()),
+                    driver: outer.is_none(),
                 };
                 scan(
                     &inner.instructions,
                     Some(&place),
                     Some(&run_by),
                     &around,
-                    one_passthrough,
-                    found,
-                );
-            }
-            InnerKind::Execution { .. } => {
-                // Run by the `Submit` whose list holds it, signing as its
-                // authorities.
-                let run_by = match run_by {
-                    Some(submit) if submit.submit_at_top.is_some() => RunBy {
-                        signs_as: submit.signs_as.clone(),
-                        driver: submit.submit_at_top == Some(true),
-                        submit_at_top: None,
-                    },
-                    _ => RunBy::default(),
-                };
-                scan(
-                    &inner.instructions,
-                    Some(&place),
-                    Some(&run_by),
-                    submits,
                     one_passthrough,
                     found,
                 );
@@ -368,7 +343,6 @@ fn scan(
                         .map(|runs| runs.system.unwrap_or(runs.account))
                         .collect(),
                     driver: outer.is_none() && one_passthrough,
-                    submit_at_top: None,
                 };
                 scan(
                     &inner.instructions,
@@ -402,7 +376,7 @@ fn scan(
 /// - carries what every other check of P in the transaction carries;
 /// - sits in the vote's own list, and runs there: a `verifyProposal` among
 ///   the transaction's own instructions, or a `verifyProposalCpi` in what a
-///   top-level `Submit` runs through its `Execute`, or in a top-level
+///   top-level `Execute` of a programmatic signer runs, or in a top-level
 ///   `Passthrough` that is the transaction's only Vector instruction beside
 ///   `Advance`s, its member account `member` and an address that carrier
 ///   signs as.
@@ -566,7 +540,7 @@ pub struct V4Vote {
     pub squad: Squad,
     pub proposal: Pubkey,
     pub member: Pubkey,
-    /// It runs inside a programmatic signer's `Submit` or a Vector
+    /// It runs inside a programmatic signer's `Execute` or a Vector
     /// `Passthrough` that signs as its member, so its check runs there too,
     /// as `verifyProposalCpi`.
     pub carried: bool,
@@ -596,7 +570,7 @@ pub struct OpenApproval {
     /// It starts with System `AdvanceNonceAccount`.
     pub nonce: bool,
     /// A vote, or the execution, runs inside a programmatic signer's
-    /// `Submit`.
+    /// `Execute`.
     pub in_submit: bool,
     /// A vote, or the execution, runs inside a Vector `Passthrough`, beside
     /// the transaction's `Advance`.
@@ -625,7 +599,7 @@ impl OpenApproval {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApprovalShape {
     /// Not votes on one v4 proposal and its execution, or something else
-    /// beside them, or a vote no check could reach: one inside a `Submit`
+    /// beside them, or a vote no check could reach: one inside an `Execute`
     /// or a `Passthrough` that does not sign as its member, or one beside a
     /// Vector `Advance` but outside a `Passthrough`.
     Other,
@@ -640,7 +614,7 @@ pub enum ApprovalShape {
 struct Around {
     in_submit: bool,
     in_passthrough: bool,
-    /// What the innermost carrier signs as: a `Submit`'s authorities'
+    /// What the innermost carrier signs as: an `Execute`'s authorities'
     /// addresses, a `Passthrough`'s accounts or their system PDAs.
     signs_as: Vec<Pubkey>,
 }
@@ -741,13 +715,6 @@ fn flatten_explained(list: &[ExplainedIx], top: bool, around: &Around, flat: &mu
                 let signs_as = authorities.iter().map(|key| key.address).collect();
                 flatten_explained(&inner.instructions, false, &around.submit(signs_as), flat)
             }
-            // Inside a `Submit`: signed for as its authorities.
-            Some((InnerKind::Execution { .. }, inner)) => flatten_explained(
-                &inner.instructions,
-                false,
-                &around.submit(around.signs_as.clone()),
-                flat,
-            ),
             Some((InnerKind::Passthrough { signers }, inner)) => {
                 let signs_as = signers
                     .iter()
@@ -929,7 +896,7 @@ pub struct PlainApproval {
     /// The leading `AdvanceNonceAccount`, when it lives on a durable nonce.
     pub nonce: Option<Instruction>,
     /// Every other instruction as a site or this app first wrote it, before
-    /// a keyless wallet's rebuild: what a `Submit` or `Passthrough` carries
+    /// a keyless wallet's rebuild: what an `Execute` or `Passthrough` carries
     /// is in its place, a Vector `Advance` and its `Verify`s, compute budget
     /// and the checks already there are left out.
     pub instructions: Vec<Instruction>,
@@ -960,7 +927,7 @@ pub fn plain_approval(tx: &DecodedTx) -> Option<PlainApproval> {
 /// execution: one check per voting member ([`checks_for`]) carrying
 /// `stored`, the vault transaction the proposal stores, and `buffers`, the
 /// hash of what each upgrade in it deploys. A member that votes inside a
-/// `Submit` or a `Passthrough` gets a `verifyProposalCpi`, which that
+/// `Execute` or a `Passthrough` gets a `verifyProposalCpi`, which that
 /// wallet's rebuild moves in beside the vote; any other a `verifyProposal`.
 /// Refused when `accepts` says the program does not take the shape.
 pub fn checked_instructions(

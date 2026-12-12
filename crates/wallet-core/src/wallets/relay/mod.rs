@@ -1,7 +1,7 @@
 //! A whole transaction that carries an authorization: a signature made for a
 //! wallet that has no key, by the key that controls it.
 //!
-//! `programmatic` builds and reads one `Submit` instruction. This module works
+//! `programmatic` builds and reads one `Execute` instruction. This module works
 //! on the transaction around it: which authorities still have to sign, how a
 //! signature made on another device finds its place, and how a transaction
 //! that names a programmatic signer as an ordinary signer is rebuilt into one
@@ -12,7 +12,7 @@
 //! any made before are dropped.
 //!
 //! What is the same for every kind of authorization is here. What belongs to
-//! the Ed25519 signer program's `Submit` is in `submit`, and the Vector
+//! the Ed25519 signer program's `Execute` is in `submit`, and the Vector
 //! program's `Advance` in `vector` and `vector_wrap`.
 
 use crate::error::{BuildError, SignError};
@@ -54,7 +54,7 @@ pub use vector_wrap::{wrap_for_vector, xmss_keep, xmss_rotate, VectorWrap, PASST
 /// Who signs an authorization, as far as the transaction says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AuthorityId {
-    /// An authority of a `Submit`. Its pubkey is in the instruction.
+    /// An authority of an `Execute`. Its pubkey is in the instruction.
     Ed25519(Pubkey),
     /// A Vector account listed by an `Advance`. Its `Verify` names the
     /// account and its scheme (the verifier), and nothing else: the key that
@@ -63,7 +63,7 @@ pub enum AuthorityId {
 }
 
 impl AuthorityId {
-    /// What the transaction names for this authority: the `Submit` key, or
+    /// What the transaction names for this authority: the `Execute` key, or
     /// the Vector account. The key that controls a Vector account is not in
     /// the transaction; the Sign screen shows it from context when known.
     pub fn shown_as(&self) -> Pubkey {
@@ -77,7 +77,7 @@ impl AuthorityId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuthoritySlot {
     /// Which instruction of the transaction carries the authorization's
-    /// signature: the `Submit`, or the Vector account's `Verify`.
+    /// signature: the `Execute`, or the Vector account's `Verify`.
     pub instruction: usize,
     /// Who signs the authorization.
     pub authority: AuthorityId,
@@ -86,7 +86,7 @@ pub struct AuthoritySlot {
     /// see the account's system PDA signing.
     pub address: Pubkey,
     /// A Vector account's: where its signature is in its `Verify`'s data,
-    /// as start and length. `None` for a `Submit`'s authority.
+    /// as start and length. `None` for an `Execute`'s authority.
     pub place: Option<(usize, usize)>,
     /// A Vector account's: bytes of what its `Verify` names for it to hold
     /// next, which sits in the data just before its signature. Winternitz
@@ -97,7 +97,7 @@ pub struct AuthoritySlot {
     /// Whether the signature verifies, when it was checked. A Vector
     /// signature is checked when the context holds every signer's nonce and
     /// the account's key, and is `Some(false)` when the `Verify`s name
-    /// another message than those nonces make. A `Submit`'s is checked when
+    /// another message than those nonces make. An `Execute`'s is checked when
     /// it is written.
     pub verified: Option<bool>,
 }
@@ -224,7 +224,7 @@ pub fn with_blockhash(wire: &[u8], blockhash: Hash) -> Result<Vec<u8>, SignError
 /// A rebuilt transaction starts at the largest limit there is, because the
 /// limit of the transaction it was made from does not fit it. On devnet a
 /// transfer loads 206 bytes, and the same transfer inside an authorization
-/// loads 497,297: the signer, executor and nonce programs are loaded whole.
+/// loads the signer program whole, some 93,000 bytes more.
 /// With the first number as its limit, the second fails with
 /// `MaxLoadedAccountsDataSizeExceeded` before it runs. A node reports what
 /// was loaded even when the simulation fails later, such as on an
@@ -246,7 +246,7 @@ pub fn fit_loaded_accounts(wire: &[u8], loaded: u32) -> Result<Vec<u8>, SignErro
 ///
 /// A rebuild that keeps the inner transaction's compute limit (plus a fixed
 /// overhead) can still be too low once programs are loaded through a
-/// `Submit`. Probe at [`MAX_CU_LIMIT`] first, then call this with what the
+/// `Execute`. Probe at [`MAX_CU_LIMIT`] first, then call this with what the
 /// node used.
 pub fn fit_compute_units(wire: &[u8], units: u64) -> Result<Vec<u8>, SignError> {
     let tx = decode(wire)?;

@@ -4,14 +4,99 @@
   "version": "1.9.2",
   "program": {
     "kind": "programNode",
-    "name": "ed25519Signer",
-    "publicKey": "EdSigVfK1DkeMrjFNDMjwfQaJPhPTtX7jW8uPv3oKEgN",
-    "version": "0.1.0",
+    "name": "ed25519ProgrammaticSigner",
+    "publicKey": "Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm",
+    "version": "1.0.0",
+    "accounts": [
+      {
+        "kind": "accountNode",
+        "name": "nonce",
+        "size": 72,
+        "data": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "nonce",
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "authority",
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "initializeSlot",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u64",
+                "endian": "le"
+              }
+            }
+          ]
+        },
+        "discriminators": [
+          {
+            "kind": "sizeDiscriminatorNode",
+            "size": 72
+          }
+        ]
+      }
+    ],
     "instructions": [
       {
         "kind": "instructionNode",
-        "name": "submit",
+        "name": "initializeNonce",
         "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "nonceAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Nonce account to initialize"
+            ]
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Authority stored in the nonce account"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Nonce authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "slotHashes",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Slot Hashes sysvar"
+            ],
+            "defaultValue": {
+              "kind": "publicKeyValueNode",
+              "publicKey": "SysvarS1otHashes111111111111111111111111111"
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
         "arguments": [
           {
             "kind": "instructionArgumentNode",
@@ -30,6 +115,214 @@
               "kind": "structFieldDisplayNode",
               "skip": "always"
             }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Initialize nonce account",
+          "interpolatedIntent": "Initialize nonce account ${accounts.nonceAccount} with authority ${accounts.authority}"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "withdrawNonce",
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Authority stored in the nonce account, or the nonce account itself if it is not initialized"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Nonce authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "nonceAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Nonce account to withdraw from"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Nonce account to withdraw from"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "destination",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Account receiving the lamports"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Withdrawal destination"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 1
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "lamports",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Withdraw from nonce account",
+          "interpolatedIntent": "Withdraw ${data.lamports} lamports from nonce account ${accounts.nonceAccount} to ${accounts.destination}"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "closeNonce",
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Authority stored in the nonce account, or the nonce account itself if it is not initialized"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Nonce authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "nonceAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Nonce account to close"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Nonce account to close"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "destination",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Account receiving the lamports"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Withdrawal destination"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 2
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Close nonce account",
+          "interpolatedIntent": "Close nonce account ${accounts.nonceAccount} and send its balance to ${accounts.destination}"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "execute",
+        "optionalAccountStrategy": "programId",
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 3
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
           },
           {
             "kind": "instructionArgumentNode",
@@ -37,20 +330,8 @@
             "type": {
               "kind": "arrayTypeNode",
               "item": {
-                "kind": "optionTypeNode",
-                "fixed": false,
-                "item": {
-                  "kind": "fixedSizeTypeNode",
-                  "size": 64,
-                  "type": {
-                    "kind": "bytesTypeNode"
-                  }
-                },
-                "prefix": {
-                  "kind": "numberTypeNode",
-                  "format": "u8",
-                  "endian": "le"
-                }
+                "kind": "definedTypeLinkNode",
+                "name": "authoritySignature"
               },
               "count": {
                 "kind": "prefixedCountNode",
@@ -68,13 +349,202 @@
           },
           {
             "kind": "instructionArgumentNode",
-            "name": "message",
+            "name": "relaySigners",
             "type": {
-              "kind": "bytesTypeNode"
+              "kind": "arrayTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "count": {
+                "kind": "prefixedCountNode",
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              }
             },
             "display": {
               "kind": "structFieldDisplayNode",
-              "label": "Authorization message"
+              "label": "Relay signers"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "header",
+            "type": {
+              "kind": "structTypeNode",
+              "fields": [
+                {
+                  "kind": "structFieldTypeNode",
+                  "name": "numRequiredSignatures",
+                  "type": {
+                    "kind": "numberTypeNode",
+                    "format": "u8",
+                    "endian": "le"
+                  }
+                },
+                {
+                  "kind": "structFieldTypeNode",
+                  "name": "numReadonlySignedAccounts",
+                  "type": {
+                    "kind": "numberTypeNode",
+                    "format": "u8",
+                    "endian": "le"
+                  }
+                },
+                {
+                  "kind": "structFieldTypeNode",
+                  "name": "numReadonlyUnsignedAccounts",
+                  "type": {
+                    "kind": "numberTypeNode",
+                    "format": "u8",
+                    "endian": "le"
+                  }
+                }
+              ]
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Message header"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "expectedNonce",
+            "type": {
+              "kind": "publicKeyTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Expected nonce"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "instructions",
+            "type": {
+              "kind": "arrayTypeNode",
+              "item": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "programIdIndex",
+                    "type": {
+                      "kind": "numberTypeNode",
+                      "format": "u8",
+                      "endian": "le"
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "accounts",
+                    "type": {
+                      "kind": "arrayTypeNode",
+                      "item": {
+                        "kind": "numberTypeNode",
+                        "format": "u8",
+                        "endian": "le"
+                      },
+                      "count": {
+                        "kind": "prefixedCountNode",
+                        "prefix": {
+                          "kind": "numberTypeNode",
+                          "format": "shortU16",
+                          "endian": "le"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "data",
+                    "type": {
+                      "kind": "sizePrefixTypeNode",
+                      "type": {
+                        "kind": "bytesTypeNode"
+                      },
+                      "prefix": {
+                        "kind": "numberTypeNode",
+                        "format": "shortU16",
+                        "endian": "le"
+                      }
+                    }
+                  }
+                ]
+              },
+              "count": {
+                "kind": "prefixedCountNode",
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Compiled instructions"
+            }
+          }
+        ],
+        "extraArguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "accountKeys",
+            "docs": [
+              "One address for each key in the signed v1 message's account-key list, in message header order."
+            ],
+            "type": {
+              "kind": "arrayTypeNode",
+              "item": {
+                "kind": "publicKeyTypeNode"
+              },
+              "count": {
+                "kind": "remainderCountNode"
+              }
+            }
+          }
+        ],
+        "remainingAccounts": [
+          {
+            "kind": "instructionRemainingAccountsNode",
+            "isOptional": false,
+            "isSigner": "either",
+            "docs": [
+              "One account for each key in the signed v1 message's static account-key list, in the same order."
+            ],
+            "value": {
+              "kind": "resolverValueNode",
+              "name": "resolveExecutionMessageAccounts",
+              "docs": [
+                "Preserves each signed message account's writable role and marks listed relay signers as transaction signers."
+              ],
+              "dependsOn": [
+                {
+                  "kind": "argumentValueNode",
+                  "name": "header"
+                },
+                {
+                  "kind": "argumentValueNode",
+                  "name": "instructions"
+                },
+                {
+                  "kind": "argumentValueNode",
+                  "name": "accountKeys"
+                },
+                {
+                  "kind": "argumentValueNode",
+                  "name": "relaySigners"
+                }
+              ]
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Execution message accounts"
             }
           }
         ],
@@ -87,35 +557,101 @@
         ],
         "display": {
           "kind": "instructionDisplayNode",
-          "intent": "Verify authorization message and invoke its executor"
-        },
-        "remainingAccounts": [
+          "intent": "Execute pre-signed instructions"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "consumeNonce",
+        "optionalAccountStrategy": "programId",
+        "accounts": [
           {
-            "kind": "instructionRemainingAccountsNode",
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
             "isOptional": false,
-            "isSigner": false,
             "docs": [
-              "One account for each key in the authorization message's static account-key list, in the same order."
+              "Authority stored in the nonce account"
             ],
-            "value": {
-              "kind": "resolverValueNode",
-              "name": "resolveAuthorizationMessageAccounts",
-              "docs": [
-                "Preserves each authorization message account's writable role without marking it as a relay transaction signer."
-              ],
-              "dependsOn": [
-                {
-                  "kind": "argumentValueNode",
-                  "name": "message"
-                }
-              ]
-            },
             "display": {
               "kind": "instructionAccountDisplayNode",
-              "label": "Authorization message accounts"
+              "label": "Nonce authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "nonceAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Nonce account to consume"
+            ]
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 4
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
             }
           }
-        ]
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Consume nonce (marker instruction for signed messages)"
+        }
+      }
+    ],
+    "definedTypes": [
+      {
+        "kind": "definedTypeNode",
+        "name": "authoritySignature",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "accountIndex",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "signature",
+              "type": {
+                "kind": "fixedSizeTypeNode",
+                "size": 64,
+                "type": {
+                  "kind": "bytesTypeNode"
+                }
+              }
+            }
+          ]
+        }
       }
     ],
     "pdas": [
@@ -147,607 +683,64 @@
     "errors": [
       {
         "kind": "errorNode",
-        "name": "invalidMessage",
+        "name": "invalidNonceAccount",
         "code": 0,
-        "message": "The authorization message failed sanitization"
+        "message": "The nonce account is uninitialized or malformed"
       },
       {
         "kind": "errorNode",
-        "name": "invalidExecutorInstructionCount",
+        "name": "authorityMismatch",
         "code": 1,
-        "message": "The authorization message must contain exactly one executor instruction"
+        "message": "The stored authority does not match the passed authority account"
       },
       {
         "kind": "errorNode",
-        "name": "accountKeyMismatch",
+        "name": "nonceMismatch",
         "code": 2,
-        "message": "A Submit account differs from the authorization message key at the same index"
+        "message": "The stored nonce does not match the nonce supplied by the caller"
+      },
+      {
+        "kind": "errorNode",
+        "name": "closeSameSlot",
+        "code": 3,
+        "message": "A nonce account cannot be closed during the same slot it was initialized in"
+      },
+      {
+        "kind": "errorNode",
+        "name": "consumeNonceNotCallable",
+        "code": 4,
+        "message": "The nonce consumption marker instruction cannot be invoked directly"
+      },
+      {
+        "kind": "errorNode",
+        "name": "invalidMessage",
+        "code": 5,
+        "message": "The execution message failed validation or contains duplicate keys"
+      },
+      {
+        "kind": "errorNode",
+        "name": "invalidConsumeNonceInstruction",
+        "code": 6,
+        "message": "The first instruction of the execution message is not a valid nonce consumption marker"
+      },
+      {
+        "kind": "errorNode",
+        "name": "disallowedSelfInvocation",
+        "code": 7,
+        "message": "The execution message contains a disallowed self-invocation of the signer program"
+      },
+      {
+        "kind": "errorNode",
+        "name": "invalidAccountIndex",
+        "code": 8,
+        "message": "An authority signature or relay signer references an out-of-range or duplicate account index"
       },
       {
         "kind": "errorNode",
         "name": "invalidSignature",
-        "code": 3,
-        "message": "An authority signature failed verification against the authorization message"
-      },
-      {
-        "kind": "errorNode",
-        "name": "disallowedExecutorInstruction",
-        "code": 4,
-        "message": "The executor program and instruction pair is not permitted by this signer program"
-      },
-      {
-        "kind": "errorNode",
-        "name": "invalidSignatureCount",
-        "code": 5,
-        "message": "The authority signature count does not match the authorization message."
-      },
-      {
-        "kind": "errorNode",
-        "name": "unsupportedMessageVersion",
-        "code": 6,
-        "message": "The authorization message is not a v1 message"
-      },
-      {
-        "kind": "errorNode",
-        "name": "unsupportedTransactionConfig",
-        "code": 7,
-        "message": "The authorization message sets transaction config fields"
-      },
-      {
-        "kind": "errorNode",
-        "name": "missingSignature",
-        "code": 8,
-        "message": "A signer required by the authorization message has no signature and does not sign the relay transaction"
+        "code": 9,
+        "message": "An authority signature failed verification"
       }
     ]
-  },
-  "additionalPrograms": [
-    {
-      "kind": "programNode",
-      "name": "messageExecutor",
-      "publicKey": "ExecxgyHYsAXB4c5dZodV1zJZ9hqfsDCYkRDRATrpkFR",
-      "version": "0.1.0",
-      "instructions": [
-        {
-          "kind": "instructionNode",
-          "name": "execute",
-          "optionalAccountStrategy": "programId",
-          "accounts": [
-            {
-              "kind": "instructionAccountNode",
-              "name": "nonceAuthority",
-              "isWritable": false,
-              "isSigner": true,
-              "isOptional": false,
-              "docs": [
-                "Authority signer for the nonce account"
-              ],
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Nonce authority"
-              }
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "nonceAccount",
-              "isWritable": true,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "Nonce account consumed for replay protection"
-              ],
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Nonce account to advance"
-              }
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "nonceProgram",
-              "isWritable": false,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "SPL Nonce program"
-              ],
-              "defaultValue": {
-                "kind": "publicKeyValueNode",
-                "publicKey": "Noncediea1fH12usShuQAz28UhgAeuE5Maf32LsMUQB"
-              },
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "skip": "always"
-              }
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "transitionSigner",
-              "isWritable": false,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "Executor transition signer"
-              ],
-              "defaultValue": {
-                "kind": "publicKeyValueNode",
-                "publicKey": "EjCSGNbrrM7YJBwR9iqnrb87L1TYHfUtZ5L4gwQjWLFg"
-              },
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "skip": "always"
-              }
-            }
-          ],
-          "arguments": [
-            {
-              "kind": "instructionArgumentNode",
-              "name": "discriminator",
-              "defaultValueStrategy": "omitted",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              },
-              "defaultValue": {
-                "kind": "numberValueNode",
-                "number": 0
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "skip": "always"
-              }
-            },
-            {
-              "kind": "instructionArgumentNode",
-              "name": "message",
-              "type": {
-                "kind": "bytesTypeNode"
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "label": "Execution message"
-              }
-            }
-          ],
-          "discriminators": [
-            {
-              "kind": "fieldDiscriminatorNode",
-              "name": "discriminator",
-              "offset": 0
-            }
-          ],
-          "display": {
-            "kind": "instructionDisplayNode",
-            "intent": "Execute all instructions in an execution message"
-          },
-          "remainingAccounts": [
-            {
-              "kind": "instructionRemainingAccountsNode",
-              "isOptional": false,
-              "isSigner": "either",
-              "docs": [
-                "One account for each key in the execution message's static account-key list, in the same order."
-              ],
-              "value": {
-                "kind": "resolverValueNode",
-                "name": "resolveExecutionMessageAccounts",
-                "docs": [
-                  "Preserves each execution message account's signer and writable role."
-                ],
-                "dependsOn": [
-                  {
-                    "kind": "argumentValueNode",
-                    "name": "message"
-                  }
-                ]
-              },
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Execution message accounts"
-              }
-            }
-          ]
-        }
-      ],
-      "pdas": [
-        {
-          "kind": "pdaNode",
-          "name": "transitionSigner",
-          "seeds": [
-            {
-              "kind": "constantPdaSeedNode",
-              "type": {
-                "kind": "stringTypeNode",
-                "encoding": "utf8"
-              },
-              "value": {
-                "kind": "stringValueNode",
-                "string": "transition-signer"
-              }
-            }
-          ]
-        }
-      ],
-      "errors": [
-        {
-          "kind": "errorNode",
-          "name": "invalidNonceAccount",
-          "code": 0,
-          "message": "The nonce account data could not be decoded as nonce state"
-        },
-        {
-          "kind": "errorNode",
-          "name": "invalidMessage",
-          "code": 1,
-          "message": "The v1 message fails sanitization or contains duplicate keys"
-        },
-        {
-          "kind": "errorNode",
-          "name": "messageAccountsMismatch",
-          "code": 2,
-          "message": "The passed accounts do not match the execution message's account keys"
-        },
-        {
-          "kind": "errorNode",
-          "name": "nonceMismatch",
-          "code": 3,
-          "message": "The message's recent blockhash does not match the stored nonce"
-        },
-        {
-          "kind": "errorNode",
-          "name": "unsupportedMessageVersion",
-          "code": 4,
-          "message": "The execution message is not a v1 message"
-        },
-        {
-          "kind": "errorNode",
-          "name": "unsupportedTransactionConfig",
-          "code": 5,
-          "message": "The execution message sets transaction config fields"
-        },
-        {
-          "kind": "errorNode",
-          "name": "invalidTransitionSigner",
-          "code": 6,
-          "message": "The transition signer is not the Executor PDA for this nonce account"
-        }
-      ]
-    },
-    {
-      "kind": "programNode",
-      "name": "nonce",
-      "publicKey": "Noncediea1fH12usShuQAz28UhgAeuE5Maf32LsMUQB",
-      "version": "0.1.0",
-      "accounts": [
-        {
-          "kind": "accountNode",
-          "name": "nonce",
-          "data": {
-            "kind": "structTypeNode",
-            "fields": [
-              {
-                "kind": "structFieldTypeNode",
-                "name": "nonce",
-                "type": {
-                  "kind": "publicKeyTypeNode"
-                }
-              },
-              {
-                "kind": "structFieldTypeNode",
-                "name": "authority",
-                "type": {
-                  "kind": "publicKeyTypeNode"
-                }
-              },
-              {
-                "kind": "structFieldTypeNode",
-                "name": "initializeSlot",
-                "type": {
-                  "kind": "numberTypeNode",
-                  "format": "u64",
-                  "endian": "le"
-                }
-              }
-            ]
-          },
-          "discriminators": [
-            {
-              "kind": "sizeDiscriminatorNode",
-              "size": 72
-            }
-          ]
-        }
-      ],
-      "instructions": [
-        {
-          "kind": "instructionNode",
-          "name": "initialize",
-          "optionalAccountStrategy": "programId",
-          "accounts": [
-            {
-              "kind": "instructionAccountNode",
-              "name": "nonceAccount",
-              "isWritable": true,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "Nonce account to initialize"
-              ]
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "authority",
-              "isWritable": false,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "Authority stored in the nonce account"
-              ],
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Nonce authority"
-              }
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "slotHashes",
-              "isWritable": false,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "Slot Hashes sysvar"
-              ],
-              "defaultValue": {
-                "kind": "publicKeyValueNode",
-                "publicKey": "SysvarS1otHashes111111111111111111111111111"
-              },
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "skip": "always"
-              }
-            }
-          ],
-          "arguments": [
-            {
-              "kind": "instructionArgumentNode",
-              "name": "discriminator",
-              "defaultValueStrategy": "omitted",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              },
-              "defaultValue": {
-                "kind": "numberValueNode",
-                "number": 0
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "skip": "always"
-              }
-            }
-          ],
-          "discriminators": [
-            {
-              "kind": "fieldDiscriminatorNode",
-              "name": "discriminator",
-              "offset": 0
-            }
-          ],
-          "display": {
-            "kind": "instructionDisplayNode",
-            "intent": "Initialize nonce account",
-            "interpolatedIntent": "Initialize nonce account ${accounts.nonceAccount} with authority ${accounts.authority}"
-          }
-        },
-        {
-          "kind": "instructionNode",
-          "name": "advance",
-          "optionalAccountStrategy": "programId",
-          "accounts": [
-            {
-              "kind": "instructionAccountNode",
-              "name": "authority",
-              "isWritable": false,
-              "isSigner": true,
-              "isOptional": false,
-              "docs": [
-                "Authority stored in the nonce account"
-              ],
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Nonce authority"
-              }
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "transitionSigner",
-              "isWritable": false,
-              "isSigner": true,
-              "isOptional": false,
-              "docs": [
-                "Signer identity bound into the successor nonce"
-              ],
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Transition signer"
-              }
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "nonceAccount",
-              "isWritable": true,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "Nonce account to advance"
-              ]
-            }
-          ],
-          "arguments": [
-            {
-              "kind": "instructionArgumentNode",
-              "name": "discriminator",
-              "defaultValueStrategy": "omitted",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              },
-              "defaultValue": {
-                "kind": "numberValueNode",
-                "number": 1
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "skip": "always"
-              }
-            },
-            {
-              "kind": "instructionArgumentNode",
-              "name": "currentNonce",
-              "type": {
-                "kind": "publicKeyTypeNode"
-              }
-            },
-            {
-              "kind": "instructionArgumentNode",
-              "name": "transitionCommitment",
-              "type": {
-                "kind": "publicKeyTypeNode"
-              }
-            }
-          ],
-          "discriminators": [
-            {
-              "kind": "fieldDiscriminatorNode",
-              "name": "discriminator",
-              "offset": 0
-            }
-          ],
-          "display": {
-            "kind": "instructionDisplayNode",
-            "intent": "Advance nonce",
-            "interpolatedIntent": "Advance nonce account ${accounts.nonceAccount} by consuming current nonce ${data.currentNonce} and committing to transition ${data.transitionCommitment}."
-          }
-        },
-        {
-          "kind": "instructionNode",
-          "name": "withdraw",
-          "optionalAccountStrategy": "programId",
-          "accounts": [
-            {
-              "kind": "instructionAccountNode",
-              "name": "authority",
-              "isWritable": false,
-              "isSigner": true,
-              "isOptional": false,
-              "docs": [
-                "Authority stored in the nonce account, or the nonce account itself if it is not initialized"
-              ],
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Nonce authority"
-              }
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "nonceAccount",
-              "isWritable": true,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "Nonce account to withdraw from"
-              ],
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Nonce account to withdraw from"
-              }
-            },
-            {
-              "kind": "instructionAccountNode",
-              "name": "destination",
-              "isWritable": true,
-              "isSigner": false,
-              "isOptional": false,
-              "docs": [
-                "Account receiving the lamports"
-              ],
-              "display": {
-                "kind": "instructionAccountDisplayNode",
-                "label": "Withdrawal destination"
-              }
-            }
-          ],
-          "arguments": [
-            {
-              "kind": "instructionArgumentNode",
-              "name": "discriminator",
-              "defaultValueStrategy": "omitted",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              },
-              "defaultValue": {
-                "kind": "numberValueNode",
-                "number": 2
-              },
-              "display": {
-                "kind": "structFieldDisplayNode",
-                "skip": "always"
-              }
-            },
-            {
-              "kind": "instructionArgumentNode",
-              "name": "lamports",
-              "type": {
-                "kind": "numberTypeNode",
-                "format": "u64",
-                "endian": "le"
-              }
-            }
-          ],
-          "discriminators": [
-            {
-              "kind": "fieldDiscriminatorNode",
-              "name": "discriminator",
-              "offset": 0
-            }
-          ],
-          "display": {
-            "kind": "instructionDisplayNode",
-            "intent": "Withdraw from nonce account",
-            "interpolatedIntent": "Withdraw ${data.lamports} lamports from nonce account ${accounts.nonceAccount} to ${accounts.destination}"
-          }
-        }
-      ],
-      "errors": [
-        {
-          "kind": "errorNode",
-          "name": "invalidNonceAccount",
-          "code": 0,
-          "message": "The nonce account is malformed or not writable"
-        },
-        {
-          "kind": "errorNode",
-          "name": "authorityMismatch",
-          "code": 1,
-          "message": "The stored authority does not match the passed authority account"
-        },
-        {
-          "kind": "errorNode",
-          "name": "nonceMismatch",
-          "code": 2,
-          "message": "The stored nonce does not match the nonce supplied by the caller"
-        },
-        {
-          "kind": "errorNode",
-          "name": "closeSameSlot",
-          "code": 3,
-          "message": "A nonce account cannot be closed during the same slot it was initialized in"
-        }
-      ]
-    }
-  ]
+  }
 }
