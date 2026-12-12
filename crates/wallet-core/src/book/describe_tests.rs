@@ -13,6 +13,7 @@ fn directory(wallets: Vec<WalletRecord>, book: AddressBook, holdings: Holdings) 
     let data = VaultData {
         wallets,
         selected: None,
+        seeds: Vec::new(),
     };
     Directory::new(&data.summaries(), Arc::new(book), Arc::new(holdings))
 }

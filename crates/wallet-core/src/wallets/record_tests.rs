@@ -347,3 +347,42 @@ fn a_multisig_saved_before_the_rest_of_its_config_was_kept_loads_and_is_filled_i
     assert_eq!(cold, before);
     assert!(cold.kind.squad_members().is_empty());
 }
+
+#[test]
+fn a_wallet_of_an_account_names_it_and_a_standalone_one_writes_nothing_new() {
+    use super::seeds::SeedSource;
+    use crate::ids::SeedId;
+
+    let standalone = WalletRecord::from_keypair_seed("hot", [0xab; 32]);
+    assert_eq!(standalone.source, None);
+    let saved = serde_json::to_value(&standalone).unwrap();
+    assert!(saved.get("source").is_none(), "{saved}");
+
+    let mut made = standalone.clone();
+    made.source = Some(SeedSource {
+        seed: SeedId([0x22; 16]),
+        sub: 1,
+        path: None,
+    });
+    let saved = serde_json::to_value(&made).unwrap();
+    assert_eq!(
+        saved["source"],
+        serde_json::json!({ "seed": "22222222222222222222222222222222", "sub": 1 })
+    );
+    let loaded: WalletRecord = serde_json::from_value(saved).unwrap();
+    assert_eq!(loaded, made);
+    assert_eq!(made.without_secrets().source, made.source);
+}
+
+#[test]
+fn a_key_phrase_with_no_words_writes_none_and_reads_back_empty() {
+    let phrase = KeyPhrase {
+        words: wallet_vault::SecretString(String::new()),
+        index: 3,
+        restored: true,
+    };
+    let saved = serde_json::to_value(&phrase).unwrap();
+    assert_eq!(saved, serde_json::json!({ "index": 3, "restored": true }));
+    let loaded: KeyPhrase = serde_json::from_value(saved).unwrap();
+    assert_eq!(loaded, phrase);
+}

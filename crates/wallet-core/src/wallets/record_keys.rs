@@ -77,6 +77,15 @@ impl WalletRecord {
     pub fn without_secrets(&self) -> WalletRecord {
         let address = self.address();
         let mut copy = self.clone();
+        // The record's own fields hold no secret: a wallet's source names an
+        // account, and no seed.
+        let WalletRecord {
+            id: _,
+            label: _,
+            tags: _,
+            kind: _,
+            source: _,
+        } = &copy;
         // Every field is named, with no `..`: a field added to any kind has
         // to be sorted here into secret or not before this builds.
         match &mut copy.kind {
