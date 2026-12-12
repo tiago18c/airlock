@@ -3811,6 +3811,23 @@ textarea.editor-input:focus { box-shadow: none; }
   margin: 0 -4px;
   padding: 4px;
 }
+/* ---- Add wallet: accounts (seed-accounts U2) ---- */
+/* The choice between an account and words kept with each wallet, with the
+   line that says what it means for the path. */
+.keep-words { display: grid; gap: var(--space-1); }
+.keep-words .hint { margin: 0; }
+/* A number of the list: its name above its path and address. */
+.derive-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+}
+/* A number whose key the account already has: shown, not added again. */
+.derive-row.added { background: var(--surface-2); }
+.derive-row.added .derive-name span:first-child,
+.derive-row.added code { color: var(--text-3); }
+/* ---- end Add wallet: accounts ---- */
 @keyframes fade {
   from { opacity: 0; }
 }

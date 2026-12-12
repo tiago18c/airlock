@@ -1,6 +1,8 @@
 //! What the Add wallet modal keeps while it is open, and saving what it holds.
 
 use super::*;
+use crate::state::forms::AccountRequest;
+use wallet_core::{Bip39Seed, SeedMark, SeedRecord};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::ui) struct DerivedRow {
@@ -15,6 +17,9 @@ pub(in crate::ui) struct DerivedRow {
 pub(in crate::ui) struct SeedAccounts {
     pub(in crate::ui) rows: Vec<DerivedRow>,
     pub(in crate::ui) error: Option<String>,
+    /// The mark of the words and passphrase, which finds their account when
+    /// it is already here.
+    pub(in crate::ui) mark: Option<SeedMark>,
 }
 
 /// Accounts past the first batch, and checkbox flips, for one generation of
@@ -39,12 +44,25 @@ pub(in crate::ui) struct ModalState {
     pub(in crate::ui) words: Signal<usize>,
     /// A derivation path typed by hand is in use.
     pub(in crate::ui) path_custom: Signal<bool>,
+    /// An account is being added: its keys take a moment.
+    pub(in crate::ui) busy: Signal<bool>,
 }
 
 /// Drop extra accounts and checkbox flips. Call when the phrase, passphrase or path changes.
 pub(in crate::ui) fn invalidate_seed(mut tail: Signal<SeedTail>, mut generation: Signal<u64>) {
     generation += 1;
     tail.set(SeedTail::default());
+}
+
+/// The path the accounts of a typed phrase are listed at: the one chosen
+/// when the words are kept with each wallet, and otherwise the one an
+/// account makes its keys at, whose `*` is the number.
+pub(in crate::ui) fn listed_path(keep_words: bool, template: &str) -> &str {
+    if keep_words {
+        template.trim()
+    } else {
+        SOLANA_PATH_TEMPLATE
+    }
 }
 
 /// First batch only. A phrase that is not 12, 15, 18, 21 or 24 words does not
@@ -56,19 +74,83 @@ pub(in crate::ui) fn seed_accounts(
     pass: &str,
     template: &str,
 ) -> SeedAccounts {
+    let none = SeedAccounts {
+        rows: Vec::new(),
+        error: None,
+        mark: None,
+    };
     if mode != AddWalletMode::Seed || creating || !complete_phrase(phrase) {
-        return SeedAccounts {
-            rows: Vec::new(),
-            error: None,
-        };
+        return none;
     }
-    match derive_batch(phrase, pass, template.trim(), 0, DERIVE_BATCH) {
-        Ok(rows) => SeedAccounts { rows, error: None },
+    let mark = Bip39Seed::from_phrase(phrase, pass)
+        .ok()
+        .map(|seed| SeedMark(seed.mark()));
+    match derive_batch(phrase, pass, template, 0, DERIVE_BATCH) {
+        Ok(rows) => SeedAccounts {
+            rows,
+            error: None,
+            mark,
+        },
         Err(err) => SeedAccounts {
-            rows: Vec::new(),
             error: Some(err),
+            ..none
         },
     }
+}
+
+/// The account of `mark` when it is already here.
+pub(in crate::ui) fn account_here(
+    seeds: &[SeedRecord],
+    mark: Option<SeedMark>,
+) -> Option<&SeedRecord> {
+    let mark = mark?;
+    seeds.iter().find(|seed| seed.mark == mark)
+}
+
+/// The numbers ticked in the list, for an account: each row's number is
+/// its `*`.
+pub(in crate::ui) fn ticked_numbers(rows: &[DerivedRow]) -> Vec<u32> {
+    rows.iter()
+        .filter(|row| row.checked)
+        .map(|row| row.index)
+        .collect()
+}
+
+/// Add the account of the words in the form, and the Key of each number
+/// `numbers` names, away from the click: its keys take a moment. The modal
+/// shows it is working, and closes once it is done. The form keeps no word
+/// once the account is made from them.
+pub(in crate::ui) fn save_account(
+    session: Session,
+    form: WalletForm,
+    mut busy: Signal<bool>,
+    numbers: Vec<u32>,
+) {
+    if *busy.peek() {
+        return;
+    }
+    let mut error = form.error;
+    error.set(None);
+    let made_here = *form.creating.peek();
+    let request = AccountRequest {
+        label: form.label.peek().trim().to_string(),
+        numbers,
+        made_here,
+    };
+    busy.set(true);
+    spawn(async move {
+        let added = form.add_account(session, request).await;
+        busy.set(false);
+        match added {
+            Ok(_) => {
+                let mut modal_open = form.modal_open;
+                form.clear();
+                modal_open.set(false);
+                crate::actions::network::start_refresh(session);
+            }
+            Err(err) => error.set(Some(err)),
+        }
+    });
 }
 
 fn complete_phrase(phrase: &str) -> bool {
@@ -281,6 +363,95 @@ mod tests {
         assert_eq!(got.rows.len(), DERIVE_BATCH as usize);
         assert!(got.rows[0].checked);
         assert!(!got.rows[1].checked);
+    }
+
+    #[test]
+    fn an_account_lists_its_numbers_at_its_own_path_whatever_path_was_chosen() {
+        // Words kept with each wallet list at the path chosen.
+        assert_eq!(listed_path(true, " m/44'/501'/0'/0' "), "m/44'/501'/0'/0'");
+        // An account makes its keys at m/44'/501'/n'/0' only.
+        assert_eq!(listed_path(false, "m/44'/501'/0'/0'"), SOLANA_PATH_TEMPLATE);
+        let phrase = wallet_core::new_phrase(12);
+        let got = seed_accounts(
+            AddWalletMode::Seed,
+            false,
+            &phrase,
+            "",
+            listed_path(false, "m/44'/501'/0'/0'"),
+        );
+        let numbers: Vec<u32> = got.rows.iter().map(|row| row.index).collect();
+        assert_eq!(numbers, (0..DERIVE_BATCH).collect::<Vec<_>>());
+        assert_eq!(got.rows[2].path, "m/44'/501'/2'/0'");
+        // Number 0 is ticked to start with, and only it.
+        assert_eq!(ticked_numbers(&got.rows), [0]);
+    }
+
+    #[test]
+    fn the_words_find_their_account_by_its_mark_under_their_passphrase() {
+        let phrase = wallet_core::new_phrase(12);
+        let got = seed_accounts(
+            AddWalletMode::Seed,
+            false,
+            &phrase,
+            "salt",
+            SOLANA_PATH_TEMPLATE,
+        );
+        let seed = Bip39Seed::from_phrase(&phrase, "salt").unwrap();
+        let account = SeedRecord::new("Treasury", &seed, false).unwrap();
+        assert_eq!(got.mark, Some(account.mark));
+        let seeds = vec![account.without_secret()];
+        assert_eq!(
+            account_here(&seeds, got.mark).map(|seed| seed.label.as_str()),
+            Some("Treasury")
+        );
+        // Another passphrase is another account.
+        let other = seed_accounts(
+            AddWalletMode::Seed,
+            false,
+            &phrase,
+            "",
+            SOLANA_PATH_TEMPLATE,
+        );
+        assert!(other.mark.is_some());
+        assert!(account_here(&seeds, other.mark).is_none());
+        // Words still being typed find nothing.
+        let partial = seed_accounts(
+            AddWalletMode::Seed,
+            false,
+            "abandon",
+            "",
+            SOLANA_PATH_TEMPLATE,
+        );
+        assert!(partial.mark.is_none());
+        assert!(account_here(&seeds, partial.mark).is_none());
+    }
+
+    #[test]
+    fn the_numbers_ticked_are_the_ones_added() {
+        let phrase = wallet_core::new_phrase(12);
+        let base = seed_accounts(
+            AddWalletMode::Seed,
+            false,
+            &phrase,
+            "",
+            SOLANA_PATH_TEMPLATE,
+        )
+        .rows;
+        let tail = SeedTail {
+            generation: 1,
+            rows: Vec::new(),
+            flipped: vec![0, 3],
+        };
+        // Number 0 unticked, number 3 ticked.
+        assert_eq!(ticked_numbers(&shown_seed_rows(&base, &tail, 1)), [3]);
+        // Nothing ticked: the form adds number 0's key.
+        let none = SeedTail {
+            generation: 1,
+            rows: Vec::new(),
+            flipped: vec![0],
+        };
+        assert!(ticked_numbers(&shown_seed_rows(&base, &none, 1)).is_empty());
+        assert_eq!(crate::state::forms::numbers_to_add(&[], &[]), [0]);
     }
 
     #[test]

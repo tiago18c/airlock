@@ -4,7 +4,8 @@
 // alone, it opens the app-core tests' vault of the format before accounts,
 // adds a kind and a sub-account to the account it becomes, and shoots the
 // whole list at the window's width and, copied into a frame, at a phone's.
-// See "Driving the desktop app" in AGENTS.md.
+// `add-wallet` shoots each form of the Add wallet dialog, at desktop and at
+// phone width. See "Driving the desktop app" in AGENTS.md.
 //
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
@@ -358,7 +359,7 @@ const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets"]);
+const screens = new Set(["wallets", "add-wallet"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -621,10 +622,12 @@ const WALLETS = {
   add: "Add wallet", // opens the dialog
   existing: "Existing wallet", // the dialog's tab
   seedKind: "Seed phrase", // the kind under it
-  label: "Label", // field
-  phrase: "Seed phrase", // field, a textarea
+  // Where a name changed, the newer is first, so the scenario also runs on a
+  // build from before it.
+  label: ["Account name", "Label"], // field
+  phrase: ["Recovery phrase", "Seed phrase"], // field, a textarea
   derived: ".derive-list .derive-row input[type=checkbox]", // one per account
-  save: "Add selected",
+  save: ["Add account", "Add selected"],
   cancel: "Cancel",
   dialog: ".modal.add-wallet",
   // The list: an account, its heading line, a sub-account and its line, and
@@ -649,10 +652,11 @@ const PHRASE = "abandon ".repeat(23) + "art";
 // A phone's width, for the second shot of the list. The desktop window
 // is never narrower than 720px, so the list is copied into a frame this
 // wide, with the page's own stylesheets, where the phone's rules apply.
-const PHONE = 400;
+const PHONE_WIDTH = 400;
 
 const walletsScreen = async () => {
   const t = JSON.stringify(WALLETS);
+  const first = `const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);`;
   // Open Add wallet on Existing wallet, Seed phrase.
   const openSeedForm = `
     button(t.add).click();
@@ -661,10 +665,11 @@ const walletsScreen = async () => {
     button(t.existing, dialog)?.click();
     await w(300);
     button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
-    if (!await until(() => field(t.phrase, dialog)?.querySelector('textarea'))) return 'no ' + t.phrase + ' field: ' + buttons();
+    if (!await until(() => first(t.phrase, dialog)?.querySelector('textarea'))) return 'no ' + t.phrase + ' field: ' + buttons();
   `;
   const added = await run(`
     const t = ${t};
+    ${first}
     const nav = [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === t.nav);
     if (!nav) return 'no ' + t.nav + ' in ' + buttons();
     nav.click();
@@ -672,8 +677,8 @@ const walletsScreen = async () => {
     // The fixture's seed wallets are of this phrase already.
     if (${fromFixture}) return 'ok';
     ${openSeedForm}
-    type(field(t.label, dialog).querySelector('input'), 'Seed');
-    type(field(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    type(first(t.label, dialog).querySelector('input'), 'Seed');
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
     // The accounts it derives, the first one ticked: tick the second too.
     const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 2 && b; });
     if (!boxes) return 'no derived accounts';
@@ -681,8 +686,8 @@ const walletsScreen = async () => {
     if (!boxes[1].checked) boxes[1].click();
     await w(300);
     const addresses = [...dialog.querySelectorAll('.derive-row code')].map((c) => c.innerText.trim()).filter((s) => !s.startsWith('m/')).slice(0, 2);
-    button(t.save, dialog).click();
-    if (!await until(() => !document.querySelector(t.dialog))) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+    t.save.map((n) => button(n, dialog)).find(Boolean).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
     await w(1000);
     const seen = (a) => document.body.innerText.includes(a.slice(0, 4));
     return addresses.length === 2 && addresses.every(seen) ? 'ok' : 'not seen: ' + addresses.join(', ');
@@ -752,7 +757,7 @@ const walletsScreen = async () => {
     const theme = document.documentElement.getAttribute('data-theme');
     const f = document.createElement('iframe');
     f.id = 'drive-phone';
-    f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE}px;height:3000px;border:0;z-index:99999;background:var(--bg)';
+    f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE_WIDTH}px;height:3000px;border:0;z-index:99999;background:var(--bg)';
     document.body.appendChild(f);
     // Written into a blank frame, which shares the page's origin, so the
     // stylesheets load as they do for the page.
@@ -766,7 +771,7 @@ const walletsScreen = async () => {
     const h = Math.min(3000, f.contentDocument.querySelector('section.page').scrollHeight + 32);
     f.style.height = h + 'px';
     await w(300);
-    return { x: 0, y: 0, width: ${PHONE}, height: h };
+    return { x: 0, y: 0, width: ${PHONE_WIDTH}, height: h };
   `);
   if (frame) {
     writeFileSync(join(out, "wallets-phone.png"), await capture(frame));
@@ -776,6 +781,7 @@ const walletsScreen = async () => {
   await evaluate(top);
   const opened = await run(`
     const t = ${t};
+    ${first}
     ${openSeedForm}
     await w(800);
     return 'ok';
@@ -789,8 +795,163 @@ const walletsScreen = async () => {
   console.log("wallets: wallets.png, wallets-phone.png, wallets-add.png");
 };
 
+// ---- add-wallet: each form of Add wallet, at desktop and at phone width ----
+
+// What the scenario reads in Add wallet. Where a name changed, the newer is
+// first, so the scenario also runs on a build from before it.
+const ADD = {
+  settings: "Settings", // the sidebar's button
+  vectorCard: "Vector wallets", // the Settings card that turns Vector on
+  on: "On",
+  create: "Create new",
+  existing: "Existing wallet",
+  seedKind: "Seed phrase",
+  vectorKind: "Vector",
+  signerKind: "Programmatic signer",
+  source: "Authority key", // the select of where the key comes from
+  account: "account", // its option for an account of this vault
+  scheme: "Scheme",
+  xmss: "XMSS",
+  passphrase: "Passphrase",
+};
+// A phone's width, for the same forms.
+const PHONE = { width: 400, height: 860 };
+// The desktop window is never narrower than this.
+const MIN_WINDOW_WIDTH = 720;
+
+/**
+ * Lay the page out `width` wide in a window that is wider, as WebKitGTK's
+ * inspector cannot size the page under the window's least width: each
+ * stylesheet rule for a width is turned on or off as that width meets it,
+ * and the body is held to the width, with what is fixed placed in it. A
+ * width of null puts everything back.
+ */
+const narrow = (width, height) => evaluate(`(() => {
+  const kept = window.__driveMedia ??= new Map();
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try { rules = sheet.cssRules; } catch { continue; }
+    for (const rule of rules) {
+      if (!rule.media) continue;
+      const was = kept.get(rule) ?? rule.media.mediaText;
+      kept.set(rule, was);
+      const m = /^\\((max|min)-width:\\s*(\\d+)px\\)$/.exec(was.trim());
+      if (${width} === null) rule.media.mediaText = was;
+      else if (m) rule.media.mediaText = (m[1] === 'max' ? ${width} <= +m[2] : ${width} >= +m[2]) ? 'all' : 'not all';
+    }
+  }
+  document.body.style.cssText = ${width} === null ? '' : 'width: ${width}px; height: ${height}px; overflow: hidden; transform: translateZ(0)';
+  return true;
+})()`);
+
+const addWalletScreen = async () => {
+  const pre = `
+    const t = ${JSON.stringify({ ...WALLETS, ...ADD })};
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    const pick = (select, value) => { if (!select || ![...select.options].some((o) => o.value === value)) return false; select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); return true; };
+    const close = async () => { const d = document.querySelector(t.dialog); if (!d) return; button(t.cancel, d)?.click(); await until(() => !document.querySelector(t.dialog)); };
+    const open = async (tab, kind) => {
+      await close();
+      button(t.add).click();
+      const dialog = await until(() => document.querySelector(t.dialog));
+      if (!dialog) return null;
+      button(tab, dialog)?.click();
+      await w(300);
+      button(kind, dialog.querySelector('.segmented') ?? dialog)?.click();
+      await w(500);
+      return dialog;
+    };
+  `;
+  const step = async (name, body) => {
+    const got = await run(`${pre} ${body}`);
+    if (got !== "ok") {
+      console.error(`add-wallet ${name}: ${got}`);
+      stop(1);
+    }
+  };
+  // Vector is off until Settings turns it on, as a person would.
+  await step("vector on", `
+    const nav = (n) => [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === n);
+    nav(t.settings).click();
+    const card = await until(() => [...document.querySelectorAll('h3')].find((h) => h.innerText.trim() === t.vectorCard)?.closest('.card'));
+    if (!card) return 'no ' + t.vectorCard;
+    button(t.on, card).click();
+    await w(500);
+    nav(t.nav).click();
+    return await until(() => button(t.add)) ? 'ok' : 'no ' + t.add;
+  `);
+  const typePhrase = `
+    const dialog = await open(t.existing, t.seedKind);
+    if (!dialog) return 'no dialog';
+    type(first(t.label, dialog).querySelector('input'), 'Treasury');
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    if (!await until(() => dialog.querySelectorAll(t.derived).length >= 2)) return 'no derived accounts';
+    await w(800);
+    // From the passphrase down: the choice of what the words make, and the
+    // numbers or accounts to add.
+    first([t.passphrase], dialog)?.scrollIntoView({ block: 'start' });
+    await w(300);
+  `;
+  const shots = async (suffix, addAccount, clip) => {
+    const shot = async (name) => writeFileSync(join(out, `add-${name}${suffix}.png`), await capture(clip));
+    await step("seed new", `return await open(t.create, t.seedKind) ? 'ok' : 'no dialog';`);
+    await shot("seed-new");
+    await step("seed typed", `${typePhrase} return 'ok';`);
+    await shot("seed-typed");
+    if (addAccount) {
+      await step("add account", `
+        ${typePhrase}
+        const boxes = dialog.querySelectorAll(t.derived);
+        if (!boxes[1].checked) boxes[1].click();
+        await w(300);
+        const save = t.save.map((n) => button(n, dialog)).find(Boolean);
+        if (!save) return 'no save: ' + buttons();
+        save.click();
+        return await until(() => !document.querySelector(t.dialog), 30000) ? 'ok' : 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+      `);
+    }
+    // The same words again: their account is here.
+    await step("seed here", `${typePhrase} return 'ok';`);
+    await shot("seed-here");
+    for (const [kind, name] of [[ADD.vectorKind, "vector"], [ADD.signerKind, "signer"]]) {
+      await step(name, `
+        const dialog = await open(t.existing, ${JSON.stringify(kind)});
+        if (!dialog) return 'no dialog';
+        pick(first([t.source], dialog)?.querySelector('select'), t.account);
+        await w(1500);
+        return 'ok';
+      `);
+      await shot(name);
+    }
+    await step("vector xmss", `
+      const dialog = await open(t.existing, t.vectorKind);
+      if (!dialog) return 'no dialog';
+      if (!pick(first([t.scheme], dialog)?.querySelector('select'), t.xmss)) return 'no ' + t.xmss;
+      await w(300);
+      pick(first([t.source], dialog)?.querySelector('select'), t.account);
+      await w(1500);
+      return 'ok';
+    `);
+    await shot("vector-xmss");
+    await step("close", `await close(); return 'ok';`);
+  };
+  await shots("", true);
+  if (windows || PHONE.width >= MIN_WINDOW_WIDTH) {
+    await resize(PHONE);
+    await shots("-phone", false);
+  } else {
+    await resize({ width: MIN_WINDOW_WIDTH, height: PHONE.height });
+    await narrow(PHONE.width, PHONE.height);
+    await shots("-phone", false, { x: 0, y: 0, ...PHONE });
+    await narrow(null, null);
+  }
+  await resize(VIEW);
+  console.log("add-wallet: add-*.png and add-*-phone.png");
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) await walletsScreen();
+  if (chosen.includes("add-wallet")) await addWalletScreen();
   stop(0);
 }
 
@@ -922,4 +1083,5 @@ for (const name of signing) {
   if (reply?.error?.code !== "rejected") console.log(`${name}: reply ${JSON.stringify(reply)}`);
 }
 if (chosen.includes("wallets")) await walletsScreen();
+if (chosen.includes("add-wallet")) await addWalletScreen();
 stop(0);

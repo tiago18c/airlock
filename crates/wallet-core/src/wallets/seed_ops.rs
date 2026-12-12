@@ -53,6 +53,28 @@ fn made_by_account(scheme: SchemeId) -> Result<(), RosterError> {
     }
 }
 
+/// Whether an XMSS wallet added at `open` comes in restored, signing only a
+/// move to its next key. Fresh only on the device that made the words, the
+/// first time: any other copy may have signed with its key.
+fn xmss_restored(made_here: bool, open: &SubAccount) -> bool {
+    let kind = SeedKind::Vector {
+        scheme: SchemeId::Xmss,
+    };
+    !(made_here && !open.opened.contains(&kind))
+}
+
+impl SeedRecord {
+    /// Whether an XMSS wallet added at number `sub` now would come in
+    /// restored, as [`VaultData::open_kind`] adds it. A number not open yet
+    /// has added nothing.
+    pub fn xmss_comes_restored(&self, sub: u32) -> bool {
+        match self.sub(sub) {
+            Some(open) => xmss_restored(self.made_here, open),
+            None => !self.made_here,
+        }
+    }
+}
+
 impl VaultData {
     fn seed_record(&self, seed: SeedId) -> Result<&SeedRecord, RosterError> {
         self.seeds
@@ -271,10 +293,7 @@ impl VaultData {
                         },
                     );
                     if scheme == SchemeId::Xmss {
-                        // Fresh only on the device that made the words, the
-                        // first time: any other copy may have signed with it.
-                        let restored = !(made_here && !open.opened.contains(&kind));
-                        set_phrase(&mut wallet, restored);
+                        set_phrase(&mut wallet, xmss_restored(made_here, &open));
                     }
                     wallet
                 }

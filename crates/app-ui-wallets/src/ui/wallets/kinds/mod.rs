@@ -19,6 +19,7 @@ use wallet_core::{
     WalletRecord, WalletSigner,
 };
 
+mod account_source;
 mod change_form;
 mod checklist;
 mod contract_row;
@@ -32,6 +33,7 @@ mod switcher;
 mod vector_form;
 mod vector_row;
 
+use account_source::*;
 use change_form::ChangeSection;
 pub(in crate::ui) use checklist::*;
 pub use contract_row::*;

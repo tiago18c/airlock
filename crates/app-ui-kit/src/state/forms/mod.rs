@@ -97,6 +97,7 @@ pub fn use_forms() -> Forms {
             passphrase: use_signal(String::new),
             path_template: use_signal(|| SOLANA_PATH_TEMPLATE.to_string()),
             mode: use_signal(|| AddWalletMode::PrivateKey),
+            keep_words: use_signal(|| false),
             creating: use_signal(|| false),
             error: use_signal(|| None::<String>),
             modal_open: use_signal(|| false),

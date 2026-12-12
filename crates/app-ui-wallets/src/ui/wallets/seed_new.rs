@@ -1,4 +1,6 @@
-//! Create new: a seed phrase made on this device, shown once to be written down.
+//! Create new: a recovery phrase made on this device, shown once to be
+//! written down. By default it makes an account, with the account itself's
+//! key; or it is kept with its wallet, as before accounts.
 
 use super::*;
 
@@ -8,6 +10,7 @@ pub(in crate::ui) fn NewSeedFields(state: ModalState) -> Element {
     let mut secret = session.forms.wallet.secret;
     let mut written = state.written;
     let mut words = state.words;
+    let keep_words = session.forms.wallet.keep_words;
 
     rsx! {
         ol { class: "seed-words",
@@ -45,6 +48,12 @@ pub(in crate::ui) fn NewSeedFields(state: ModalState) -> Element {
                 "Generate again"
             }
         }
+        if !keep_words() {
+            p { class: "note",
+                "These words make every wallet of this account: its key, its signer and its Vector wallets, and those of its sub-accounts. Typing them into another wallet app gives it all of them."
+            }
+        }
+        KeepWordsChoice { state }
         label { class: "check",
             input {
                 r#type: "checkbox",

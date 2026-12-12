@@ -61,6 +61,7 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
     let passphrase = form.passphrase;
     let path_template = form.path_template;
     let mode = form.mode;
+    let keep_words = form.keep_words;
     let creating = form.creating;
     let error = form.error;
     let mut modal_open = form.modal_open;
@@ -74,13 +75,17 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
             !PATH_PRESETS.iter().any(|(path, _)| *path == current)
         }
     });
+    let busy = use_signal(|| false);
     let state = ModalState {
         tail,
         generation,
         written,
         words,
         path_custom,
+        busy,
     };
+    // The words and the passphrase leave with the modal, however it closes.
+    use_drop(move || form.clear());
     // PBKDF2 only once the phrase is a whole mnemonic. Typing the words before
     // that changes nothing here.
     let accounts = use_memo(move || {
@@ -89,9 +94,20 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
             creating(),
             &secret(),
             &passphrase(),
-            &path_template(),
+            listed_path(keep_words(), &path_template()),
         )
     });
+    let seeds = (session.wallets)().seeds.clone();
+    let known = account_here(&seeds, accounts.read().mark)
+        .filter(|_| !keep_words())
+        .map(|seed| (seed.id, seed.label.clone()));
+    let known_label = known.as_ref().map(|(_, label)| label.clone());
+    // Closing waits for an account being added.
+    let mut close = move || {
+        if !busy() {
+            modal_open.set(false);
+        }
+    };
 
     let vector_on = session.vector_offered();
     let devices = session.hardware_offered();
@@ -126,7 +142,7 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
 
     rsx! {
         div { class: "modal-backdrop",
-            onclick: move |_| modal_open.set(false),
+            onclick: move |_| close(),
             div { class: "modal wide add-wallet",
                 onclick: move |e| e.stop_propagation(),
                 div { class: "add-wallet-frame",
@@ -178,7 +194,16 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
                         VectorForm { creating: creating(), on_done: move |_| modal_open.set(false) }
                     } else if kind == AddWalletMode::Squads {
                         SquadsForm { creating: creating(), on_done: move |_| modal_open.set(false) }
-                    } else {
+                    } else if kind == AddWalletMode::Seed && !keep_words() && known.is_none() {
+                        label { "Account name"
+                            input {
+                                r#type: "text",
+                                placeholder: "Treasury",
+                                value: "{label}",
+                                oninput: move |e| label.set(e.value()),
+                            }
+                        }
+                    } else if kind != AddWalletMode::Seed || keep_words() {
                         label { "Label"
                             input {
                                 r#type: "text",
@@ -208,7 +233,7 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
                     }
 
                     if kind == AddWalletMode::Seed && !creating() {
-                        SeedImportFields { state, accounts }
+                        SeedImportFields { state, accounts, known: known.clone() }
                     }
 
                     if let Some(err) = error().or(seed_error) {
@@ -218,11 +243,13 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
                     if kind.imports_a_key() {
                     div { class: "btn-row",
                         button { class: "ghost",
-                            onclick: move |_| modal_open.set(false),
+                            disabled: busy(),
+                            onclick: move |_| close(),
                             "Cancel"
                         }
                         if !creating() {
                             button { class: "ghost",
+                                disabled: busy(),
                                 onclick: move |_| {
                                     form.clear();
                                     path_custom.set(false);
@@ -233,14 +260,33 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
                         }
                         if kind.imports_a_key() {
                             button { class: "primary",
-                                disabled: creating() && !written(),
+                                disabled: (creating() && !written()) || busy(),
                                 onclick: move |_| {
                                     let view = accounts.peek().clone();
                                     let extra = tail.peek().clone();
                                     let rows = shown_seed_rows(&view.rows, &extra, *generation.peek());
-                                    save_wallet(session, form, &rows);
+                                    if kind == AddWalletMode::Seed && !*keep_words.peek() {
+                                        if known.is_none() && label.peek().trim().is_empty() {
+                                            let mut error = form.error;
+                                            error.set(Some("Name the account.".into()));
+                                            return;
+                                        }
+                                        save_account(session, form, busy, ticked_numbers(&rows));
+                                    } else {
+                                        save_wallet(session, form, &rows);
+                                    }
                                 },
-                                if creating() {
+                                if busy() {
+                                    "Adding…"
+                                } else if kind == AddWalletMode::Seed && !keep_words() {
+                                    if creating() {
+                                        "Create account"
+                                    } else if let Some(name) = known_label.clone() {
+                                        "Add to {name}"
+                                    } else {
+                                        "Add account"
+                                    }
+                                } else if creating() {
                                     "Create wallet"
                                 } else if kind == AddWalletMode::Seed {
                                     "Add selected"

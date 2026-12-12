@@ -269,8 +269,12 @@ fn a_hot_wallet_at_the_keys_address_is_taken_into_the_account() {
 fn xmss_comes_in_fresh_once_on_the_device_that_made_the_words() {
     let mut data = VaultData::default();
     let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    assert!(!data.seeds[0].xmss_comes_restored(0));
     let first = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
     assert_eq!(phrase_of(&data, first), Some((0, false, true)));
+    // What a screen says before it adds one agrees with what is added.
+    assert!(data.seeds[0].xmss_comes_restored(0));
+    assert!(!data.seeds[0].xmss_comes_restored(1));
 
     // Removed and added again: its leaves may have signed, so it signs only
     // a move to its next key. The account stays.
@@ -283,6 +287,8 @@ fn xmss_comes_in_fresh_once_on_the_device_that_made_the_words() {
     // Typed in, the words may be in use elsewhere: restored from the start.
     let mut data = VaultData::default();
     let id = data.add_seed("Treasury", &seed(), false).unwrap();
+    assert!(data.seeds[0].xmss_comes_restored(0));
+    assert!(data.seeds[0].xmss_comes_restored(1));
     let typed = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
     assert_eq!(phrase_of(&data, typed), Some((0, true, true)));
 }
