@@ -36,6 +36,7 @@ const LAYERS: &[&[&str]] = &[
         "record_keys",
         "seeds",
         "seed_status",
+        "seed_adopt",
         "vault",
         "listing",
     ],

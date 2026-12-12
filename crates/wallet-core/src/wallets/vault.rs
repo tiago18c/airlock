@@ -40,8 +40,18 @@ impl VaultData {
 /// flat in its record and the offline wallet under another name. Format 2 is
 /// the first with a number: it gave the programmatic signer a protocol.
 /// Format 3 writes secret bytes as base64 instead of a list of numbers.
+/// Format 4 adds accounts: its shape is format 3's with fields that default,
+/// so this shape reads both, and a format 3 vault is grouped into accounts
+/// once, as it is brought up (see `seed_adopt`).
 impl wallet_vault::Document for VaultData {
-    const FORMAT: u32 = 3;
+    const FORMAT: u32 = 4;
+    const READS: u32 = 3;
+
+    fn upgrade(&mut self, from: u32) {
+        if from == 3 {
+            crate::wallets::seed_adopt::adopt_seeds(self);
+        }
+    }
 }
 
 /// The encrypted store of this device's wallets.
@@ -134,5 +144,85 @@ mod tests {
         assert!(!text.contains("zoo"), "{text}");
         let back: VaultData = serde_json::from_str(&text).unwrap();
         assert_eq!(back.seeds, copy.seeds);
+    }
+
+    #[test]
+    fn the_upgrade_leaves_a_record_it_cannot_check_as_it_was() {
+        // Its seed wallet's address is not its words', and its Vector
+        // wallet's words are not a phrase.
+        let mut data: VaultData = serde_json::from_str(FORMAT_3).unwrap();
+        wallet_vault::Document::upgrade(&mut data, 3);
+        assert!(data.seeds.is_empty());
+        assert_eq!(serde_json::to_string(&data).unwrap(), FORMAT_3);
+    }
+
+    /// A document of format `N` as a build of that format wrote it.
+    #[derive(Clone, Default, Serialize, Deserialize)]
+    struct Written<const N: u32>(serde_json::Value);
+
+    impl<const N: u32> wallet_vault::Document for Written<N> {
+        const FORMAT: u32 = N;
+    }
+
+    const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    /// A store holding a vault of format `N`, with one seed wallet of `PHRASE`.
+    fn written<const N: u32>() -> (std::sync::Arc<MemoryStore>, Pubkey) {
+        let seed = crate::keys::derive::Bip39Seed::from_phrase(PHRASE, "").unwrap();
+        let (_, pubkey) = seed.ed25519_at("m/44'/501'/0'/0'").unwrap();
+        let wallet =
+            WalletRecord::from_seed_phrase("Seed", PHRASE, None, "m/44'/501'/0'/0'", pubkey);
+        let store = std::sync::Arc::new(MemoryStore::new());
+        let mut vault: wallet_vault::Vault<_, Written<N>> = wallet_vault::Vault::new(store.clone());
+        vault.create("pw").unwrap();
+        let document = serde_json::json!({ "wallets": [wallet], "selected": wallet.id });
+        vault.change(|data| data.0 = document).unwrap();
+        (store, pubkey)
+    }
+
+    #[test]
+    fn a_format_3_vault_is_grouped_on_unlock_and_saved_as_format_4() {
+        let (store, pubkey) = written::<3>();
+        let mut vault: Vault<_> = Vault::new(store.clone());
+        vault.unlock("pw").unwrap();
+        let data = vault.data().unwrap();
+        assert_eq!(data.seeds.len(), 1);
+        assert!(matches!(
+            data.wallets[0].kind,
+            crate::WalletKind::Keypair { .. }
+        ));
+        assert_eq!(data.wallets[0].address(), Some(pubkey));
+        assert_eq!(data.selected, Some(data.wallets[0].id));
+        vault.lock();
+
+        let mut older: wallet_vault::Vault<_, Written<3>> = wallet_vault::Vault::new(store.clone());
+        assert!(matches!(
+            older.unlock("pw"),
+            Err(wallet_vault::VaultError::OtherFormat {
+                found: 4,
+                expected: 3
+            })
+        ));
+        let mut saved: wallet_vault::Vault<_, Written<4>> = wallet_vault::Vault::new(store);
+        saved.unlock("pw").unwrap();
+        let text = saved.data().unwrap().0.to_string();
+        assert!(
+            !text.contains("abandon") && !text.contains("about"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_format_it_refused_before_is_still_refused_and_left_as_it_is() {
+        use wallet_vault::VaultStore;
+        for (store, found) in [(written::<1>().0, 1), (written::<2>().0, 2)] {
+            let file = store.load().unwrap();
+            let mut vault: Vault<_> = Vault::new(store.clone());
+            assert!(matches!(
+                vault.unlock("pw"),
+                Err(wallet_vault::VaultError::OtherFormat { found: f, expected: 4 }) if f == found
+            ));
+            assert_eq!(store.load().unwrap(), file);
+        }
     }
 }
