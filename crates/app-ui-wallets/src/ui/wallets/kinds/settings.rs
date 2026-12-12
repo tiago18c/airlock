@@ -107,6 +107,9 @@ pub(in crate::ui) fn WalletSettingsDialog(
     let nonce_usable = durable_nonce.is_some() && !nonce_missing;
     let network_words = wallet_core::Cluster::network_words(&network);
     let mut note = use_signal(|| None::<String>);
+    // A Vector wallet whose close from here landed: its account's steps
+    // (Initialize among them) give way to what the close section says.
+    let vector_closed = use_signal(|| false);
     let device = wallet.on_device.zip(wallet.derivation_path.clone());
 
     // What is stored now.
@@ -452,7 +455,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                             }
                         }
                     }
-                    if let (Some((scheme, key, held_by, held_here)), Some(address)) = (vector, kind.as_ref().and_then(WalletKind::vector_account)) {
+                    if let (Some((scheme, key, held_by, held_here)), Some(address), false) = (vector, kind.as_ref().and_then(WalletKind::vector_account), vector_closed()) {
                         h4 { class: "eyebrow", "Account on chain" }
                         VectorFacts { id, address, scheme, shown_key: key, held_by, held_here, state_only: true }
                     }
@@ -460,7 +463,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                         ChangeSection { id, on_done: move |_| on_close.call(()) }
                     }
                     if is_vector && !offline_app && session.vector_offered() {
-                        VectorCloseSection { wallet: wallet.clone(), on_done: move |_| on_close.call(()) }
+                        VectorCloseSection { wallet: wallet.clone(), closed: vector_closed, on_done: move |_| on_close.call(()) }
                     }
                     if let Some(err) = error() {
                         p { class: "error", "{err}" }
@@ -567,7 +570,13 @@ fn account_words(state: CloseAccount) -> String {
 /// its address still holds, Move everything out while anything does, and
 /// Close once nothing does. Read when the dialog opens and on Refresh.
 #[component]
-fn VectorCloseSection(wallet: WalletSummary, on_done: EventHandler<()>) -> Element {
+fn VectorCloseSection(
+    wallet: WalletSummary,
+    /// Set once the account is known to be closed from here.
+    closed: Signal<bool>,
+    on_done: EventHandler<()>,
+) -> Element {
+    let mut closed = closed;
     let session = use_context::<Session>();
     let id = wallet.id;
     let account = wallet
@@ -599,6 +608,7 @@ fn VectorCloseSection(wallet: WalletSummary, on_done: EventHandler<()>) -> Eleme
             let said = crate::actions::wallets::vector_close_state(session, id).await;
             // An answer to an older Refresh is dropped.
             if *turn.peek() == asked {
+                closed.set(matches!(said, Ok(VectorClose::Closed(_))));
                 read.set(Some(said));
                 reading.set(false);
             }

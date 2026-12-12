@@ -5,7 +5,8 @@
 // adds a kind and a sub-account to the account it becomes, and shoots the
 // whole list at the window's width and, copied into a frame, at a phone's.
 // `add-wallet` shoots each form of the Add wallet dialog, at desktop and at
-// phone width. See "Driving the desktop app" in AGENTS.md.
+// phone width, and `vector-close` a Vector wallet's Settings and its Close
+// this wallet section. See "Driving the desktop app" in AGENTS.md.
 //
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
@@ -18,6 +19,14 @@
 // scenario named, every sign request runs; `wallets` runs only when named. The app gets its own vault, webview profile
 // and bridge pipe or socket, so an Airlock already running is left alone.
 // DRIVE_PORT picks the debugging port (9555).
+//
+// `vector-close` turns Vector wallets on in Settings and adds one. On devnet
+// its account was never created, so its Settings are shot as they are. With
+// DRIVE_RPC set to a validator that runs the Vector program and its Ed25519
+// verifier and gives airdrops (solana-test-validator with `--bpf-program`
+// for each, from `node scripts/fetch-programs.mjs`), the app uses that RPC,
+// creates the accounts, and shoots the section with SOL left, emptied, with
+// Close opened, and once the close landed.
 //
 // For before and after screenshots, build `main`, run this into one folder,
 // then build the branch and run it into another. With DRIVE_REVIEW=1 each
@@ -359,7 +368,7 @@ const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -958,9 +967,256 @@ const addWalletScreen = async () => {
   console.log("add-wallet: add-*.png and add-*-phone.png");
 };
 
+// ---- vector-close: a Vector wallet's Settings, and closing it ----
+
+// What the scenario reads in Settings, Add wallet, a wallet's Settings and
+// on Sign. The pull requests that change them change this table.
+const VECTOR = {
+  settingsNav: "Settings",
+  vectorCard: "Vector wallets", // the card's h3, whose On turns them on
+  on: "On",
+  customRpc: "custom", // the cluster select's value
+  rpcUrl: "RPC URL", // field
+  useRpc: "Use this RPC",
+  walletsNav: "Wallets",
+  add: "Add wallet",
+  dialog: ".modal.add-wallet",
+  existing: "Existing wallet",
+  vectorTab: "Vector",
+  label: "Label",
+  authority: "Authority key", // a select: "wallet" is a wallet of this device
+  wallet: "Wallet", // its picker
+  save: "Add Vector wallet",
+  settingsOf: (label) => `Settings of ${label}`, // the gear's aria-label
+  initialize: "Initialize",
+  section: "section.vector-close",
+  close: "Close",
+  closeAndSign: "Close and sign",
+  submit: "Submit",
+  landed: "It landed.",
+  cancel: "Cancel",
+};
+const rpcUrl = process.env.DRIVE_RPC;
+/** Ask the DRIVE_RPC validator for an airdrop of `sol` to `address`. */
+const airdrop = async (address, sol) => {
+  const ask = async (method, params) => (await (await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  })).json()).result;
+  const signature = await ask("requestAirdrop", [address, Math.round(sol * 1e9)]);
+  for (let i = 0; i < 60; i++) {
+    const status = (await ask("getSignatureStatuses", [[signature]]))?.value?.[0];
+    if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") return true;
+    await sleep(500);
+  }
+  return false;
+};
+// The `-phone` shots are sized to `PHONE`. On Linux the window is no narrower
+// than the desktop app's least, 720 px, and WebKitGTK's inspector cannot size
+// the page, so there they are that narrowest window.
+/** Screenshot the open wallet Settings dialog, its section scrolled into view. */
+const shotSettings = async (name, phone = false) => {
+  await evaluate(`(() => { const d = document.querySelector('.wallet-dialog'); const s = document.querySelector(${JSON.stringify(VECTOR.section)}); if (d && s) d.scrollTop = Math.max(0, s.offsetTop - d.offsetTop - 24); else if (d) d.scrollTop = 0; return 1; })()`);
+  await sleep(300);
+  await shotPage(join(out, `${name}${phone ? "-phone" : ""}.png`));
+};
+
+const vectorCloseScreen = async () => {
+  const t = `const t = ${JSON.stringify({ ...VECTOR, settingsOf: undefined })}; const settingsOf = ${VECTOR.settingsOf.toString()};`;
+  const nav = (name) => `[...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === ${JSON.stringify(name)})`;
+  // Turn Vector wallets on, as a person does, and use DRIVE_RPC when set.
+  const turnedOn = await run(`
+    ${t}
+    const nav = ${nav(VECTOR.settingsNav)};
+    if (!nav) return 'no ' + t.settingsNav + ': ' + buttons();
+    nav.click();
+    const card = await until(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === t.vectorCard));
+    if (!card) return 'no ' + t.vectorCard + ' card';
+    button(t.on, card).click();
+    await w(500);
+    if (${JSON.stringify(rpcUrl ?? "")}) {
+      const select = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === t.customRpc));
+      select.value = t.customRpc;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      const url = await until(() => field(t.rpcUrl)?.querySelector('input'));
+      if (!url) return 'no ' + t.rpcUrl + ' field';
+      type(url, ${JSON.stringify(rpcUrl ?? "")});
+      await w(300);
+      button(t.useRpc)?.click();
+      await w(2000);
+    }
+    return 'ok';
+  `);
+  if (turnedOn !== "ok") {
+    console.error(`vector-close: ${turnedOn}`);
+    stop(1);
+  }
+  if (rpcUrl && !(await airdrop(b58encode(payer), 10))) {
+    console.error(`vector-close: no airdrop from ${rpcUrl}`);
+    stop(1);
+  }
+  /** Add a Vector wallet `label` of the Ed25519 key of wallet `keyOf`. */
+  const addVector = async (label, keyOf) => {
+    const added = await run(`
+      ${t}
+      ${nav(VECTOR.walletsNav)}.click();
+      if (!await until(() => button(t.add))) return 'no ' + t.add + ': ' + buttons();
+      button(t.add).click();
+      const dialog = await until(() => document.querySelector(t.dialog));
+      if (!dialog) return 'no dialog';
+      button(t.existing, dialog)?.click();
+      await w(300);
+      const tab = await until(() => button(t.vectorTab, dialog));
+      if (!tab) return 'no ' + t.vectorTab + ' tab: ' + buttons();
+      tab.click();
+      if (!await until(() => field(t.authority, dialog))) return 'no Vector form: ' + buttons();
+      const name = field(t.label, dialog).querySelector('input');
+      type(name, ${JSON.stringify(label)});
+      const authority = field(t.authority, dialog)?.querySelector('select');
+      if (!authority) return 'no ' + t.authority + ' in ' + [...dialog.querySelectorAll('label')].map((l) => l.innerText.split('\\n')[0]).join(' | ');
+      authority.value = 'wallet';
+      authority.dispatchEvent(new Event('change', { bubbles: true }));
+      await w(300);
+      const picker = [...dialog.querySelectorAll('.picker')].find((p) => p.querySelector('label, .picker-label')?.innerText.trim().startsWith(t.wallet));
+      if (picker && !picker.querySelector('.picker-button').innerText.includes(${JSON.stringify(keyOf)})) {
+        picker.querySelector('.picker-button').click();
+        await w(200);
+        [...picker.querySelectorAll('.picker-menu button, .picker-menu [role=option]')].find((b) => b.innerText.includes(${JSON.stringify(keyOf)}))?.click();
+        await w(300);
+      }
+      button(t.save, dialog).click();
+      if (!await until(() => !document.querySelector(t.dialog))) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+      await w(1000);
+      return 'ok';
+    `);
+    if (added !== "ok") {
+      console.error(`vector-close: ${label}: ${added}`);
+      stop(1);
+    }
+  };
+  /** Open the Settings of wallet `label`, and wait for its section to read. */
+  const openSettings = async (label) => run(`
+    ${t}
+    ${nav(VECTOR.walletsNav)}.click();
+    const gear = await until(() => [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === settingsOf(${JSON.stringify(label)}) && visible(b)));
+    if (!gear) return 'no settings of ${label}: ' + buttons();
+    gear.click();
+    if (!await until(() => document.querySelector('.wallet-dialog'))) return 'no dialog';
+    await w(1500);
+    await until(() => !document.querySelector(t.section)?.innerText.includes('Reading'), 20000);
+    await w(500);
+    return 'ok';
+  `);
+  const closeSettings = () => run(`${t} button(t.cancel, document.querySelector('.wallet-dialog'))?.click(); await w(400); return 1;`);
+  /** Sign the transaction on Sign with this device's keys, submit it, and
+   * wait for it to land. */
+  const signAndSubmit = () => run(`
+    ${t}
+    const done = async () => {
+      // Once sent, it lands or says why not: never press again meanwhile.
+      if (!await until(() => document.body.innerText.includes(t.landed) || document.body.innerText.includes('It did not land'), 60000)) return 'no outcome';
+      if (!document.body.innerText.includes(t.landed)) return document.querySelector('.submit-progress')?.innerText ?? 'did not land';
+      await w(1000);
+      [...document.querySelectorAll('.submit-progress button')].find((b) => visible(b) && /Close|Done|Hide/.test(b.innerText))?.click();
+      await w(500);
+      return 'ok';
+    };
+    for (let i = 0; i < 40; i++) {
+      if (document.querySelector('.submit-progress')) return await done();
+      const enabled = [...document.querySelectorAll('button')].filter((b) => visible(b) && !b.disabled && !b.closest('nav'));
+      const submit = enabled.find((b) => b.innerText.trim() === t.submit);
+      const sign = enabled.find((b) => /^Sign( transaction| authorization)?( and submit)?( \\(\\d+\\))?$/.test(b.innerText.trim()));
+      (submit ?? sign)?.click();
+      await w(1500);
+    }
+    return 'not sent: ' + buttons();
+  `);
+  const must = (what, said) => {
+    if (said !== "ok") {
+      console.error(`vector-close: ${what}: ${said}`);
+      stop(1);
+    }
+  };
+
+  await addVector("Vector", "Main");
+  must("settings", await openSettings("Vector"));
+  await shotSettings("vector-settings-new");
+  if (!rpcUrl) {
+    await closeSettings();
+    console.log("vector-close: vector-settings-new.png (no DRIVE_RPC: the account is not created)");
+    return;
+  }
+  // Create the account, then leave SOL at the wallet's address.
+  must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
+  must("initialize", await signAndSubmit());
+  // The wallet's address, as its card shows it.
+  const vectorAddress = await run(`
+    ${nav(VECTOR.walletsNav)}.click();
+    await w(1000);
+    const name = [...document.querySelectorAll('main *, section *')].find((e) => e.children.length === 0 && e.innerText?.trim() === 'Vector' && !e.closest('nav, header, button, .modal'));
+    let card = name;
+    while (card && !card.querySelector('code')) card = card.parentElement;
+    const shown = card?.querySelector('code')?.innerText.trim();
+    return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(shown ?? '') ? shown : null;
+  `);
+  if (!vectorAddress) console.log("vector-close: the wallet's address was not found on its card; no SOL left at it");
+  else await airdrop(vectorAddress, 0.25);
+  must("settings", await openSettings("Vector"));
+  await shotSettings("vector-close-holds");
+  await resize(PHONE);
+  await shotSettings("vector-close-holds", true);
+  await resize(VIEW);
+  await closeSettings();
+
+  // A second wallet, created and left empty, then closed.
+  const other = await run(`
+    button('${VECTOR.add}').click();
+    const dialog = await until(() => document.querySelector('${VECTOR.dialog}'));
+    button('Private key', dialog)?.click();
+    await w(300);
+    type(field('Label', dialog).querySelector('input'), 'Other');
+    type(field('Private key', dialog).querySelector('textarea'), '${Buffer.alloc(32, 2).toString("hex")}');
+    await w(300);
+    button('Save wallet', dialog).click();
+    return await until(() => !document.querySelector('${VECTOR.dialog}')) ? 'ok' : 'dialog stayed open';
+  `);
+  must("second key", other);
+  // It pays for its own Vector wallet: the authority key pays unless another is chosen.
+  const otherKey = crypto.createPublicKey(crypto.createPrivateKey({
+    key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 2)]),
+    format: "der",
+    type: "pkcs8",
+  })).export({ format: "der", type: "spki" }).subarray(-32);
+  await airdrop(b58encode(otherKey), 2);
+  await addVector("Emptied", "Other");
+  must("settings", await openSettings("Emptied"));
+  must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
+  must("initialize", await signAndSubmit());
+  // The program closes it only in a later slot than it was created in.
+  await sleep(2000);
+  must("settings", await openSettings("Emptied"));
+  await shotSettings("vector-close-empty");
+  must("close", await run(`${t} button(t.close, document.querySelector(t.section))?.click(); await w(800); return 'ok';`));
+  await shotSettings("vector-close-confirm");
+  await resize(PHONE);
+  await shotSettings("vector-close-confirm", true);
+  await resize(VIEW);
+  must("close", await run(`${t} button(t.closeAndSign, document.querySelector(t.section))?.click(); await w(2000); return document.querySelector(t.section)?.querySelector('.error')?.innerText ?? 'ok';`));
+  must("close", await signAndSubmit());
+  must("settings", await openSettings("Emptied"));
+  await shotSettings("vector-close-closed");
+  await resize(PHONE);
+  await shotSettings("vector-close-closed", true);
+  await resize(VIEW);
+  await closeSettings();
+  console.log("vector-close: vector-settings-new, vector-close-holds, vector-close-empty, vector-close-confirm, vector-close-closed");
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) await walletsScreen();
   if (chosen.includes("add-wallet")) await addWalletScreen();
+  if (chosen.includes("vector-close")) await vectorCloseScreen();
   stop(0);
 }
 
@@ -1093,4 +1349,5 @@ for (const name of signing) {
 }
 if (chosen.includes("wallets")) await walletsScreen();
 if (chosen.includes("add-wallet")) await addWalletScreen();
+if (chosen.includes("vector-close")) await vectorCloseScreen();
 stop(0);
