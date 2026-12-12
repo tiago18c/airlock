@@ -109,7 +109,6 @@ export const FILES = {
   "ed25519-programmatic-signer.json": {
     program: "Ed25519 programmatic signer",
     project: "solana-program/ed25519-programmatic-signer",
-    also: { text: "then brought to that repository's IDL at `2b2cc7f`" },
   },
   "squads-clear-signing.json": { program: "Squads clear signing", project: "tiago18c/squads-cs-poc" },
   "squads-multisig.json": { program: "Squads v4 multisig", project: "Squads-Protocol/v4" },

@@ -17,7 +17,7 @@
 //! them. A vote through a programmatic signer or a Vector wallet is rebuilt
 //! for that wallet again around the checks, from the instructions as they
 //! were before its first rebuild (`wallet_core::plain_approval`), and the
-//! checks move into its `Submit` or `Passthrough` beside the vote.
+//! checks move into its `Execute` or `Passthrough` beside the vote.
 //!
 //! What is carried is read from the node again here, not taken from what a
 //! screen or a context note showed, and checked the way
@@ -263,7 +263,7 @@ pub async fn build_with_checks(
             compile_with_checks(fee_payer, &tx.budget, &instructions, tx.lifetime).map_err(size)?;
         let unwrapped = decode_v1_transaction(&unwrapped).map_err(FlowError::refused)?;
         // Reads the wallets' accounts, moves to a fresh blockhash and fits
-        // the limits, as the first rebuild did. The `Submit` or the
+        // the limits, as the first rebuild did. The `Execute` or the
         // `Advance` makes it larger, so it may not fit where the plain list
         // did.
         let (adapted, height) =
@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn a_vote_through_a_keyless_wallet_needs_its_rebuild_plan() {
-        use wallet_core::programmatic::{programmatic_signer_address, ExecutorNonce};
+        use wallet_core::programmatic::{programmatic_signer_address, SignerNonce};
         let authority = pk(20);
         let member = programmatic_signer_address(&authority);
         let plain = compile_v1(
@@ -858,7 +858,7 @@ mod tests {
         let wrapped = wallet_core::relay::wrap_for_programmatic(
             &decode_v1_transaction(&plain).unwrap(),
             &[authority],
-            ExecutorNonce {
+            SignerNonce {
                 account: pk(22),
                 authority: member,
                 value: solana_hash::Hash::new_from_array([3; 32]),
@@ -869,7 +869,7 @@ mod tests {
         .unwrap();
         let tx = decode_v1_transaction(&wrapped).unwrap();
         let rpc = node(&[payment()]);
-        // A program that took no check inside a `Submit` would say so.
+        // A program that took no check inside an `Execute` would say so.
         let top_only = ClearSigningAccepts {
             in_submit: false,
             ..DEPLOYED

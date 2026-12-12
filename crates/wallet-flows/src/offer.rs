@@ -244,7 +244,7 @@ pub enum CheckBlock {
     SeveralVotes,
     /// The member votes through a wallet without a key, a programmatic
     /// signer or a Vector wallet, and the program does not take a check
-    /// inside that wallet's `Submit` or `Passthrough`. The one deployed on
+    /// inside that wallet's `Execute` or `Passthrough`. The one deployed on
     /// devnet takes both.
     Authorization,
 }
@@ -445,7 +445,7 @@ mod tests {
         }
     }
 
-    /// `open` with every vote run by a programmatic signer's `Submit`.
+    /// `open` with every vote run by a programmatic signer's `Execute`.
     fn in_submit(open: wallet_core::OpenApproval) -> wallet_core::OpenApproval {
         let votes = open
             .votes

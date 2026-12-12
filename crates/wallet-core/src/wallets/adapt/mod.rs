@@ -35,7 +35,7 @@ use crate::error::BuildError;
 use crate::ids::WalletId;
 use crate::tx::builder::compile_message;
 use crate::tx::decode::{decode_v1_transaction, DecodedTx};
-use crate::wallets::programmatic::{ExecutorNonce, EXECUTOR_NONCE_PROGRAM_ID};
+use crate::wallets::programmatic::{SignerNonce, ED25519_SIGNER_PROGRAM_ID};
 use crate::wallets::proposals::MemberKind;
 use crate::wallets::record::{Protocol, WalletKind, WalletRecord};
 use crate::wallets::relay::{
@@ -232,7 +232,7 @@ struct PlannedMember {
     kind: MemberKind,
     vector: Option<VectorPlan>,
     programmatic: Option<ProgrammaticPlan>,
-    /// Its executor nonce, when it has one.
+    /// Its signer nonce, when it has one.
     nonce: Option<Pubkey>,
 }
 

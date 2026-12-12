@@ -107,7 +107,7 @@ fn the_chosen_members_are_the_acting_one_and_then_the_rows_list_as_the_chain_kno
     assert_eq!(chosen_members(&wallets, team_id, &on_chain), want);
 
     // A nonce account on the signer is seen.
-    signer.kind.set_executor_nonce(Some(pk(30)));
+    signer.kind.set_signer_nonce(Some(pk(30)));
     wallets[1] = signer.clone();
     assert_eq!(chosen_members(&wallets, team_id, &on_chain)[3].kind, SIGNER);
 
@@ -192,7 +192,7 @@ fn two_members_of_a_two_of_two_approve_and_execute_with_the_acting_member_first(
 fn programmatic_and_vector_members_finish_a_proposal_together() {
     // Both protocols share one transaction: programmatic authorities sign
     // first, then Vector keys. The programmatic member executes, so its vote
-    // comes last, next to its execute in the same `Submit`.
+    // comes last, next to its execute in the same `Execute`.
     let mixed = [member(10, SIGNER), member(11, VECTOR)];
     assert_eq!(
         offer(2, &[], &mixed, None),
@@ -211,7 +211,7 @@ fn programmatic_and_vector_members_finish_a_proposal_together() {
         pk(11)
     );
     // The Vector member executes, so the programmatic vote goes first: one
-    // `Submit`, then one `Passthrough` for the Vector vote and execute.
+    // `Execute`, then one `Passthrough` for the Vector vote and execute.
     let three = [member(10, VECTOR), member(11, SIGNER), member(12, VECTOR)];
     assert_eq!(
         offer(2, &[], &three, None).unwrap().voters,

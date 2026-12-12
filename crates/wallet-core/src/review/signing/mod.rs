@@ -3,7 +3,7 @@
 //!
 //! Two kinds of signature can be asked for. A *transaction* signature covers
 //! the whole message. An *authorization* signature covers the message inside a
-//! programmatic signer's `Submit`, or for a Vector account the message of
+//! programmatic signer's `Execute`, or for a Vector account the message of
 //! its advance (every instruction but the signers' `Verify`s, and every
 //! signer's nonce), and is stored in the transaction's data. So
 //! authorizations are signed first, and a transaction signature is only worth
@@ -243,7 +243,7 @@ impl SigningStatus {
 /// The keys this device holds, as far as signing a transaction goes.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LocalKeys<'a> {
-    /// Keys that sign the transaction or a `Submit`.
+    /// Keys that sign the transaction or an `Execute`.
     pub keys: &'a [Pubkey],
     /// Vector accounts whose key is on this device.
     pub vector: &'a [Pubkey],
@@ -361,7 +361,7 @@ pub fn signing_status_in(tx: &DecodedTx, local: &LocalKeys, ctx: &AuthContext) -
     };
     let is_vector =
         |line: &SignerLine| matches!(line.key, SignerKey::Authority(AuthorityId::Vector(_)));
-    // A programmatic `Submit` has to be signed before any Vector key: the
+    // A programmatic `Execute` has to be signed before any Vector key: the
     // Vector message covers those signatures.
     let submit_open = lines.iter().any(|line| {
         matches!(line.key, SignerKey::Authority(AuthorityId::Ed25519(_)))
@@ -462,7 +462,7 @@ pub fn sign_locally_in(
 
 /// [`sign_locally_in`], remembering XMSS salts in `cache`.
 /// Every key `wire` asks for a signature: its signers, and the authority of each
-/// `Submit` it carries. A Vector account's key is not here: it comes from the
+/// `Execute` it carries. A Vector account's key is not here: it comes from the
 /// account's wallet.
 ///
 /// Building a signer can run a seed phrase's derivation, and leaves a key in memory

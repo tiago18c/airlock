@@ -390,12 +390,10 @@ fn an_imported_idl_takes_over_from_the_embedded_one_and_says_so() {
 }
 
 /// A hot wallet relays what a programmatic signer authorized: storing a
-/// payment for a Squads vault. The payment is three levels down.
+/// payment for a Squads vault. The payment is two levels down.
 #[test]
 fn instructions_inside_instructions_are_opened_and_explained() {
-    use crate::wallets::programmatic::{
-        programmatic_signer_address, ExecutorNonce, MESSAGE_EXECUTOR_PROGRAM_ID,
-    };
+    use crate::wallets::programmatic::{programmatic_signer_address, SignerNonce};
     use crate::wallets::relay::wrap_for_programmatic;
     use crate::wallets::squads::Squad;
 
@@ -416,7 +414,7 @@ fn instructions_inside_instructions_are_opened_and_explained() {
     let wrapped = wrap_for_programmatic(
         &decode_v1_transaction(&built.wire).unwrap(),
         &[authority],
-        ExecutorNonce {
+        SignerNonce {
             account: pk(8),
             authority: member,
             value: Hash::new_from_array([3; 32]),
@@ -440,17 +438,14 @@ fn instructions_inside_instructions_are_opened_and_explained() {
                 signed: false,
             }],
             forwarded: vec![hot],
+            nonce_account: pk(8),
+            nonce_authority: member,
+            nonce_value: Hash::new_from_array([3; 32]),
         }
     );
-    let execute = &submit.instructions[0];
-    assert_eq!(execute.program_id, MESSAGE_EXECUTOR_PROGRAM_ID);
-    let execution = execute.inner.as_ref().unwrap();
-    assert!(matches!(
-        execution.kind,
-        InnerKind::Execution { nonce_account, nonce_authority, .. }
-            if nonce_account == pk(8) && nonce_authority == member
-    ));
-    let store_tx = &execution.instructions[0];
+    // `ConsumeNonce` is read into the nonce above, and is not listed.
+    assert_eq!(submit.instructions.len(), 1);
+    let store_tx = &submit.instructions[0];
     assert_eq!(store_tx.program_id, squad.program.program_id());
     let worded = store_tx.idl.as_ref().unwrap();
     assert_eq!(
@@ -496,7 +491,6 @@ fn instructions_inside_instructions_are_opened_and_explained() {
         listed,
         vec![
             ED25519_SIGNER_PROGRAM_ID,
-            MESSAGE_EXECUTOR_PROGRAM_ID,
             squad.program.program_id(),
             SYSTEM_PROGRAM_ID,
         ]

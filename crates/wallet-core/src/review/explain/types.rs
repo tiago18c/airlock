@@ -195,14 +195,12 @@ pub struct AuthorizingKey {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InnerKind {
-    /// A programmatic signer's `Submit`: what the authorities sign.
+    /// A programmatic signer's `Execute`: what the authorities sign, and
+    /// what runs once the nonce is consumed.
     Authorization {
         authorities: Vec<AuthorizingKey>,
         /// Ordinary keys that sign the transaction and are passed along.
         forwarded: Vec<Pubkey>,
-    },
-    /// The executor's `Execute`: what runs once the nonce is consumed.
-    Execution {
         nonce_account: Pubkey,
         nonce_authority: Pubkey,
         nonce_value: Hash,

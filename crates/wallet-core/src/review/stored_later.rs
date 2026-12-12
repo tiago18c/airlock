@@ -6,7 +6,7 @@
 //! transaction also executes it, its own simulation says nothing of what
 //! they do, so Review and Sign simulates them too (see
 //! `squads::VaultRun`). They are found at any depth this app wraps them in
-//! for a member without a key: a programmatic signer's `Submit`, a Vector
+//! for a member without a key: a programmatic signer's `Execute`, a Vector
 //! `Passthrough`. What a stored transaction carries is not looked into: it
 //! runs some other time. A change to the multisig itself holds actions, not
 //! instructions, and a transaction stored through a buffer or as a batch is

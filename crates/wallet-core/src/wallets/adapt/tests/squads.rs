@@ -372,12 +372,14 @@ fn a_multisig_whose_member_is_a_programmatic_signer_takes_both_steps() {
         assert_eq!(signer_keys(&rebuilt), vec![d.payer.pubkey()]);
         assert!(is_plain_account(&rebuilt, &vault));
         assert!(is_plain_account(&rebuilt, &d.address));
-        // Submit carries Execute, which carries the four Squads steps,
+        // The signer's Execute carries the four Squads steps,
         // the first of which stores the site's instructions.
-        let submission = Submission::parse(&rebuilt.instructions[0].data).unwrap();
-        let run = Execution::parse(&submission.execute().unwrap())
-            .unwrap()
-            .instructions();
+        let submission = Submission::parse_parts(
+            &rebuilt.instructions[0].accounts,
+            &rebuilt.instructions[0].data,
+        )
+        .unwrap();
+        let run = submission.instructions();
         assert_eq!(run.len(), 4);
         let stored = StoredTransaction::parse(&run[0]).unwrap();
         assert_eq!(stored.instructions, tx.native_instructions());
@@ -419,7 +421,7 @@ pub(super) fn add_hot(d: &mut Desk, label: &str) -> (KeypairSigner, WalletId) {
 }
 
 /// A programmatic member that creates and would execute cannot have another
-/// member's vote between its instructions: they share one `Submit`, which
+/// member's vote between its instructions: they share one `Execute`, which
 /// would run its execute before that vote. Another member executes.
 #[test]
 fn a_programmatic_creator_leaves_execute_to_a_member_after_its_authorization() {
@@ -452,14 +454,16 @@ fn a_programmatic_creator_leaves_execute_to_a_member_after_its_authorization() {
             adapted.steps[0]
         );
 
-        // The `Submit` runs create, propose and the programmatic vote. The
+        // The `Execute` runs create, propose and the programmatic vote. The
         // other vote, then execute, follow it at the top level.
         let rebuilt = decode_v1_transaction(&adapted.wire).unwrap();
         assert_eq!(rebuilt.instructions.len(), 3, "{program:?}");
-        let submission = Submission::parse(&rebuilt.instructions[0].data).unwrap();
-        let run = Execution::parse(&submission.execute().unwrap())
-            .unwrap()
-            .instructions();
+        let submission = Submission::parse_parts(
+            &rebuilt.instructions[0].accounts,
+            &rebuilt.instructions[0].data,
+        )
+        .unwrap();
+        let run = submission.instructions();
         assert_eq!(run.len(), 3, "{program:?}");
         // A message flags an account once for all its instructions, so
         // compare what each does and who signs it.

@@ -1,8 +1,8 @@
-//! Reading a `Submit` instruction back: who signs it and what it runs.
+//! Reading an `Execute` instruction back: who signs it and what it runs.
 
 use super::*;
 
-/// One signer of a `Submit`, as its data states it.
+/// One signer of an `Execute`, as its data states it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SubmitSigner {
     pub pubkey: Pubkey,
@@ -11,7 +11,7 @@ pub struct SubmitSigner {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubmitRole {
-    /// An ordinary key. It signs the transaction that carries the `Submit`.
+    /// An ordinary key. It signs the transaction that carries the `Execute`.
     Forwarded,
     /// A key that signs the authorization message. Its derived address is
     /// what the wrapped instructions see as the signer.
@@ -23,63 +23,126 @@ pub enum SubmitRole {
     },
 }
 
-/// A `Submit` instruction read back from its data.
+/// An `Execute` instruction read back from its accounts and data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Submission {
+    /// The authorities and the forwarded signers. A key that is both is here
+    /// twice. The derived addresses are signers of the message too, and are
+    /// not listed.
     pub signers: Vec<SubmitSigner>,
-    /// What the authorities sign.
+    /// What the authorities sign: `ConsumeNonce`, then what runs.
     pub message: v1::Message,
     /// The exact bytes they sign.
     pub signing_bytes: Vec<u8>,
 }
 
 impl Submission {
-    /// Read the data of an instruction to the signer program. `None` when it
-    /// is not a well-formed `Submit`.
-    pub fn parse(data: &[u8]) -> Option<Self> {
-        let (&tag, rest) = data.split_first()?;
-        let (&count, _) = rest.split_first()?;
-        if tag != SUBMIT_TAG {
-            return None;
-        }
-        let mut at = 2;
-        let mut places = Vec::with_capacity(usize::from(count));
-        for _ in 0..count {
-            match *data.get(at)? {
-                0 => {
-                    places.push(None);
-                    at += 1;
-                }
-                1 => {
-                    data.get(at + 1..at + 1 + SIGNATURE_BYTES)?;
-                    places.push(Some(at + 1));
-                    at += 1 + SIGNATURE_BYTES;
-                }
-                _ => return None,
-            }
-        }
-        let signing_bytes = data.get(at..)?.to_vec();
-        let message = parse_message(&signing_bytes)?;
-        if usize::from(message.header.num_required_signatures) != places.len() {
-            return None;
-        }
-        let signers = message
-            .account_keys
+    /// Read an instruction to the signer program. `None` when it is not a
+    /// well-formed `Execute`.
+    pub fn parse(instruction: &Instruction) -> Option<Self> {
+        let keys: Vec<Pubkey> = instruction
+            .accounts
             .iter()
-            .zip(places)
-            .map(|(pubkey, place)| SubmitSigner {
-                pubkey: *pubkey,
-                role: match place {
-                    None => SubmitRole::Forwarded,
-                    Some(offset) => SubmitRole::Authority {
-                        signed: Signature::try_from(&data[offset..offset + SIGNATURE_BYTES])
-                            .is_ok_and(|signature| {
-                                signature.verify(pubkey.as_ref(), &signing_bytes)
-                            }),
-                        offset,
+            .map(|meta| meta.pubkey)
+            .collect();
+        Self::parse_parts(&keys, &instruction.data)
+    }
+
+    /// [`Self::parse`], from the instruction's account keys and its data.
+    pub fn parse_parts(keys: &[Pubkey], data: &[u8]) -> Option<Self> {
+        let mut read = Reader { data, at: 0 };
+        if read.byte()? != EXECUTE_TAG {
+            return None;
+        }
+        let mut places = Vec::new();
+        for _ in 0..read.byte()? {
+            let index = read.byte()?;
+            let offset = read.at;
+            let signature = <[u8; SIGNATURE_BYTES]>::try_from(read.take(SIGNATURE_BYTES)?).ok()?;
+            places.push((index, offset, signature));
+        }
+        let count = usize::from(read.byte()?);
+        let relay = read.take(count)?.to_vec();
+        let header = read.take(3)?;
+        let header = MessageHeader {
+            num_required_signatures: header[0],
+            num_readonly_signed_accounts: header[1],
+            num_readonly_unsigned_accounts: header[2],
+        };
+        let nonce = Hash::new_from_array(read.take(32)?.try_into().ok()?);
+        let mut instructions = Vec::new();
+        for _ in 0..read.byte()? {
+            let program_id_index = read.byte()?;
+            let len = read.short_len()?;
+            let accounts = read.take(len)?.to_vec();
+            let len = read.short_len()?;
+            let data = read.take(len)?.to_vec();
+            instructions.push(CompiledInstruction {
+                program_id_index,
+                accounts,
+                data,
+            });
+        }
+
+        let message = v1::Message::new(
+            header,
+            TransactionConfig::empty(),
+            nonce,
+            keys.to_vec(),
+            instructions,
+        );
+        message.validate().ok()?;
+        // Nothing after the instructions, and every length written the one
+        // way the program writes it.
+        let signatures: Vec<_> = places
+            .iter()
+            .map(|(index, _, signature)| (*index, *signature))
+            .collect();
+        if execute_data(&signatures, &relay, &message) != data {
+            return None;
+        }
+        let required = usize::from(header.num_required_signatures);
+        let distinct = |indexes: Vec<u8>| {
+            indexes.iter().all(|index| usize::from(*index) < required)
+                && indexes.iter().collect::<BTreeSet<_>>().len() == indexes.len()
+        };
+        if !distinct(signatures.iter().map(|(index, _)| *index).collect())
+            || !distinct(relay.clone())
+        {
+            return None;
+        }
+        let consume = message.instructions.first()?;
+        let [authority, account] = consume.accounts[..] else {
+            return None;
+        };
+        if message
+            .account_keys
+            .get(usize::from(consume.program_id_index))
+            != Some(&ED25519_SIGNER_PROGRAM_ID)
+            || consume.data != [CONSUME_NONCE_TAG]
+            || !message.is_signer(usize::from(authority))
+            || !is_writable(&message, usize::from(account))
+        {
+            return None;
+        }
+
+        let signing_bytes = message.serialize();
+        let signers = places
+            .iter()
+            .map(|(index, offset, signature)| {
+                let pubkey = message.account_keys[usize::from(*index)];
+                SubmitSigner {
+                    pubkey,
+                    role: SubmitRole::Authority {
+                        signed: Signature::from(*signature).verify(pubkey.as_ref(), &signing_bytes),
+                        offset: *offset,
                     },
-                },
+                }
             })
+            .chain(relay.iter().map(|index| SubmitSigner {
+                pubkey: message.account_keys[usize::from(*index)],
+                role: SubmitRole::Forwarded,
+            }))
             .collect();
         Some(Self {
             signers,
@@ -96,55 +159,86 @@ impl Submission {
         })
     }
 
-    /// The executor call the authorities sign for.
-    pub fn execute(&self) -> Option<Instruction> {
-        message_instructions(&self.message).into_iter().next()
-    }
-}
-
-/// An executor `Execute` read back: the nonce it consumes and what it runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Execution {
-    pub nonce_authority: Pubkey,
-    pub nonce_account: Pubkey,
-    /// The nonce value the message was signed against.
-    pub nonce_value: Hash,
-    pub message: v1::Message,
-}
-
-impl Execution {
-    /// Read an instruction to the executor program. `None` when it is not a
-    /// well-formed `Execute`.
-    pub fn parse(instruction: &Instruction) -> Option<Self> {
-        if instruction.program_id != MESSAGE_EXECUTOR_PROGRAM_ID {
-            return None;
+    /// The nonce the message was signed against: its account and authority
+    /// from `ConsumeNonce`, its value from the message's lifetime field.
+    pub fn nonce(&self) -> SignerNonce {
+        let consume = &self.message.instructions[0];
+        SignerNonce {
+            account: self.message.account_keys[usize::from(consume.accounts[1])],
+            authority: self.message.account_keys[usize::from(consume.accounts[0])],
+            value: self.message.lifetime_specifier,
         }
-        let (&tag, bytes) = instruction.data.split_first()?;
-        if tag != EXECUTE_TAG {
-            return None;
-        }
-        let message = parse_message(bytes)?;
-        Some(Self {
-            nonce_authority: instruction.accounts.first()?.pubkey,
-            nonce_account: instruction.accounts.get(1)?.pubkey,
-            nonce_value: message.lifetime_specifier,
-            message,
-        })
     }
 
+    /// What the program runs once the signatures hold: every instruction
+    /// after `ConsumeNonce`, with its accounts resolved and flagged as the
+    /// program passes them on. An authority signs the message only, so its
+    /// own key is no signer of what runs unless it also signs the relay
+    /// transaction.
     pub fn instructions(&self) -> Vec<Instruction> {
-        message_instructions(&self.message)
+        let forwarded = |key: &Pubkey| {
+            self.signers
+                .iter()
+                .any(|signer| signer.pubkey == *key && signer.role == SubmitRole::Forwarded)
+        };
+        let message_only: Vec<Pubkey> = self
+            .authorities()
+            .map(|(key, _)| key)
+            .filter(|key| !forwarded(key))
+            .collect();
+        let mut instructions = message_instructions(&self.message);
+        instructions.remove(0);
+        for meta in instructions
+            .iter_mut()
+            .flat_map(|instruction| &mut instruction.accounts)
+        {
+            meta.is_signer &= !message_only.contains(&meta.pubkey);
+        }
+        instructions
     }
 }
 
-/// Write `signature` into the place `authority` has in a `Submit`'s data.
-/// The signature is checked against the authorization message first.
+struct Reader<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+        let bytes = self.data.get(self.at..self.at.checked_add(len)?)?;
+        self.at += len;
+        Some(bytes)
+    }
+
+    fn byte(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+
+    /// A compact u16 length. One written in more bytes than it needs is
+    /// refused later, when the data is written again and compared.
+    fn short_len(&mut self) -> Option<usize> {
+        let mut len = 0usize;
+        for shift in [0, 7, 14] {
+            let byte = self.byte()?;
+            len |= usize::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(len);
+            }
+        }
+        None
+    }
+}
+
+/// Write `signature` into the place `authority` has in the data of an
+/// `Execute` whose accounts are `keys`. The signature is checked against the
+/// authorization message first.
 pub fn fill_submit_signature(
+    keys: &[Pubkey],
     data: &mut [u8],
     authority: &Pubkey,
     signature: &Signature,
 ) -> Result<(), ProgrammaticError> {
-    let submission = Submission::parse(data).ok_or(ProgrammaticError::NotASubmit)?;
+    let submission = Submission::parse_parts(keys, data).ok_or(ProgrammaticError::NotAnExecute)?;
     let offset = submission
         .signers
         .iter()
@@ -158,17 +252,6 @@ pub fn fill_submit_signature(
     }
     data[offset..offset + SIGNATURE_BYTES].copy_from_slice(signature.as_ref());
     Ok(())
-}
-
-/// A v1 message from its prefixed bytes. Refuses bytes that do not serialize
-/// back to themselves, so nothing can hide after the message.
-pub(super) fn parse_message(bytes: &[u8]) -> Option<v1::Message> {
-    let (&prefix, body) = bytes.split_first()?;
-    if prefix != v1::V1_PREFIX {
-        return None;
-    }
-    let message = v1::deserialize(body).ok()?;
-    (message.serialize() == bytes).then_some(message)
 }
 
 /// Every instruction of `message` with its accounts resolved and flagged.
@@ -199,29 +282,4 @@ pub fn message_instructions(message: &v1::Message) -> Vec<Instruction> {
             })
         })
         .collect()
-}
-
-/// The executor's `Execute`: nonce authority, nonce account, nonce program,
-/// transition signer, then every account of the execution message in order.
-pub(super) fn execute_instruction(nonce: &ExecutorNonce, execution: &v1::Message) -> Instruction {
-    let mut accounts = vec![
-        AccountMeta::new_readonly(nonce.authority, true),
-        AccountMeta::new(nonce.account, false),
-        AccountMeta::new_readonly(EXECUTOR_NONCE_PROGRAM_ID, false),
-        AccountMeta::new_readonly(EXECUTOR_TRANSITION_SIGNER, false),
-    ];
-    for (index, key) in execution.account_keys.iter().enumerate() {
-        accounts.push(AccountMeta {
-            pubkey: *key,
-            is_signer: execution.is_signer(index),
-            is_writable: is_writable(execution, index),
-        });
-    }
-    let mut data = vec![EXECUTE_TAG];
-    data.extend_from_slice(&execution.serialize());
-    Instruction {
-        program_id: MESSAGE_EXECUTOR_PROGRAM_ID,
-        accounts,
-        data,
-    }
 }

@@ -45,8 +45,8 @@ pub fn together_candidates(
 /// approve together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TogetherNote {
-    /// Programmatic signers are chosen and none has an executor nonce account.
-    NoExecutorNonce,
+    /// Programmatic signers are chosen and none has an signer nonce account.
+    NoSignerNonce,
     /// An offline wallet is chosen and the row names no durable nonce.
     OfflineWithoutNonce,
     /// An offline wallet and a programmatic signer are both chosen.
@@ -89,12 +89,12 @@ pub fn together_choice(
         .filter_map(|wallet| {
             let kind = wallet.contract.as_ref()?;
             kind.signer_authority()?;
-            Some(kind.executor_nonce().is_some())
+            Some(kind.signer_nonce().is_some())
         })
         .collect();
     let mut notes = Vec::new();
     if !signers.is_empty() && !signers.contains(&true) {
-        notes.push(TogetherNote::NoExecutorNonce);
+        notes.push(TogetherNote::NoSignerNonce);
     }
     if offline && approval_nonce.is_none() {
         notes.push(TogetherNote::OfflineWithoutNonce);
@@ -200,7 +200,7 @@ pub async fn create_nonce(session: Session, id: WalletId) -> Result<(), String> 
         .await
         .map_err(|err| err.to_string())?;
     session
-        .update_wallet(id, |kind| kind.set_executor_nonce(Some(made.account)))
+        .update_wallet(id, |kind| kind.set_signer_nonce(Some(made.account)))
         .map_err(|err| err.to_string())?;
     session.open_in_sign(
         SignLoad::new(made.wire, TxSource::Wallets)
@@ -426,7 +426,7 @@ mod tests {
 
     fn signer(n: u8, nonce: Option<Pubkey>) -> WalletSummary {
         let mut record = WalletRecord::programmatic("Signer", pk(n), None);
-        record.kind.set_executor_nonce(nonce);
+        record.kind.set_signer_nonce(nonce);
         let mut summary = wallet(n, WalletClass::SmartContract, Some(record.kind));
         summary.address = Some(pk(n));
         summary
@@ -518,7 +518,7 @@ mod tests {
         // No programmatic signer among them has a nonce account.
         assert_eq!(
             choice(&acting, &[&bare], None).notes,
-            vec![TogetherNote::NoExecutorNonce]
+            vec![TogetherNote::NoSignerNonce]
         );
         assert_eq!(choice(&bare, &[&ordered], None).notes, Vec::new());
         assert_eq!(choice(&acting, &[&ordered], None).notes, Vec::new());
@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(
             choice(&acting, &[&cold, &bare], None).notes,
             vec![
-                TogetherNote::NoExecutorNonce,
+                TogetherNote::NoSignerNonce,
                 TogetherNote::OfflineWithoutNonce,
                 TogetherNote::OfflineBesideProgrammatic,
             ]

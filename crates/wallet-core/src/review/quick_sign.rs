@@ -154,7 +154,7 @@ mod tests {
     use crate::review::explain::explain_transaction;
     use crate::review::signing::sign_locally;
     use crate::tx::decode::decode_v1_transaction;
-    use crate::wallets::programmatic::{programmatic_signer_address, ExecutorNonce};
+    use crate::wallets::programmatic::{programmatic_signer_address, SignerNonce};
     use crate::wallets::relay::wrap_for_programmatic;
     use crate::wallets::squads::Squad;
     use solana_instruction::{AccountMeta, Instruction};
@@ -362,7 +362,7 @@ mod tests {
         let wire = wrap_for_programmatic(
             &decode_v1_transaction(&built).unwrap(),
             &[authority.pubkey()],
-            ExecutorNonce {
+            SignerNonce {
                 account: pk(9),
                 authority: address,
                 value: blockhash(3),
@@ -385,7 +385,7 @@ mod tests {
             &[hot.pubkey(), authority.pubkey()],
             &explain_transaction(&catalog, &tx),
         );
-        // The transfer sits two levels down, inside Submit and the executor call.
+        // The transfer sits inside the signer's Execute.
         assert_eq!((verdict.unread, verdict.unvetted), (0, 1));
         assert!(!verdict.allowed());
     }
@@ -400,7 +400,7 @@ mod tests {
             wrap_for_programmatic(
                 &decode_v1_transaction(&built).unwrap(),
                 &[authority.pubkey()],
-                ExecutorNonce {
+                SignerNonce {
                     account: pk(9),
                     authority: address,
                     value: blockhash(3),
@@ -412,7 +412,7 @@ mod tests {
         };
         let both = [hot.pubkey(), authority.pubkey()];
 
-        // Submit and the executor call are opened. The transfer inside reads.
+        // The signer's Execute is opened. The transfer inside reads.
         let wire = wrap(vec![transfer(address, pk(2), 5)]);
         let verdict = judge(&wire, &both);
         assert_eq!(

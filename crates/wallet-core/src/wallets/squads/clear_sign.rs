@@ -23,8 +23,8 @@
 //!   `[compute budget*, verifyBufferHash*, verifyProposal, proposalApprove]`,
 //!   nothing else, at the top of the transaction;
 //! - a programmatic signer: `[verifyBufferHash*, verifyProposalCpi,
-//!   proposalApprove]` as the whole execution message of a top-level
-//!   `Submit`, the member being the signer's address. The rest of the
+//!   proposalApprove]` as the whole of what a top-level `Execute` runs
+//!   after its `ConsumeNonce`, the member being the signer's address. The rest of the
 //!   transaction is not restricted;
 //! - a Vector account, or its system PDA: the same list as the whole of a
 //!   top-level `Passthrough`, beside the `Advance` and no other instruction
@@ -45,7 +45,7 @@
 //!   `checks_for`, nothing else.
 //! - [`place_checks`]: where the checks go among the instructions.
 //! - [`moves_into_authorization`]: the checks for a member that signs
-//!   through a program go inside its `Submit` or `Passthrough`, with the
+//!   through a program go inside its `Execute` or `Passthrough`, with the
 //!   vote, to run there by CPI.
 //!
 //! What a transaction holding a check means does not depend on any of that:
@@ -130,7 +130,7 @@ pub enum CheckForm {
     /// `verifyProposal`, one of the transaction's own instructions. It looks
     /// for the vote among them.
     TopLevel,
-    /// `verifyProposalCpi`, run by a top-level `Submit` of a programmatic
+    /// `verifyProposalCpi`, run by a top-level `Execute` of a programmatic
     /// signer or a Vector `Passthrough`. It looks for the vote in the list
     /// that runs it, and the member, which signs only there, signs it too.
     Cpi,
@@ -391,7 +391,7 @@ pub struct ShapeFacts {
     /// It starts with System `AdvanceNonceAccount`.
     pub nonce: bool,
     /// A vote, or the execution, runs inside a programmatic signer's
-    /// `Submit`, so its check runs there too, as `verifyProposalCpi`.
+    /// `Execute`, so its check runs there too, as `verifyProposalCpi`.
     pub in_submit: bool,
     /// A vote, or the execution, runs inside a Vector `Passthrough`, beside
     /// the transaction's `Advance`, so its check runs there too, as
@@ -423,7 +423,7 @@ pub struct ClearSigningAccepts {
     /// A leading System `AdvanceNonceAccount`.
     pub durable_nonce: bool,
     /// The vote and its check inside a programmatic signer's top-level
-    /// `Submit`, the check as `verifyProposalCpi`.
+    /// `Execute`, the check as `verifyProposalCpi`.
     pub in_submit: bool,
     /// The vote and its check inside a top-level Vector `Passthrough`, the
     /// check as `verifyProposalCpi`.
@@ -432,9 +432,10 @@ pub struct ClearSigningAccepts {
 
 impl ClearSigningAccepts {
     /// The program at [`SQUADS_CLEAR_SIGNING_PROGRAM_ID`] on devnet, the
-    /// build deployed on 2026-12-11 (squads-cs-poc babe507, which targets the
-    /// Vector program at [`crate::wallets::vector::PROGRAM_ID`]): a vote inside a
-    /// programmatic signer's `Submit` or a Vector `Passthrough`, by CPI, and
+    /// build deployed on 2026-12-12 (squads-cs-poc 48fb039, which targets the
+    /// signer program at [`crate::ED25519_SIGNER_PROGRAM_ID`] and the Vector
+    /// program at [`crate::wallets::vector::PROGRAM_ID`]): a vote inside a
+    /// programmatic signer's `Execute` or a Vector `Passthrough`, by CPI, and
     /// nothing else of this list. The flow tests in `squads_checks.rs` run
     /// each shape against that build.
     pub const DEPLOYED: Self = Self {
@@ -474,7 +475,7 @@ impl ClearSigningAccepts {
 
 /// The checks for `members`' approvals of `stored`, a vault transaction of
 /// `squad`, each member once, in the form its vote needs: [`CheckForm::Cpi`]
-/// for a member that votes inside a `Submit` or a `Passthrough`.
+/// for a member that votes inside an `Execute` or a `Passthrough`.
 ///
 /// Assumed of a program that takes several votes, and known only here:
 /// several members each get a check of their own, with the same content. The
@@ -514,12 +515,12 @@ pub fn place_checks(
         .collect()
 }
 
-/// Whether `instruction` moves into a programmatic signer's `Submit`, or a
+/// Whether `instruction` moves into a programmatic signer's `Execute`, or a
 /// Vector `Passthrough`, with the instructions it signs: a clear signing
 /// instruction other than a top-level `verifyProposal`. The program runs
 /// `verifyProposalCpi` only inside the list that holds the vote, and a
 /// `verifyBufferHash` belongs in that list beside it. An authority signs only
-/// what its `Submit` carries, so a check left beside it could be dropped
+/// what its `Execute` carries, so a check left beside it could be dropped
 /// after it signed. A `verifyProposal` stays where it is: it checks a vote at
 /// the top of the transaction, and runs only there.
 pub fn moves_into_authorization(instruction: &Instruction) -> bool {
@@ -995,7 +996,7 @@ mod tests {
             votes: 1,
             ..ShapeFacts::default()
         };
-        // A lone vote, at the top, in a `Submit`, or in a `Passthrough`.
+        // A lone vote, at the top, in an `Execute`, or in a `Passthrough`.
         for taken in [
             lone,
             ShapeFacts {

@@ -16,7 +16,7 @@ use crate::support::vector::Desk as VectorDesk;
 use crate::support::{carried, logs, Chain, SOL};
 use solana_pubkey::Pubkey;
 use wallet_core::adapt::plan_adaptation;
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::proposals::{
     available_action, combined_approval, ChosenMember, MemberKind, NoAction, ProposalAction,
     ProposalRequest, Stored,
@@ -368,7 +368,7 @@ fn a_programmatic_member_executes_a_change_with_the_fee_payer_paying() {
         let authority = KeypairSigner::new_random();
         let mut signer = WalletRecord::programmatic("Signer", authority.pubkey(), None);
         let member = signer.address().unwrap();
-        let (nonce, create_nonce) = create_executor_nonce(
+        let (nonce, create_nonce) = create_signer_nonce(
             &fees.pubkey(),
             &fees.pubkey(),
             "airlock",
@@ -377,7 +377,7 @@ fn a_programmatic_member_executes_a_change_with_the_fee_payer_paying() {
         )
         .unwrap();
         chain.send(&[&fees], create_nonce.to_vec()).unwrap();
-        signer.kind.set_executor_nonce(Some(nonce));
+        signer.kind.set_signer_nonce(Some(nonce));
         let members = [
             (voter.pubkey(), PERMISSION_ALL),
             (member, PERMISSION_EXECUTE),

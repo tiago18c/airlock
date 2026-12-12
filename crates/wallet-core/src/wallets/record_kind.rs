@@ -142,8 +142,8 @@ impl WalletKind {
         }
     }
 
-    /// The executor nonce account of an Ed25519 programmatic signer.
-    pub fn executor_nonce(&self) -> Option<Pubkey> {
+    /// The nonce account of an Ed25519 programmatic signer.
+    pub fn signer_nonce(&self) -> Option<Pubkey> {
         match self {
             Self::Programmatic {
                 protocol: Protocol::Ed25519Signer { nonce, .. },
@@ -153,8 +153,8 @@ impl WalletKind {
         }
     }
 
-    /// Set the executor nonce account. Does nothing for any other wallet.
-    pub fn set_executor_nonce(&mut self, account: Option<Pubkey>) {
+    /// Set the signer nonce account. Does nothing for any other wallet.
+    pub fn set_signer_nonce(&mut self, account: Option<Pubkey>) {
         if let Self::Programmatic {
             protocol: Protocol::Ed25519Signer { nonce, .. },
             ..

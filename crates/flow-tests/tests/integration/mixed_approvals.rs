@@ -5,7 +5,7 @@
 use crate::support::vector::{run, Desk};
 use crate::support::{sign_through, Chain, SOL};
 use wallet_core::adapt::{plan_adaptation, AdaptedStep, HeldBack};
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::squads::{Squad, SquadsMember, SquadsProgram, SquadsSetup, PERMISSION_ALL};
 use wallet_core::vector::{keys_to_sign_with, FloorsFrom};
 use wallet_core::{
@@ -81,7 +81,7 @@ fn add_programmatic(
     let address = signer.address().unwrap();
     // A seed per signer, so two of them do not ask for one account.
     let seed = format!("airlock-{label}");
-    let (nonce, create) = create_executor_nonce(
+    let (nonce, create) = create_signer_nonce(
         &desk.payer.pubkey(),
         &desk.payer.pubkey(),
         &seed,
@@ -90,7 +90,7 @@ fn add_programmatic(
     )
     .unwrap();
     desk.chain().send(&[&desk.payer], create.to_vec()).unwrap();
-    signer.kind.set_executor_nonce(Some(nonce));
+    signer.kind.set_signer_nonce(Some(nonce));
     signer.kind.set_fee_payer(Some(desk.wallets[0].id));
     let id = signer.id;
     desk.wallets.push(signer);
@@ -228,7 +228,7 @@ fn a_large_mixed_shape_is_left_partial() {
         };
         squad_wallet(&mut desk, squad, signer_id, vec![vector.wallet]);
         let vault = squad.vault(0);
-        let payments: Vec<_> = (0..6u8)
+        let payments: Vec<_> = (0..9u8)
             .map(|_| {
                 solana_system_interface::instruction::transfer(
                     &vault,
@@ -313,7 +313,7 @@ fn a_mixed_row_refuses_when_even_create_and_propose_do_not_fit() {
     }
 }
 
-/// The Vector digest covers the `Submit`. Signing Vector first is refused
+/// The Vector digest covers the `Execute`. Signing Vector first is refused
 /// until the programmatic authority has signed.
 #[test]
 fn the_vector_key_waits_for_the_programmatic_authority() {
@@ -335,7 +335,7 @@ fn the_vector_key_waits_for_the_programmatic_authority() {
     let recipient = KeypairSigner::new_random().pubkey();
     let adapted = desk.rebuild(vault, vec![transfer(&vault, &recipient)]);
 
-    // Vector is held until Submit is signed: nothing is signable with only
+    // Vector is held until the Execute is signed: nothing is signable with only
     // the fee payer and the Vector key.
     let tx = decode_v1_transaction(&adapted.wire).unwrap();
     let status = wallet_core::signing_status_in(
@@ -351,7 +351,7 @@ fn the_vector_key_waits_for_the_programmatic_authority() {
     );
     assert_eq!(
         status.signable, 0,
-        "Vector must wait for Submit: {status:?}"
+        "Vector must wait for the Execute: {status:?}"
     );
     assert!(status.waiting_for_authority || status.authorizations_elsewhere() > 0);
 
@@ -365,7 +365,7 @@ fn the_vector_key_waits_for_the_programmatic_authority() {
 }
 
 /// Two programmatic and two Vector members, listed mixed on the row: the
-/// approvals are reordered so one `Submit` carries both programmatic
+/// approvals are reordered so one `Execute` carries both programmatic
 /// members' instructions and one `Passthrough` runs as both Vector accounts.
 #[test]
 fn two_programmatic_and_two_vector_members_share_one_submit_and_one_passthrough() {
@@ -418,7 +418,7 @@ fn two_programmatic_and_two_vector_members_share_one_submit_and_one_passthrough(
         .iter()
         .map(|instruction| instruction.program_id)
         .collect();
-    // Both Vector members' Verifys, the Advance, the Submit, then the
+    // Both Vector members' Verifys, the Advance, the Execute, then the
     // Passthrough.
     let ed25519 = wallet_core::vector::SchemeId::Ed25519.verifier();
     assert_eq!(
@@ -492,10 +492,10 @@ fn sign_offline(
         .map_err(|err| err.to_string())
 }
 
-/// The online device signs the programmatic `Submit`, and an offline device
+/// The online device signs the programmatic `Execute`, and an offline device
 /// with only the note signs for a Falcon and an XMSS member; or that device
 /// holds the authority too, and signs all three authorizations in one press. Filling the
-/// `Submit` clears Vector signatures, and has to keep the next key the XMSS
+/// `Execute` clears Vector signatures, and has to keep the next key the XMSS
 /// account names to keep its key: before and after a transfer and a
 /// rotation.
 #[test]
@@ -596,7 +596,7 @@ fn an_xmss_and_a_falcon_member_sign_after_the_programmatic_authority_offline() {
             assert!(desk.chain().balance(&receiver) >= SOL, "{before}");
             continue;
         }
-        // The online device signs the `Submit`, then hands the transaction
+        // The online device signs the `Execute`, then hands the transaction
         // and its note to the device that holds both Vector keys.
         let online = run(sign_with(
             Some(&desk.node),

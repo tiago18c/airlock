@@ -3,7 +3,7 @@
 //! that its IDL cannot parse, is left as raw accounts and bytes.
 //!
 //! Some instructions carry other instructions in their data: a programmatic
-//! signer's `Submit`, the executor call inside it, a transaction stored for a
+//! signer's `Execute`, a transaction stored for a
 //! Squads vault, what a Squads clear signing check says a proposal holds, a
 //! Vector `Passthrough`, a transaction added to a Realms proposal. Those are
 //! opened and explained the same way, level by level.
@@ -14,8 +14,7 @@ use crate::idl::catalog::{IdlCatalog, IdlCheck, IdlOrigin};
 use crate::tx::decode::DecodedTx;
 use crate::units::group_thousands;
 use crate::wallets::programmatic::{
-    message_instructions, programmatic_signer_address, Execution, Submission, SubmitRole,
-    ED25519_SIGNER_PROGRAM_ID,
+    programmatic_signer_address, Submission, SubmitRole, ED25519_SIGNER_PROGRAM_ID,
 };
 use crate::wallets::squads::{ProposalCheck, StoredTransaction, SyncExecution};
 use crate::wallets::vector::{
@@ -87,7 +86,8 @@ fn open_instruction(
     changes: &HashMap<Pubkey, NextKey>,
 ) -> Option<(InnerKind, Vec<Instruction>)> {
     if instruction.program_id == ED25519_SIGNER_PROGRAM_ID {
-        let submission = Submission::parse(&instruction.data)?;
+        let submission = Submission::parse(instruction)?;
+        let nonce = submission.nonce();
         let mut authorities = Vec::new();
         let mut forwarded = Vec::new();
         for signer in &submission.signers {
@@ -104,18 +104,11 @@ fn open_instruction(
             InnerKind::Authorization {
                 authorities,
                 forwarded,
+                nonce_account: nonce.account,
+                nonce_authority: nonce.authority,
+                nonce_value: nonce.value,
             },
-            message_instructions(&submission.message),
-        ));
-    }
-    if let Some(execution) = Execution::parse(instruction) {
-        return Some((
-            InnerKind::Execution {
-                nonce_account: execution.nonce_account,
-                nonce_authority: execution.nonce_authority,
-                nonce_value: execution.nonce_value,
-            },
-            execution.instructions(),
+            submission.instructions(),
         ));
     }
     if let Some(stored) = StoredTransaction::parse(instruction) {

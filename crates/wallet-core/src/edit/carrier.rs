@@ -2,8 +2,7 @@
 //! they carry can be edited, and written again around the edit.
 
 use crate::wallets::programmatic::{
-    message_instructions, Authorization, Execution, ExecutorNonce, Submission,
-    ED25519_SIGNER_PROGRAM_ID,
+    Authorization, SignerNonce, Submission, ED25519_SIGNER_PROGRAM_ID,
 };
 use crate::wallets::squads::{StoredTransaction, SyncExecution};
 use crate::wallets::vector::{
@@ -30,8 +29,8 @@ pub enum CarrierKind {
     },
     /// A Vector `Passthrough`: what runs as its accounts.
     Passthrough { signers: Vec<PassthroughSigner> },
-    /// A programmatic signer's `Submit` and the executor's `Execute` inside
-    /// it: what runs once the authorities have signed.
+    /// A programmatic signer's `Execute`: what runs once the authorities
+    /// have signed.
     Programmatic {
         authorities: Vec<Pubkey>,
         nonce_account: Pubkey,
@@ -47,9 +46,7 @@ pub struct Carrier {
     /// What it carried, so an unchanged edit gives back the same bytes, and
     /// the signatures over them stay good.
     inner: Vec<Instruction>,
-    /// For a `Submit`: whoever the execution message names first.
-    payer: Option<Pubkey>,
-    nonce: Option<ExecutorNonce>,
+    nonce: Option<SignerNonce>,
 }
 
 impl Carrier {
@@ -68,7 +65,6 @@ impl Carrier {
                 },
                 instruction: instruction.clone(),
                 inner: parsed.instructions,
-                payer: None,
                 nonce: None,
             }
         } else if let Some(sync) = SyncExecution::parse(instruction) {
@@ -80,7 +76,6 @@ impl Carrier {
                 },
                 instruction: instruction.clone(),
                 inner: sync.instructions,
-                payer: None,
                 nonce: None,
             }
         } else {
@@ -92,7 +87,6 @@ impl Carrier {
                 },
                 instruction: instruction.clone(),
                 inner: stored.instructions,
-                payer: None,
                 nonce: None,
             }
         };
@@ -113,14 +107,14 @@ impl Carrier {
             CarrierKind::Squads { .. } => "Stored transaction",
             CarrierKind::SquadsSync { .. } => "Execute at once",
             CarrierKind::Passthrough { .. } => "Passthrough",
-            CarrierKind::Programmatic { .. } => "Submit · Execute",
+            CarrierKind::Programmatic { .. } => "Execute",
         }
     }
 
     /// This instruction, carrying `instructions`. The same instructions give
     /// back the instruction as it came. Other instructions drop the
-    /// signatures an authority made over the old ones: a `Submit` is written
-    /// with empty places for them.
+    /// signatures an authority made over the old ones: a programmatic
+    /// signer's `Execute` is written with empty places for them.
     pub fn wrap(&self, instructions: &[Instruction]) -> Result<Instruction, String> {
         if instructions == self.inner.as_slice() {
             return Ok(self.instruction.clone());
@@ -142,10 +136,10 @@ impl Carrier {
                 rewrite_passthrough(&self.instruction, instructions).map_err(|err| err.to_string())
             }
             CarrierKind::Programmatic { authorities, .. } => {
-                let (Some(payer), Some(nonce)) = (self.payer, self.nonce) else {
-                    return Err("This Submit cannot be written again.".to_string());
+                let Some(nonce) = self.nonce else {
+                    return Err("This Execute cannot be written again.".to_string());
                 };
-                Authorization::new(payer, instructions, authorities, nonce)
+                Authorization::new(instructions, authorities, nonce)
                     .and_then(|authorization| {
                         authorization.submit_instruction_unsigned(&BTreeMap::new())
                     })
@@ -155,17 +149,11 @@ impl Carrier {
     }
 }
 
-/// A `Submit` whose authorization message holds one `Execute`. The two are
-/// opened as one, since the `Execute` follows from what it runs.
+/// A programmatic signer's `Execute`, opened to what it runs after
+/// `ConsumeNonce`.
 fn open_submit(instruction: &Instruction) -> Option<Carrier> {
-    let submission = Submission::parse(&instruction.data)?;
-    let [execute] = message_instructions(&submission.message).try_into().ok()?;
-    let execution = Execution::parse(&execute)?;
-    let nonce = ExecutorNonce {
-        account: execution.nonce_account,
-        authority: execution.nonce_authority,
-        value: execution.nonce_value,
-    };
+    let submission = Submission::parse(instruction)?;
+    let nonce = submission.nonce();
     let authorities: Vec<Pubkey> = submission.authorities().map(|(key, _)| key).collect();
     Some(Carrier {
         kind: CarrierKind::Programmatic {
@@ -173,8 +161,7 @@ fn open_submit(instruction: &Instruction) -> Option<Carrier> {
             nonce_account: nonce.account,
         },
         instruction: instruction.clone(),
-        inner: execution.instructions(),
-        payer: execution.message.account_keys.first().copied(),
+        inner: submission.instructions(),
         nonce: Some(nonce),
     })
 }

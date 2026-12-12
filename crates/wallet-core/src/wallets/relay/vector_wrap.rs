@@ -124,7 +124,7 @@ pub fn wrap_for_vector(
     if tx.uses_durable_nonce {
         return Err(WrapError::DurableNonce);
     }
-    // A `Submit` may already be here: the programmatic wrap runs first and
+    // An `Execute` may already be here: the programmatic wrap runs first and
     // leaves instructions the Vector accounts do not sign at the top level.
     // An `Advance` means this wrap already ran.
     if !vector_accounts(tx).is_empty() {
@@ -170,7 +170,7 @@ pub fn wrap_for_vector(
     for ((index, instruction), signing) in native.into_iter().enumerate().zip(signings) {
         if let Some(wrap) = signing.first() {
             // Only a Vector account signing between two programmatic
-            // instructions lands in a `Submit`; it would run its whole
+            // instructions lands in an `Execute`; it would run its whole
             // authorization inside the `Passthrough`.
             if instruction.program_id == ED25519_SIGNER_PROGRAM_ID {
                 return Err(WrapError::VectorInsideSubmit {

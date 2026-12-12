@@ -15,7 +15,7 @@ use crate::proposal_execute::{funded, run, Team};
 use crate::support::vector::Desk;
 use crate::support::{logs, SOL};
 use solana_pubkey::Pubkey;
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::proposals::{ProposalEntry, Stored};
 use wallet_core::simulate::{BalanceChange, Simulation};
 use wallet_core::squads::{
@@ -374,7 +374,7 @@ fn review_and_sign_simulates_what_a_creation_stores_wherever_it_is_wrapped() {
             "{program:?}: it executes too"
         );
 
-        // A programmatic signer proposes, wrapped in its Submit.
+        // A programmatic signer proposes, wrapped in its Execute.
         let mut desk = Desk::new();
         let authority = KeypairSigner::new_random();
         let mut signer = WalletRecord::programmatic("Signer", authority.pubkey(), None);
@@ -383,10 +383,9 @@ fn review_and_sign_simulates_what_a_creation_stores_wherever_it_is_wrapped() {
             let mut chain = desk.chain();
             let fees = desk.payer.pubkey();
             let (nonce, create_nonce) =
-                create_executor_nonce(&fees, &fees, "airlock", &member, chain.nonce_rent())
-                    .unwrap();
+                create_signer_nonce(&fees, &fees, "airlock", &member, chain.nonce_rent()).unwrap();
             chain.send(&[&desk.payer], create_nonce.to_vec()).unwrap();
-            signer.kind.set_executor_nonce(Some(nonce));
+            signer.kind.set_signer_nonce(Some(nonce));
         }
         let acting = signer.id;
         desk.wallets.push(signer);
@@ -400,7 +399,7 @@ fn review_and_sign_simulates_what_a_creation_stores_wherever_it_is_wrapped() {
             tx.native_instructions()
                 .iter()
                 .all(|ix| StoredTransaction::parse(ix).is_none()),
-            "{program:?}: the creation is inside the Submit"
+            "{program:?}: the creation is inside the Execute"
         );
         let simulated = second_simulation(&desk, &adapted.wire).expect("a second simulation");
         assert_pays(

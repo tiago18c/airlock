@@ -356,7 +356,7 @@ mod tests {
     use super::*;
     use crate::testing::{pk, transfer, transfer_instruction, FakeRpc};
     use solana_hash::Hash;
-    use wallet_core::programmatic::{programmatic_signer_address, ExecutorNonce};
+    use wallet_core::programmatic::{programmatic_signer_address, SignerNonce};
     use wallet_core::relay::wrap_for_programmatic;
     use wallet_core::{compile_v1, decode_v1_transaction as decoded, KeypairSigner as Key};
 
@@ -394,7 +394,7 @@ mod tests {
     fn an_authorization_asks_the_wallet_it_acts_as_and_the_key_that_signs_it() {
         let authority = pk(6);
         let acts_as = programmatic_signer_address(&authority);
-        let nonce = ExecutorNonce {
+        let nonce = SignerNonce {
             account: pk(7),
             authority,
             value: Hash::default(),

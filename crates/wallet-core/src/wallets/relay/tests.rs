@@ -7,15 +7,13 @@ use crate::tx::builder::{
     compile_v1, compile_v1_budget, ComputeBudgetSpec, DEFAULT_CU_PER_INSTRUCTION, MAX_CU_LIMIT,
 };
 use crate::tx::signatures::apply_local_signatures;
-use crate::wallets::programmatic::{
-    programmatic_signer_address, Execution, ExecutorNonce, Submission, MESSAGE_EXECUTOR_PROGRAM_ID,
-};
+use crate::wallets::programmatic::{programmatic_signer_address, SignerNonce, Submission};
 
 struct Setup {
     hot: KeypairSigner,
     authority: KeypairSigner,
     address: Pubkey,
-    nonce: ExecutorNonce,
+    nonce: SignerNonce,
 }
 
 fn setup() -> Setup {
@@ -24,7 +22,7 @@ fn setup() -> Setup {
     Setup {
         hot: KeypairSigner::new_random(),
         address,
-        nonce: ExecutorNonce {
+        nonce: SignerNonce {
             account: pk(9),
             authority: address,
             value: blockhash(3),
@@ -88,12 +86,13 @@ fn a_transaction_naming_a_programmatic_signer_is_rebuilt_around_its_instructions
             verified: None,
         }]
     );
-    // The instructions are the same ones, run by the executor.
-    let submission = Submission::parse(&wrapped.instructions[0].data).unwrap();
-    let execute = submission.execute().unwrap();
-    assert_eq!(execute.program_id, MESSAGE_EXECUTOR_PROGRAM_ID);
-    let run = Execution::parse(&execute).unwrap().instructions();
-    assert_eq!(run, plain.native_instructions());
+    // The instructions are the same ones, run by the signer program.
+    let submission = Submission::parse_parts(
+        &wrapped.instructions[0].accounts,
+        &wrapped.instructions[0].data,
+    )
+    .unwrap();
+    assert_eq!(submission.instructions(), plain.native_instructions());
     // One instruction's default, plus the overhead of the way in.
     assert_eq!(
         wrapped.budget.compute_unit_limit,
@@ -329,7 +328,7 @@ fn one_key_can_be_the_payer_and_the_authority() {
     let wrapped = wrap_for_programmatic(
         &decode_v1_transaction(&plain).unwrap(),
         &[key.pubkey()],
-        ExecutorNonce {
+        SignerNonce {
             account: pk(9),
             authority: address,
             value: blockhash(3),
@@ -509,10 +508,8 @@ fn a_programmatic_wrap_keeps_the_order_of_the_instructions() {
     assert_eq!(top.len(), 3);
     assert_eq!(top[0].data, before.data);
     assert_eq!(top[2].data, after.data);
-    let submission = Submission::parse(&top[1].data).unwrap();
-    let run = Execution::parse(&submission.execute().unwrap())
-        .unwrap()
-        .instructions();
+    let submission = Submission::parse(&top[1]).unwrap();
+    let run = submission.instructions();
     let datas: Vec<Vec<u8>> = run.iter().map(|ix| ix.data.clone()).collect();
     assert_eq!(datas, vec![first.data, between.data, last.data]);
     // The key that signs the instruction in between signs the transaction.

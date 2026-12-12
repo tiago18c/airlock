@@ -62,7 +62,7 @@ pub(in crate::ui) fn CarrierEditor(draft: IxDraft) -> Element {
                 },
                 CarrierKind::Programmatic { authorities, nonce_account } => rsx! {
                     p { class: "hint",
-                        "What the executor runs once these authorities sign. A change needs their signatures again."
+                        "What the signer program runs once these authorities sign. A change needs their signatures again."
                     }
                     for authority in authorities {
                         div { class: "chip-row",
@@ -71,7 +71,7 @@ pub(in crate::ui) fn CarrierEditor(draft: IxDraft) -> Element {
                         }
                     }
                     div { class: "chip-row",
-                        span { class: "chip", "executor nonce" }
+                        span { class: "chip", "signer nonce" }
                         Address { pubkey: nonce_account }
                     }
                 },

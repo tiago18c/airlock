@@ -8,7 +8,7 @@ use crate::support::{sign_through, Chain, SOL};
 use crate::token_plan::{account_data, mint_data, ACCOUNT_LEN};
 use solana_pubkey::Pubkey;
 use std::collections::BTreeMap;
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::squads::{Squad, SquadsMember, SquadsProgram, SquadsSetup, PERMISSION_ALL};
 use wallet_core::token_plan::{Choice, Held};
 use wallet_core::{
@@ -175,7 +175,7 @@ fn a_programmatic_signer_burns_and_closes_its_token_accounts_one_step_at_a_time(
     let authority = KeypairSigner::new_random();
     let mut signer = WalletRecord::programmatic("Signer", authority.pubkey(), None);
     let address = signer.address().unwrap();
-    let (nonce, create) = create_executor_nonce(
+    let (nonce, create) = create_signer_nonce(
         &desk.payer.pubkey(),
         &desk.payer.pubkey(),
         "airlock",
@@ -184,7 +184,7 @@ fn a_programmatic_signer_burns_and_closes_its_token_accounts_one_step_at_a_time(
     )
     .unwrap();
     desk.chain().send(&[&desk.payer], create.to_vec()).unwrap();
-    signer.kind.set_executor_nonce(Some(nonce));
+    signer.kind.set_signer_nonce(Some(nonce));
     signer.kind.set_fee_payer(Some(desk.wallets[0].id));
     let id = signer.id;
     desk.wallets.push(signer);

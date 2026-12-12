@@ -162,8 +162,14 @@ pub enum Protocol {
     /// from `authority` and never becomes an account.
     Ed25519Signer {
         authority: Pubkey,
-        /// The executor nonce account that orders this signer's actions.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        /// The nonce account that orders this signer's actions, held by
+        /// the signer program. A record made for the three programs before
+        /// it kept another program's account as `nonce`, which is not read.
+        #[serde(
+            default,
+            rename = "signerNonce",
+            skip_serializing_if = "Option::is_none"
+        )]
         nonce: Option<Pubkey>,
     },
     /// A Vector account: an account of the Vector program, which has to be
@@ -222,7 +228,7 @@ pub struct KeyPhrase {
 #[serde(rename_all = "camelCase")]
 pub enum OfflinePath {
     /// Its programmatic signer acts: a wallet of its own, at another address,
-    /// whose authorizations wait on an executor nonce.
+    /// whose authorizations wait on an signer nonce.
     Programmatic,
     /// The key itself acts, on its durable nonce. Deprecated once the
     /// programmatic signer or Vector is on mainnet.

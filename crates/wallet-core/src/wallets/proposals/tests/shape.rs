@@ -160,7 +160,7 @@ fn duplicate_shapes_are_removed() {
     );
 }
 
-/// Programmatic members share one `Submit`, so their instructions have to
+/// Programmatic members share one `Execute`, so their instructions have to
 /// sit together: create and propose, the approvals, then execute.
 #[test]
 fn programmatic_instructions_are_kept_together() {
@@ -187,7 +187,7 @@ fn programmatic_instructions_are_kept_together() {
 }
 
 /// Vector members share one `Passthrough` when their instructions sit
-/// together, and the programmatic `Submit` must not split them.
+/// together, and the programmatic `Execute` must not split them.
 #[test]
 fn vector_instructions_are_kept_together_when_they_can_be() {
     let (p, q, v, w, h) = (pk(1), pk(2), pk(3), pk(4), pk(5));
@@ -201,7 +201,7 @@ fn vector_instructions_are_kept_together_when_they_can_be() {
     };
 
     // A programmatic creator, a programmatic and a Vector co-voter, the
-    // Vector one executing: one Submit, then one Passthrough.
+    // Vector one executing: one Execute, then one Passthrough.
     assert_eq!(
         order(Some(p), &[p, v, q], Some(v), true),
         Some(vec![p, q, v])

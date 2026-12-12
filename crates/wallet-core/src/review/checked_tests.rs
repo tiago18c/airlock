@@ -10,7 +10,7 @@ use crate::review::blind::blind_in;
 use crate::review::explain::explain_transaction;
 use crate::tx::builder::{compile_v1, NonceSpec};
 use crate::tx::decode::decode_v1_transaction;
-use crate::wallets::programmatic::{programmatic_signer_address, Authorization, ExecutorNonce};
+use crate::wallets::programmatic::{programmatic_signer_address, Authorization, SignerNonce};
 use crate::wallets::relay::{wrap_for_programmatic, wrap_for_vector, VectorWrap};
 use crate::wallets::squads::{compile_with_checks, LOADER_UPGRADE};
 use crate::wallets::vector::{address, passthrough, SchemeId, PROGRAM_ID};
@@ -131,15 +131,15 @@ fn programmatic(n: u8) -> (Pubkey, Pubkey) {
     (authority, programmatic_signer_address(&authority))
 }
 
-/// A `Submit` by `authority` carrying `instructions`, unsigned.
+/// An `Execute` by `authority` carrying `instructions`, unsigned.
 fn submit(authority: Pubkey, instructions: &[Instruction]) -> Instruction {
     let address = programmatic_signer_address(&authority);
-    let nonce = ExecutorNonce {
+    let nonce = SignerNonce {
         account: pk(22),
         authority: address,
         value: Hash::new_from_array([3; 32]),
     };
-    Authorization::new(address, instructions, &[authority], nonce)
+    Authorization::new(instructions, &[authority], nonce)
         .unwrap()
         .submit_instruction_unsigned(&BTreeMap::new())
         .unwrap()
@@ -323,7 +323,7 @@ fn explained_of(instructions: Vec<Instruction>) -> ExplainedTx {
 
 #[test]
 fn a_check_beside_a_submit_pins_no_vote_inside_it() {
-    // The authority signs only what the `Submit` carries: whoever sends it
+    // The authority signs only what the `Execute` carries: whoever sends it
     // could drop a check beside it after the authority signed. The program
     // does not run either form there anyway.
     let (authority, member) = programmatic(20);
@@ -331,13 +331,13 @@ fn a_check_beside_a_submit_pins_no_vote_inside_it() {
         still_blind(vec![beside.clone(), submit(authority, &[vote(member)])]);
         still_blind(vec![submit(authority, &[vote(member)]), beside]);
     }
-    // Nor does a check inside another signer's `Submit`.
+    // Nor does a check inside another signer's `Execute`.
     let (other, _) = programmatic(21);
     still_blind(vec![
         submit(other, &[cpi(member)]),
         submit(authority, &[vote(member)]),
     ]);
-    // Nor a check that only a stored list carries inside the same `Submit`.
+    // Nor a check that only a stored list carries inside the same `Execute`.
     let stored = Squad::v4(&pk(51))
         .create_transaction(1, 0, &[cpi(member)], &member, &member)
         .unwrap();
@@ -350,22 +350,19 @@ fn a_check_by_cpi_inside_the_same_submit_pins_the_vote() {
     let explained = explained(vec![submit(authority, &[cpi(member), vote(member)])]);
     let found = checked_in(&explained);
     assert_eq!(found.len(), 1);
-    // The `Submit`, the executor's `Execute` in it, then what that runs.
-    assert_eq!(found[0].check, IxPlace(vec![0, 0, 0]));
+    // The signer's `Execute`, then what it runs.
+    assert_eq!(found[0].check, IxPlace(vec![0, 0]));
     assert_eq!(
         found[0].votes,
         [PinnedVote {
             member,
-            at: IxPlace(vec![0, 0, 1]),
+            at: IxPlace(vec![0, 1]),
         }]
     );
     assert!(blind_in(&explained).is_empty());
-    assert_eq!(
-        found[0].check.label(),
-        "instruction 1 inside instruction 1 inside instruction 1"
-    );
+    assert_eq!(found[0].check.label(), "instruction 1 inside instruction 1");
     // A `verifyProposal` there never runs: the program wants it at the top,
-    // and would refuse the `Submit` beside it.
+    // and would refuse the `Execute` beside it.
     still_blind(vec![submit(authority, &[check(member), vote(member)])]);
     // A check by CPI naming another member, or with another account where
     // the member goes, is not this vote's.
@@ -387,15 +384,15 @@ fn a_check_by_cpi_at_the_top_pins_nothing() {
 #[test]
 fn a_key_that_signs_the_transaction_is_pinned_only_at_the_top() {
     let (authority, _) = programmatic(20);
-    // pk(1) pays, so it signs the whole transaction, `Submit` and all, but a
-    // check in the `Submit` does not look at the top.
+    // pk(1) pays, so it signs the whole transaction, `Execute` and all, but a
+    // check in the `Execute` does not look at the top.
     still_blind(vec![submit(authority, &[check(pk(1))]), vote(pk(1))]);
-    // A hot member's vote inside the `Submit`, as a forwarded signer: a
+    // A hot member's vote inside the `Execute`, as a forwarded signer: a
     // `verifyProposal` does not look there, and a `verifyProposalCpi` there
-    // is for an address the `Submit` signs as, which pk(1) is not.
+    // is for an address the `Execute` signs as, which pk(1) is not.
     still_blind(vec![check(pk(1)), submit(authority, &[vote(pk(1))])]);
     still_blind(vec![submit(authority, &[cpi(pk(1)), vote(pk(1))])]);
-    // At the top, with a `Submit` beside it.
+    // At the top, with an `Execute` beside it.
     assert_eq!(
         pinned_members(vec![
             check(pk(1)),
@@ -425,7 +422,7 @@ fn each_vote_in_a_mixed_transaction_is_pinned_by_its_own_form() {
             },
             PinnedVote {
                 member,
-                at: IxPlace(vec![2, 0, 1]),
+                at: IxPlace(vec![2, 1]),
             },
         ]
     );
@@ -457,7 +454,7 @@ fn an_execution_inside_a_submit_needs_a_check_inside_it() {
         vote(pk(1)),
         submit(authority, &[cpi(member), execute(member)]),
     ]);
-    assert_eq!(inside[0].execute, Some(IxPlace(vec![2, 0, 1])));
+    assert_eq!(inside[0].execute, Some(IxPlace(vec![2, 1])));
 }
 
 #[test]
@@ -468,7 +465,7 @@ fn a_buffer_hash_counts_only_where_every_pinned_signature_covers_it() {
         assert_eq!(found[0].votes.len(), 1);
         found[0].upgrades[0].hash.clone()
     };
-    // Beside the `Submit`, the hash could be dropped after the authority
+    // Beside the `Execute`, the hash could be dropped after the authority
     // signed.
     assert_eq!(
         hash_of(vec![
@@ -692,7 +689,7 @@ fn open(votes: &[Pubkey]) -> OpenApproval {
     }
 }
 
-/// [`open`], each vote carried by its signer's `Submit` or `Passthrough`.
+/// [`open`], each vote carried by its signer's `Execute` or `Passthrough`.
 fn carried(votes: &[Pubkey]) -> OpenApproval {
     let mut open = open(votes);
     for vote in &mut open.votes {
@@ -781,7 +778,7 @@ fn the_shape_says_what_checks_would_join() {
             ..carried(&[pda])
         })
     );
-    // A vote no check could reach: in a `Submit` that does not sign as its
+    // A vote no check could reach: in an `Execute` that does not sign as its
     // member, or beside a Vector `Advance` but in no `Passthrough`.
     assert_eq!(
         shape(vec![submit(authority, &[vote(pk(1))])]),
@@ -931,7 +928,7 @@ fn a_nonce_advance_stays_first() {
 fn a_programmatic_members_check_ends_up_inside_its_submit() {
     let (authority, member) = programmatic(20);
     let hot = pk(8);
-    let nonce = ExecutorNonce {
+    let nonce = SignerNonce {
         account: pk(22),
         authority: member,
         value: Hash::new_from_array([3; 32]),
@@ -956,23 +953,21 @@ fn a_programmatic_members_check_ends_up_inside_its_submit() {
     // The keyless rebuild again, around the checks.
     let again = wrap(&with);
     let approval = all_pinned(&again, &[member], false);
-    assert_eq!(approval.check.0.len(), 3);
-    // The transaction is the `Submit` alone, and what it runs is the buffer
+    assert_eq!(approval.check.0.len(), 2);
+    // The transaction is the `Execute` alone, and what it runs is the buffer
     // hash, the check by CPI for the member, and the vote: nothing else.
     let tx = decode_v1_transaction(&again).unwrap();
     assert_eq!(tx.native_instructions().len(), 1);
     let explained = read(&again);
     let InnerKind::Authorization { .. } = &explained.instructions[0].inner.as_ref().unwrap().kind
     else {
-        panic!("a Submit");
+        panic!("an Execute");
     };
-    let execute = &explained.instructions[0]
+    let runs = &explained.instructions[0]
         .inner
         .as_ref()
         .unwrap()
         .instructions;
-    assert_eq!(execute.len(), 1);
-    let runs = &execute[0].inner.as_ref().unwrap().instructions;
     assert_eq!(runs.len(), 3);
     assert!(BufferHashCheck::from_data(&runs[0].data).is_some());
     let check = ProposalCheck::from_data(&runs[1].data).unwrap();
@@ -981,7 +976,7 @@ fn a_programmatic_members_check_ends_up_inside_its_submit() {
     assert_eq!(runs[2].data, vote(member).data);
     // The deployed program takes it.
     assert!(checked_instructions(&plain, &stored(), &[], ClearSigningAccepts::DEPLOYED).is_ok());
-    // A program that took no check in a `Submit` would be told apart.
+    // A program that took no check in an `Execute` would be told apart.
     let top_only = ClearSigningAccepts {
         in_submit: false,
         ..ClearSigningAccepts::DEPLOYED

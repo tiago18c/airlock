@@ -201,7 +201,7 @@ mod tests {
     use super::*;
     use crate::testing::{pk, transfer_instruction, FakeRpc};
     use solana_hash::Hash;
-    use wallet_core::programmatic::{programmatic_signer_address, ExecutorNonce};
+    use wallet_core::programmatic::{programmatic_signer_address, SignerNonce};
     use wallet_core::relay::authority_slots;
     use wallet_core::relay::wrap_for_programmatic;
     use wallet_core::signing_status;
@@ -249,7 +249,7 @@ mod tests {
         wrap_for_programmatic(
             &decode_v1_transaction(&built.wire).unwrap(),
             &keys,
-            ExecutorNonce {
+            SignerNonce {
                 account: pk(9),
                 authority: addresses[0],
                 value: Hash::new_from_array([3; 32]),

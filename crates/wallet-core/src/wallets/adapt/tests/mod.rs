@@ -5,8 +5,7 @@ use crate::review::signing::{sign_locally, signing_status};
 use crate::tx::builder::{compile_v1, NonceSpec, DEFAULT_CU_PER_INSTRUCTION};
 use crate::tx::signatures::apply_local_signatures;
 use crate::wallets::programmatic::{
-    programmatic_signer_address, Execution, Submission, ED25519_SIGNER_PROGRAM_ID,
-    EXECUTOR_NONCE_LEN,
+    programmatic_signer_address, Submission, ED25519_SIGNER_PROGRAM_ID, SIGNER_NONCE_LEN,
 };
 use crate::wallets::squads::{
     SquadsProgram, StoredTransaction, PERMISSION_ALL, PERMISSION_EXECUTE, PERMISSION_INITIATE,
@@ -35,7 +34,7 @@ fn desk() -> Desk {
         WalletRecord::programmatic("Signer", authority.pubkey(), Some(authority_wallet.id));
     signer.kind.set_fee_payer(Some(payer_wallet.id));
     let nonce = pk(90);
-    signer.kind.set_executor_nonce(Some(nonce));
+    signer.kind.set_signer_nonce(Some(nonce));
     Desk {
         address: signer.address().unwrap(),
         payer_id: payer_wallet.id,
@@ -64,10 +63,10 @@ impl Desk {
     }
 
     fn nonce_account(&self) -> (Pubkey, RawAccount) {
-        let mut data = vec![0u8; EXECUTOR_NONCE_LEN];
+        let mut data = vec![0u8; SIGNER_NONCE_LEN];
         data[..32].copy_from_slice(blockhash(7).as_ref());
         data[32..64].copy_from_slice(self.address.as_ref());
-        (self.nonce, owned(EXECUTOR_NONCE_PROGRAM_ID, data))
+        (self.nonce, owned(ED25519_SIGNER_PROGRAM_ID, data))
     }
 
     /// Add a multisig acted on by wallet `member`, and return its squad.

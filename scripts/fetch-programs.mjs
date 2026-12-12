@@ -26,18 +26,8 @@ const PROGRAM_DATA_HEADER = 45;
 export const PROGRAMS = [
   {
     file: "ed25519_signer.so",
-    address: "EdSigVfK1DkeMrjFNDMjwfQaJPhPTtX7jW8uPv3oKEgN",
-    sha256: "4824c901ee53e6658024a6cc89aec92e8d29608f315f835a640e11039637c80b",
-  },
-  {
-    file: "message_executor.so",
-    address: "ExecxgyHYsAXB4c5dZodV1zJZ9hqfsDCYkRDRATrpkFR",
-    sha256: "276692a010a2f04aa4d540cf8c0f0f74d64d821d72f826f9964782ec2d190344",
-  },
-  {
-    file: "nonce.so",
-    address: "Noncediea1fH12usShuQAz28UhgAeuE5Maf32LsMUQB",
-    sha256: "095be5b6bcdf10003db710558a765221dd442a3a13aa7d62747d82871f60d3f7",
+    address: "Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm",
+    sha256: "e563f1f77592cb2ca4db4ceb7e96ac9a677d65efc6f7c3204c73ae2cf3da0ebb",
   },
   {
     file: "squads_multisig.so",
@@ -85,12 +75,13 @@ export const PROGRAMS = [
   },
   {
     // The Squads clear signing program: github.com/tiago18c/squads-cs-poc,
-    // the build of babe507 (branch assert-program-deploy-slot), which targets
-    // the Vector program at DbtwJU…, deployed on 2026-12-11 (slot 531951820).
+    // the build of 48fb039 (branch assert-program-deploy-slot), which targets
+    // the signer program at Ed255nx6… and the Vector program at DbtwJU…,
+    // deployed on 2026-12-12 (slot 532185883).
     // Deployed on devnet only.
     file: "squads_clear_signing.so",
     address: "7xs3LhQjKoCGfXm2qst7LUhismrG1bGxz5Jw6AHij7eu",
-    sha256: "46f6e276cc3de4885f6824860c1c78ecd832c7b3cb23161fc7e06963d5d7e78f",
+    sha256: "dfc85aa890d61e7aadf9e025f605d662037493367524f0bd1cee677cc39c55bb",
   },
   {
     // The program-metadata program, which keeps programs' IDLs:

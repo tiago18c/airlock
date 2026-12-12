@@ -52,7 +52,7 @@ fn signing_now(
     held: &[Pubkey],
     ctx: &AuthContext,
 ) -> Result<(Vec<Now>, [u8; 32]), SignError> {
-    // The Vector message covers each `Submit`'s signature, so those
+    // The Vector message covers each `Execute`'s signature, so those
     // authorities have to sign first.
     if super::submit::slots(tx).iter().any(|slot| !slot.signed) {
         return Ok((Vec::new(), [0; 32]));

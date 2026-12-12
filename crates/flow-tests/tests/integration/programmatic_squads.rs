@@ -12,8 +12,8 @@
 use crate::support::{logs, Chain, Landed, SMART_ACCOUNTS_ALREADY_CREATED, SOL};
 use std::collections::BTreeMap;
 use wallet_core::programmatic::{
-    create_executor_nonce, programmatic_signer_address, Authorization, Execution, ExecutorNonce,
-    Submission, EXECUTOR_NONCE_RENT_LAMPORTS,
+    create_signer_nonce, programmatic_signer_address, Authorization, SignerNonce, Submission,
+    SIGNER_NONCE_RENT_LAMPORTS,
 };
 use wallet_core::squads::{
     Squad, SquadsMember, SquadsProgram, SquadsSetup, PERMISSION_ALL, PERMISSION_VOTE,
@@ -46,7 +46,7 @@ impl World {
 
         // The nonce sits at an address derived from the hot wallet, so the hot
         // wallet's one signature creates it.
-        let (nonce, create_nonce) = create_executor_nonce(
+        let (nonce, create_nonce) = create_signer_nonce(
             &hot.pubkey(),
             &hot.pubkey(),
             "airlock",
@@ -57,7 +57,7 @@ impl World {
         chain.send(&[&hot], create_nonce.to_vec()).unwrap();
         assert_eq!(chain.nonce(&nonce).authority, member);
         // The app has no way to ask for the rate, so its constant must cover it.
-        assert!(chain.nonce_rent() <= EXECUTOR_NONCE_RENT_LAMPORTS);
+        assert!(chain.nonce_rent() <= SIGNER_NONCE_RENT_LAMPORTS);
 
         let mut members = vec![SquadsMember {
             key: member,
@@ -120,10 +120,9 @@ impl World {
     }
 
     /// The authority's part. Nothing here touches the chain.
-    fn authorize(&self, instructions: &[Instruction], nonce: ExecutorNonce) -> Signed {
+    fn authorize(&self, instructions: &[Instruction], nonce: SignerNonce) -> Signed {
         let authorization =
-            Authorization::new(self.member, instructions, &[self.authority.pubkey()], nonce)
-                .unwrap();
+            Authorization::new(instructions, &[self.authority.pubkey()], nonce).unwrap();
         let signature = authorization.sign(&self.authority).unwrap();
         Signed {
             submit: authorization
@@ -143,7 +142,7 @@ impl World {
     }
 }
 
-/// Room for a `Submit` that runs a proposal's steps inside it.
+/// Room for an `Execute` that runs a proposal's steps inside it.
 fn relay_budget() -> ComputeBudgetSpec {
     ComputeBudgetSpec {
         cu_limit: Some(400_000),
@@ -191,19 +190,17 @@ fn create_squad(
     squad
 }
 
-/// Every `authorities` entry signs the same authorization. `payer` is the
-/// execution message's first account. Nothing is charged to it.
+/// Every `authorities` entry signs the same authorization.
 fn authorize_with(
-    payer: solana_pubkey::Pubkey,
     instructions: &[Instruction],
     authorities: &[&KeypairSigner],
-    nonce: ExecutorNonce,
+    nonce: SignerNonce,
 ) -> Signed {
     let keys: Vec<_> = authorities
         .iter()
         .map(|authority| authority.pubkey())
         .collect();
-    let authorization = Authorization::new(payer, instructions, &keys, nonce).unwrap();
+    let authorization = Authorization::new(instructions, &keys, nonce).unwrap();
     let mut signatures = BTreeMap::new();
     for authority in authorities {
         signatures.insert(authority.pubkey(), authorization.sign(*authority).unwrap());
@@ -219,7 +216,7 @@ struct Signed {
     submit: Instruction,
     /// Size of what the authority signed. This is what crosses a QR code.
     signed_bytes: usize,
-    next: ExecutorNonce,
+    next: SignerNonce,
 }
 
 fn report(program: SquadsProgram, step: &str, signed: &Signed, landed: Landed) {
@@ -328,7 +325,7 @@ fn a_relay_cannot_alter_what_was_signed() {
         *approve.submit.data.last_mut().unwrap() ^= 1;
         let refused = world.relay(&approve).unwrap_err();
         // The signer program's `InvalidSignature`.
-        assert!(refused.contains("Custom(3)"), "{program:?}: {refused}");
+        assert!(refused.contains("Custom(9)"), "{program:?}: {refused}");
     }
 }
 
@@ -375,11 +372,10 @@ fn a_programmatic_member_and_an_ordinary_member_reach_the_threshold_together() {
 ///
 /// ```text
 /// outer transaction       the third key signs and pays
-/// └─ Submit               both message signatures
-///    └─ Execute
-///       ├─ approve 1
-///       ├─ approve 2
-///       └─ execute
+/// └─ Execute              both message signatures
+///    ├─ approve 1
+///    ├─ approve 2
+///    └─ execute
 /// ```
 #[test]
 fn a_fee_payer_relays_both_programmatic_members_approving_and_executing() {
@@ -396,7 +392,7 @@ fn a_fee_payer_relays_both_programmatic_members_approving_and_executing() {
 
         // The nonce is controlled by the first member. The second signs only
         // the instructions that name its address.
-        let (nonce, create_nonce) = create_executor_nonce(
+        let (nonce, create_nonce) = create_signer_nonce(
             &hot.pubkey(),
             &hot.pubkey(),
             "airlock",
@@ -451,8 +447,8 @@ fn a_fee_payer_relays_both_programmatic_members_approving_and_executing() {
         // Both authorities sign the execute authorization before either relay
         // is sent. It is bound to the nonce the proposal will leave behind.
         let start = chain.nonce(&nonce);
-        let proposed = authorize_with(members[0], &propose, &[&first], start);
-        let executed = authorize_with(members[0], &steps, &[&first, &second], proposed.next);
+        let proposed = authorize_with(&propose, &[&first], start);
+        let executed = authorize_with(&steps, &[&first, &second], proposed.next);
 
         let opened = chain
             .send_with(&[&hot], vec![proposed.submit.clone()], relay_budget())
@@ -482,16 +478,14 @@ fn a_fee_payer_relays_both_programmatic_members_approving_and_executing() {
             "{program:?}: the fee payer is not an inner signer"
         );
 
-        let submission = Submission::parse(&executed.submit.data).unwrap();
+        let submission = Submission::parse(&executed.submit).unwrap();
         let mut signed_by: Vec<_> = submission.authorities().collect();
         signed_by.sort();
         let mut expected = vec![(first.pubkey(), true), (second.pubkey(), true)];
         expected.sort();
         assert_eq!(signed_by, expected, "{program:?}");
 
-        let ran = Execution::parse(&submission.execute().unwrap())
-            .unwrap()
-            .instructions();
+        let ran = submission.instructions();
         assert_eq!(ran.len(), steps.len(), "{program:?}");
         for (ran, step) in ran.iter().zip(&steps) {
             assert_eq!(ran.program_id, step.program_id, "{program:?}");
@@ -550,8 +544,8 @@ fn the_authority_key_itself_is_not_a_member() {
 }
 
 /// How much fits. A payment is stored inside the proposal, which is inside the
-/// execution message, which is inside the authorization message, which is the
-/// data of one instruction of a 4096-byte transaction.
+/// authorization message, which is the data of one instruction of a 4096-byte
+/// transaction.
 #[test]
 fn a_proposal_paying_many_recipients_fits_until_the_transaction_is_full() {
     for program in BOTH {
@@ -579,7 +573,7 @@ fn a_proposal_paying_many_recipients_fits_until_the_transaction_is_full() {
             ];
             let nonce = world.chain.nonce(&world.nonce);
             let Ok(authorization) =
-                Authorization::new(world.member, &propose, &[world.authority.pubkey()], nonce)
+                Authorization::new(&propose, &[world.authority.pubkey()], nonce)
             else {
                 break;
             };

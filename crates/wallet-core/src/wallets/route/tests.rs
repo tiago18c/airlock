@@ -302,7 +302,7 @@ fn an_offline_key_lives_on_its_durable_nonce_and_a_chain_through_it_does_not() {
     assert_eq!(route.steps, vec![RouteStep::OutsideKey { pubkey: pk(1) }]);
     assert_eq!(route.fee_payer, Some((payer.id, payer_key)));
 
-    // The signer has its own executor nonce: the key's durable nonce is not
+    // The signer has its own signer nonce: the key's durable nonce is not
     // what orders it.
     let through = signing_route(&wallets, signer.id).unwrap();
     assert_eq!(through.durable_nonce, None);

@@ -75,7 +75,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
     let vector = vector_facts(&wallet, &wallets);
     let is_vector = vector.is_some();
     let authority = kind.as_ref().and_then(WalletKind::signer_authority);
-    let executor_nonce = kind.as_ref().and_then(WalletKind::executor_nonce);
+    let signer_nonce = kind.as_ref().and_then(WalletKind::signer_nonce);
     let is_signer = authority.is_some();
     // A durable nonce belongs to the network it was made on. One from
     // before networks were recorded is checked on the chain, online.
@@ -361,7 +361,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                                 }
                             }
                         }
-                        if is_signer && !is_vector && executor_nonce.is_none() {
+                        if is_signer && !is_vector && signer_nonce.is_none() {
                             div { class: "setting-row",
                                 span { class: "setting-label", "Nonce account" }
                                 div { class: "setting-value",
@@ -443,7 +443,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                             for note in together.notes.iter().copied() {
                                 p { class: "note", key: "{note:?}",
                                     match note {
-                                        TogetherNote::NoExecutorNonce => "None of the programmatic signers chosen has a nonce account. One of them needs one before they can approve together.",
+                                        TogetherNote::NoSignerNonce => "None of the programmatic signers chosen has a nonce account. One of them needs one before they can approve together.",
                                         TogetherNote::OfflineWithoutNonce => "No durable nonce is picked, so the offline wallets are left out of combined approvals until one is.",
                                         TogetherNote::OfflineBesideProgrammatic => "An offline wallet and a programmatic signer cannot vote in the same transaction, so a proposal that needs both gets no combined approval.",
                                     }
@@ -608,7 +608,7 @@ pub(in crate::ui) fn WalletDetailsDialog(
             Authority::Held { .. } | Authority::Outside => None,
         });
     let authority = kind.as_ref().and_then(WalletKind::signer_authority);
-    let executor_nonce = kind.as_ref().and_then(WalletKind::executor_nonce);
+    let signer_nonce = kind.as_ref().and_then(WalletKind::signer_nonce);
     let kind_name = kind.as_ref().and_then(kind_chip);
     let squad_members = kind
         .as_ref()
@@ -757,7 +757,7 @@ pub(in crate::ui) fn WalletDetailsDialog(
                                 if let Some(authority) = authority {
                                     Fact { name: "Authority key", AddressRow { pubkey: authority, full: !phone } }
                                     Fact { name: "Nonce account",
-                                        match executor_nonce {
+                                        match signer_nonce {
                                             Some(nonce) => rsx! { AddressRow { pubkey: nonce, full: !phone } },
                                             None => rsx! { span { class: "muted", "None yet" } },
                                         }

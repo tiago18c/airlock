@@ -3,7 +3,7 @@
 use crate::compile::compile_fresh;
 use crate::error::FlowError;
 use solana_pubkey::Pubkey;
-use wallet_core::programmatic::{create_executor_nonce, EXECUTOR_NONCE_RENT_LAMPORTS};
+use wallet_core::programmatic::{create_signer_nonce, SIGNER_NONCE_RENT_LAMPORTS};
 use wallet_core::{SigningRoute, SolanaRpc};
 
 /// A nonce account that does not exist yet, and the transaction that creates it.
@@ -13,7 +13,7 @@ pub struct NewNonce {
     pub wire: Vec<u8>,
 }
 
-/// Build the transaction that creates the executor nonce account of the
+/// Build the transaction that creates the nonce account of the
 /// signer that acts through `route`. There is one per signer, at an address
 /// derived from the wallet that pays for it.
 pub async fn create_nonce(
@@ -25,12 +25,12 @@ pub async fn create_nonce(
     };
     let text = route.address.to_string();
     let seed = format!("airlock:{}", &text[..text.len().min(16)]);
-    let (account, instructions) = create_executor_nonce(
+    let (account, instructions) = create_signer_nonce(
         &payer,
         &payer,
         &seed,
         &route.address,
-        EXECUTOR_NONCE_RENT_LAMPORTS,
+        SIGNER_NONCE_RENT_LAMPORTS,
     )
     .map_err(FlowError::refused)?;
     let (wire, _) = compile_fresh(rpc, payer, instructions.to_vec()).await?;

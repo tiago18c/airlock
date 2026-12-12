@@ -198,7 +198,6 @@ fn summary_addresses(instructions: &[ExplainedIx], named: &mut HashSet<Pubkey>) 
             ix.inner.as_ref().map(|inner| &inner.kind),
             Some(
                 InnerKind::Authorization { .. }
-                    | InnerKind::Execution { .. }
                     | InnerKind::Passthrough { .. }
                     | InnerKind::SquadsCheck { .. }
             )
@@ -220,14 +219,13 @@ fn summary_addresses(instructions: &[ExplainedIx], named: &mut HashSet<Pubkey>) 
         }
         if let Some(inner) = &ix.inner {
             match &inner.kind {
+                // Summary leaves the nonce to Inspect.
                 InnerKind::Authorization { authorities, .. } => {
                     for key in authorities {
                         named.insert(key.authority);
                         named.insert(key.address);
                     }
                 }
-                // Summary leaves the nonce to Inspect.
-                InnerKind::Execution { .. } => {}
                 InnerKind::SquadsTransaction { vault, .. } => {
                     named.insert(*vault);
                 }
@@ -287,14 +285,13 @@ pub fn InstructionList(instructions: Vec<ExplainedIx>, inspect: bool) -> Element
 
 #[component]
 fn InstructionBody(ix: ExplainedIx, inspect: bool) -> Element {
-    // A Submit and the executor call inside it only carry other instructions.
-    // In Summary they are a heading for what they carry. So is a Squads
+    // A programmatic signer's Execute only carries other instructions. In
+    // Summary it is a heading for what it carries. So is a Squads
     // check, whose heading says all its own row would.
     let envelope = matches!(
         ix.inner.as_ref().map(|inner| &inner.kind),
         Some(
             InnerKind::Authorization { .. }
-                | InnerKind::Execution { .. }
                 | InnerKind::Passthrough { .. }
                 | InnerKind::SquadsCheck { .. }
         )
@@ -336,7 +333,13 @@ fn InnerBlock(inner: InnerMessage, inspect: bool) -> Element {
     rsx! {
         div { class: "inner-block",
             match inner.kind.clone() {
-                InnerKind::Authorization { authorities, forwarded } => rsx! {
+                InnerKind::Authorization {
+                    authorities,
+                    forwarded,
+                    nonce_account,
+                    nonce_authority,
+                    nonce_value,
+                } => rsx! {
                     for key in authorities {
                         div { class: "chip-row inner-head", key: "{key.authority}",
                             span { "Authorized by" }
@@ -358,23 +361,22 @@ fn InnerBlock(inner: InnerMessage, inspect: bool) -> Element {
                             }
                         }
                     }
-                },
-                // Summary says who authorized and what runs. The nonce that
-                // lets it run once is Inspect's.
-                InnerKind::Execution { .. } if !inspect => rsx! {},
-                InnerKind::Execution { nonce_account, nonce_authority, nonce_value } => rsx! {
-                    div { class: "chip-row inner-head",
-                        span { "Runs once, when nonce" }
-                        Address { pubkey: nonce_account }
-                        span { "is next in line" }
-                    }
-                    div { class: "chip-row",
-                        span { class: "muted", "nonce authority" }
-                        Address { pubkey: nonce_authority }
-                    }
-                    p { class: "muted",
-                        "signed against nonce value "
-                        code { class: "mono", "{nonce_value}" }
+                    // Summary says who authorized and what runs. The nonce
+                    // that lets it run once is Inspect's.
+                    if inspect {
+                        div { class: "chip-row",
+                            span { "Runs once, when nonce" }
+                            Address { pubkey: nonce_account }
+                            span { "is next in line" }
+                        }
+                        div { class: "chip-row",
+                            span { class: "muted", "nonce authority" }
+                            Address { pubkey: nonce_authority }
+                        }
+                        p { class: "muted",
+                            "signed against nonce value "
+                            code { class: "mono", "{nonce_value}" }
+                        }
                     }
                 },
                 InnerKind::SquadsTransaction { vault, vault_index } => rsx! {
@@ -473,28 +475,9 @@ fn InnerBlock(inner: InnerMessage, inspect: bool) -> Element {
                     }
                 },
             }
-            InstructionList { instructions: carried(&inner.instructions, inspect), inspect }
+            InstructionList { instructions: inner.instructions.clone(), inspect }
         }
     }
-}
-
-/// The instructions a block lists. In Summary the executor's `Execute` is
-/// left out and what it runs is listed in its place, right under who
-/// authorized it. Inspect keeps the `Execute`, with its nonce.
-fn carried(instructions: &[ExplainedIx], inspect: bool) -> Vec<ExplainedIx> {
-    if inspect {
-        return instructions.to_vec();
-    }
-    let mut listed = Vec::new();
-    for ix in instructions {
-        match &ix.inner {
-            Some(inner) if matches!(inner.kind, InnerKind::Execution { .. }) => {
-                listed.extend(carried(&inner.instructions, inspect));
-            }
-            _ => listed.push(ix.clone()),
-        }
-    }
-    listed
 }
 
 /// No stored IDL reads this instruction, so nothing is claimed about it.

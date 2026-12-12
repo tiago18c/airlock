@@ -4,7 +4,7 @@
 use crate::support::vector::{run, Desk, HeldAccount};
 use crate::support::{Chain, SOL};
 use wallet_core::adapt::{AdaptedStep, HeldBack};
-use wallet_core::programmatic::create_executor_nonce;
+use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::proposals::{chosen_members, proposal_shapes};
 use wallet_core::squads::{Squad, SquadsMember, SquadsProgram, SquadsSetup, PERMISSION_ALL};
 use wallet_core::vector::{keys_to_sign_with, FloorsFrom};
@@ -263,7 +263,7 @@ fn a_programmatic_and_a_vector_co_voter_execute_together() {
         let authority = KeypairSigner::new_random();
         let mut signer = WalletRecord::programmatic("Signer", authority.pubkey(), None);
         let signer_address = signer.address().unwrap();
-        let (nonce_account, create_nonce) = create_executor_nonce(
+        let (nonce_account, create_nonce) = create_signer_nonce(
             &desk.payer.pubkey(),
             &desk.payer.pubkey(),
             "airlock",
@@ -274,7 +274,7 @@ fn a_programmatic_and_a_vector_co_voter_execute_together() {
         desk.chain()
             .send(&[&desk.payer], create_nonce.to_vec())
             .unwrap();
-        signer.kind.set_executor_nonce(Some(nonce_account));
+        signer.kind.set_signer_nonce(Some(nonce_account));
         signer.kind.set_fee_payer(Some(desk.wallets[0].id));
         let signer_id = signer.id;
         desk.wallets.push(signer);
@@ -330,7 +330,7 @@ fn a_programmatic_and_a_vector_co_voter_execute_together() {
 }
 
 /// The programmatic member creates. Were it to execute too, the Vector vote
-/// would have to run inside its `Submit`, after its execute. The Vector
+/// would have to run inside its `Execute`, after its execute. The Vector
 /// member executes instead.
 #[test]
 fn a_programmatic_creator_leaves_execute_to_its_vector_co_voter() {
@@ -340,7 +340,7 @@ fn a_programmatic_creator_leaves_execute_to_its_vector_co_voter() {
         let authority = KeypairSigner::new_random();
         let mut signer = WalletRecord::programmatic("Signer", authority.pubkey(), None);
         let signer_address = signer.address().unwrap();
-        let (nonce_account, create_nonce) = create_executor_nonce(
+        let (nonce_account, create_nonce) = create_signer_nonce(
             &desk.payer.pubkey(),
             &desk.payer.pubkey(),
             "airlock",
@@ -351,7 +351,7 @@ fn a_programmatic_creator_leaves_execute_to_its_vector_co_voter() {
         desk.chain()
             .send(&[&desk.payer], create_nonce.to_vec())
             .unwrap();
-        signer.kind.set_executor_nonce(Some(nonce_account));
+        signer.kind.set_signer_nonce(Some(nonce_account));
         signer.kind.set_fee_payer(Some(desk.wallets[0].id));
         let signer_id = signer.id;
         desk.wallets.push(signer);
