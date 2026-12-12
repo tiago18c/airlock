@@ -198,6 +198,55 @@ impl NumberView {
         self.kinds.iter().any(|(added, _)| *added == kind)
     }
 
+    /// The default wallet, when its kind is added.
+    pub(in crate::ui) fn default_wallet(&self) -> Option<&WalletSummary> {
+        let kind = self.default_kind();
+        self.kinds
+            .iter()
+            .find(|(added, _)| *added == kind)
+            .map(|(_, wallet)| wallet)
+    }
+
+    /// Every wallet the number's card lists, in its order: its kinds, its
+    /// wallets at paths of their own, then the ones its keys control.
+    pub(in crate::ui) fn shown(&self) -> impl Iterator<Item = &WalletSummary> {
+        self.kinds
+            .iter()
+            .map(|(_, wallet)| wallet)
+            .chain(&self.paths)
+            .chain(&self.controlled)
+    }
+
+    /// The one line a collapsed card keeps: its default wallet, or where
+    /// the Key is not added, the first wallet it lists.
+    pub(in crate::ui) fn collapsed_wallet(&self) -> Option<&WalletSummary> {
+        self.default_wallet().or_else(|| self.shown().next())
+    }
+
+    /// What the `current` chip on this number's card says, when the wallet
+    /// the app is acting as is one of the wallets it lists.
+    pub(in crate::ui) fn current_title(&self, current: Option<WalletId>) -> Option<String> {
+        let current = current?;
+        let wallet = self.shown().find(|wallet| wallet.id == current)?;
+        if self
+            .default_wallet()
+            .is_some_and(|wallet| wallet.id == current)
+        {
+            return Some(CURRENT_DEFAULT.into());
+        }
+        Some(format!("Acting as {}", acting_as(wallet)))
+    }
+
+    /// What the + menu offers: each kind not added, and whether it was
+    /// closed here, which is listed but not added again.
+    pub(in crate::ui) fn to_add(&self, vector: bool) -> Vec<(SeedKind, bool)> {
+        kinds_offered(vector)
+            .into_iter()
+            .filter(|kind| !self.has(*kind))
+            .map(|kind| (kind, self.closed(kind)))
+            .collect()
+    }
+
     /// Whether `kind` was closed on chain here, and so is not added again.
     pub(in crate::ui) fn closed(&self, kind: SeedKind) -> bool {
         let stateful = match kind {
@@ -209,6 +258,171 @@ impl NumberView {
                 .sub
                 .as_ref()
                 .is_some_and(|sub| sub.closed.contains(&kind))
+    }
+}
+
+/// The `current` chip's tip, on the card of the number whose default wallet
+/// the app is acting as.
+pub(in crate::ui) const CURRENT_DEFAULT: &str = "The app is acting as this one's default wallet";
+
+/// The wallet of a number's card, as "Acting as …" names it: "its Signer",
+/// "its wallet at m/44'/501'/1'", or the name of one its key controls.
+fn acting_as(wallet: &WalletSummary) -> String {
+    match (wallet.seed_kind, path_of(wallet)) {
+        (Some(kind), _) => format!("its {}", kind.label()),
+        (None, Some(path)) => format!("its wallet at {path}"),
+        (None, None) => wallet.label.clone(),
+    }
+}
+
+/// A wallet's path of its own, as its account keeps it.
+fn path_of(wallet: &WalletSummary) -> Option<String> {
+    wallet
+        .source
+        .as_ref()
+        .and_then(|source| source.path.clone())
+        .or_else(|| wallet.derivation_path.clone())
+}
+
+/// The chip of a wallet on a compact row of an account's card, in place of
+/// its name: its kind, its path where it has one of its own, or for a
+/// wallet its key controls, the chip of what holds it.
+pub(in crate::ui) fn compact_chip(wallet: &WalletSummary) -> String {
+    match (wallet.seed_kind, path_of(wallet)) {
+        (Some(kind), _) => kind.label(),
+        (None, Some(path)) => path,
+        (None, None) => chip_of(wallet),
+    }
+}
+
+/// Whether a number's card has a + : something is left to add, and it can
+/// be added here (the vault is open and holds the account's phrase).
+pub(in crate::ui) fn offers_add(to_add: &[(SeedKind, bool)], held: bool, locked: bool) -> bool {
+    held && !locked && to_add.iter().any(|(_, closed)| !closed)
+}
+
+impl AccountView {
+    /// Its number 0, when it has one.
+    pub(in crate::ui) fn own(&self) -> Option<&NumberView> {
+        self.numbers.iter().find(|number| number.index == 0)
+    }
+
+    /// What the `current` chip on the account's own header says: when its
+    /// number 0 holds the wallet the app is acting as, or when the card is
+    /// collapsed and one of its sub-accounts does, which is then hidden.
+    pub(in crate::ui) fn current_title(
+        &self,
+        current: Option<WalletId>,
+        collapsed: bool,
+    ) -> Option<String> {
+        if let Some(title) = self.own().and_then(|own| own.current_title(current)) {
+            return Some(title);
+        }
+        if !collapsed {
+            return None;
+        }
+        self.numbers
+            .iter()
+            .filter(|number| number.index > 0)
+            .find_map(|number| {
+                let wallet = number.shown().find(|wallet| Some(wallet.id) == current)?;
+                let what = if number.default_wallet().map(|w| w.id) == current {
+                    "its default wallet".to_string()
+                } else {
+                    acting_as(wallet)
+                };
+                Some(format!("Acting as sub-account {}: {what}", number.index))
+            })
+    }
+}
+
+/// What is collapsed on the Wallets screen: an account by its id, a
+/// sub-account by its id and number. Kept while the app runs, and between
+/// runs where the page keeps the theme, in `localStorage`.
+static COLLAPSED: GlobalSignal<Option<std::collections::HashSet<String>>> = Signal::global(|| None);
+
+const COLLAPSED_KEY: &str = "airlock.wallets.collapsed";
+
+/// The key of an account's card (`None`) or a sub-account's.
+pub(in crate::ui) fn fold_key(seed: SeedId, number: Option<u32>) -> String {
+    match number {
+        Some(number) => format!("{seed}/{number}"),
+        None => seed.to_string(),
+    }
+}
+
+/// Read what was collapsed in an earlier run, once per run.
+pub(in crate::ui) fn use_collapsed_store() {
+    use_future(|| async move {
+        if COLLAPSED.peek().is_some() {
+            return;
+        }
+        let stored = app_ui_kit::platform::eval(format!(
+            r#"let value = ""; try {{ value = localStorage.getItem("{COLLAPSED_KEY}") ?? ""; }} catch (_) {{}} return value;"#
+        ))
+        .await;
+        let read: std::collections::HashSet<String> = stored
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_default()
+            .split(',')
+            .filter(|key| !key.is_empty())
+            .map(str::to_string)
+            .collect();
+        // A toggle before the read came back wins.
+        if COLLAPSED.peek().is_none() {
+            *COLLAPSED.write() = Some(read);
+        }
+    });
+}
+
+/// Whether the card at `key` is collapsed.
+pub(in crate::ui) fn is_collapsed(key: &str) -> bool {
+    COLLAPSED
+        .read()
+        .as_ref()
+        .is_some_and(|set| set.contains(key))
+}
+
+/// Collapse or expand the card at `key`, and keep it.
+pub(in crate::ui) fn toggle_collapsed(key: &str) {
+    let mut all = COLLAPSED.write();
+    let set = all.get_or_insert_with(Default::default);
+    if !set.remove(key) {
+        set.insert(key.to_string());
+    }
+    // The keys are hex, digits and slashes: nothing to escape.
+    let value = set.iter().cloned().collect::<Vec<_>>().join(",");
+    let _ = app_ui_kit::platform::eval(format!(
+        r#"try {{ localStorage.setItem("{COLLAPSED_KEY}", "{value}"); }} catch (_) {{}}"#
+    ));
+}
+
+/// The chevron that collapses a card of the list to its header and its
+/// default wallet's line, and expands it again.
+#[component]
+pub(in crate::ui) fn FoldButton(fold: String, name: String) -> Element {
+    let collapsed = is_collapsed(&fold);
+    rsx! {
+        button { class: "ghost icon-btn sm seed-fold",
+            r#type: "button",
+            title: if collapsed { "Show all its wallets" } else { "Show only its default wallet" },
+            aria_label: "Wallets of {name}",
+            aria_expanded: "{!collapsed}",
+            onclick: move |_| toggle_collapsed(&fold),
+            Icon { glyph: Glyph::ChevronRight }
+        }
+    }
+}
+
+/// The `current` chip on an account's or a sub-account's header.
+#[component]
+pub(in crate::ui) fn CardCurrentChip(title: String) -> Element {
+    rsx! {
+        span { class: "chip selected", title: "{title}",
+            Icon { glyph: Glyph::Check }
+            "current"
+        }
     }
 }
 
@@ -417,21 +631,41 @@ pub(in crate::ui) fn short_mark(seed: &SeedRecord) -> String {
     hex::encode(&seed.mark.0[..4])
 }
 
-/// A wallet's card, the one it has as an entry of its own.
+/// A wallet's card, the one it has as an entry of its own, or with
+/// `compact` its row on an account's card.
 #[component]
 pub(in crate::ui) fn WalletEntry(
     wallet: WalletSummary,
     current: bool,
     #[props(default)] chip: Option<String>,
     #[props(default)] is_default: bool,
+    /// On an account's or a sub-account's card: the kind's chip, in place
+    /// of the wallet's name. See [`compact_chip`].
+    #[props(default)]
+    compact: Option<String>,
+    /// Inside the card, under its head: the wallets its key controls.
+    #[props(default)]
+    nested: Option<Element>,
 ) -> Element {
     match wallet.class {
         WalletClass::SmartContract => rsx! {
-            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, is_default }
+            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact }
         },
         WalletClass::Hot | WalletClass::Offline | WalletClass::Hardware => rsx! {
-            WalletRow { key: "{wallet.id}", wallet, current, chip, is_default }
+            WalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact, nested }
         },
+    }
+}
+
+/// A wallet of an account's card, as one compact row.
+#[component]
+pub(in crate::ui) fn CompactEntry(
+    wallet: WalletSummary,
+    #[props(default)] is_default: bool,
+) -> Element {
+    let chip = compact_chip(&wallet);
+    rsx! {
+        WalletEntry { wallet, current: false, is_default, compact: Some(chip) }
     }
 }
 
@@ -593,9 +827,4 @@ pub(in crate::ui) fn RowMenu(
             {items.call(("pane-menu-item", Some("menuitem")))}
         }
     }
-}
-
-/// Whether the wallet is the one the app is acting as.
-pub(in crate::ui) fn is_current(current: Option<WalletId>, wallet: &WalletSummary) -> bool {
-    current == Some(wallet.id)
 }

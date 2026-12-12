@@ -180,6 +180,57 @@ pub fn HelpTip(text: String) -> Element {
     }
 }
 
+/// What a [`NoteTip`] is: a note to read, or a warning to act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NoteTone {
+    #[default]
+    Info,
+    Warn,
+}
+
+/// A note too long for the row it is on, as an icon: an "i" for a note, a
+/// triangle for a warning. The icon is a button named `label`, and `text` is
+/// its description, which its tip shows on hover, on focus and on a tap. The
+/// help question mark's tip, on another icon.
+#[component]
+pub fn NoteTip(label: String, text: String, #[props(default)] tone: NoteTone) -> Element {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let id = use_hook(|| {
+        format!(
+            "note-tip-{}",
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )
+    });
+    let mut open = use_signal(|| false);
+    let (tone_class, glyph) = match tone {
+        NoteTone::Info => ("info", Glyph::Info),
+        NoteTone::Warn => ("warn", Glyph::Alert),
+    };
+    let state = if open() { " open" } else { "" };
+    rsx! {
+        button {
+            r#type: "button",
+            class: "help tip note-tip {tone_class}{state}",
+            aria_label: "{label}",
+            aria_describedby: "{id}",
+            "data-tip": "{text}",
+            // A tap shows the tip, and another hides it.
+            onclick: move |evt| {
+                evt.stop_propagation();
+                open.toggle();
+            },
+            onblur: move |_| open.set(false),
+            onkeydown: move |evt: KeyboardEvent| {
+                if evt.key() == Key::Escape {
+                    open.set(false);
+                }
+            },
+            Icon { glyph }
+            span { id: "{id}", class: "sr-only", "{text}" }
+        }
+    }
+}
+
 /// Copies `text` to the clipboard and says so for a moment. An icon; `label`
 /// is its tooltip and its accessible name.
 #[component]

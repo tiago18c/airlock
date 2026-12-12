@@ -350,6 +350,20 @@ pub(super) fn VectorFacts(
             // On a phone, Initialize is the one thing to do with this wallet,
             // so it sits in the notice itself, the facts said in fewer words.
             // On the card it is the primary button; in Settings, Save is.
+            // On a wallet's card, the notice is an icon beside Initialize.
+            VectorChain::Uninitialized if !state_only => rsx! {
+                div { class: "btn-row on-card vector-init-row",
+                    crate::ui::NoteTip {
+                        label: "Not initialized on this cluster",
+                        text: "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then.",
+                    }
+                    button { class: "sm",
+                        disabled: busy(),
+                        onclick: initialize,
+                        if busy() { "Preparing…" } else { "Initialize" }
+                    }
+                }
+            },
             VectorChain::Uninitialized if phone => rsx! {
                 div { class: "note on-card vector-init",
                     p { "Not initialized on this cluster. It can receive now, and send once initialized; it keeps what it holds." }

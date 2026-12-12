@@ -647,15 +647,19 @@ const WALLETS = {
   save: ["Add account", "Add selected"],
   cancel: "Cancel",
   dialog: ".modal.add-wallet",
-  // The list: an account, its heading line, a sub-account and its line, and
-  // the line of the kinds an account or sub-account does not have yet.
+  // The list: an account's card, its header, a sub-account's card and its
+  // header, and the + on a header that lists the kinds not added yet.
   account: ".seed-entry",
   accountHead: ".seed-head",
   sub: ".seed-sub",
   subHead: ".seed-sub-head",
-  kind: ".seed-kinds .seed-kind", // one kind not added
-  kindName: ".seed-kind-name",
-  kindAdd: "Add", // its button
+  plus: "[aria-label^='Add a wallet to']", // a header's +, by its accessible name
+  kind: ".add-kind", // one kind not added, in the +'s menu
+  kindName: ".add-kind-name",
+  row: ".wallet-compact", // a wallet on an account's card
+  rowKind: ".chip.kind", // its kind
+  fold: ".seed-fold", // a card's chevron, which collapses it
+  noteTip: ".note-tip", // a note on a wallet, as an icon
   signer: "Signer", // the kind added by the scenario
   menu: "More actions", // a row's three dots, by its accessible name
   addSub: "Add sub-account", // in an account's menu
@@ -740,14 +744,22 @@ const walletsScreen = async () => {
     if (!account()) return 'no account on the list';
     const menu = (head) => head.querySelector('[aria-label="' + t.menu + '"]');
     const item = (text) => [...document.querySelectorAll('.pane-menu-list button, .more-item')].find((b) => b.innerText.trim() === text && visible(b));
-    const kind = (name) => [...account().querySelectorAll(t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === name);
-    // The account's own Signer: the first Signer still to add is number 0's.
-    const signer = kind(t.signer);
-    if (!signer) return 'no ' + t.signer + ' to add';
-    const signers = () => [...account().querySelectorAll(t.kind)].filter((k) => k.querySelector(t.kindName)?.innerText.trim() === t.signer).length;
+    // The account's Signers, as rows of its cards.
+    const signers = () => [...account().querySelectorAll(t.row)].filter((r) => r.querySelector(t.rowKind)?.innerText.trim() === t.signer).length;
     const left = signers();
-    button(t.kindAdd, signer).click();
-    if (!await until(() => signers() < left, 30000)) return t.signer + ' was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    // The first + whose menu offers a Signer: number 0's is added already
+    // in the fixture, so it is a sub-account's.
+    let added = false;
+    for (const plus of [...account().querySelectorAll(t.plus)]) {
+      plus.click();
+      await w(300);
+      const signer = [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === t.signer && !k.disabled);
+      if (signer) { signer.click(); added = true; break; }
+      document.querySelector('.pane-menu-backdrop')?.click();
+      await w(200);
+    }
+    if (!added) return 'no ' + t.signer + ' to add';
+    if (!await until(() => signers() > left, 30000)) return t.signer + ' was not added: ' + (account().querySelector('.error')?.innerText ?? '');
     // Sub-account 1 is named.
     const sub = () => account().querySelector(t.sub);
     if (!sub()) return 'no sub-account';
@@ -855,6 +867,53 @@ const walletsScreen = async () => {
   };
   await phoneShot("wallets-phone.png");
   if (fromFixture) await phoneShot("wallets-phone-key.png", WALLETS.authorityKey);
+  // The + of the account's first sub-account, open, after its status read.
+  await resize(VIEW);
+  await evaluate(top);
+  const menu = await run(`
+    const t = ${t};
+    const plus = document.querySelector(t.account + ' ' + t.sub + ' ' + t.plus) ?? document.querySelector(t.plus);
+    if (!plus) return 'no +';
+    plus.scrollIntoView({ block: 'center' });
+    plus.click();
+    if (!await until(() => document.querySelector('.pane-menu-list ' + t.kind))) return 'no menu';
+    await w(500);
+    return 'ok';
+  `);
+  if (menu === "ok") await shotPage(join(out, "wallets-plus.png"));
+  else console.error(`wallets: plus: ${menu}`);
+  await run(`document.querySelector('.pane-menu-backdrop')?.click(); await w(200); return 1;`);
+  // A note's tip, open as a tap opens it.
+  const note = await run(`
+    const t = ${t};
+    const tip = document.querySelector(t.noteTip);
+    if (!tip) return 'no note';
+    tip.scrollIntoView({ block: 'center' });
+    tip.focus();
+    tip.click();
+    await w(500);
+    return tip.getAttribute('aria-label') + ': ' + document.getElementById(tip.getAttribute('aria-describedby'))?.innerText;
+  `);
+  console.log(`wallets: note: ${note}`);
+  if (!String(note).startsWith("no ")) await shotPage(join(out, "wallets-note.png"));
+  await run(`document.activeElement?.blur(); await w(200); return 1;`);
+  // The account collapsed: its header and its default wallet's line.
+  const folded = await run(`
+    const t = ${t};
+    const fold = document.querySelector(t.account + ' ' + t.fold);
+    if (!fold) return 'no chevron';
+    fold.click();
+    if (!await until(() => fold.getAttribute('aria-expanded') === 'false')) return 'not collapsed';
+    await w(300);
+    return 'ok';
+  `);
+  console.log(`wallets: collapsed: ${folded}`);
+  if (folded === "ok") {
+    await tall(VIEW.width);
+    await shotPage(join(out, "wallets-collapsed.png"));
+    await phoneShot("wallets-collapsed-phone.png");
+    await run(`const t = ${t}; document.querySelector(t.account + ' ' + t.fold)?.click(); await w(300); return 1;`);
+  }
   // The end of the list, which a list taller than the shot leaves out: where
   // an entry added last stands.
   await resize(VIEW);
@@ -876,7 +935,7 @@ const walletsScreen = async () => {
   }
   await shotPage(join(out, "wallets-add.png"));
   await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
-  console.log("wallets: wallets.png, wallets-phone.png, wallets-phone-key.png, wallets-end.png, wallets-add.png");
+  console.log("wallets: wallets.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-end.png, wallets-add.png");
 };
 
 // ---- add-wallet: each form of Add wallet, at desktop and at phone width ----

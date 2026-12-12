@@ -6,6 +6,7 @@
 //! [`WalletSettingsDialog`] and [`WalletDetailsDialog`].
 
 use super::*;
+use crate::ui::{NoteTip, NoteTone};
 /// One programmatic signer or multisig on the Wallets pane, with its settings.
 #[component]
 pub fn ContractWalletRow(
@@ -19,6 +20,9 @@ pub fn ContractWalletRow(
     /// It is the default wallet of its account or sub-account.
     #[props(default)]
     is_default: bool,
+    /// On an account's card: the kind's chip, and the row is compact.
+    #[props(default)]
+    compact: Option<String>,
 ) -> Element {
     let session = use_context::<Session>();
     let wallets = (session.wallets)().summaries.clone();
@@ -103,6 +107,81 @@ pub fn ContractWalletRow(
             }
         }
     };
+    // Its notes, as icons beside its chips: a note to read, and a warning
+    // to act on in its settings, which its buttons open.
+    let fee_warning = match &route {
+        Ok(route) if route.fee_payer.is_none() => Some(if offline_app {
+            "Nothing pays fees for this wallet yet. Pick a hot or offline wallet in its settings."
+                .to_string()
+        } else {
+            "Nothing on this device can pay fees for this wallet. Pick a hot wallet in its settings.".to_string()
+        }),
+        Ok(_) => None,
+        Err(err) => Some(err.to_string()),
+    };
+    let fee_label = match &route {
+        Ok(_) => "Nothing pays its fees",
+        Err(_) => "It cannot act",
+    };
+    let notes = rsx! {
+        if wants_nonce {
+            NoteTip {
+                label: "No nonce account yet",
+                text: "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings.",
+            }
+        }
+        if let Some(text) = fee_warning {
+            NoteTip { label: fee_label, text, tone: NoteTone::Warn }
+        }
+    };
+    let remove = move |_| {
+        session.when_unlocked("Unlock the vault to remove a wallet from it.", move || {
+            confirm_remove.set(true)
+        });
+    };
+    let status = rsx! {
+        // A Vector wallet's account is watched from the card, where only
+        // what needs attention shows. The rest is in its settings.
+        if let (Some((scheme, key, held_by, held_here)), Some(address)) = (vector, vector_account) {
+            div { class: "wallet-status",
+                VectorFacts { id, address, scheme, shown_key: key, held_by, held_here }
+            }
+        }
+    };
+    let confirm = rsx! {
+        crate::ui::wallets::ConfirmRemoveModal {
+            open: confirm_remove,
+            label: wallet.label.clone(),
+            require_label: false,
+            lede: if holds_key {
+                "This removes the wallet from this device, with the key kept in it, which is deleted. Nothing on chain changes.".to_string()
+            } else {
+                "This removes the wallet from this device. Nothing on chain changes, and no key is deleted. You can add it again by its address.".to_string()
+            },
+            on_confirm: move |_| session.remove_wallet(id).is_ok(),
+        }
+    };
+    if let Some(chip) = compact {
+        return rsx! {
+            crate::ui::wallets::CompactHead {
+                chip,
+                label: wallet.label.clone(),
+                pubkey: wallet.address,
+                is_default,
+                lamports,
+                show_balance: can_send,
+                notes,
+                buttons: rsx! {
+                    if can_send {
+                        crate::ui::wallets::WalletSend { send_title, cannot_send, on_send: send }
+                    }
+                    WalletRowMenu { wallet: dialogs_of, dialogs: true, on_remove: remove }
+                },
+                {status}
+            }
+            {confirm}
+        };
+    }
     rsx! {
         li { class: "wallet-row",
             div { class: "wallet-head wallet-card-head",
@@ -122,6 +201,7 @@ pub fn ContractWalletRow(
                         if current {
                             CurrentChip {}
                         }
+                        {notes}
                     },
                     if phone {
                         if can_send || proposals.is_some() {
@@ -143,49 +223,13 @@ pub fn ContractWalletRow(
                         if !phone {
                             {buttons}
                         }
-                        WalletRowMenu { wallet: dialogs_of, dialogs: true,
-                            on_remove: move |_| {
-                                session.when_unlocked("Unlock the vault to remove a wallet from it.", move || confirm_remove.set(true));
-                            },
-                        }
+                        WalletRowMenu { wallet: dialogs_of, dialogs: true, on_remove: remove }
                     }
                 }
             }
-            if wants_nonce {
-                p { class: "note", "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings." }
-            }
-            match &route {
-                Ok(route) if route.fee_payer.is_none() => rsx! {
-                    p { class: "warn",
-                        if offline_app {
-                            "Nothing pays fees for this wallet yet. Pick a hot or offline wallet in its settings."
-                        } else {
-                            "Nothing on this device can pay fees for this wallet. Pick a hot wallet in its settings."
-                        }
-                    }
-                },
-                Ok(_) => rsx! {},
-                Err(err) => rsx! { p { class: "warn", "{err}" } },
-            }
-            // A Vector wallet's account is watched from the card, where only
-            // what needs attention shows. The rest is in its settings.
-            if let (Some((scheme, key, held_by, held_here)), Some(address)) = (vector, vector_account) {
-                div { class: "wallet-status",
-                    VectorFacts { id, address, scheme, shown_key: key, held_by, held_here }
-                }
-            }
+            {status}
         }
-        crate::ui::wallets::ConfirmRemoveModal {
-            open: confirm_remove,
-            label: wallet.label.clone(),
-            require_label: false,
-            lede: if holds_key {
-                "This removes the wallet from this device, with the key kept in it, which is deleted. Nothing on chain changes.".to_string()
-            } else {
-                "This removes the wallet from this device. Nothing on chain changes, and no key is deleted. You can add it again by its address.".to_string()
-            },
-            on_confirm: move |_| session.remove_wallet(id).is_ok(),
-        }
+        {confirm}
     }
 }
 
