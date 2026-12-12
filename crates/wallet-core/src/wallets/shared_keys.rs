@@ -685,6 +685,32 @@ struct SeedKey {
     ed25519: Option<Pubkey>,
 }
 
+/// The kind of wallet of an account that `key` is, as
+/// [`VaultData::add_seed_keys`] reads it, or why no account has it.
+pub fn seed_kind_of(key: &WalletKey) -> Result<SeedKind, RosterError> {
+    match key.role {
+        KeyRole::Address => Ok(SeedKind::Key),
+        KeyRole::Programmatic => Ok(SeedKind::Signer),
+        KeyRole::Vector { verifier } => {
+            let verifier = Pubkey::new_from_array(verifier);
+            let Some(scheme) = SchemeId::from_verifier(&verifier) else {
+                return Err(RosterError::BadKey(format!(
+                    "Its scheme's verifier program, {verifier}, is not one this build knows."
+                )));
+            };
+            match scheme {
+                SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
+                    Ok(SeedKind::Vector { scheme })
+                }
+                SchemeId::Winternitz => Err(RosterError::NotInAccount(scheme.label())),
+            }
+        }
+        KeyRole::Squads { .. } => Err(RosterError::BadKey(
+            "A multisig is not a wallet of an account.".into(),
+        )),
+    }
+}
+
 /// Read one key of an account's number, refusing what the single-key path
 /// refuses and what no account has.
 fn read_seed_key(at: usize, key: &WalletKey, label: &str) -> Result<SeedKey, RosterError> {
@@ -693,25 +719,15 @@ fn read_seed_key(at: usize, key: &WalletKey, label: &str) -> Result<SeedKey, Ros
         return Err(RosterError::NoLabel);
     }
     let (address, _) = read_key(key).map_err(|(_, why)| RosterError::BadKey(why))?;
+    let kind = seed_kind_of(key)?;
     let as_address = || Pubkey::try_from(key.key.as_slice()).ok();
-    let (kind, ed25519) = match key.role {
-        KeyRole::Address => (SeedKind::Key, Some(address)),
-        KeyRole::Programmatic => (SeedKind::Signer, as_address()),
-        KeyRole::Vector { verifier } => {
-            let scheme =
-                SchemeId::from_verifier(&Pubkey::new_from_array(verifier)).expect("read above");
-            let ed25519 = match scheme {
-                SchemeId::Ed25519 => as_address(),
-                SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => None,
-                SchemeId::Winternitz => return Err(RosterError::NotInAccount(scheme.label())),
-            };
-            (SeedKind::Vector { scheme }, ed25519)
-        }
-        KeyRole::Squads { .. } => {
-            return Err(RosterError::BadKey(
-                "A multisig is not a wallet of an account.".into(),
-            ))
-        }
+    let ed25519 = match kind {
+        SeedKind::Key => Some(address),
+        SeedKind::Signer => as_address(),
+        SeedKind::Vector { scheme } => match scheme {
+            SchemeId::Ed25519 => as_address(),
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => None,
+        },
     };
     Ok(SeedKey {
         at,

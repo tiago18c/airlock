@@ -1,14 +1,18 @@
 //! Wallets moved to another device by their public keys: exporting one or
 //! several as QR codes or text, and adding what another device exported.
+//! The wallets of one number of an account go together, as one account's
+//! keys, so the other device groups them under the same account.
 
 use super::*;
 use crate::ui::transfer::receive::QrScanner;
 use crate::ui::transfer::send::PayloadShare;
 use crate::ui::{ActionSheet, Glyph, Icon, PaneMenu};
 use wallet_core::protocol::{
-    decode_payload, encode_wallet_keys, parse_payload_text, QrObject, WalletKey,
+    decode_object, decode_payload, encode_seed_keys, encode_wallet_keys, parse_payload_text,
+    QrObject, SeedKeys, WalletKey,
 };
-use wallet_core::shared_keys::{arriving, exportable, Arrival, KeyToAdd};
+use wallet_core::shared_keys::{arriving, exportable, seed_kind_of, Arrival, KeyToAdd};
+use wallet_core::{default_label, SeedId, SeedKind, SeedMark, SeedRecord};
 
 /// The keys of `keys` as one or more wallet keys objects, each a QR
 /// carousel and text. More than one when they do not fit in one transfer.
@@ -70,7 +74,9 @@ pub(in crate::ui) fn KeyExportModal(keys: Vec<WalletKey>, on_close: EventHandler
 ///
 /// On a wider screen, the Details and Settings icon buttons where `dialogs`
 /// (see [`WalletDialogButtons`]), then a three-dot menu with Rename, Export
-/// public key, when another device can add the wallet by its key, and Remove.
+/// public key, when another device can add the wallet by its key, Make
+/// default, for a wallet of an account that is not its number's default,
+/// and Remove.
 ///
 /// On a phone a menu under the button would cover the card it acts on, and
 /// five buttons do not fit one row. The three dots open a bottom sheet
@@ -115,6 +121,25 @@ pub(in crate::ui) fn WalletRowMenu(
             found.becomes
         )
     });
+    let view = (session.wallets)();
+    let make_default = may_make_default(&wallet, &view.summaries, &view.seeds);
+    let default_title = make_default.as_ref().map(|(_, _, _, name)| {
+        format!("Make this the wallet that acts, and whose address is given, when {name} is chosen")
+    });
+    let target = make_default.map(|(seed, sub, kind, _)| (seed, sub, kind));
+    let choose_default = move |_| {
+        let Some((seed, sub, kind)) = target else {
+            return;
+        };
+        session.when_unlocked(
+            "Unlock the vault to choose the default wallet.",
+            move || {
+                // Only a locked vault refuses it, and a save that failed is
+                // shown by the session.
+                let _ = session.set_default(seed, sub, kind);
+            },
+        );
+    };
     rsx! {
         if phone {
             button { class: "ghost icon-btn sm wallet-more",
@@ -143,6 +168,15 @@ pub(in crate::ui) fn WalletRowMenu(
                         onclick: move |_| export_open.set(true),
                         Icon { glyph: Glyph::Export }
                         "Export public key"
+                    }
+                }
+                if let Some(title) = default_title.clone() {
+                    button { class: "pane-menu-item",
+                        role: "menuitem",
+                        title,
+                        onclick: choose_default,
+                        Icon { glyph: Glyph::Check }
+                        "Make default"
                     }
                 }
                 button { class: "pane-menu-item danger",
@@ -187,6 +221,14 @@ pub(in crate::ui) fn WalletRowMenu(
                     onclick: move |_| export_open.set(true),
                     Icon { glyph: Glyph::Export }
                     span { "Export public key" }
+                }
+            }
+            if let Some(title) = default_title {
+                button { class: "more-item",
+                    title,
+                    onclick: choose_default,
+                    Icon { glyph: Glyph::Check }
+                    span { "Make default" }
                 }
             }
             button { class: "more-item danger",
@@ -277,6 +319,235 @@ pub fn ExportKeysModal(on_close: EventHandler<()>) -> Element {
     }
 }
 
+/// Where `wallet` may be made the default of its number: the account, the
+/// number, the kind as [`Session::set_default`] takes it (`None` for the
+/// Key) and the number's name. `None` for a wallet of no account, at a path
+/// of its own, or already its number's default.
+fn may_make_default(
+    wallet: &WalletSummary,
+    wallets: &[WalletSummary],
+    seeds: &[SeedRecord],
+) -> Option<(SeedId, u32, Option<SeedKind>, String)> {
+    let kind = wallet.seed_kind?;
+    let source = wallet.source.as_ref()?;
+    let account = seeds.iter().find(|seed| seed.id == source.seed)?;
+    let number = account.sub(source.sub)?;
+    let at_number = |kind: SeedKind| {
+        wallets.iter().any(|other| {
+            other.seed_kind == Some(kind)
+                && other
+                    .source
+                    .as_ref()
+                    .is_some_and(|other| other.seed == source.seed && other.sub == source.sub)
+        })
+    };
+    // The kind chosen while it is here, and the Key otherwise.
+    let default = number
+        .default
+        .filter(|chosen| at_number(*chosen))
+        .unwrap_or(SeedKind::Key);
+    if kind == default {
+        return None;
+    }
+    let chosen = match kind {
+        SeedKind::Key => None,
+        SeedKind::Signer | SeedKind::Vector { .. } => Some(kind),
+    };
+    let name = match (source.sub, number.label.as_deref()) {
+        (0, _) => account.label.clone(),
+        (sub, Some(label)) => format!("{} · {sub} · {label}", account.label),
+        (sub, None) => format!("sub-account {sub} of {}", account.label),
+    };
+    Some((source.seed, source.sub, chosen, name))
+}
+
+/// One key of an account's, as a dialog lists it: its kind, where its
+/// funds are, and what adding it here would do.
+#[derive(Clone, Debug, PartialEq)]
+struct AccountKeyRow {
+    /// "Key", "Signer", "Vector · Falcon-512".
+    kind: String,
+    address: Option<Pubkey>,
+    arrival: Arrival,
+    /// The label it is offered under.
+    label: String,
+}
+
+/// An account's keys that arrived from another device, read against this
+/// device.
+#[derive(Clone, Debug, PartialEq)]
+struct AccountArrival {
+    /// The account here with the same mark: its label, and whether this
+    /// device holds its recovery phrase.
+    here: Option<(String, bool)>,
+    keys: Vec<AccountKeyRow>,
+}
+
+/// Read `keys` against the wallets and accounts here. Each key is offered
+/// under the label a wallet of its kind is offered under when added from
+/// the account here, or from the label that arrived when it is new.
+fn read_account(
+    keys: &SeedKeys,
+    wallets: &[WalletSummary],
+    seeds: &[SeedRecord],
+    held: &[SeedId],
+) -> AccountArrival {
+    let here = seeds
+        .iter()
+        .find(|seed| seed.mark == SeedMark(keys.mark))
+        .map(|seed| (seed.label.clone(), held.contains(&seed.id)));
+    let account_label = here
+        .as_ref()
+        .map(|(label, _)| label.clone())
+        .unwrap_or_else(|| keys.label.clone());
+    let read = arriving(wallets, &keys.keys);
+    let rows = keys
+        .keys
+        .iter()
+        .zip(read)
+        .map(|(key, read)| match seed_kind_of(key) {
+            Ok(kind) => AccountKeyRow {
+                kind: kind.label(),
+                address: read.address,
+                arrival: read.arrival,
+                label: default_label(&account_label, keys.sub, kind),
+            },
+            Err(err) => AccountKeyRow {
+                kind: read.becomes,
+                address: read.address,
+                arrival: Arrival::Refused(err.to_string()),
+                label: key.label.clone(),
+            },
+        })
+        .collect();
+    AccountArrival { here, keys: rows }
+}
+
+/// Number `sub` of the account `seed` as one account's keys: a QR code and
+/// text, with what is in it listed. `name` is the account's or the
+/// sub-account's, as its menu shows it.
+#[component]
+pub(in crate::ui) fn SeedKeysExportModal(
+    seed: SeedId,
+    sub: u32,
+    name: String,
+    on_close: EventHandler<()>,
+) -> Element {
+    let session = use_context::<Session>();
+    let shown: Result<(SeedKeys, QrObject), String> = match session.seed_keys(seed, sub) {
+        None => Err("Unlock the vault to show its public keys.".into()),
+        Some(Err(err)) => Err(err.to_string()),
+        // As the code carries it: labels cut to what fits.
+        Some(Ok(keys)) => encode_seed_keys(&keys)
+            .and_then(|bytes| decode_object(&bytes))
+            .map(|object| (keys, object))
+            .map_err(|err| err.to_string()),
+    };
+    let listed = shown.as_ref().ok().map(|(keys, _)| {
+        let read = arriving(&[], &keys.keys);
+        keys.keys
+            .iter()
+            .zip(read)
+            .map(|(key, read)| {
+                let kind = seed_kind_of(key)
+                    .map(|kind| kind.label())
+                    .unwrap_or(read.becomes);
+                (kind, read.address)
+            })
+            .collect::<Vec<_>>()
+    });
+    let lede = match sub {
+        0 => "On the other device, open Wallets, Add wallet, From another device, and scan this or paste the text. It adds these wallets under the same account.",
+        _ => "On the other device, open Wallets, Add wallet, From another device, and scan this or paste the text. It adds these wallets under the same sub-account.",
+    };
+
+    rsx! {
+        div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
+            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
+                div { class: "stack",
+                    h3 { "Export public keys of {name}" }
+                    p { class: "lede wordy", "{lede}" }
+                    if let Some(listed) = listed {
+                        p { class: "note",
+                            "Only public keys are in it. The recovery phrase and every secret key stay on this device."
+                        }
+                        ul { class: "derive-list",
+                            for (at, (kind, address)) in listed.into_iter().enumerate() {
+                                li { class: "derive-row", key: "{at}",
+                                    div { class: "stack",
+                                        p { "{kind}" }
+                                        if let Some(address) = address {
+                                            AddressRow { pubkey: address }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    match shown {
+                        Ok((_, object)) => rsx! {
+                            PayloadShare { objects: vec![object],
+                                button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
+                            }
+                        },
+                        Err(err) => rsx! {
+                            p { class: "error", "{err}" }
+                            div { class: "btn-row",
+                                button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
+                            }
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a payload from another device carries for the form to list.
+#[derive(Clone, Debug, PartialEq)]
+enum ReadKeys {
+    /// Wallet keys, from one object or several.
+    Wallets(Vec<WalletKey>),
+    /// The keys of one number of an account, which come on their own.
+    Account(SeedKeys),
+}
+
+/// What the form takes from `objects`, or why it takes none of them.
+fn read_objects(objects: Vec<QrObject>) -> Result<ReadKeys, String> {
+    let mut keys = Vec::new();
+    let mut account = None;
+    let count = objects.len();
+    for object in objects {
+        match object {
+            QrObject::WalletKeys(more) => keys.extend(more),
+            QrObject::SeedKeys(seed) => {
+                if count > 1 {
+                    return Err(
+                        "An account's keys come on their own. Read them apart from anything else."
+                            .into(),
+                    );
+                }
+                account = Some(seed);
+            }
+            QrObject::Transaction(_)
+            | QrObject::Signature(_)
+            | QrObject::Context(_)
+            | QrObject::PublicKey { .. }
+            | QrObject::KeyRotation(_)
+            | QrObject::AccountState(_) => {
+                return Err(
+                    "That is not an export of wallet keys. On the other device, use Export public key on a wallet, Export public keys on an account, or Export public keys on Wallets."
+                        .into(),
+                );
+            }
+        }
+    }
+    match account {
+        Some(seed) => Ok(ReadKeys::Account(seed)),
+        None => Ok(ReadKeys::Wallets(keys)),
+    }
+}
+
 /// One key read from another device, as the form holds it.
 #[derive(Clone, PartialEq)]
 struct ImportRow {
@@ -285,50 +556,73 @@ struct ImportRow {
     checked: bool,
 }
 
+/// An account's keys read from another device, with the label typed for
+/// each.
+#[derive(Clone, PartialEq)]
+struct AccountImport {
+    keys: SeedKeys,
+    labels: Vec<String>,
+}
+
 /// Add-wallet form: wallets another device exported by their public keys.
-/// Takes one object or several, pasted or scanned, and lists every key.
+/// Takes one object or several, pasted or scanned, and lists every key. An
+/// account's keys come on their own, and are listed under the account.
 #[component]
 pub fn KeyImportForm(on_done: EventHandler<()>) -> Element {
     let session = use_context::<Session>();
-    let wallets = (session.wallets)().summaries.clone();
+    let view = (session.wallets)();
+    let wallets = view.summaries.clone();
     let payer_wallets = payers(&wallets, crate::state::use_network().is_none());
     let mut rows = use_signal(Vec::<ImportRow>::new);
+    let mut account = use_signal(|| None::<AccountImport>);
     let mut pasted = use_signal(String::new);
     let mut scanning = use_signal(|| false);
     let mut fee_payer = use_signal(|| None::<WalletId>);
     let mut error = use_signal(|| None::<String>);
+    let mut adding = use_signal(|| false);
 
     let keys: Vec<WalletKey> = rows().iter().map(|row| row.key.clone()).collect();
     let seen = arriving(&wallets, &keys);
+    let account_read = account().map(|import| {
+        (
+            read_account(&import.keys, &wallets, &view.seeds, &view.seeds_held),
+            import,
+        )
+    });
 
     // Keys already listed are not listed again. A key new here starts ticked.
     let mut take = move |objects: Vec<QrObject>| {
-        let mut arrived = Vec::new();
-        for object in objects {
-            let keys = match object {
-                QrObject::WalletKeys(keys) => keys,
-                QrObject::SeedKeys(_) => {
+        let arrived = match read_objects(objects) {
+            Ok(ReadKeys::Wallets(keys)) => {
+                if account.peek().is_some() {
                     error.set(Some(
-                        "That is an export of an account's keys, which this form does not take yet. On the other device, use Export public key on each of its wallets."
+                        "An account's keys are listed. Add them, or Cancel, before reading other keys."
                             .into(),
                     ));
                     return;
                 }
-                QrObject::Transaction(_)
-                | QrObject::Signature(_)
-                | QrObject::Context(_)
-                | QrObject::PublicKey { .. }
-                | QrObject::KeyRotation(_)
-                | QrObject::AccountState(_) => {
+                keys
+            }
+            Ok(ReadKeys::Account(keys)) => {
+                if !rows.peek().is_empty() {
                     error.set(Some(
-                        "That is not an export of wallet keys. On the other device, use Export public key on a wallet, or Export public keys on Wallets."
+                        "Wallets are listed. Add them, or Cancel, before reading an account's keys."
                             .into(),
                     ));
                     return;
                 }
-            };
-            arrived.extend(keys);
-        }
+                error.set(None);
+                let here = (session.wallets)();
+                let read = read_account(&keys, &here.summaries, &here.seeds, &here.seeds_held);
+                let labels = read.keys.into_iter().map(|row| row.label).collect();
+                account.set(Some(AccountImport { keys, labels }));
+                return;
+            }
+            Err(err) => {
+                error.set(Some(err));
+                return;
+            }
+        };
         error.set(None);
         let here = (session.wallets)().summaries.clone();
         let mut next = rows();
@@ -385,6 +679,38 @@ pub fn KeyImportForm(on_done: EventHandler<()>) -> Element {
         }
     };
 
+    // The keys of an account go in together. Where this device holds its
+    // recovery phrase, a wallet not here yet is made from it, away from the
+    // window: a post-quantum key takes a few seconds.
+    let save_account = move |_| {
+        let Some(import) = account() else {
+            return;
+        };
+        error.set(None);
+        adding.set(true);
+        let payer = fee_payer();
+        crate::actions::spawn_app_task(async move {
+            let added = session
+                .add_seed_keys(import.keys, import.labels, payer)
+                .await;
+            // The form may be gone by now: then nothing is kept.
+            if let Ok(mut adding) = adding.try_write() {
+                *adding = false;
+            }
+            match added {
+                Ok(_) => {
+                    crate::actions::network::start_refresh(session);
+                    on_done.call(());
+                }
+                Err(err) => {
+                    if let Ok(mut error) = error.try_write() {
+                        *error = Some(crate::actions::sentence(err));
+                    }
+                }
+            }
+        });
+    };
+
     rsx! {
         div { class: "segmented", role: "group", aria_label: "How to load it",
             button {
@@ -428,6 +754,16 @@ pub fn KeyImportForm(on_done: EventHandler<()>) -> Element {
                     },
                     "Read"
                 }
+            }
+        }
+        if let Some((read, import)) = account_read.clone() {
+            AccountKeysList { read, import, account, busy: adding() }
+            WalletPicker {
+                label: "Pays fees",
+                options: payer_wallets.clone(),
+                selected: fee_payer(),
+                none_label: "Choose a hot wallet",
+                on_change: move |id| fee_payer.set(id),
             }
         }
         if !seen.is_empty() {
@@ -485,12 +821,100 @@ pub fn KeyImportForm(on_done: EventHandler<()>) -> Element {
             p { class: "error", "{err}" }
         }
         div { class: "btn-row",
-            button { class: "ghost", onclick: move |_| on_done.call(()), "Cancel" }
-            button { class: "primary",
-                disabled: seen.is_empty(),
-                onclick: save,
-                "Add selected"
+            button { class: "ghost", disabled: adding(), onclick: move |_| on_done.call(()), "Cancel" }
+            if let Some((read, _)) = account_read {
+                button { class: "primary",
+                    disabled: adding() || read.keys.iter().all(|row| row.arrival != Arrival::New),
+                    aria_busy: adding(),
+                    onclick: save_account,
+                    if adding() { "Adding…" } else { "Add to this device" }
+                }
+            } else {
+                button { class: "primary",
+                    disabled: seen.is_empty(),
+                    onclick: save,
+                    "Add selected"
+                }
             }
         }
     }
 }
+
+/// An account's keys as the form lists them: the account and the number,
+/// whether the account is here already, then each key with its kind, its
+/// address and a label.
+#[component]
+fn AccountKeysList(
+    read: AccountArrival,
+    import: AccountImport,
+    account: Signal<Option<AccountImport>>,
+    busy: bool,
+) -> Element {
+    let mut account = account;
+    let sub = import.keys.sub;
+    let label = import.keys.label.clone();
+    let held = read.here.as_ref().is_some_and(|(_, held)| *held);
+    let status = match &read.here {
+        Some((here, true)) => format!(
+            "This account is here as {here}, with its recovery phrase: a wallet not here yet is made from it."
+        ),
+        Some((here, false)) => format!(
+            "This account is here as {here}. Its recovery phrase is on another device."
+        ),
+        None => "A new account on this device. Its recovery phrase stays on the other device, where its wallets are added; their public keys are brought here.".to_string(),
+    };
+    rsx! {
+        div { class: "stack",
+            p {
+                strong { "{label}" }
+                if sub > 0 {
+                    span { class: "muted", " · sub-account {sub}" }
+                }
+            }
+            p { class: "note", "{status}" }
+            ul { class: "derive-list",
+                for (at, row) in read.keys.iter().cloned().enumerate() {
+                    li { class: "derive-row", key: "{at}",
+                        div { class: "stack",
+                            input {
+                                r#type: "text",
+                                "aria-label": "Label of {row.kind}",
+                                disabled: busy || row.arrival != Arrival::New,
+                                value: "{import.labels.get(at).cloned().unwrap_or_default()}",
+                                oninput: move |evt| {
+                                    if let Some(import) = account.write().as_mut() {
+                                        if let Some(label) = import.labels.get_mut(at) {
+                                            *label = evt.value();
+                                        }
+                                    }
+                                },
+                            }
+                            p { class: "muted", "{row.kind}" }
+                            if let Some(address) = row.address {
+                                AddressRow { pubkey: address }
+                            }
+                            match row.arrival.clone() {
+                                Arrival::New => rsx! {},
+                                Arrival::AlreadyHere { label } => rsx! {
+                                    p { class: "muted", "Already here, as {label}." }
+                                },
+                                Arrival::Refused(why) => rsx! {
+                                    p { class: "warn", "{why}" }
+                                },
+                            }
+                        }
+                    }
+                }
+            }
+            if busy && held {
+                p { class: "muted", "Making its keys from the recovery phrase. This takes a few seconds." }
+            } else if busy {
+                p { class: "muted", "Adding…" }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "key_share_tests.rs"]
+mod tests;

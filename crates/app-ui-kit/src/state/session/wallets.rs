@@ -816,6 +816,18 @@ struct Named {
     holds_key: bool,
 }
 
+/// How a wallet that arrived as one of an account's keys is named in the
+/// address book.
+#[derive(Clone, Copy)]
+enum Arrived {
+    /// Made here from the account's seed, as adding a kind names it.
+    Derived { holds_key: bool },
+    /// A Key whose seed is on another device: an offline wallet.
+    Offline,
+    /// A Signer or a Vector wallet whose key is on another device.
+    Contact,
+}
+
 /// What a change made on a copy of the vault, away from the window.
 struct Prepared<T> {
     before: VaultData,
@@ -1007,6 +1019,91 @@ impl Session {
                         wallet_core::Origin::Derived,
                         wallet.holds_key.then_some(wallet.id),
                     );
+                }
+            },
+        )?;
+        Ok(added)
+    }
+
+    /// The public keys of number `sub` of the account, for another device
+    /// to add: its wallets here that another device can add, with the
+    /// account's label and mark. Public keys only, so the copy kept while
+    /// the vault is locked answers too. `None` before there is a vault.
+    pub fn seed_keys(
+        &self,
+        seed: SeedId,
+        sub: u32,
+    ) -> Option<Result<wallet_core::protocol::SeedKeys, wallet_core::shared_keys::ShareError>> {
+        self.track_wallets();
+        self.core().with_wallets(|data| {
+            data.map(|data| wallet_core::shared_keys::exportable_sub(data, seed, sub))
+        })
+    }
+
+    /// Add the keys of one number of an account that arrived from another
+    /// device, `labels[i]` naming the wallet of `keys.keys[i]`, and name
+    /// each wallet that is new in the address book, as adding one key from
+    /// another device names it. Answers the wallet of each key, in order.
+    /// On a device that holds the account's seed a missing wallet is made
+    /// from it, which for a post-quantum key takes a moment: that is done
+    /// away from the window.
+    pub async fn add_seed_keys(
+        &self,
+        keys: wallet_core::protocol::SeedKeys,
+        labels: Vec<String>,
+        fee_payer: Option<WalletId>,
+    ) -> Result<Vec<WalletId>, EnrollError> {
+        let add = move |data: &mut VaultData| {
+            let known: Vec<WalletId> = data.wallets.iter().map(|wallet| wallet.id).collect();
+            let added = data.add_seed_keys(&keys, &labels, fee_payer)?;
+            let named = data
+                .wallets
+                .iter()
+                .filter(|wallet| added.contains(&wallet.id) && !known.contains(&wallet.id))
+                .filter_map(|wallet| {
+                    let kind = wallet.seed_kind()?;
+                    let held = wallet.source.as_ref().is_some_and(|source| {
+                        data.seeds
+                            .iter()
+                            .any(|seed| seed.id == source.seed && seed.secret.is_some())
+                    });
+                    let holds_key = match kind {
+                        SeedKind::Key => true,
+                        SeedKind::Signer | SeedKind::Vector { .. } => false,
+                    };
+                    let how = match (held, holds_key) {
+                        (true, _) => Arrived::Derived { holds_key },
+                        (false, true) => Arrived::Offline,
+                        (false, false) => Arrived::Contact,
+                    };
+                    Some((wallet.address()?, wallet.label.clone(), wallet.id, how))
+                })
+                .collect::<Vec<_>>();
+            Ok((added, named))
+        };
+        let again = add.clone();
+        let prepared = self.prepare_off_window(add).await?;
+        let (added, _) = self.enroll(
+            "add_seed_keys",
+            |data| prepared.apply(data, again),
+            |book, (_, named)| {
+                for (address, label, id, how) in named {
+                    match how {
+                        Arrived::Derived { holds_key } => {
+                            book.insert_account(
+                                *address,
+                                label.clone(),
+                                wallet_core::Origin::Derived,
+                                holds_key.then_some(*id),
+                            );
+                        }
+                        Arrived::Offline => {
+                            wallet_core::name_offline_wallet(book, *address, label.clone())
+                        }
+                        Arrived::Contact => {
+                            book.insert_contact(*address, label.clone());
+                        }
+                    }
                 }
             },
         )?;

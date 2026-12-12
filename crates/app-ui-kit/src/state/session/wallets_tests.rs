@@ -294,3 +294,156 @@ async fn post_quantum_keys_are_made_away_from_the_window_and_kept() {
     assert_eq!(entry.origin, Origin::Derived);
     assert_eq!(entry.wallet_id, None);
 }
+
+/// The keys of number 0 of the account of [`PHRASE`], as a device holding
+/// its Key and Signer shows them.
+async fn shared_from_another_device() -> wallet_core::protocol::SeedKeys {
+    let (mut other, seed) = with_account();
+    open_kind(&mut other, seed, 0, SeedKind::Key, "Treasury · Key")
+        .await
+        .unwrap();
+    open_kind(&mut other, seed, 0, SeedKind::Signer, "Treasury · Signer")
+        .await
+        .unwrap();
+    other
+        .read(|session| session.seed_keys(seed, 0))
+        .unwrap()
+        .unwrap()
+}
+
+async fn add_seed_keys(
+    window: &mut Window,
+    keys: &wallet_core::protocol::SeedKeys,
+    labels: &[&str],
+) -> Result<Vec<WalletId>, EnrollError> {
+    let session = window.session;
+    let keys = keys.clone();
+    let labels = labels.iter().map(|label| label.to_string()).collect();
+    window
+        .run(async move { session.add_seed_keys(keys, labels, None).await })
+        .await
+}
+
+#[tokio::test]
+async fn an_account_whose_phrase_is_elsewhere_arrives_named_and_stays_grouped_while_locked() {
+    let shared = shared_from_another_device().await;
+    assert_eq!(shared.label, "Treasury");
+    assert_eq!(shared.sub, 0);
+    assert_eq!(shared.keys.len(), 2);
+
+    let mut window = Window::new();
+    window.kit.core.create_vault("pw").unwrap();
+    // A sub-account with nothing on this device yet shows nothing.
+    assert!(window
+        .read(|session| session.seed_keys(SeedId::new(), 0))
+        .unwrap()
+        .is_err());
+
+    let added = add_seed_keys(&mut window, &shared, &["Key here", "Signer here"])
+        .await
+        .unwrap();
+    assert_eq!(added.len(), 2);
+
+    let open = view(&window);
+    assert_eq!(open.seeds.len(), 1);
+    let account = open.seeds[0].clone();
+    assert_eq!(account.label, "Treasury");
+    assert_eq!(account.mark.0, shared.mark);
+    assert!(!open.seeds_held.contains(&account.id));
+    let of = |view: &WalletsView, id: WalletId| {
+        view.summaries
+            .iter()
+            .find(|wallet| wallet.id == id)
+            .cloned()
+            .unwrap()
+    };
+    let key = of(&open, added[0]);
+    let signer = of(&open, added[1]);
+    assert_eq!(key.seed_kind, Some(SeedKind::Key));
+    assert_eq!(signer.seed_kind, Some(SeedKind::Signer));
+    for wallet in [&key, &signer] {
+        assert_eq!(wallet.source.as_ref().unwrap().seed, account.id);
+        assert_eq!(wallet.source.as_ref().unwrap().sub, 0);
+    }
+
+    // The book names both: the Key as an offline wallet, the Signer as an
+    // address, as one key from another device is named.
+    let book = window.read(|session| (session.book)());
+    let key_entry = book.get(&key.address.unwrap()).unwrap();
+    assert_eq!(key_entry.label, "Key here");
+    assert_eq!(key_entry.origin, Origin::Imported);
+    let signer_entry = book.get(&signer.address.unwrap()).unwrap();
+    assert_eq!(signer_entry.label, "Signer here");
+
+    // The same keys again change nothing.
+    let again = add_seed_keys(&mut window, &shared, &["Other", "Other"])
+        .await
+        .unwrap();
+    assert_eq!(again, added);
+    let after = view(&window);
+    assert_eq!(after.seeds, open.seeds);
+    assert_eq!(after.summaries, open.summaries);
+    let book = window.read(|session| (session.book)());
+    assert_eq!(book.get(&key.address.unwrap()).unwrap().label, "Key here");
+
+    // The keys of this device's account at number 0 are those that arrived.
+    let back = window
+        .read(|session| session.seed_keys(account.id, 0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(back.mark, shared.mark);
+    assert_eq!(
+        back.keys.iter().map(|key| &key.key).collect::<Vec<_>>(),
+        shared.keys.iter().map(|key| &key.key).collect::<Vec<_>>()
+    );
+
+    window.session.lock();
+    assert_eq!(window.state(), VaultState::Locked);
+    let locked = view(&window);
+    assert_eq!(locked.seeds, open.seeds);
+    assert_eq!(locked.summaries, open.summaries);
+    // Public keys only, so the copy kept while locked shows the same.
+    let locked_keys = window
+        .read(|session| session.seed_keys(account.id, 0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(locked_keys, back);
+    // Nothing is added while locked.
+    let tried = add_seed_keys(&mut window, &shared, &["Key", "Signer"]).await;
+    assert!(matches!(tried, Err(EnrollError::Locked)));
+}
+
+#[tokio::test]
+async fn keys_that_arrive_where_the_phrase_is_are_made_from_it() {
+    let shared = shared_from_another_device().await;
+    let (mut window, seed) = with_account();
+    let added = add_seed_keys(&mut window, &shared, &["Key", "Signer"])
+        .await
+        .unwrap();
+    let open = view(&window);
+    assert_eq!(open.seeds.len(), 1);
+    assert!(open.seeds_held.contains(&seed));
+    let key = open
+        .summaries
+        .iter()
+        .find(|wallet| wallet.id == added[0])
+        .unwrap();
+    assert_eq!(key.source.as_ref().unwrap().seed, seed);
+    // Its key is here, made from the phrase: the book ties it to the wallet.
+    let book = window.read(|session| (session.book)());
+    let entry = book.get(&key.address.unwrap()).unwrap();
+    assert_eq!(entry.origin, Origin::Derived);
+    assert_eq!(entry.wallet_id, Some(added[0]));
+}
+
+#[tokio::test]
+async fn keys_that_cannot_be_added_change_nothing() {
+    let shared = shared_from_another_device().await;
+    let mut window = Window::new();
+    window.kit.core.create_vault("pw").unwrap();
+    let refused = add_seed_keys(&mut window, &shared, &["Key", ""]).await;
+    assert!(refused.is_err());
+    let after = view(&window);
+    assert!(after.seeds.is_empty());
+    assert!(after.summaries.is_empty());
+}
