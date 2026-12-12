@@ -111,6 +111,7 @@ pub use wallets::{
     WalletListStore, WalletRecord, WalletSummary,
 };
 pub use wallets::{BadVersion, PathScheme, Version, PATH_SCHEMES};
+pub use wallets::{SchemeKey, SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
 
 pub use chain::{
     parse_nonce_account, AddressSignature, ChainSnapshot, ConfirmationLevel, DiscoveredNonce,
@@ -122,7 +123,7 @@ pub use error::{
     BookFileError, BuildError, DecodeError, DeriveError, RpcError, SignError, VaultError,
 };
 pub use ids::{
-    short_pubkey, WalletId, ADDRESS_LOOKUP_TABLE_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID,
+    short_pubkey, SeedId, WalletId, ADDRESS_LOOKUP_TABLE_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID,
     COMPUTE_BUDGET_PROGRAM_ID, MEMO_PROGRAM_ID, NATIVE_MINT, NATIVE_MINT_2022, STAKE_PROGRAM_ID,
     SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
 };
