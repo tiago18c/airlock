@@ -4103,6 +4103,16 @@ textarea.editor-input:focus { box-shadow: none; }
 .change-section { border-top: 1px solid var(--border); padding-top: var(--space-3); margin-top: var(--space-2); }
 .change-section .change-threshold { max-width: 6rem; }
 .change-section > .btn-row { justify-content: flex-start; }
+/* --- Vector close (seed-accounts U3) ---
+   A Vector wallet's Settings: closing its account for the rent, under a
+   line of its own, as a multisig's change is. Its words name whole
+   addresses, which wrap on a phone. */
+.vector-close { display: grid; gap: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-3); margin-top: var(--space-2); }
+.vector-close > p { margin: 0; overflow-wrap: anywhere; }
+.vector-close > .settings-grid { margin-block: 0; }
+.vector-close > .btn-row { justify-content: flex-start; flex-wrap: wrap; }
+.vector-close-confirm > p { margin: 0; overflow-wrap: anywhere; }
+/* --- end Vector close --- */
 /* A multisig's co-approvers grow with their rows; the pane scrolls. */
 .approves-together .derive-list { max-height: none; overflow: visible; }
 .checklist-head { display: grid; gap: var(--space-1); }

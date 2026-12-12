@@ -14,10 +14,11 @@
 //! the chain there, in the online app.
 
 use super::*;
-use crate::actions::wallets::{together_candidates, together_choice, TogetherNote};
-use crate::ui::{Glyph, Icon, RefreshButton};
+use crate::actions::wallets::{together_candidates, together_choice, TogetherNote, VectorClose};
+use crate::ui::{format_sol, AddressPicker, Glyph, Icon, RefreshButton};
 use wallet_core::vector::SchemeId;
 use wallet_core::AddressKind;
+use wallet_flows::vector::CloseAccount;
 
 /// A Vector wallet's scheme, its key as shown, where the key that signs for
 /// it is, and whether that is with the wallet on this device.
@@ -458,6 +459,9 @@ pub(in crate::ui) fn WalletSettingsDialog(
                     if is_squads {
                         ChangeSection { id, on_done: move |_| on_close.call(()) }
                     }
+                    if is_vector && !offline_app && session.vector_offered() {
+                        VectorCloseSection { wallet: wallet.clone(), on_done: move |_| on_close.call(()) }
+                    }
                     if let Some(err) = error() {
                         p { class: "error", "{err}" }
                     }
@@ -481,6 +485,326 @@ pub(in crate::ui) fn WalletSettingsDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+/// What a Vector wallet's Settings offer for closing it, from what was read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CloseOffer {
+    /// The section is shown at all. A wallet whose account was never
+    /// created here keeps the Settings it had, with no close.
+    shown: bool,
+    /// What the wallet's address still holds, one item each.
+    held: Vec<String>,
+    /// Move everything out is offered, and is the main action.
+    move_out: bool,
+    /// Close can be pressed.
+    close: bool,
+    /// Why Close cannot be pressed, in the flow's words.
+    refusal: Option<String>,
+    /// The account is gone after a close from here: Remove wallet.
+    remove: bool,
+}
+
+/// "1 token account", "2 token accounts".
+fn counted(count: usize, what: &str) -> String {
+    if count == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{count} {what}s")
+    }
+}
+
+fn close_offer(read: &VectorClose) -> CloseOffer {
+    match read {
+        VectorClose::Absent => CloseOffer::default(),
+        VectorClose::Closed(_) => CloseOffer {
+            shown: true,
+            remove: true,
+            ..CloseOffer::default()
+        },
+        VectorClose::Ready(ready) => {
+            let mut held = Vec::new();
+            if ready.lamports > 0 {
+                held.push(format_sol(ready.lamports));
+            }
+            if !ready.tokens.is_empty() {
+                held.push(counted(ready.tokens.len(), "token account"));
+            }
+            if !ready.stakes.is_empty() {
+                held.push(counted(ready.stakes.len(), "stake account"));
+            }
+            if !ready.nonces.is_empty() {
+                held.push(counted(ready.nonces.len(), "nonce account"));
+            }
+            let refusal = ready.refusal();
+            CloseOffer {
+                shown: true,
+                move_out: !held.is_empty(),
+                close: refusal.is_none(),
+                refusal,
+                held,
+                remove: false,
+            }
+        }
+    }
+}
+
+/// What the account of a Vector wallet is, for a close, in words.
+fn account_words(state: CloseAccount) -> String {
+    match state {
+        CloseAccount::Missing => "Not on this cluster".into(),
+        CloseAccount::Unfinished => "Not complete, so it cannot be closed".into(),
+        CloseAccount::CreatedNow { .. } => "Created just now: it can be closed in a moment".into(),
+        CloseAccount::Open { rent } => {
+            format!("Can be closed: {} of rent comes back", format_sol(rent))
+        }
+    }
+}
+
+/// Closing a Vector wallet's account for its rent, in its Settings: what
+/// its address still holds, Move everything out while anything does, and
+/// Close once nothing does. Read when the dialog opens and on Refresh.
+#[component]
+fn VectorCloseSection(wallet: WalletSummary, on_done: EventHandler<()>) -> Element {
+    let session = use_context::<Session>();
+    let id = wallet.id;
+    let account = wallet
+        .contract
+        .as_ref()
+        .and_then(WalletKind::vector_account);
+    let settings = wallet
+        .contract
+        .as_ref()
+        .and_then(WalletKind::vector_settings);
+    let stateful = settings.is_some_and(|settings| match settings.scheme {
+        SchemeId::Xmss | SchemeId::Winternitz => true,
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => false,
+    });
+    let held_here =
+        settings.is_some_and(|settings| matches!(settings.authority, Authority::Held { .. }));
+    // The wallet list's last read: an account it found missing shows no
+    // section while this one reads.
+    let listed_missing = try_use_context::<super::vector_row::VectorReads>()
+        .zip(account)
+        .is_some_and(|(reads, account)| reads.uninitialized(&account));
+    let mut read = use_signal(|| None::<Result<VectorClose, String>>);
+    let mut reading = use_signal(|| false);
+    let mut turn = use_signal(|| 0u32);
+    use_effect(move || {
+        let asked = turn();
+        reading.set(true);
+        spawn(async move {
+            let said = crate::actions::wallets::vector_close_state(session, id).await;
+            // An answer to an older Refresh is dropped.
+            if *turn.peek() == asked {
+                read.set(Some(said));
+                reading.set(false);
+            }
+        });
+    });
+    let mut closing = use_signal(|| false);
+    let mut receiver = use_signal(|| crate::actions::wallets::close_receiver(session, id));
+    let reset = use_signal(|| 0u64);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let mut confirm_remove = use_signal(|| false);
+
+    let refresh = move |_| {
+        error.set(None);
+        turn += 1;
+    };
+    let move_out = move |_| {
+        on_done.call(());
+        session.open_migrate(Some(id));
+    };
+    let build = move |_| {
+        error.set(None);
+        let Some(to) = receiver() else {
+            error.set(Some("Choose where the rent goes.".into()));
+            return;
+        };
+        session.when_unlocked(CHANGE_WALLET, move || {
+            busy.set(true);
+            spawn(async move {
+                let made = crate::actions::wallets::close_vector(session, id, to).await;
+                busy.set(false);
+                match made {
+                    Ok(()) => on_done.call(()),
+                    Err(why) => error.set(Some(why)),
+                }
+            });
+        });
+    };
+
+    let state = read();
+    let offer = match &state {
+        Some(Ok(state)) => close_offer(state),
+        Some(Err(_)) => CloseOffer {
+            shown: true,
+            ..CloseOffer::default()
+        },
+        None => CloseOffer {
+            shown: !listed_missing,
+            ..CloseOffer::default()
+        },
+    };
+    if !offer.shown {
+        return rsx! {};
+    }
+    let refresh_button = rsx! {
+        RefreshButton {
+            class: "ghost",
+            labelled: true,
+            busy: reading(),
+            busy_text: "Reading…",
+            title: "Read the account and what the wallet's address holds again",
+            onclick: refresh,
+        }
+    };
+
+    rsx! {
+        section { class: "vector-close", aria_label: "Close this wallet",
+            h4 { class: "eyebrow", "Close this wallet" }
+            match state {
+                None => rsx! {
+                    p { class: "muted", role: "status", "Reading the account and what the wallet still holds…" }
+                },
+                Some(Err(why)) => rsx! {
+                    p { class: "warn", role: "status", "Could not read it: {why}" }
+                    div { class: "btn-row", {refresh_button} }
+                },
+                Some(Ok(VectorClose::Absent)) => rsx! {},
+                Some(Ok(VectorClose::Closed(signature))) => rsx! {
+                    p { class: "note", role: "status",
+                        "Its account is closed, and the rent went where the close sent it. Nothing can sign as this wallet's address until the account is created again."
+                    }
+                    p { class: "hint", "The wallet can go from this device now." }
+                    div { class: "btn-row",
+                        {refresh_button}
+                        button { class: "ghost",
+                            r#type: "button",
+                            title: "The close, on the History screen",
+                            onclick: move |_| {
+                                on_done.call(());
+                                session.open_in_history(signature);
+                            },
+                            "View the close"
+                        }
+                        button { class: "danger",
+                            r#type: "button",
+                            onclick: move |_| confirm_remove.set(true),
+                            "Remove wallet"
+                        }
+                    }
+                },
+                Some(Ok(VectorClose::Ready(ready))) => rsx! {
+                    p { class: "hint",
+                        "Closing removes the account and gives its rent back. Move out everything the wallet holds first: once the account is closed, nothing can move it."
+                    }
+                    div { class: "settings-grid",
+                        div { class: "setting-row",
+                            span { class: "setting-label", "Account" }
+                            div { class: "setting-value", span { "{account_words(ready.state)}" } }
+                        }
+                        div { class: "setting-row",
+                            span { class: "setting-label", "Still holds" }
+                            div { class: "setting-value",
+                                if offer.held.is_empty() && ready.stakes_unread.is_none() {
+                                    span { "Nothing" }
+                                } else if offer.held.is_empty() {
+                                    span { class: "muted", "Nothing the node could list" }
+                                } else {
+                                    span { "{offer.held.join(\", \")}" }
+                                }
+                            }
+                        }
+                    }
+                    if ready.stakes_unread.is_some() {
+                        p { class: "warn", "The node could not list the wallet's stake accounts, so nothing says it has none. Refresh, or change the node in Settings." }
+                    }
+                    if ready.nonces_unread.is_some() {
+                        p { class: "hint", "The node does not list nonce accounts. Any this wallet controls are not shown here." }
+                    }
+                    if let Some(why) = offer.refusal.clone().filter(|_| !offer.move_out) {
+                        p { class: "note", "{why}" }
+                    }
+                    if closing() && offer.close {
+                        div { class: "stack vector-close-confirm",
+                            AddressPicker {
+                                label: "Rent goes to".to_string(),
+                                selected: receiver(),
+                                on_change: move |to| receiver.set(to),
+                                reset,
+                            }
+                            p { class: "warn",
+                                "Closing removes the Vector account {ready.account} and sends its rent to the address above. Nothing can sign as this wallet's address until the account is created again, so whatever is sent there in the meantime stays there."
+                            }
+                            if stateful {
+                                p { class: "warn",
+                                    "Created again, the account starts over at its first key. This device's count of the leaves this key has used is what keeps a new account from signing with one again: it stays on this device, even when the wallet is removed."
+                                }
+                            }
+                        }
+                    }
+                    div { class: "btn-row",
+                        {refresh_button}
+                        if offer.move_out {
+                            button { class: "primary",
+                                r#type: "button",
+                                title: "Open Migrate wallet with this wallet as the source",
+                                onclick: move_out,
+                                "Move everything out"
+                            }
+                        }
+                        if closing() && offer.close {
+                            button { class: "ghost",
+                                r#type: "button",
+                                onclick: move |_| closing.set(false),
+                                "Keep it"
+                            }
+                            button { class: "danger solid",
+                                r#type: "button",
+                                disabled: busy() || receiver().is_none(),
+                                onclick: build,
+                                if busy() { "Preparing…" } else { "Close and sign" }
+                            }
+                        } else {
+                            button { class: if offer.move_out { "ghost" } else { "danger" },
+                                r#type: "button",
+                                disabled: !offer.close,
+                                title: offer.refusal.clone().unwrap_or_else(|| "Choose where the rent goes, then sign the close".into()),
+                                onclick: move |_| {
+                                    error.set(None);
+                                    closing.set(true);
+                                },
+                                "Close"
+                            }
+                        }
+                    }
+                },
+            }
+            if let Some(why) = error() {
+                p { class: "error", role: "alert", "{why}" }
+            }
+        }
+        crate::ui::wallets::ConfirmRemoveModal {
+            open: confirm_remove,
+            label: wallet.label.clone(),
+            require_label: false,
+            lede: if held_here {
+                "This removes the wallet from this device, with the key kept in it, which is deleted. Its account is closed already. This device keeps its count of the leaves the key used.".to_string()
+            } else {
+                "This removes the wallet from this device. Its account is closed already, and no key is deleted.".to_string()
+            },
+            on_confirm: move |_| {
+                let removed = session.remove_wallet(id).is_ok();
+                if removed {
+                    on_done.call(());
+                }
+                removed
+            },
         }
     }
 }
@@ -882,5 +1206,85 @@ pub(in crate::ui) fn WalletDialogs(
         if settings_open() {
             WalletSettingsDialog { wallet: wallet.clone(), on_close: move |_| settings_open.set(false) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wallet_flows::vector::CloseReady;
+
+    fn ready(state: CloseAccount) -> CloseReady {
+        CloseReady {
+            account: Pubkey::new_from_array([1; 32]),
+            address: Pubkey::new_from_array([2; 32]),
+            state,
+            lamports: 0,
+            tokens: Vec::new(),
+            stakes: Vec::new(),
+            stakes_unread: None,
+            nonces: Vec::new(),
+            nonces_unread: None,
+        }
+    }
+
+    #[test]
+    fn a_wallet_that_holds_something_moves_it_out_first_and_cannot_close() {
+        let mut left = ready(CloseAccount::Open { rent: 900 });
+        left.lamports = 1_500_000_000;
+        left.nonces = vec![wallet_core::migrate::NonceHeld {
+            address: Pubkey::new_from_array([3; 32]),
+            lamports: 1_447_680,
+        }];
+        let offer = close_offer(&VectorClose::Ready(left));
+        assert!(offer.shown);
+        assert!(offer.move_out);
+        assert!(!offer.close);
+        assert_eq!(
+            offer.held,
+            vec!["1.5 SOL".to_string(), "1 nonce account".into()]
+        );
+        assert!(offer.refusal.unwrap().contains("Move everything out"));
+        assert!(!offer.remove);
+    }
+
+    #[test]
+    fn an_emptied_wallet_can_close_and_has_nothing_to_move() {
+        let offer = close_offer(&VectorClose::Ready(ready(CloseAccount::Open { rent: 900 })));
+        assert!(offer.shown && offer.close);
+        assert!(!offer.move_out && !offer.remove);
+        assert!(offer.held.is_empty());
+        assert_eq!(offer.refusal, None);
+    }
+
+    #[test]
+    fn a_wallet_whose_stakes_were_not_listed_cannot_close() {
+        let mut unread = ready(CloseAccount::Open { rent: 900 });
+        unread.stakes_unread = Some("the node refused".into());
+        let offer = close_offer(&VectorClose::Ready(unread));
+        assert!(!offer.close && !offer.move_out);
+        assert!(offer.refusal.is_some());
+    }
+
+    #[test]
+    fn an_account_made_just_now_waits_a_slot() {
+        let offer = close_offer(&VectorClose::Ready(ready(CloseAccount::CreatedNow {
+            slot: 10,
+        })));
+        assert!(offer.shown && !offer.close);
+        assert!(offer.refusal.unwrap().contains("Try again in a moment"));
+    }
+
+    #[test]
+    fn an_account_never_created_here_shows_no_section() {
+        assert_eq!(close_offer(&VectorClose::Absent), CloseOffer::default());
+        assert!(!close_offer(&VectorClose::Absent).shown);
+    }
+
+    #[test]
+    fn after_a_close_landed_the_wallet_can_be_removed() {
+        let offer = close_offer(&VectorClose::Closed([2; 64].into()));
+        assert!(offer.shown && offer.remove);
+        assert!(!offer.close && !offer.move_out);
     }
 }
