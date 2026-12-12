@@ -25,6 +25,7 @@ pub mod programmatic;
 pub mod proposal_checks;
 pub mod refresh;
 pub mod request;
+pub mod seeds;
 pub mod send;
 pub mod sign;
 pub mod simulate;

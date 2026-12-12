@@ -103,6 +103,7 @@ pub use tx::{
     TxFormat, TxSettings, WireView, LAMPORTS_PER_SIGNATURE, LOOKUP_TABLE_META_SIZE,
 };
 pub use tx::{change_for, landed_accounts, landed_balances, LandedChange, TokenDelta};
+pub use wallets::seed_status;
 pub use wallets::{
     acting_wallet, adapt, enroll, hardware, name_offline_wallet, name_signers, offline_nonce,
     programmatic, proposals, refresh_targets, relay, shareable_accounts, shared_keys, signer_of,
