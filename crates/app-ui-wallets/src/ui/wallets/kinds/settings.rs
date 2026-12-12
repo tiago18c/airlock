@@ -614,6 +614,17 @@ fn VectorCloseSection(
             }
         });
     });
+    // A close from here of a wallet of an account notes its kind as closed,
+    // once the answer is on screen: an effect runs after the render that
+    // shows it. Noting it gives every screen that reads the wallets a new
+    // list to render, which with some keys takes seconds; inside the read,
+    // that render came before the answer did. It runs again when the vault
+    // is unlocked.
+    use_effect(move || {
+        if matches!(&*read.read(), Some(Ok(VectorClose::Closed(_)))) {
+            crate::actions::wallets::note_closed(session, id);
+        }
+    });
     let mut closing = use_signal(|| false);
     let mut receiver = use_signal(|| crate::actions::wallets::close_receiver(session, id));
     let reset = use_signal(|| 0u64);

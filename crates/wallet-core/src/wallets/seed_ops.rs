@@ -460,15 +460,29 @@ impl VaultData {
         Ok(())
     }
 
-    /// Note that the wallet's kind was closed on chain at its number. Does
-    /// nothing for a wallet not made from an account.
-    pub fn mark_closed(&mut self, wallet: WalletId) {
-        let Some((source, kind)) = self
-            .wallets
+    /// The account, number and kind of a wallet made from an account.
+    fn source_kind(&self, wallet: WalletId) -> Option<(SeedSource, SeedKind)> {
+        self.wallets
             .iter()
             .find(|record| record.id == wallet)
             .and_then(|record| Some((record.source.clone()?, record.seed_kind()?)))
-        else {
+    }
+
+    /// Whether [`Self::mark_closed`] would note anything: the wallet is of
+    /// an account, and its kind is not noted closed at its number yet.
+    pub fn closed_unnoted(&self, wallet: WalletId) -> bool {
+        self.source_kind(wallet).is_some_and(|(source, kind)| {
+            self.seed_record(source.seed)
+                .ok()
+                .and_then(|record| record.sub(source.sub))
+                .is_some_and(|open| !open.closed.contains(&kind))
+        })
+    }
+
+    /// Note that the wallet's kind was closed on chain at its number. Does
+    /// nothing for a wallet not made from an account.
+    pub fn mark_closed(&mut self, wallet: WalletId) {
+        let Some((source, kind)) = self.source_kind(wallet) else {
             return;
         };
         if let Some(open) = self

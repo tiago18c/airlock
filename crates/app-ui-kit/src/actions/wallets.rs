@@ -413,9 +413,9 @@ pub fn closed_from_here(
 
 /// Where the Vector wallet `id` stands for a close: what
 /// [`wallet_flows::vector::close_ready`] reads, or, when the account is not
-/// on the cluster, whether a close sent from here landed. A wallet of an
-/// account whose close landed has its kind noted as closed, while the
-/// vault is open.
+/// on the cluster, whether a close sent from here landed. A read: it changes
+/// nothing. [`note_closed`] notes the kind of a wallet of an account once
+/// the answer is shown.
 pub async fn vector_close_state(session: Session, id: WalletId) -> Result<VectorClose, String> {
     use dioxus::prelude::ReadableExt;
     use wallet_flows::vector::CloseAccount;
@@ -431,18 +431,22 @@ pub async fn vector_close_state(session: Session, id: WalletId) -> Result<Vector
     // Missing alone says nothing: an account never created is missing too.
     let cluster = session.cluster();
     let history = session.history.peek().clone();
-    let Some(signature) = closed_from_here(&history, &cluster, &ready.account) else {
-        return Ok(VectorClose::Absent);
-    };
-    let of_account = session
-        .wallet_summaries()
-        .iter()
-        .any(|wallet| wallet.id == id && wallet.source.is_some());
-    if of_account && session.is_unlocked() {
-        // Locked, it is noted the next time this is read with the vault open.
+    Ok(match closed_from_here(&history, &cluster, &ready.account) {
+        Some(signature) => VectorClose::Closed(signature),
+        None => VectorClose::Absent,
+    })
+}
+
+/// Note the kind of the Vector wallet `id`, which [`vector_close_state`]
+/// found closed from here, as closed at its number, so it is not offered
+/// there again. Only once, for a wallet of an account, and while the vault
+/// is open: locked, it is noted the next time the close is shown with the
+/// vault open. Noting it gives every screen that reads the wallets a new
+/// list, so it comes after the answer is on screen, never inside the read.
+pub fn note_closed(session: Session, id: WalletId) {
+    if session.is_unlocked() {
         let _ = session.mark_closed(id);
     }
-    Ok(VectorClose::Closed(signature))
 }
 
 /// The address a close of the Vector wallet `id` sends its rent to unless
@@ -1023,7 +1027,7 @@ mod close_tests {
     }
 
     #[tokio::test]
-    async fn a_closed_wallet_of_an_account_is_noted_closed_at_its_number() {
+    async fn a_closed_wallet_of_an_account_is_read_without_a_change_then_noted_closed_once() {
         let mut screen = Screen::new(|_| FakeRpc::default().with_account(CLOCK, clock(10))).await;
         let seed = screen
             .act(|session| session.add_seed("Treasury", PHRASE, "", true))
@@ -1056,17 +1060,59 @@ mod close_tests {
         let signature = solana_signature::Signature::from([3; 64]);
         screen.sent_and_landed(signature, &wire);
 
-        let state = screen
-            .run(move |session| vector_close_state(session, id))
-            .await
-            .unwrap();
-        assert_eq!(state, VectorClose::Closed(signature));
-        let closed = screen.act(|session| {
-            (session.wallets)().seeds[0]
+        let wallets = |screen: &Screen| screen.act(|session| session.wallets.peek().clone());
+        let closed = |screen: &Screen| {
+            wallets(screen).seeds[0]
                 .sub(0)
                 .map(|open| open.closed.clone())
                 .unwrap_or_default()
-        });
-        assert_eq!(closed, vec![kind]);
+        };
+
+        // The read changes nothing: the screens that read the wallets have
+        // nothing new to render before its answer is shown.
+        let before = wallets(&screen);
+        for _ in 0..2 {
+            let state = screen
+                .run(move |session| vector_close_state(session, id))
+                .await
+                .unwrap();
+            assert_eq!(state, VectorClose::Closed(signature));
+        }
+        assert!(Arc::ptr_eq(&before, &wallets(&screen)));
+        assert_eq!(closed(&screen), Vec::<SeedKind>::new());
+
+        // Noted once the answer is shown, and only once.
+        screen.act(|session| note_closed(session, id));
+        assert_eq!(closed(&screen), vec![kind]);
+        let noted = wallets(&screen);
+        screen.act(|session| note_closed(session, id));
+        assert!(Arc::ptr_eq(&noted, &wallets(&screen)));
+    }
+
+    #[tokio::test]
+    async fn a_closed_wallet_of_an_account_is_not_noted_while_the_vault_is_locked() {
+        let mut screen = Screen::new(|_| FakeRpc::default().with_account(CLOCK, clock(10))).await;
+        let seed = screen
+            .act(|session| session.add_seed("Treasury", PHRASE, "", true))
+            .unwrap()
+            .id;
+        let kind = SeedKind::Vector {
+            scheme: SchemeId::Ed25519,
+        };
+        let id = *screen
+            .run(move |session| async move {
+                session.open_kind(seed, 0, kind, "Treasury · Vector").await
+            })
+            .await
+            .unwrap()
+            .last()
+            .unwrap();
+        screen.act(|session| session.lock());
+        let before = screen.act(|session| session.wallets.peek().clone());
+        screen.act(|session| note_closed(session, id));
+        assert!(Arc::ptr_eq(
+            &before,
+            &screen.act(|session| session.wallets.peek().clone())
+        ));
     }
 }
