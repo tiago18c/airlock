@@ -179,7 +179,6 @@ fn the_largest_transaction_and_its_note_travel_together() {
     let authorizations: Vec<ContextAuthorization> = (0..MAX_AUTHORIZATIONS as u8)
         .map(|i| ContextAuthorization {
             account: [i; 32],
-            scheme: 1,
             nonce: [i; 32],
             leaf_floor: u32::from(i),
         })
@@ -367,16 +366,16 @@ fn the_longest_account_signature_fits_a_transfer() {
 }
 
 #[test]
-fn a_public_key_travels_with_its_scheme() {
+fn a_public_key_travels_with_its_verifier() {
     let object = QrObject::PublicKey {
-        scheme: 5,
+        verifier: [5; 32],
         key: vec![4; 1312],
     };
     let encoded = encode_object(&object).unwrap();
     assert_eq!(decode_object(&encoded).unwrap(), object);
     assert_eq!(
         encode_object(&QrObject::PublicKey {
-            scheme: 5,
+            verifier: [5; 32],
             key: Vec::new(),
         }),
         Err(ProtocolError::BadObject)
@@ -392,7 +391,7 @@ fn wallet_keys_round_trip_with_their_roles_and_labels() {
             key: vec![7; PUBKEY_BYTES],
         },
         WalletKey {
-            role: KeyRole::Vector { scheme: 5 },
+            role: KeyRole::Vector { verifier: [5; 32] },
             label: String::new(),
             key: vec![4; 1312],
         },
@@ -451,7 +450,7 @@ fn malformed_wallet_keys_are_refused() {
     }
     // No key at all.
     assert_eq!(
-        one(KeyRole::Vector { scheme: 1 }, "x", Vec::new()),
+        one(KeyRole::Vector { verifier: [1; 32] }, "x", Vec::new()),
         Err(ProtocolError::BadObject)
     );
     // A label longer than a label may be.
@@ -484,7 +483,7 @@ fn malformed_wallet_keys_are_refused() {
 fn many_wallet_keys_split_into_payloads_that_each_fit_a_transfer() {
     let keys: Vec<WalletKey> = (0..30u8)
         .map(|n| WalletKey {
-            role: KeyRole::Vector { scheme: 5 },
+            role: KeyRole::Vector { verifier: [5; 32] },
             label: format!("Quantum {n}"),
             key: vec![n; 1312],
         })
@@ -517,7 +516,7 @@ fn many_wallet_keys_split_into_payloads_that_each_fit_a_transfer() {
 fn a_key_rotation_round_trips_and_fits_a_transfer() {
     let rotation = KeyRotation {
         account: [3; PUBKEY_BYTES],
-        scheme: 7,
+        verifier: [7; 32],
         next_key: vec![9; 41],
         signed: (0..3u8)
             .map(|n| RotationSignature {
@@ -543,7 +542,7 @@ fn a_key_rotation_round_trips_and_fits_a_transfer() {
 fn an_account_state_round_trips() {
     let object = QrObject::AccountState(AccountState {
         account: [3; PUBKEY_BYTES],
-        scheme: 7,
+        verifier: [7; 32],
         nonce: [5; 32],
         leaf_floor: 200,
         key: vec![9; 41],
@@ -577,7 +576,6 @@ fn every_kind() -> Vec<QrObject> {
             }],
             authorizations: vec![ContextAuthorization {
                 account: [11; 32],
-                scheme: 3,
                 nonce: [12; 32],
                 leaf_floor: 13,
             }],
@@ -587,7 +585,7 @@ fn every_kind() -> Vec<QrObject> {
             }],
         }),
         QrObject::PublicKey {
-            scheme: 5,
+            verifier: [5; 32],
             key: vec![16; 897],
         },
         QrObject::WalletKeys(vec![
@@ -597,7 +595,7 @@ fn every_kind() -> Vec<QrObject> {
                 key: vec![17; PUBKEY_BYTES],
             },
             WalletKey {
-                role: KeyRole::Vector { scheme: 6 },
+                role: KeyRole::Vector { verifier: [6; 32] },
                 label: String::new(),
                 key: vec![18; 41],
             },
@@ -617,7 +615,7 @@ fn every_kind() -> Vec<QrObject> {
         ]),
         QrObject::KeyRotation(KeyRotation {
             account: [19; 32],
-            scheme: 6,
+            verifier: [6; 32],
             next_key: vec![20; 41],
             signed: vec![RotationSignature {
                 nonce: [21; 32],
@@ -626,7 +624,7 @@ fn every_kind() -> Vec<QrObject> {
         }),
         QrObject::AccountState(AccountState {
             account: [23; 32],
-            scheme: 6,
+            verifier: [6; 32],
             nonce: [24; 32],
             leaf_floor: 25,
             key: vec![26; 41],
@@ -674,6 +672,36 @@ fn json_names_keys_as_solana_prints_them() {
     assert_eq!(value["type"], "contextNote");
     assert_eq!(value["message"], hex::encode([8u8; 32]));
 
+    // A Vector account's scheme is its verifier's address, in base58, and a
+    // note's authorization names no scheme: the transaction does.
+    let note = QrObject::Context(
+        TxContext::new(
+            [8; 32],
+            &[],
+            &[ContextAuthorization {
+                account: [3; 32],
+                nonce: [4; 32],
+                leaf_floor: 5,
+            }],
+        )
+        .unwrap(),
+    );
+    let value: serde_json::Value = serde_json::from_str(&payload_json(&[note]).unwrap()).unwrap();
+    assert_eq!(
+        value["authorizations"][0],
+        serde_json::json!({
+            "account": bs58::encode([3u8; 32]).into_string(),
+            "nonce": hex::encode([4u8; 32]),
+            "leafFloor": 5,
+        })
+    );
+    let key = QrObject::PublicKey {
+        verifier: [6; 32],
+        key: vec![7; 41],
+    };
+    let value: serde_json::Value = serde_json::from_str(&payload_json(&[key]).unwrap()).unwrap();
+    assert_eq!(value["verifier"], bs58::encode([6u8; 32]).into_string());
+
     let keys = QrObject::WalletKeys(vec![WalletKey {
         role: KeyRole::Address,
         label: "Cold".into(),
@@ -717,6 +745,26 @@ fn json_that_breaks_a_rule_is_refused() {
     assert_eq!(parse_payload_json("[]"), Err(ProtocolError::Empty));
     refused(r#"{"type":"walletKeys","keys":[]}"#);
     refused("{ not json");
+    // A scheme as a byte, as version 2 wrote it, is not read.
+    refused(r#"{"type":"publicKey","scheme":6,"key":"AQID"}"#);
+    let account = bs58::encode([3u8; 32]).into_string();
+    let nonce = hex::encode([4u8; 32]);
+    refused(&format!(
+        r#"{{"type":"contextNote","message":"{nonce}","authorizations":[{{"account":"{account}","scheme":1,"nonce":"{nonce}","leafFloor":0}}]}}"#
+    ));
+}
+
+#[test]
+fn a_frame_of_another_version_is_refused() {
+    let frame = encode_frames(b"abc", 64).unwrap().remove(0);
+    let mut bytes = frame.encode();
+    for version in [2, VERSION + 1] {
+        bytes[4] = version;
+        assert_eq!(
+            parse_frame(&bytes),
+            Err(ProtocolError::UnsupportedVersion(version))
+        );
+    }
 }
 
 #[test]

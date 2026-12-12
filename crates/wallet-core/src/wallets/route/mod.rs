@@ -42,8 +42,9 @@ pub enum RouteStep {
         address: Pubkey,
         nonce: Option<Pubkey>,
     },
-    /// A Vector account: the key that controls it signs a digest of the
-    /// transaction, and the wallet acts as `account`'s system PDA.
+    /// A Vector account: the key that controls it signs the message of the
+    /// transaction's advance, its verifier checks that in a `Verify`, and the
+    /// wallet acts as `account`'s system PDA.
     Vector {
         wallet: WalletId,
         scheme: SchemeId,

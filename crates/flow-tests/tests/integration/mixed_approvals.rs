@@ -418,15 +418,20 @@ fn two_programmatic_and_two_vector_members_share_one_submit_and_one_passthrough(
         .iter()
         .map(|instruction| instruction.program_id)
         .collect();
+    // Both Vector members' Verifys, the Advance, the Submit, then the
+    // Passthrough.
+    let ed25519 = wallet_core::vector::SchemeId::Ed25519.verifier();
     assert_eq!(
         programs,
         vec![
+            ed25519,
+            ed25519,
             wallet_core::vector::PROGRAM_ID,
             wallet_core::programmatic::ED25519_SIGNER_PROGRAM_ID,
             wallet_core::vector::PROGRAM_ID,
         ]
     );
-    let passthrough = wallet_core::vector::parse_passthrough(&tx.native_instructions()[2]).unwrap();
+    let passthrough = wallet_core::vector::parse_passthrough(&tx.native_instructions()[4]).unwrap();
     let runs_as: Vec<_> = passthrough
         .signers
         .iter()
@@ -574,6 +579,8 @@ fn an_xmss_and_a_falcon_member_sign_after_the_programmatic_authority_offline() {
         assert_eq!(
             programs,
             vec![
+                wallet_core::vector::SchemeId::Falcon512.verifier(),
+                wallet_core::vector::SchemeId::Xmss.verifier(),
                 wallet_core::vector::PROGRAM_ID,
                 wallet_core::programmatic::ED25519_SIGNER_PROGRAM_ID,
                 wallet_core::vector::PROGRAM_ID,

@@ -26,8 +26,9 @@ pub enum MemberKind {
         /// It has an executor nonce account, which can order the authorization.
         has_nonce: bool,
     },
-    /// A Vector wallet. Its key signs the transaction's `Advance`, which
-    /// carries its own nonce.
+    /// A Vector wallet. Its key signs the message of the transaction's
+    /// advance, over its own nonce, and its verifier's `Verify` carries the
+    /// signature.
     Vector,
 }
 
@@ -43,7 +44,7 @@ impl MemberKind {
     }
 
     /// Which authorization it signs through, for a member without a key of
-    /// its own: `Some(false)` a `Submit`, `Some(true)` an `Advance`.
+    /// its own: `Some(false)` a `Submit`, `Some(true)` an advance.
     pub(crate) fn advances(self) -> Option<bool> {
         match self {
             Self::Programmatic { .. } => Some(false),

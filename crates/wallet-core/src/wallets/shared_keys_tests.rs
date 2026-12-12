@@ -132,7 +132,7 @@ fn an_ed25519_vector_account_signs_as_the_offline_wallet_added_with_it() {
     let keys = vec![
         WalletKey {
             role: KeyRole::Vector {
-                scheme: SchemeId::Ed25519.byte(),
+                verifier: SchemeId::Ed25519.verifier().to_bytes(),
             },
             label: "Vector".into(),
             key: key.pubkey().to_bytes().to_vec(),
@@ -164,7 +164,7 @@ fn an_ed25519_vector_account_signs_as_the_offline_wallet_added_with_it() {
 fn a_key_of_the_wrong_length_is_refused_and_one_listed_twice_is_new_once() {
     let short = WalletKey {
         role: KeyRole::Vector {
-            scheme: SchemeId::MlDsa44.byte(),
+            verifier: SchemeId::MlDsa44.verifier().to_bytes(),
         },
         label: "Short".into(),
         key: vec![1; 100],
@@ -184,6 +184,22 @@ fn a_key_of_the_wrong_length_is_refused_and_one_listed_twice_is_new_once() {
             label: "Cold".into()
         }
     );
+}
+
+#[test]
+fn a_vector_key_of_a_verifier_this_build_does_not_know_is_refused() {
+    let unknown = WalletKey {
+        role: KeyRole::Vector { verifier: [9; 32] },
+        label: "Unknown".into(),
+        key: vec![1; 32],
+    };
+    let seen = arriving(&[], &[unknown]);
+    assert!(
+        matches!(&seen[0].arrival, Arrival::Refused(why) if why.contains("verifier program")),
+        "{:?}",
+        seen[0].arrival
+    );
+    assert_eq!(seen[0].address, None);
 }
 
 #[test]

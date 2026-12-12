@@ -469,6 +469,7 @@ mod tests {
             account,
             scheme: SchemeId::Ed25519,
             key: authority.pubkey().to_bytes().to_vec(),
+            nonce: [3; 32],
             next_key: None,
         };
         let wire = wrap_for_vector(
@@ -528,6 +529,7 @@ mod tests {
                 account,
                 scheme: SchemeId::Ed25519,
                 key: authority.pubkey().to_bytes().to_vec(),
+                nonce: [3; 32],
                 next_key: None,
             }],
             payer.pubkey(),

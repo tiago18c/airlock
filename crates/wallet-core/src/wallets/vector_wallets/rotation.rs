@@ -1,7 +1,7 @@
 //! Moving a hash-based Vector account to its next key.
 //!
 //! An XMSS key runs out of leaves and a Winternitz key signs once, so the
-//! account's place in the `Advance` names the key that signs after it. The device
+//! account's `Verify` names the key that signs after it. The device
 //! that holds the key makes the next one and keeps its seed beside the
 //! current one. Another device that builds the transactions is given only
 //! the next public key, as a public key object.
@@ -175,7 +175,7 @@ impl WalletRecord {
         Ok(Some(index))
     }
 
-    /// The next public key a rotating `Advance` of this wallet names,
+    /// The next public key a rotating `Verify` of this wallet names,
     /// when one was made here or given by the device that holds the key.
     pub fn vector_next_pubkey(&self) -> Option<&[u8]> {
         match &self.kind {
@@ -330,16 +330,17 @@ impl WalletRecord {
     }
 }
 
-/// The wallet a next public key of scheme `scheme`, scanned from the device
-/// that holds the key, belongs to: the only Vector wallet of that scheme
-/// whose key is on another device, or the one the app acts as.
+/// The wallet a next public key of the scheme `verifier` checks, scanned
+/// from the device that holds the key, belongs to: the only Vector wallet of
+/// that scheme whose key is on another device, or the one the app acts as.
 pub fn next_key_target(
     wallets: &[WalletRecord],
     selected: Option<WalletId>,
-    scheme: u8,
+    verifier: &[u8; 32],
     key: &[u8],
 ) -> Result<WalletId, RotationError> {
-    let scheme = SchemeId::from_byte(scheme).ok_or(RotationError::UnknownScheme)?;
+    let scheme = SchemeId::from_verifier(&solana_pubkey::Pubkey::new_from_array(*verifier))
+        .ok_or(RotationError::UnknownScheme)?;
     if !scheme.is_stateful() {
         return Err(RotationError::KeepsItsKey(scheme.label()));
     }
@@ -373,10 +374,10 @@ impl VaultData {
     /// key, on the wallet it belongs to. Answers that wallet's label.
     pub fn accept_next_public_key(
         &mut self,
-        scheme: u8,
+        verifier: &[u8; 32],
         key: Vec<u8>,
     ) -> Result<String, RotationError> {
-        let id = next_key_target(&self.wallets, self.acting_wallet(), scheme, &key)?;
+        let id = next_key_target(&self.wallets, self.acting_wallet(), verifier, &key)?;
         let wallet = self.vector_wallet_mut(id)?;
         wallet.accept_vector_next_pubkey(key)?;
         Ok(wallet.label.clone())

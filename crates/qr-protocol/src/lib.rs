@@ -6,7 +6,7 @@
 //!
 //! ```text
 //!  0..4   magic          b"QRS1"
-//!  4      version        u8 = 1
+//!  4      version        u8 = 3
 //!  5..13  transfer_id    8 bytes (stable for one payload)
 //!  13..15 index          u16, 0-based
 //!  15..17 count          u16, total frames
@@ -65,7 +65,10 @@ pub const SIGNATURE_BYTES: usize = 64;
 pub const MAGIC: &[u8; 4] = b"QRS1";
 /// 2: the transfer id is the first 8 bytes of the payload's SHA-256, and
 /// the receiver checks it.
-pub const VERSION: u8 = 2;
+/// 3: a Vector scheme is the address of its verifier program, not a byte,
+/// and a context note's authorizations carry no scheme: the transaction
+/// names each account's verifier.
+pub const VERSION: u8 = 3;
 pub const HEADER_LEN: usize = 25;
 /// The largest payload: room for a full-size transaction, its context note
 /// and anything else sent with it. 43 codes at [`DEFAULT_CHUNK`].

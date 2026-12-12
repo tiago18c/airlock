@@ -17,8 +17,6 @@ base64.workspace = true
 bs58.workspace = true
 hex.workspace = true
 idl-pack.workspace = true
-# Vector Secp256k1 / EIP-191 authorities (also brought by vector-core).
-k256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 # Vector ML-DSA-44 and Falcon-512 authorities (D3: falcon-rust, desktop/airgap).
 fips204 = { version = "0.4.6", default-features = false, features = ["ml-dsa-44", "default-rng"] }
 falcon-rust = "0.3.1"
@@ -29,7 +27,6 @@ solana-xmss = { version = "0.1.0", features = ["sign"] }
 # Stream that expands the 32-byte XMSS seed into chain starts (see sign.rs).
 chacha20 = "0.9"
 rand.workspace = true
-sha3 = "0.10"
 codama-dynamic-client = { path = "../codama/codama-dynamic-client" }
 codama-nodes = "0.13.2"
 codama-nodes-from-anchor = { path = "../codama/codama-nodes-from-anchor" }
@@ -60,7 +57,18 @@ thiserror.workspace = true
 toml = "0.8"
 # The Vector program's client crate, from our fork, which compiles our program
 # ID in. Pinned by commit. See docs/vector-fork.md.
-vector-core = { git = "https://github.com/tiago18c/vector", rev = "904c001f579a0ef68c8fddac243430729169d02b" }
+vector-core = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
+# The verifier programs of the schemes the app signs with, as libraries: each
+# one's `verify` is what checks a signature off chain, the same code the
+# chain runs. Same repository and revision as vector-core.
+vector-verifier = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
+vector-ed25519 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
+vector-falcon512 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
+vector-mldsa44 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
+vector-winternitz = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
+vector-xmss = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
+# The error a verifier's `verify` returns, read for what it refused.
+solana-program-error = "3.0"
 wincode = { workspace = true, features = ["derive"] }
 zeroize = { workspace = true, features = ["zeroize_derive"] }
 qr-protocol = { path = "../qr-protocol" }

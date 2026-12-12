@@ -255,6 +255,12 @@ struct VectorPlan {
     address: Pubkey,
     /// Pending next XMSS public key for a rotating wrap.
     next_key: Option<Vec<u8>>,
+    /// The lowest XMSS leaf the wrap may name, when it has to be above the
+    /// chain's: see [`AdaptPlan::raise_leaf_floor`].
+    leaf_floor: Option<u32>,
+    /// The same, only while the account holds this key (as its holder has
+    /// it): see [`AdaptPlan::raise_leaf_floor_of_key`].
+    key_floor: Option<(Vec<u8>, u32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,6 +379,51 @@ impl AdaptPlan {
         self
     }
 
+    /// Have the XMSS account `account` sign with leaf `floor` or above.
+    ///
+    /// A wrap that keeps an XMSS key names the leaf it signs with: the
+    /// lowest the chain accepts, unless this is raised. Raise it to the floor
+    /// a key device answered
+    /// [`LeafBelowFloor`](crate::wallets::vector::LeafError::LeafBelowFloor)
+    /// with, and build again; for this device's own key use
+    /// [`Self::raise_leaf_floor_of_key`]. A floor below the chain's changes
+    /// nothing; an account this plan does not sign for is ignored.
+    pub fn raise_leaf_floor(&mut self, account: &Pubkey, floor: u32) {
+        for plan in self.vector_plans_of(account) {
+            plan.leaf_floor = Some(plan.leaf_floor.unwrap_or(0).max(floor));
+        }
+    }
+
+    /// [`Self::raise_leaf_floor`], only while the account holds `key` (as
+    /// its holder has it): the count this device keeps of a key's leaves
+    /// ([`local_leaf_floor`](crate::wallets::vector::local_leaf_floor)) says
+    /// nothing of a key the account has moved to since.
+    pub fn raise_leaf_floor_of_key(&mut self, account: &Pubkey, key: &[u8], floor: u32) {
+        for plan in self.vector_plans_of(account) {
+            let raised = match &plan.key_floor {
+                Some((held, before)) if held == key => floor.max(*before),
+                Some(_) | None => floor,
+            };
+            plan.key_floor = Some((key.to_vec(), raised));
+        }
+    }
+
+    /// The XMSS plans of `account`: its own, and a multisig member's.
+    fn vector_plans_of<'a>(
+        &'a mut self,
+        account: &'a Pubkey,
+    ) -> impl Iterator<Item = &'a mut VectorPlan> + 'a {
+        let members = self
+            .squads
+            .iter_mut()
+            .flat_map(|plan| plan.members.iter_mut())
+            .filter_map(|member| member.vector.as_mut());
+        self.vector
+            .iter_mut()
+            .chain(members)
+            .filter(move |plan| plan.account == *account && plan.scheme == SchemeId::Xmss)
+    }
+
     /// This plan, unless it rebuilds for a Vector wallet while Vector
     /// wallets are turned off. A Vector co-voter of a multisig is left out
     /// instead.
@@ -427,5 +478,7 @@ fn vector_plan(wallet: &WalletRecord) -> Result<Option<VectorPlan>, AdaptError> 
         account: wallet.vector_account().unwrap_or_default(),
         address: wallet.address().unwrap_or_default(),
         next_key: wallet.vector_next_pubkey().map(<[u8]>::to_vec),
+        leaf_floor: None,
+        key_floor: None,
     }))
 }

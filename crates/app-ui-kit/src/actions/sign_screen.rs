@@ -11,8 +11,8 @@ use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use wallet_core::protocol::{QrObject, Signed, TxContext};
 use wallet_core::relay::{
-    accept_signature_in, authority_signature_objects, authority_slots_in, insert_personal_sign,
-    overlay_note, vector_signature_objects, AuthContext, SignatureUse, VectorContext,
+    accept_signature_in, authority_signature_objects, authority_slots_in, overlay_note,
+    vector_signature_objects, AuthContext, SignatureUse, VectorContext,
 };
 use wallet_core::vector::FloorsFrom;
 use wallet_core::{
@@ -67,6 +67,72 @@ pub fn rebuild_loaded(session: Session) {
             Err(err) => error.set(Some(err)),
         }
     });
+}
+
+/// Build the transaction on screen again with the XMSS account `account`
+/// signing with leaf `leaf`, the one the device that holds its key asked for
+/// when it refused the leaf named (`wallet_flows::adapt::rebuild_for_leaf`).
+/// `account` is the program's account the `Advance` lists; the note names
+/// the wallet by its address, the account's system PDA. Only on the user's
+/// press. Signatures made before are cleared, and the note says so. A
+/// transaction loaded in its place meanwhile is left alone.
+pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
+    let form = session.forms.sign;
+    let (mut error, mut note, mut wire) = (form.error, form.note, form.wire);
+    let mut rebuilding = form.rebuilding;
+    let Some(loaded) = form.wire.peek().clone() else {
+        return;
+    };
+    if *rebuilding.peek() {
+        return;
+    }
+    let generation = form.generation();
+    let known = form.vector.peek().clone();
+    let tables = form.tables.peek().clone();
+    let flow = form.flow.peek().unwrap_or_else(next_flow_id);
+    error.set(None);
+    rebuilding.set(true);
+    spawn(async move {
+        let result = async {
+            let rpc = session.rpc().map_err(sentence)?;
+            let tx = decode_on_sign(&loaded, &tables).map_err(sentence)?;
+            wallet_flows::adapt::rebuild_for_leaf(rpc.as_ref(), &tx, &known, &account, leaf)
+                .await
+                .map_err(sentence)
+        }
+        .await;
+        rebuilding.set(false);
+        if !form.still_on_screen(generation) || form.wire.peek().as_ref() != Some(&loaded) {
+            return;
+        }
+        match result {
+            Ok(built) => {
+                let cluster = session.cluster();
+                TxLog {
+                    flow,
+                    wire: &built.wire,
+                    cluster: Some(&cluster),
+                }
+                .log_transformed("xmss_leaf", &message_hex(&loaded));
+                wire.set(Some(built.wire));
+                form.set_vector_context(built.context);
+                form.set_exact_blockhash_height(Some(built.last_valid_height));
+                note.set(Some(
+                    Phrase::text("Built again for ")
+                        .a(wallet_core::vector::system_pda(&account))
+                        .t(format!(" to sign with leaf {leaf} of its key, on a fresh blockhash. Signatures made before were cleared, so every signer signs it again.")),
+                ));
+            }
+            Err(err) => error.set(Some(err)),
+        }
+    });
+}
+
+/// Hex SHA-256 of the message in `wire`, as the log's `message` field has it.
+fn message_hex(wire: &[u8]) -> String {
+    parse_wire(wire)
+        .map(|view| hex::encode(sha256_bytes(&view.message)))
+        .unwrap_or_default()
 }
 
 /// Rebuild the Squads approval on screen so it carries what its proposal
@@ -137,7 +203,7 @@ async fn with_checks(
         .map_err(sentence)?;
     let rebuild = if plan.wrapped() {
         let plain = plan.plain_tx().map_err(sentence)?;
-        let planned = session.plan_adaptation(&plain).map_err(sentence)?;
+        let planned = session.plan_rebuild(&plain).map_err(sentence)?;
         Some(planned.ok_or_else(|| NOT_REBUILT.to_string())?)
     } else {
         None
@@ -460,7 +526,8 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
             }
         }
         QrObject::Context(context) => attach_context(session, context),
-        QrObject::PublicKey { scheme, key } => match session.accept_next_public_key(scheme, key) {
+        QrObject::PublicKey { verifier, key } => match session.accept_next_public_key(verifier, key)
+        {
             Ok(label) => {
                 import.set(String::new());
                 note.set(Some(
@@ -572,36 +639,43 @@ pub fn attach_context(session: Session, context: TxContext) {
     let mut checked = form.blind_checked;
     let mut import = form.import;
     let tables = form.tables.peek().clone();
-    let matches = form
+    let tx = form
         .wire
         .peek()
         .as_ref()
         .and_then(|wire| decode_on_sign(wire, &tables).ok())
-        .is_some_and(|tx| wallet_core::context_is_for(&context, &tx));
-    if !matches {
+        .filter(|tx| wallet_core::context_is_for(&context, tx));
+    let Some(tx) = tx else {
         error.set(Some(
             "This context note is for a different transaction.".into(),
         ));
         return;
-    }
+    };
     // It may say something else of what the user said they had checked.
     checked.set(None);
     let pins = context.pins.len();
     let authorizations = context.authorizations.len();
-    // A note's authorizations overlay what a rebuild already knew: same
-    // account keeps its key from the rebuild, and its scheme, which neither
-    // the rebuild nor a wallet here lets the note change.
+    // A note's authorizations overlay what a rebuild already knew: the
+    // nonces and leaf floors come from the note, the scheme from the
+    // transaction's own verifier, which must agree with the rebuild and with
+    // a wallet here.
     let mut known = form.vector.peek().clone();
     let wallets = session.wallets.peek().clone();
     let recorded = |account: &Pubkey| {
         wallets
             .summaries
             .iter()
-            .filter(|wallet| wallet.address == Some(*account))
+            .filter(|wallet| {
+                wallet
+                    .contract
+                    .as_ref()
+                    .and_then(wallet_core::WalletKind::vector_account)
+                    == Some(*account)
+            })
             .find_map(|wallet| wallet.contract.as_ref()?.vector_settings())
             .map(|settings| settings.scheme)
     };
-    if let Err(err) = overlay_note(&mut known, &context.authorizations, recorded) {
+    if let Err(err) = overlay_note(&mut known, &tx, &context.authorizations, recorded) {
         error.set(Some(err.to_string()));
         return;
     }
@@ -969,41 +1043,6 @@ pub fn keep_batch_item(session: Session) {
     match handed.note() {
         Some(text) => note.set(Some(text.into())),
         None => error.set(Some("The site stopped waiting for this request.".into())),
-    }
-}
-
-/// Paste an EIP-191 `personal_sign` result for `account` into the Advance.
-pub fn apply_personal_sign(session: Session, account: Pubkey, pasted: String) {
-    let form = session.forms.sign;
-    let mut error = form.error;
-    let mut note = form.note;
-    let mut wire = form.wire;
-    let Some(current) = form.wire.peek().clone() else {
-        return;
-    };
-    let known = form.vector.peek().clone();
-    let recorded = session.vector_recorded_key(account);
-    let ctx = AuthContext { vector: &known };
-    match insert_personal_sign(&current, &account, &pasted, &ctx, recorded.as_deref()) {
-        Ok(authorized) => {
-            let flow = form.flow.peek().unwrap_or_else(next_flow_id);
-            let cluster = session.cluster();
-            TxLog {
-                flow,
-                wire: &authorized.wire,
-                cluster: Some(&cluster),
-            }
-            .log_signed("pasted");
-            wire.set(Some(authorized.wire));
-            note.set(Some(
-                Phrase::default()
-                    .t("Added the personal_sign authorization for ")
-                    .a(account)
-                    .t("."),
-            ));
-            error.set(None);
-        }
-        Err(err) => error.set(Some(sentence(err))),
     }
 }
 

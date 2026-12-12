@@ -42,24 +42,23 @@ mod vector_tests;
 
 pub use submit::*;
 pub use vector::{
-    advance_next_keys, authorizations_for_note, overlay_note, vector_accounts,
-    vector_signature_objects, AuthContext, VectorContext,
+    advance_next_keys, authorizations_for_note, name_xmss_leaf, notes_for, overlay_note,
+    vector_accounts, vector_signature_objects, xmss_leaves, AuthContext, VectorContext, XmssLeaf,
 };
 pub use vector_sign::{
-    digests_to_sign, insert_personal_sign, insert_vector_signature, personal_sign_digest,
-    refuse_handover, sign_vector_authorizations, sign_vector_authorizations_in, to_sign_now,
-    ToSign,
+    digests_to_sign, insert_vector_signature, refuse_handover, sign_vector_authorizations,
+    sign_vector_authorizations_in, to_sign_now, xmss_leaf_named, ToSign,
 };
-pub use vector_wrap::{wrap_for_vector, VectorWrap, PASSTHROUGH_CU};
+pub use vector_wrap::{wrap_for_vector, xmss_keep, xmss_rotate, VectorWrap, PASSTHROUGH_CU};
 
 /// Who signs an authorization, as far as the transaction says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AuthorityId {
     /// An authority of a `Submit`. Its pubkey is in the instruction.
     Ed25519(Pubkey),
-    /// A Vector account listed by an `Advance`. The instruction names the
-    /// account and nothing else: the key that controls it, and its scheme,
-    /// come from a wallet record or from the account's data.
+    /// A Vector account listed by an `Advance`. Its `Verify` names the
+    /// account and its scheme (the verifier), and nothing else: the key that
+    /// controls it comes from a wallet record or from the account's data.
     Vector(Pubkey),
 }
 
@@ -77,7 +76,8 @@ impl AuthorityId {
 /// One authority of one authorization in a transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuthoritySlot {
-    /// Which instruction of the transaction carries the authorization.
+    /// Which instruction of the transaction carries the authorization's
+    /// signature: the `Submit`, or the Vector account's `Verify`.
     pub instruction: usize,
     /// Who signs the authorization.
     pub authority: AuthorityId,
@@ -85,20 +85,20 @@ pub struct AuthoritySlot {
     /// signing, or the Vector account the `Advance` lists. Those instructions
     /// see the account's system PDA signing.
     pub address: Pubkey,
-    /// A Vector account's: where its signature is in the instruction's data,
-    /// as start and length. `None` for a `Submit`'s authority, and for an
-    /// account whose scheme the context does not give when the data's
-    /// length alone does not tell.
+    /// A Vector account's: where its signature is in its `Verify`'s data,
+    /// as start and length. `None` for a `Submit`'s authority.
     pub place: Option<(usize, usize)>,
-    /// A Vector account's: bytes of the key it signs with next, which sits
-    /// in the data just before its signature. Winternitz and XMSS have one;
-    /// zero for every other scheme, and when the place is unknown.
+    /// A Vector account's: bytes of what its `Verify` names for it to hold
+    /// next, which sits in the data just before its signature. Winternitz
+    /// (41) and XMSS (45) have one; zero for every other scheme.
     pub next_key_len: usize,
     /// Something is in the signature's place.
     pub signed: bool,
     /// Whether the signature verifies, when it was checked. A Vector
-    /// signature is checked when the context holds the account's nonce and
-    /// key. A `Submit`'s is checked when it is written.
+    /// signature is checked when the context holds every signer's nonce and
+    /// the account's key, and is `Some(false)` when the `Verify`s name
+    /// another message than those nonces make. A `Submit`'s is checked when
+    /// it is written.
     pub verified: Option<bool>,
 }
 
@@ -147,8 +147,8 @@ pub fn accept_signature(
 }
 
 /// [`accept_signature`], with what `ctx` says of the Vector accounts. A
-/// Vector account's signature needs it to be placed unless the data's
-/// length tells, and to be checked before it is written.
+/// Vector account's signature needs every signer's nonce and its key to be
+/// checked before it is written.
 pub fn accept_signature_in(
     wire: &[u8],
     signed: &Signed,

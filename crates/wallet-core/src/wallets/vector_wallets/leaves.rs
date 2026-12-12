@@ -38,14 +38,16 @@ use crate::keys::signer::WalletSigner;
 use crate::transport::protocol::{KeyRotation, RotationSignature, MAX_ROTATION_NONCES};
 use crate::wallets::record::{Authority, Protocol, WalletKind, WalletRecord};
 use crate::wallets::relay::{
-    refuse_handover, sign_authorizations_in, to_sign_now, AuthContext, VectorContext,
+    refuse_handover, sign_authorizations_in, to_sign_now, xmss_leaf_named, AuthContext,
+    VectorContext,
 };
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    seed, SchemeId, VectorKey, VectorSigner, XmssRetryCache, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES,
+    SchemeId, VectorKey, VectorSigner, XmssRetryCache, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES,
     XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES, XMSS_SALT_LEN,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use solana_pubkey::Pubkey;
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -105,6 +107,20 @@ struct Marks {
     /// may come back, and its leaves are as used as they were.
     #[serde(default)]
     recovery: BTreeMap<String, u32>,
+    /// XMSS: the last leaf a key signed with that the transaction named,
+    /// with the message and the salt, by account and key as `leaves` is. The
+    /// same message signs again with them, after a restart too.
+    #[serde(default)]
+    named: BTreeMap<String, NamedUse>,
+}
+
+/// One XMSS signature at a leaf the transaction named. In hex.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NamedUse {
+    leaf: u32,
+    digest: String,
+    salt: String,
 }
 
 /// The nonces an account may be at: the one this device last signed at, and
@@ -143,9 +159,10 @@ struct OneTimeUse {
     salt: String,
 }
 
-/// Where the marks of `key`, the key that signs for `account` now, are kept.
+/// Where the marks of `key`, the key that signs for `account` now, are kept:
+/// under the account and the SHA-256 of the key as its holder has it.
 fn mark_id(account: &Pubkey, key: &[u8]) -> String {
-    format!("{account}:{}", hex::encode(seed(key)))
+    format!("{account}:{}", hex::encode(Sha256::digest(key)))
 }
 
 /// The marks of this device's hash-based keys, in a store of their own.
@@ -189,6 +206,47 @@ impl<S: VaultStore> LeafMarks<S> {
     ) -> Result<(), VaultError> {
         let mark = self.marks.leaves.entry(mark_id(account, key)).or_insert(0);
         *mark = (*mark).max(next);
+        self.save()
+    }
+
+    /// The salt `key` signed `digest` with at `leaf`, when that is the last
+    /// named leaf it signed with.
+    fn named_use(
+        &self,
+        account: &Pubkey,
+        key: &[u8],
+        leaf: u32,
+        digest: &[u8; 32],
+    ) -> Option<[u8; XMSS_SALT_LEN]> {
+        let used = self.marks.named.get(&mark_id(account, key))?;
+        if used.leaf != leaf || used.digest != hex::encode(digest) {
+            return None;
+        }
+        hex::decode(&used.salt).ok()?.try_into().ok()
+    }
+
+    /// `key` signs `digest` at `leaf` with `salt`: the mark moves past the
+    /// leaf, and what it signs is kept, then saved. When the save fails both
+    /// stay in memory: the leaf is skipped, never reused.
+    fn note_named(
+        &mut self,
+        account: &Pubkey,
+        key: &[u8],
+        leaf: u32,
+        digest: &[u8; 32],
+        salt: &[u8; XMSS_SALT_LEN],
+    ) -> Result<(), VaultError> {
+        let id = mark_id(account, key);
+        let mark = self.marks.leaves.entry(id.clone()).or_insert(0);
+        *mark = (*mark).max(leaf.saturating_add(1));
+        self.marks.named.insert(
+            id,
+            NamedUse {
+                leaf,
+                digest: hex::encode(digest),
+                salt: hex::encode(salt),
+            },
+        );
         self.save()
     }
 
@@ -236,7 +294,7 @@ impl<S: VaultStore> LeafMarks<S> {
         signed.drain(..over);
         Some(KeyRotation {
             account: account.to_bytes(),
-            scheme: SchemeId::Xmss.byte(),
+            verifier: SchemeId::Xmss.verifier().to_bytes(),
             next_key: hex::decode(&rotation.next_key).ok()?,
             signed,
         })
@@ -556,6 +614,12 @@ pub enum LeafError {
     FloorPastKey { label: String, floor: u32 },
     #[error("The other device says {label} has used {floor} leaves of its key, and this device has used {own}. Either another copy of the key has signed, or the other device is wrong. Nothing was signed or recorded. To take its word for it, scan the account state from it, then try again.")]
     FloorPastOwnCount { label: String, floor: u32, own: u32 },
+    #[error("The transaction has {label} sign with leaf {named} of its key, and this device has used every leaf below {floor}, or the chain says they are used. Signing it would use a leaf twice, which gives the key away. Nothing was signed or recorded. On the device that built it, open Build for another XMSS leaf on Review and Sign, enter leaf {floor} and press Build for leaf, then bring the transaction and its context note here again.")]
+    LeafBelowFloor {
+        label: String,
+        named: u32,
+        floor: u32,
+    },
     #[error("{0}")]
     Rotation(String),
 }
@@ -646,16 +710,8 @@ pub fn reserve_leaf<V: VaultStore, M: VaultStore>(
         return Err(LeafError::NotStateful(label));
     }
 
-    let mark = marks.next_leaf(&account, key);
-    let skipped = mark.is_none() && *next_leaf > 0;
-    let from_record = if skipped {
-        next_leaf.saturating_add(LEAVES_SKIPPED_WITHOUT_MARK)
-    } else {
-        *next_leaf
-    };
-    let leaf = from_record
-        .max(mark.unwrap_or(0))
-        .max(chain_floor.unwrap_or(0));
+    let (floor, skipped) = floor_of(*next_leaf, marks.next_leaf(&account, key));
+    let leaf = floor.max(chain_floor.unwrap_or(0));
     if leaf >= XMSS_LEAVES {
         return Err(LeafError::Exhausted(label));
     }
@@ -676,6 +732,158 @@ pub fn reserve_leaf<V: VaultStore, M: VaultStore>(
     Ok(Reserved {
         leaf,
         salt: None,
+        skipped,
+    })
+}
+
+/// The lowest leaf a key may sign with by this device's own count: the
+/// higher of the record's counter and the key's mark, and when the mark is
+/// missing while the record says leaves were used,
+/// [`LEAVES_SKIPPED_WITHOUT_MARK`] past the counter. Answers whether leaves
+/// were skipped so.
+fn floor_of(counted: u32, mark: Option<u32>) -> (u32, bool) {
+    let skipped = mark.is_none() && counted > 0;
+    let from_record = if skipped {
+        counted.saturating_add(LEAVES_SKIPPED_WITHOUT_MARK)
+    } else {
+        counted
+    };
+    (from_record.max(mark.unwrap_or(0)), skipped)
+}
+
+/// The lowest leaf the XMSS key this device holds for `account` may sign
+/// with, by its own count ([`reserve_leaf`] would start there). `None` when
+/// no wallet of `wallets` holds an XMSS key for it here.
+///
+/// A wrap made on this device names the leaf after the higher of this and
+/// the chain's `next_leaf` ([`xmss_keep`](crate::wallets::relay::xmss_keep)),
+/// so that the key signs with a leaf it has not used.
+pub fn local_leaf_floor<M: VaultStore>(
+    wallets: &[WalletRecord],
+    marks: &LeafMarks<M>,
+    account: &Pubkey,
+) -> Option<u32> {
+    let record = wallets
+        .iter()
+        .find(|record| record.vector_account() == Some(*account))?;
+    let WalletKind::Programmatic {
+        protocol: Protocol::Vector {
+            scheme: SchemeId::Xmss,
+            ..
+        },
+        authority: Authority::Held { next_leaf, .. },
+        ..
+    } = &record.kind
+    else {
+        return None;
+    };
+    let key = VectorSigner::from_record(wallets, record.id).ok()?.key();
+    Some(floor_of(*next_leaf, marks.next_leaf(account, &key)).0)
+}
+
+/// Reserve `leaf` of `wallet`'s XMSS key `signer`, the leaf the transaction
+/// names, to sign `digest` with, before it signs.
+///
+/// An XMSS `Verify` that keeps the key names the leaf after the one that
+/// signs, so whoever built the transaction chose the leaf. It is signed
+/// with only when it is the lowest leaf left: this device's own count
+/// ([`floor_of`]), raised to `chain_floor` when `floors` says the chain gave
+/// it. A leaf below it may have signed already
+/// ([`LeafError::LeafBelowFloor`], which says the leaf to build for); one
+/// above it passes leaves over on someone else's word
+/// ([`LeafError::FloorPastOwnCount`]). As with [`reserve_leaf`], a floor
+/// only a note gave is not taken above this device's own count, and past
+/// [`XMSS_FORCE_ROTATE_USED`] nothing that keeps the key is signed.
+///
+/// The salt is chosen here, and the leaf, the message and the salt recorded
+/// with the mark before this returns: the same message at the same leaf
+/// signs again with the same salt, after a restart too, and spends no leaf.
+#[allow(clippy::too_many_arguments)]
+pub fn reserve_named_leaf<V: VaultStore, M: VaultStore>(
+    vault: &mut Vault<V>,
+    marks: &mut LeafMarks<M>,
+    wallet: WalletId,
+    signer: &VectorSigner,
+    leaf: u32,
+    digest: &[u8; 32],
+    chain_floor: Option<u32>,
+    floors: FloorsFrom,
+) -> Result<Reserved, LeafError> {
+    let key = signer.key();
+    let data = vault.data_mut().map_err(|_| LeafError::Locked)?;
+    let record = data
+        .wallets
+        .iter_mut()
+        .find(|record| record.id == wallet)
+        .ok_or(LeafError::NoWallet)?;
+    let label = record.label.clone();
+    let account = record.vector_account();
+    let (
+        Some(account),
+        WalletKind::Programmatic {
+            protocol:
+                Protocol::Vector {
+                    scheme: SchemeId::Xmss,
+                    ..
+                },
+            authority: Authority::Held { next_leaf, .. },
+            ..
+        },
+    ) = (account, &mut record.kind)
+    else {
+        return Err(LeafError::NotStateful(label));
+    };
+    // The same message at the same leaf: sign it again as it was.
+    if let Some(salt) = marks.named_use(&account, &key, leaf, digest) {
+        return Ok(Reserved {
+            leaf,
+            salt: Some(salt),
+            skipped: false,
+        });
+    }
+    let (own, skipped) = floor_of(*next_leaf, marks.next_leaf(&account, &key));
+    let expected = match floors {
+        FloorsFrom::Chain => own.max(chain_floor.unwrap_or(0)),
+        FloorsFrom::Note => {
+            if let Some(floor) = chain_floor.filter(|floor| *floor > own) {
+                return Err(LeafError::FloorPastOwnCount { label, floor, own });
+            }
+            own
+        }
+    };
+    if leaf < expected {
+        return Err(LeafError::LeafBelowFloor {
+            label,
+            named: leaf,
+            floor: expected,
+        });
+    }
+    if leaf > expected {
+        return Err(LeafError::FloorPastOwnCount {
+            label,
+            floor: leaf,
+            own,
+        });
+    }
+    if leaf >= XMSS_LEAVES {
+        return Err(LeafError::Exhausted(label));
+    }
+    if leaf >= XMSS_FORCE_ROTATE_USED {
+        return Err(LeafError::MustRotate(label));
+    }
+    let salt = signer
+        .accepted_salt(leaf, digest)
+        .map_err(|err| LeafError::Mark(VaultError::Crypto(err.to_string())))?;
+    marks
+        .note_named(&account, &key, leaf, digest, &salt)
+        .map_err(LeafError::Mark)?;
+    // Not through `Vault::change`, which would put the counter back when the
+    // save fails.
+    *next_leaf = (*next_leaf).max(leaf + 1);
+    vault.save().map_err(LeafError::Vault)?;
+    Ok(Reserved {
+        leaf,
+        salt: Some(salt),
         skipped,
     })
 }
@@ -757,17 +965,23 @@ pub fn reserve_recovery_leaf<V: VaultStore, M: VaultStore>(
 /// The keys of this device that sign for Vector accounts in `wire`, with
 /// what each hash-based one signs with recorded first.
 ///
-/// Only an account that signs `wire` now records anything: one whose place
-/// in the `Advance` is empty, whose nonce `known` holds, and that is not
-/// waiting to sign last. An XMSS retry over the same digest takes its leaf
-/// and salt from `cache` and records nothing new.
+/// Only an account that signs `wire` now records anything: one whose
+/// `Verify` is empty, that is not waiting to sign last, in a transaction
+/// whose message `known` holds every signer's nonce for and that its
+/// `Verify`s name. An XMSS retry over the same message takes its leaf and
+/// salt from `cache` and records nothing new.
+///
+/// An XMSS `Verify` that keeps the key names the leaf it signs with, and
+/// that leaf is signed with only when it is the lowest one left
+/// ([`reserve_named_leaf`]). One that moves the account to its next key
+/// leaves the leaf to this device ([`reserve`]).
 ///
 /// A leaf floor the chain gave is taken as it is. One that only a note gave
 /// is not taken when it is above this device's own count: only this device
 /// signs for the account, so its own count is the better word, and a single
 /// lying note would otherwise spend every leaf below the floor.
 ///
-/// `signers` are the keys that sign in the same press. The Vector digest
+/// `signers` are the keys that sign in the same press. The Vector message
 /// covers each `Submit`'s signature, so the `Submit`s they are the authority
 /// of are signed first, here too: an Ed25519 signature is the same every
 /// time, so the digest recorded is the one the press signs.
@@ -821,7 +1035,9 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
         // key unable to sign any other.
         refuse_handover(&to_sign.next_key, key, &AuthContext { vector: known })
             .map_err(|err| LeafError::Rotation(err.to_string()))?;
-        let purpose = if to_sign.next_key == key.signer.key() {
+        // Only an XMSS `Verify` names the key that signs now, to keep it.
+        let keeps = to_sign.next_key.get(..key.signer.key().len()) == Some(&key.signer.key()[..]);
+        let purpose = if keeps {
             LeafFor::Other
         } else {
             LeafFor::Rotation
@@ -831,7 +1047,14 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
             .iter()
             .find(|known| known.account == key.account)
             .map(|known| known.leaf_floor);
-        if floors == FloorsFrom::Note && key.signer.scheme() == SchemeId::Xmss {
+        // An XMSS `Verify` that keeps the key names the leaf it signs with.
+        let named = match key.signer.scheme() {
+            SchemeId::Xmss => xmss_leaf_named(&key.signer.key(), &to_sign.next_key),
+            SchemeId::Winternitz | SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+                None
+            }
+        };
+        if floors == FloorsFrom::Note && key.signer.scheme() == SchemeId::Xmss && named.is_none() {
             let own = own_count(record, marks, &key.account, &key.signer.key());
             if let Some(floor) = floor.filter(|floor| *floor > own) {
                 return Err(LeafError::FloorPastOwnCount {
@@ -841,7 +1064,19 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
                 });
             }
         }
-        let reserved = reserve(vault, marks, wallet, &key.signer, digest, floor, purpose)?;
+        let reserved = match named {
+            Some(leaf) => reserve_named_leaf(
+                vault,
+                marks,
+                wallet,
+                &key.signer,
+                leaf,
+                digest,
+                floor,
+                floors,
+            )?,
+            None => reserve(vault, marks, wallet, &key.signer, digest, floor, purpose)?,
+        };
         if let Some(nonce) = nonce {
             marks
                 .note_signed(&key.account, &nonce, digest)

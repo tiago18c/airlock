@@ -275,14 +275,14 @@ idlSha256 = "0328455cdcd62d02cb286e0b5a12ea5cdd37f26746e7d54a1ef5208567a5d53c"
 reviewed = "2026-11-09"
 
 [[builds]]
-# squadsClearSigning (core). Upgraded 2026-12-10 at slot 531560527, as SBPF v3. The source is e4bc65c with this program ID in place of the one that commit declares (5Y9SAnHC…, deployed and closed the same day); not reproduced: a local build of it is not these bytes. Every instruction the IDL lists is in this binary by name, assertProgramDeploySlot included, and the flow tests run its checks, the one in a Passthrough of the Vector program at 5N1aR1s4… among them. Its program-metadata account publishes that commit's IDL with this address.
+# squadsClearSigning (core). Upgraded in place on 2026-12-11 at slot 531951820 (not reproduced with solana-verify), from babe507 on the branch assert-program-deploy-slot, which targets the Vector program at DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib. Every instruction the IDL lists is in this binary by name, assertProgramDeploySlot included. The file is converted from the IDL its program-metadata account publishes, which is that commit's idl/squads_clear_signing.json byte for byte.
 programId = "7xs3LhQjKoCGfXm2qst7LUhismrG1bGxz5Jw6AHij7eu"
 network = "devnet"
-programHash = "adbdf9d3179a1f1116a7d7766c208bd6b80ebc924db8144fc42ba1053e28af84"
+programHash = "d1c9be76ceb55f8b655c7e6965f54cea1628ff362fd79e8b8c0288ba1bb4ba43"
 authority = "4NQjumUQG6YTRTvnhy9PYBftD55JwyYJrozNwQR67gDX"
 idlSha256 = "a8fc6e1f82879363dca6373e7d33828b20022a93fd7d29b74ca2b33aea5f0678"
-source = { repo = "https://github.com/tiago18c/squads-cs-poc", commit = "e4bc65c2032fa7a35a3515f66f40712f7cd90e52" }
-reviewed = "2026-12-10"
+source = { repo = "https://github.com/tiago18c/squads-cs-poc", commit = "babe5071e2bc04be9b1614c677dc9bf73c71cbfe" }
+reviewed = "2026-12-11"
 
 [[builds]]
 # squadsMultisigProgram (core). Every instruction the IDL lists is in this binary by name. Since 2026-11-19 the IDL words three sentences differently: a cancellation is a vote to cancel, and closing a finished proposal's accounts names the proposal and where the rent goes. Only display text changed; the instructions, accounts and arguments are the ones reviewed.
@@ -336,14 +336,64 @@ idlSha256 = "13cbda7213599f3312e1b7ffd1c7f176f36ebd74dba9feabe6e9a6874dc1d5d2"
 reviewed = "2026-11-09"
 
 [[builds]]
-# vector (core). Vector 2.0. The IDL the program publishes, which its file matches but for display nodes.
-programId = "5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ"
+# vector (core). Vector 2.0 split from its verifiers: it checks no signature. The deployed bytes are the fork's build at this commit. Every instruction the IDL lists (discriminators 0 to 6) is the program's, with its accounts in its order. The file is, byte for byte, the IDL the program publishes.
+programId = "DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib"
 network = "devnet"
-programHash = "a3ca08aa866d8e74c5f54e7f3d6314858784ff19c7171bba3765f5ea7a9f2be7"
+programHash = "b23e53566bdf1cf5fd441ecb0b5578a7972f73ac077665d88e819be8d5080f1c"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
-idlSha256 = "be5a11ffb80161b18c4e45a26f8254782eb6bdc08f0ec57b6205b5be736a8bd6"
-source = { repo = "https://github.com/tiago18c/vector", commit = "904c001f579a0ef68c8fddac243430729169d02b" }
-reviewed = "2026-12-10"
+idlSha256 = "fb0ced6fff88fa5ab25190aa1a7cd8ce7ea0a9c5a70c37625b3340c84e4564d0"
+source = { repo = "https://github.com/tiago18c/vector", commit = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
+reviewed = "2026-12-11"
+
+[[builds]]
+# vectorEd25519 (core). Vector's Ed25519 verifier. The deployed bytes are the fork's build at this commit. Its one instruction, Verify, is told by its 65 bytes of data. The file is, byte for byte, the IDL the program publishes.
+programId = "HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM"
+network = "devnet"
+programHash = "1778ae46f1b2cfbb329fc017bb6cea79a7770c295d4bec568b1f8a738108d571"
+authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
+idlSha256 = "fbb7e61ff19090079d17a608c5d837da463b2dd4d09bec8745f9f16d521b03ea"
+source = { repo = "https://github.com/tiago18c/vector", commit = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
+reviewed = "2026-12-11"
+
+[[builds]]
+# vectorFalcon512 (core). Vector's Falcon-512 verifier. The deployed bytes are the fork's build at this commit. Its one instruction, Verify, is told by its 667 bytes of data. The file is, byte for byte, the IDL the program publishes.
+programId = "BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU"
+network = "devnet"
+programHash = "1b4e221f29b4205a38e22c969a5014444de6ebf92812cf1987f6ee8cbce1459b"
+authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
+idlSha256 = "dba833b10dca056cd6058cb520bfcfe786dd709865b7b1c33f55a5f481b1b90b"
+source = { repo = "https://github.com/tiago18c/vector", commit = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
+reviewed = "2026-12-11"
+
+[[builds]]
+# vectorMldsa44 (core). Vector's ML-DSA-44 verifier. The deployed bytes are the fork's build at this commit. Its three instructions are told by the length of their data: Prepare (1,312), Close (0) and Verify (2,421). The file is, byte for byte, the IDL the program publishes.
+programId = "6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh"
+network = "devnet"
+programHash = "3ec0e47bc5220ef86823677649d1631be260747d9d85ba9ddadcc6fea871579a"
+authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
+idlSha256 = "3c5489d37f504009f945ea850192e174e261f71cf6ec6e576e3b3d6ac59018a7"
+source = { repo = "https://github.com/tiago18c/vector", commit = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
+reviewed = "2026-12-11"
+
+[[builds]]
+# vectorWinternitz (core). Vector's Winternitz verifier. The deployed bytes are the fork's build at this commit. Its one instruction, Verify, is told by its 891 bytes of data (the next key, then the signature). The file is, byte for byte, the IDL the program publishes.
+programId = "4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc"
+network = "devnet"
+programHash = "066bd5a3b359df98fbf5801268f9834dcd3653c04c6f205ead95c7aefe809adf"
+authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
+idlSha256 = "2623a5fe2637513d6c319b6aa23646ec6e74a45505f0d75071ceeb76418427a2"
+source = { repo = "https://github.com/tiago18c/vector", commit = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
+reviewed = "2026-12-11"
+
+[[builds]]
+# vectorXmss (core). Vector's XMSS verifier. The deployed bytes are the fork's build at this commit. Its one instruction, Verify, is told by its 1,083 bytes of data (the next key and leaf, then the signature). The file is, byte for byte, the IDL the program publishes.
+programId = "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp"
+network = "devnet"
+programHash = "597931fc120c0a6da75fcf46f5f0f6cb4aab3e5f7bff0372da6e37179046e153"
+authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
+idlSha256 = "55fb02db286b56fc93881a50f29e4b3c25bc34b536840713f92058465c6b1df4"
+source = { repo = "https://github.com/tiago18c/vector", commit = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
+reviewed = "2026-12-11"
 
 [[builds]]
 # whirlpool (pack). Every instruction the IDL lists is in this binary by name.

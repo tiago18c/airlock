@@ -6,7 +6,7 @@ Airlock is under the MIT licence ([LICENSE](LICENSE)). This file lists what ship
 
 ## IDL files
 
-An IDL is a program's interface description: the names and byte layouts of its instructions, accounts and types, and often their doc comments. Airlock ships the IDLs of other projects' Solana programs as data files, so it can say what a transaction does before it is signed: 10 are compiled into the app from `crates/wallet-core/idls/`, and 86 ship beside it in the IDL pack, from `resources/idls/`.
+An IDL is a program's interface description: the names and byte layouts of its instructions, accounts and types, and often their doc comments. Airlock ships the IDLs of other projects' Solana programs as data files, so it can say what a transaction does before it is signed: 15 are compiled into the app from `crates/wallet-core/idls/`, and 86 ship beside it in the IDL pack, from `resources/idls/`.
 
 Each was taken from the source named below and then modified: converted from Anchor to Codama where it was an Anchor IDL, given display nodes, and corrected where it did not match the deployed program. What was changed in each file is recorded beside its source: in its `changes` in [`resources/idls/manifest.toml`](resources/idls/manifest.toml) for the pack, and in `BUILTIN_IDLS` in [`crates/wallet-core/src/idl/builtin.rs`](crates/wallet-core/src/idl/builtin.rs) for the core.
 
@@ -27,6 +27,11 @@ These files are not under Airlock's MIT licence. Each remains under its source's
 | `system.json` | System | [solana-program/system](https://github.com/solana-program/system) (no commit recorded) | Apache-2.0 |
 | `token-2022.json` | Token-2022 (and the associated token account program) | [solana-program/token-2022](https://github.com/solana-program/token-2022) (no commit recorded) | Apache-2.0 |
 | `token.json` | Token (and the associated token account program) | [solana-program/token](https://github.com/solana-program/token) (no commit recorded) | Apache-2.0 |
+| `vector-ed25519.json` | Vector Ed25519 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
+| `vector-falcon512.json` | Vector Falcon-512 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
+| `vector-mldsa44.json` | Vector ML-DSA-44 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
+| `vector-winternitz.json` | Vector Winternitz verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
+| `vector-xmss.json` | Vector XMSS verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
 | `vector.json` | Vector | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
 
 ### The IDL pack

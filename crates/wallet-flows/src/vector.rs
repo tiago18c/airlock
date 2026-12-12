@@ -5,12 +5,16 @@
 use crate::error::{FlowError, Prepared};
 use solana_pubkey::Pubkey;
 use wallet_core::protocol::KeyRotation;
-use wallet_core::relay::{insert_vector_signature, vector_accounts, AuthContext, VectorContext};
+use wallet_core::relay::{vector_accounts, VectorContext};
 use wallet_core::vector::{
-    address, initialize as build_initialize, rotation as build_rotation, system_pda, SchemeId,
-    VectorAccount, PROGRAM_ID,
+    address, initialize as build_initialize, initialize_mldsa44 as build_initialize_mldsa44,
+    rotation as build_rotation, rotation_message, system_pda, verify, xmss_next_key, SchemeId,
+    VectorAccount, MLDSA44_SCRATCH_LEN, PROGRAM_ID,
 };
-use wallet_core::{compile_v1_budget, ComputeBudgetSpec, DecodedTx, RpcError, SolanaRpc};
+use wallet_core::{
+    apply_local_signatures, compile_v1_budget, ComputeBudgetSpec, DecodedTx, KeypairSigner,
+    RpcError, SolanaRpc, WalletSigner,
+};
 
 /// What is known of each Vector account the `Advance` of `tx` lists: what
 /// the chain says now, over what `known` says.
@@ -77,15 +81,55 @@ pub async fn read_accounts(
         .collect())
 }
 
-/// Rent for a complete account of `scheme`, as the node prices it.
-pub async fn rent_for(rpc: &dyn SolanaRpc, scheme: SchemeId) -> Result<u64, RpcError> {
-    rpc.get_rent_exemption(scheme.account_len()).await
+/// What creating an account of a scheme costs its payer, in lamports, as the
+/// node prices rent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InitializeCost {
+    /// Rent for the complete account, which stays in it.
+    pub rent: u64,
+    /// Rent for the scratch account an ML-DSA-44 key is prepared in: held
+    /// while the transaction runs, and returned to the payer when it closes
+    /// the scratch account at its end. `None` for a scheme without one.
+    pub scratch_deposit: Option<u64>,
+}
+
+/// What [`initialize`] for `scheme` costs its payer.
+pub async fn initialize_cost(
+    rpc: &dyn SolanaRpc,
+    scheme: SchemeId,
+) -> Result<InitializeCost, RpcError> {
+    let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
+    let scratch_deposit = if scheme.needs_scratch() {
+        Some(scratch_rent(rpc).await?)
+    } else {
+        None
+    };
+    Ok(InitializeCost {
+        rent,
+        scratch_deposit,
+    })
+}
+
+/// Rent for the scratch account of an ML-DSA-44 `Initialize`.
+async fn scratch_rent(rpc: &dyn SolanaRpc) -> Result<u64, RpcError> {
+    rpc.get_rent_exemption(MLDSA44_SCRATCH_LEN).await
 }
 
 /// The transaction that creates the Vector account of `key` under `scheme`,
-/// paid by `payer`. An ML-DSA-44 account takes three `Initialize`s in the
-/// same transaction: the first creates it, the next two grow it. The address is derived here so the caller can check it
+/// paid by `payer`. The address is derived here so the caller can check it
 /// matches the wallet.
+///
+/// An ML-DSA-44 account is made in one transaction of six instructions
+/// that a fresh scratch account signs along with `payer`: the verifier
+/// expands the key into it, three `Initialize`s copy it into the account,
+/// and the scratch account is closed back to `payer`. Its keypair is made
+/// here, signs the transaction, and is dropped before this returns, so the
+/// transaction comes back with the scratch signature in it and only the fee
+/// payer's to add. Its message does not change on the Sign screen until it
+/// has to move to another blockhash: then the scratch account, which the
+/// chain has never seen, is taken for a one-time key, and a key made on the
+/// device takes its place and signs (`refresh_blockhash` in the app). No
+/// other fee payer can be swapped in, since `CreateAccount` names the payer.
 pub async fn initialize(
     rpc: &dyn SolanaRpc,
     payer: Pubkey,
@@ -93,19 +137,34 @@ pub async fn initialize(
     key: &[u8],
 ) -> Result<Prepared, FlowError> {
     let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
-    let instructions = build_initialize(&payer, scheme, key).map_err(FlowError::refused)?;
-    // Initialize alone is cheap; ML-DSA growing twice needs about 1.1M CU.
-    let budget = if scheme == SchemeId::MlDsa44 {
-        ComputeBudgetSpec {
-            cu_limit: Some(1_400_000),
-            ..ComputeBudgetSpec::default()
+    let scratch = scheme.needs_scratch().then(KeypairSigner::new_random);
+    let (instructions, budget) = match &scratch {
+        None => (
+            build_initialize(&payer, scheme, key).map_err(FlowError::refused)?,
+            ComputeBudgetSpec::default(),
+        ),
+        Some(scratch) => {
+            let lamports = scratch_rent(rpc).await?;
+            let instructions = build_initialize_mldsa44(&payer, &scratch.pubkey(), lamports, key)
+                .map_err(FlowError::refused)?;
+            // Expanding the key and copying it three times takes about 1.1M CU.
+            let budget = ComputeBudgetSpec {
+                cu_limit: Some(MLDSA44_INITIALIZE_CU),
+                ..ComputeBudgetSpec::default()
+            };
+            (instructions, budget)
         }
-    } else {
-        ComputeBudgetSpec::default()
     };
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
     let compiled = compile_v1_budget(payer, instructions, None, Some(blockhash), budget)
         .map_err(FlowError::refused)?;
+    let wire = match &scratch {
+        None => compiled.wire,
+        Some(scratch) => {
+            apply_local_signatures(&compiled.wire, &[scratch]).map_err(FlowError::refused)?
+        }
+    };
+    drop(scratch);
     let wallet = system_pda(&account);
     let note = wallet_core::Phrase::default()
         .t("This creates the Vector account ")
@@ -113,11 +172,12 @@ pub async fn initialize(
         .t(", which keeps the key and nonce of the wallet at ")
         .a(wallet)
         .t(". The fee payer pays its rent. What the wallet already holds stays where it is.");
-    Ok(Prepared {
-        wire: compiled.wire,
-        note,
-    })
+    Ok(Prepared { wire, note })
 }
+
+/// Compute units the transaction that creates an ML-DSA-44 account asks
+/// for: it uses about 1.1M.
+pub const MLDSA44_INITIALIZE_CU: u32 = 1_400_000;
 
 /// The transaction that moves the Vector account made from `key` under
 /// `scheme` to the key `rotation` names, paid by `payer`. The device that
@@ -131,7 +191,7 @@ pub async fn rotate(
     rotation: &KeyRotation,
 ) -> Result<Prepared, FlowError> {
     let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
-    if rotation.account != account.to_bytes() || rotation.scheme != scheme.byte() {
+    if rotation.account != account.to_bytes() || rotation.verifier != scheme.verifier().to_bytes() {
         return Err(FlowError::refused(
             "this rotation is for another account than this wallet's",
         ));
@@ -139,10 +199,7 @@ pub async fn rotate(
     let held = read_account(rpc, &account)
         .await?
         .ok_or_else(|| FlowError::refused("this account is not initialized on this cluster"))?;
-    let current = held
-        .current_key()
-        .map_or_else(|| key.to_vec(), <[u8]>::to_vec);
-    if rotation.next_key == current {
+    if held.holds(&rotation.next_key) {
         return Err(FlowError::refused(
             "the account already holds this key: the rotation has landed",
         ));
@@ -156,36 +213,35 @@ pub async fn rotate(
                 "it was signed at nonces this account is not at. The account acted after it was made, or the device that made it missed a transaction. Make the rotation again there, after it signs the transaction this device sends next.",
             )
         })?;
-    let instruction =
-        build_rotation(scheme, key, &rotation.next_key).map_err(FlowError::refused)?;
+    // What the `Verify` names: a Winternitz key as it is, an XMSS key at its
+    // first leaf.
+    let named = match scheme {
+        SchemeId::Xmss => xmss_next_key(&rotation.next_key, 0).map_err(FlowError::refused)?,
+        SchemeId::Winternitz => rotation.next_key.clone(),
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+            return Err(FlowError::refused(
+                "a key of this scheme never changes, so its account has no next key to move to",
+            ))
+        }
+    };
+    let message = rotation_message(scheme, key, &named, &held.nonce).map_err(FlowError::refused)?;
+    verify(scheme, held.identity(), &message, &named, &signed.signature)
+        .map_err(FlowError::refused)?;
+    let instructions = build_rotation(scheme, key, &named, &message, &signed.signature)
+        .map_err(FlowError::refused)?;
     let budget = ComputeBudgetSpec {
         cu_limit: Some(scheme.advance_cu() + 20_000),
         ..ComputeBudgetSpec::default()
     };
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
-    let compiled = compile_v1_budget(payer, vec![instruction], None, Some(blockhash), budget)
+    let compiled = compile_v1_budget(payer, instructions, None, Some(blockhash), budget)
         .map_err(FlowError::refused)?;
-    let known = [VectorContext {
-        account,
-        scheme,
-        nonce: Some(held.nonce),
-        key: Some(current),
-        leaf_floor: held.next_leaf().unwrap_or(0),
-    }];
-    let authorized = insert_vector_signature(
-        &compiled.wire,
-        &account,
-        &signed.nonce,
-        &signed.signature,
-        &AuthContext { vector: &known },
-    )
-    .map_err(FlowError::refused)?;
     let note = wallet_core::Phrase::default()
         .t("This moves the Vector account ")
         .a(account)
         .t(" to its next key, as the device that holds the key signed it. The fee payer pays the fee, and nothing else changes.");
     Ok(Prepared {
-        wire: authorized.wire,
+        wire: compiled.wire,
         note,
     })
 }
@@ -208,6 +264,40 @@ mod tests {
         assert_eq!(tx.fee_payer(), Some(payer));
         assert!(tx.accounts.iter().any(|meta| meta.pubkey == account));
         assert!(made.note.0.contains(&wallet_core::Part::Address(account)));
+    }
+
+    #[test]
+    fn an_mldsa_account_comes_signed_by_its_scratch_account_with_the_payers_left() {
+        let rpc = FakeRpc::default();
+        let payer = pk(2);
+        let (key, _) = wallet_core::vector::new_mldsa44_authority();
+        let made = pollster::block_on(initialize(&rpc, payer, SchemeId::MlDsa44, &key)).unwrap();
+        let tx = decode_v1_transaction(&made.wire).unwrap();
+        assert_eq!(tx.fee_payer(), Some(payer));
+        assert_eq!(tx.signers.len(), 2);
+        assert!(!tx.signers[0].filled);
+        assert!(tx.signers[1].valid);
+        assert_eq!(tx.instructions.len(), 6);
+        assert_eq!(tx.budget.compute_unit_limit, Some(MLDSA44_INITIALIZE_CU));
+        // A fresh scratch account each time.
+        let again = pollster::block_on(initialize(&rpc, payer, SchemeId::MlDsa44, &key)).unwrap();
+        let other = decode_v1_transaction(&again.wire).unwrap();
+        assert_ne!(other.signers[1].pubkey, tx.signers[1].pubkey);
+    }
+
+    #[test]
+    fn only_an_mldsa_account_holds_a_scratch_deposit_besides_its_rent() {
+        let rpc = FakeRpc::default();
+        let rent = 2_282_880;
+        for scheme in SchemeId::ALL {
+            let cost = pollster::block_on(initialize_cost(&rpc, scheme)).unwrap();
+            assert_eq!(cost.rent, rent);
+            assert_eq!(
+                cost.scratch_deposit,
+                scheme.needs_scratch().then_some(rent),
+                "{scheme:?}"
+            );
+        }
     }
 
     #[test]

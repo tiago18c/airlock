@@ -35,6 +35,14 @@ pub fn ContractWalletRow(wallet: WalletSummary, current: bool) -> Element {
         .as_ref()
         .and_then(WalletKind::vector_settings)
         .is_some();
+    // Removing it deletes the key kept with it.
+    let holds_key = matches!(
+        wallet.contract,
+        Some(WalletKind::Programmatic {
+            authority: Authority::Held { .. },
+            ..
+        })
+    );
     // An Ed25519 signer acts through a nonce account of its own.
     let wants_nonce = !is_vector
         && wallet.contract.as_ref().is_some_and(|kind| {
@@ -156,7 +164,11 @@ pub fn ContractWalletRow(wallet: WalletSummary, current: bool) -> Element {
             open: confirm_remove,
             label: wallet.label.clone(),
             require_label: false,
-            lede: "This removes the wallet from this device. Nothing on chain changes, and no key is deleted. You can add it again by its address.".to_string(),
+            lede: if holds_key {
+                "This removes the wallet from this device, with the key kept in it, which is deleted. Nothing on chain changes.".to_string()
+            } else {
+                "This removes the wallet from this device. Nothing on chain changes, and no key is deleted. You can add it again by its address.".to_string()
+            },
             on_confirm: move |_| session.remove_wallet(id).is_ok(),
         }
     }

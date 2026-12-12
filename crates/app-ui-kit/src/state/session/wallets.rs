@@ -54,6 +54,36 @@ impl Session {
         self.plan_adaptation_allowing(tx, &[])
     }
 
+    /// [`Self::plan_adaptation`] for a transaction about to be built. An
+    /// XMSS key this device holds must sign with a leaf it has not used, and
+    /// the wrap names that leaf, so the plan takes this device's own count
+    /// of each such key where it is above the chain's, while the account
+    /// still holds that key ([`wallet_flows::adapt::raise_local_leaf_floors`]).
+    /// Locked, the count cannot be read, and the chain's stands: signing then
+    /// refuses a leaf this device has used, and says which leaf to build for.
+    pub fn plan_rebuild(
+        &self,
+        tx: &wallet_core::DecodedTx,
+    ) -> Result<Option<wallet_core::adapt::AdaptPlan>, wallet_core::adapt::AdaptError> {
+        let Some(mut plan) = self.plan_adaptation(tx)? else {
+            return Ok(None);
+        };
+        if self.is_unlocked() {
+            self.command(|core| {
+                core.with_vault_and_marks(|vault, marks| {
+                    if let Ok(data) = wallet_core::Vault::data(vault) {
+                        wallet_flows::adapt::raise_local_leaf_floors(
+                            &mut plan,
+                            &data.wallets,
+                            marks,
+                        );
+                    }
+                })
+            });
+        }
+        Ok(Some(plan))
+    }
+
     /// [`Self::plan_adaptation`], also taking `one_time` for keys made here
     /// in place of a site's one-time keys, besides those already made.
     pub fn plan_adaptation_allowing(
@@ -447,11 +477,11 @@ impl Session {
     /// key. Answers the wallet's label.
     pub fn accept_next_public_key(
         &self,
-        scheme: u8,
+        verifier: [u8; 32],
         key: Vec<u8>,
     ) -> Result<String, RotationError> {
         self.change_vault("accept_next_public_key", |data| {
-            data.accept_next_public_key(scheme, key)
+            data.accept_next_public_key(&verifier, key)
         })
     }
 

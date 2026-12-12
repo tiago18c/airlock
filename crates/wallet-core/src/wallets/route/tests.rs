@@ -260,7 +260,7 @@ fn a_vector_account_is_signed_for_by_a_wallet_or_by_the_key_in_its_record() {
     assert_eq!((route.signing_key(), route.fee_payer), (None, None));
 
     // A key this app does not manage: the chain ends at the account.
-    let outside = vector("Outside", SchemeId::Eip191, Authority::Outside);
+    let outside = vector("Outside", SchemeId::Winternitz, Authority::Outside);
     let route = signing_route(std::slice::from_ref(&outside), outside.id).unwrap();
     assert_eq!(route.steps.len(), 1);
     assert!(!route.is_local());

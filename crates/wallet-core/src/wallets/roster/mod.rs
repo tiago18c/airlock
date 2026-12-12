@@ -250,7 +250,7 @@ impl VaultData {
 
     /// Tie each programmatic signer whose authority is `pubkey`, and is not
     /// a wallet here yet, to the wallet `id` that holds that key. A key on a
-    /// device signs no Vector digest, so `vector` is false for one.
+    /// device signs no Vector message, so `vector` is false for one.
     fn tie_authority(&mut self, id: WalletId, pubkey: Pubkey, vector: bool) {
         for other in &mut self.wallets {
             let WalletKind::Programmatic {

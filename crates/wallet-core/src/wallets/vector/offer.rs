@@ -16,8 +16,6 @@ use super::SchemeId;
 pub fn scheme_offered(scheme: SchemeId) -> bool {
     match scheme {
         SchemeId::Ed25519
-        | SchemeId::Secp256k1
-        | SchemeId::Eip191
         | SchemeId::MlDsa44
         | SchemeId::Falcon512
         | SchemeId::Winternitz
@@ -37,6 +35,6 @@ pub fn signs_here(scheme: SchemeId) -> bool {
         SchemeId::Falcon512 | SchemeId::Winternitz | SchemeId::Xmss => {
             !cfg!(target_arch = "wasm32")
         }
-        SchemeId::Ed25519 | SchemeId::Secp256k1 | SchemeId::Eip191 | SchemeId::MlDsa44 => true,
+        SchemeId::Ed25519 | SchemeId::MlDsa44 => true,
     }
 }

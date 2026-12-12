@@ -432,10 +432,11 @@ pub struct ClearSigningAccepts {
 
 impl ClearSigningAccepts {
     /// The program at [`SQUADS_CLEAR_SIGNING_PROGRAM_ID`] on devnet, the
-    /// build of squads-cs-poc e4bc65c: a vote inside a `Submit` or a
-    /// `Passthrough`, by CPI, and nothing else of this list. The
-    /// `Passthrough` is one of the Vector program at
-    /// [`crate::wallets::vector::PROGRAM_ID`], which that build names.
+    /// build deployed on 2026-12-11 (squads-cs-poc babe507, which targets the
+    /// Vector program at [`crate::wallets::vector::PROGRAM_ID`]): a vote inside a
+    /// programmatic signer's `Submit` or a Vector `Passthrough`, by CPI, and
+    /// nothing else of this list. The flow tests in `squads_checks.rs` run
+    /// each shape against that build.
     pub const DEPLOYED: Self = Self {
         execute: false,
         several_votes: false,

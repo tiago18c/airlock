@@ -1,28 +1,37 @@
-//! What the accounts of an `Advance` sign, and the one case where the program
-//! would hash something other than what the app can compute.
+//! What every signer of an advance signs, and the one case where the
+//! program would hash something other than what the app can compute.
 //!
-//! The program hashes the instructions sysvar with the `Advance`'s next keys
-//! and signatures cut out, keeping its discriminator and `valid_until`: one
-//! message for every account, so every signature covers the one expiry. Then
-//! for each account `sha256(message ‖ nonce ‖ address ‖ next key)`, which is
-//! also its next nonce; the key signs `"vector:" ‖` that digest. The next key
-//! is the one the `Advance` names for the account, and empty for a scheme
-//! whose key never changes.
+//! ```text
+//! message = SHA256(sysvar[start(0)..start(first Verify)] || sysvar[start(Advance)..])
+//! message = SHA256(message || nonce_i || 0)                  for each signer i
+//!           SHA256(message || nonce_i || 1 || next_key_i)    with a next key
+//! signed  = "vector:" || message
+//! ```
 //!
-//! The program's client crate computes the message too, but it makes the
-//! `Advance` again from every account's key. A device that signs for one
-//! account seldom has the others' keys: a context note carries addresses and
-//! schemes, not keys. So the message is computed here from the `Advance` the
-//! transaction holds, with the sysvar laid out by the same crate the client
-//! uses, and a test holds it equal to the client's.
+//! The instructions sysvar holds every instruction of the transaction; the
+//! message takes all of them but the `Verify`s, and the sysvar's last two
+//! bytes, the index of the `Advance`. Each signer is then hashed in, in the
+//! order the `Advance` lists them: the nonce it signs over and what its
+//! `Verify` holds before the signature. So to sign, a device needs the
+//! transaction, and every signer's nonce (a nonce account's with its
+//! vector's, [`signed_nonce`](super::signed_nonce), for one that signs over
+//! one); the next keys are in the transaction. The message is also every
+//! signer's next nonce.
+//!
+//! The program's client crate computes the message too, from the
+//! instructions before and after the advance and every signer's identity.
+//! A device that only has the transaction has neither split, so the message
+//! is computed here from the transaction as it is, with the sysvar laid out
+//! by the same crate the client uses; a test holds it equal to the
+//! client's, and to the fork's published vectors.
 //!
 //! The sysvar flags an account the way the runtime does, and the runtime
 //! clears some writable flags the message sets. Neither this nor the crate
 //! models that, so [`demoted_writable`] finds a transaction where it would
 //! apply, and such a transaction is refused instead of signed.
 
-use super::instructions::MAX_INSTRUCTION_ACCOUNTS;
-use super::{VectorError, ADVANCE_HEADER_LEN, PROGRAM_ID};
+use super::advance::read_advance;
+use super::VectorError;
 use sha2::{Digest, Sha256};
 use solana_instruction::{BorrowedAccountMeta, BorrowedInstruction, Instruction};
 use solana_instructions_sysvar::construct_instructions_data;
@@ -35,20 +44,49 @@ use solana_sdk_ids::{
 };
 use std::collections::HashMap;
 
-/// The message every account of the transaction's `Advance` signs.
+/// The message every signer of the transaction's advance signs, and every
+/// signer's nonce once it lands.
 ///
-/// `instructions` are the transaction's, in order, and one of them is its
-/// `Advance`. Whatever its signatures hold, they are not part of the
-/// message. Each account is flagged as the message flags it: signer or
+/// `instructions` are the transaction's, in order: its `Advance` and the
+/// `Verify` of each account it lists right before it. What the `Verify`s
+/// sign and the message they name do not matter: neither is in the
+/// message. Each account is flagged as the transaction flags it: signer or
 /// writable when any instruction says so, and the fee payer both.
+///
+/// `nonces` are what each signer signs over, in the order the `Advance`
+/// lists them ([`ReadAdvance::signers`](super::ReadAdvance)): its account's
+/// nonce, or over a nonce account [`signed_nonce`](super::signed_nonce).
 pub fn advance_message(
     instructions: &[Instruction],
     fee_payer: &Pubkey,
+    nonces: &[[u8; 32]],
 ) -> Result<[u8; 32], VectorError> {
-    let index = advance_index(instructions)?;
-    if instructions[index].data.len() < ADVANCE_HEADER_LEN {
+    let read = read_advance(instructions)?;
+    if nonces.len() != read.signers.len() {
         return Err(VectorError::AdvanceMismatch);
     }
+    let mut message = transaction_hash(instructions, fee_payer, read.verifies().start, read.index)?;
+    for (signer, nonce) in read.signers.iter().zip(nonces) {
+        let data = &instructions[signer.verify].data;
+        message = Sha256::new()
+            .chain_update(message)
+            .chain_update(nonce)
+            .chain_update(&data[..signer.signed_len])
+            .finalize()
+            .into();
+    }
+    Ok(message)
+}
+
+/// The SHA-256 of the instructions sysvar of `instructions` with the
+/// `Verify`s, `first_verify..advance`, left out, ending with `advance`, the
+/// running instruction's index.
+fn transaction_hash(
+    instructions: &[Instruction],
+    fee_payer: &Pubkey,
+    first_verify: usize,
+    advance: usize,
+) -> Result<[u8; 32], VectorError> {
     let mut flags: HashMap<Pubkey, (bool, bool)> = HashMap::new();
     flags.insert(*fee_payer, (true, true));
     for meta in instructions
@@ -82,63 +120,35 @@ pub fn advance_message(
     // The runtime ends the sysvar with the running instruction's index. The
     // crate leaves it zero.
     let len = sysvar.len();
-    let running = u16::try_from(index).map_err(|_| VectorError::AdvanceMismatch)?;
+    let running = u16::try_from(advance).map_err(|_| VectorError::MalformedAdvance)?;
     sysvar[len - 2..].copy_from_slice(&running.to_le_bytes());
 
-    // The sysvar starts with a count and one u16 offset per instruction.
-    // At the Advance's offset: its account count, 33 bytes per account, the
-    // program, the data's length, then the data: the discriminator and
-    // `valid_until`, which the message keeps, then the next keys and
-    // signatures, which it does not.
-    let at = 2 + 2 * index;
-    let offset = usize::from(u16::from_le_bytes([sysvar[at], sysvar[at + 1]]));
-    let advance = &instructions[index];
-    let data = offset + 2 + 33 * advance.accounts.len() + 32 + 2;
-    let mut hasher = Sha256::new();
-    hasher.update(&sysvar[..data + ADVANCE_HEADER_LEN]);
-    hasher.update(&sysvar[data + advance.data.len()..]);
-    Ok(hasher.finalize().into())
+    // The sysvar starts with the number of instructions and where each
+    // starts in it (u16 LE each).
+    let start = |index: usize| -> Result<usize, VectorError> {
+        let at = 2 + 2 * index;
+        let offset = sysvar
+            .get(at..at + 2)
+            .ok_or(VectorError::MalformedAdvance)?;
+        Ok(usize::from(u16::from_le_bytes([offset[0], offset[1]])))
+    };
+    let before = sysvar
+        .get(start(0)?..start(first_verify)?)
+        .ok_or(VectorError::MalformedAdvance)?;
+    let after = sysvar
+        .get(start(advance)?..)
+        .ok_or(VectorError::MalformedAdvance)?;
+    Ok(Sha256::new()
+        .chain_update(before)
+        .chain_update(after)
+        .finalize()
+        .into())
 }
 
-/// The accounts the transaction's `Advance` lists, in the order of their
-/// signatures.
-pub fn advance_accounts(instructions: &[Instruction]) -> Result<Vec<Pubkey>, VectorError> {
-    let advance = &instructions[advance_index(instructions)?];
-    let listed = &advance.accounts[..advance.accounts.len() - 1];
-    Ok(listed.iter().map(|meta| meta.pubkey).collect())
-}
-
-/// What `account` signs for `message`, at the nonce it holds now, handing
-/// itself to `next_key` (empty for a scheme whose key never changes). It is
-/// the account's nonce once the transaction lands.
-pub fn signer_digest(
-    message: &[u8; 32],
-    nonce: &[u8; 32],
-    account: &Pubkey,
-    next_key: &[u8],
-) -> [u8; 32] {
-    vector_core::signer_digest(message, nonce, account, next_key)
-}
-
-/// The position of the transaction's one `Advance`. A second could not be
-/// signed: each would have to cover the other's signatures.
-fn advance_index(instructions: &[Instruction]) -> Result<usize, VectorError> {
-    let mut found = instructions.iter().enumerate().filter(|(_, instruction)| {
-        instruction.program_id == PROGRAM_ID
-            && instruction.data.first() == Some(&super::ADVANCE_DISCRIMINATOR)
-    });
-    let (index, _) = found.next().ok_or(VectorError::NoAdvance)?;
-    if found.next().is_some() {
-        return Err(VectorError::TwoAdvances);
-    }
-    let advance = &instructions[index];
-    if advance.accounts.is_empty()
-        || advance.accounts.len() > MAX_INSTRUCTION_ACCOUNTS
-        || advance.data.len() > usize::from(u16::MAX)
-    {
-        return Err(VectorError::MalformedAdvance);
-    }
-    Ok(index)
+/// The nonce a signer signs over a nonce account of its vector, in place of
+/// the vector's own: `SHA256(nonce account's nonce || vector's nonce)`.
+pub fn signed_nonce(nonce_account_nonce: &[u8; 32], vector_nonce: &[u8; 32]) -> [u8; 32] {
+    vector_core::signed_nonce(nonce_account_nonce, vector_nonce)
 }
 
 /// An account the message marks writable that the runtime will not let be

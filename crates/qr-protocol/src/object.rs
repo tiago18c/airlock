@@ -65,13 +65,14 @@ pub struct ContextPin {
 }
 
 /// What a device needs, beyond the transaction, to sign for an account that
-/// authorizes with a key of its own.
+/// authorizes with a key of its own. Every signer of the transaction signs
+/// one message that takes in every signer's nonce, so a note carries one of
+/// these for each of them. The account's scheme is in the transaction: the
+/// program that checks its signature.
 #[derive(Debug, Clone, PartialEq, Eq, SchemaWrite, SchemaRead)]
 pub struct ContextAuthorization {
     pub account: [u8; PUBKEY_BYTES],
-    /// The account's signing scheme, which sets how long its signature is.
-    pub scheme: u8,
-    /// What the account's next signature has to be made over.
+    /// What the account's next signature has to be made over: its nonce.
     pub nonce: [u8; 32],
     /// The lowest leaf the chain still accepts, for a key that signs once
     /// per leaf. Zero otherwise.
@@ -147,9 +148,13 @@ pub enum QrObject {
     Signature(Signed),
     #[wincode(tag = 3)]
     Context(TxContext),
-    /// Kind 4. A key another device holds, under the scheme it signs with.
+    /// Kind 4. A key another device holds, under the program that checks
+    /// its signatures (its scheme's verifier).
     #[wincode(tag = 4)]
-    PublicKey { scheme: u8, key: Vec<u8> },
+    PublicKey {
+        verifier: [u8; PUBKEY_BYTES],
+        key: Vec<u8>,
+    },
     /// Kind 5. Wallets whose keys another device holds, for this one to
     /// add without them.
     #[wincode(tag = 5)]
@@ -168,7 +173,8 @@ pub enum QrObject {
 #[derive(Debug, Clone, PartialEq, Eq, SchemaWrite, SchemaRead)]
 pub struct AccountState {
     pub account: [u8; PUBKEY_BYTES],
-    pub scheme: u8,
+    /// The program that checks the account's signatures.
+    pub verifier: [u8; PUBKEY_BYTES],
     pub nonce: [u8; 32],
     pub leaf_floor: u32,
     pub key: Vec<u8>,
@@ -181,7 +187,8 @@ pub struct AccountState {
 #[derive(Debug, Clone, PartialEq, Eq, SchemaWrite, SchemaRead)]
 pub struct KeyRotation {
     pub account: [u8; PUBKEY_BYTES],
-    pub scheme: u8,
+    /// The program that checks the account's signatures.
+    pub verifier: [u8; PUBKEY_BYTES],
     pub next_key: Vec<u8>,
     pub signed: Vec<RotationSignature>,
 }
@@ -199,9 +206,10 @@ pub enum KeyRole {
     /// The address of a key: the key is the address.
     #[wincode(tag = 0)]
     Address,
-    /// A Vector account, made from this key under `scheme`.
+    /// A Vector account, made from this key under the scheme whose
+    /// signatures `verifier` checks.
     #[wincode(tag = 1)]
-    Vector { scheme: u8 },
+    Vector { verifier: [u8; PUBKEY_BYTES] },
     /// An Ed25519 programmatic signer: the key is its authority's address.
     #[wincode(tag = 2)]
     Programmatic,

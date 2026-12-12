@@ -17,6 +17,12 @@ use crate::tx::decode::{DecodedTx, TxFormat};
 /// since none of them covers the new message. An authorization carried in an
 /// instruction's data is left as it is. Works on legacy, v0 and v1 wires.
 ///
+/// A Vector advance survives a new blockhash: what its accounts sign is made
+/// from the instructions (their programs, accounts and data) and the
+/// accounts' nonces, not the blockhash nor the order of the message's keys,
+/// and its signatures are in its `Verify`s' data, which stays. A swap does
+/// not: a swapped key that an instruction names changes what they signed.
+///
 /// A swapped signer has to be one of the transaction's signers. Where an
 /// instruction's data names it, the new key is written there too.
 pub fn renew(
@@ -330,5 +336,61 @@ mod tests {
         assert!(decode_transaction(&resigned, &LookupTables::new())
             .unwrap()
             .fully_signed());
+    }
+
+    #[test]
+    fn a_new_blockhash_keeps_what_a_vector_advance_signed() {
+        use crate::tx::decode::decode_v1_transaction;
+        use crate::wallets::vector::{
+            self, advance_message, name_message, read_advance, AdvanceEntry, SchemeId,
+            PENDING_MESSAGE,
+        };
+        let payer = KeypairSigner::new_random();
+        let key = KeypairSigner::new_random();
+        let account = vector::address(
+            &vector::PROGRAM_ID,
+            SchemeId::Ed25519,
+            key.pubkey().as_ref(),
+        )
+        .unwrap();
+        let signature = [3u8; 64];
+        let mut instructions = vector::advance(
+            &PENDING_MESSAGE,
+            vector::NEVER_EXPIRES,
+            &[AdvanceEntry {
+                scheme: SchemeId::Ed25519,
+                key: key.pubkey().as_ref(),
+                next_key: &[],
+                signature: &signature,
+            }],
+        )
+        .unwrap();
+        instructions.push(transfer(payer.pubkey(), account, 5));
+        let nonces = [[4u8; 32]];
+        let message = advance_message(&instructions, &payer.pubkey(), &nonces).unwrap();
+        name_message(&mut instructions, &message).unwrap();
+        let wire = crate::tx::builder::compile_v1(
+            payer.pubkey(),
+            instructions,
+            None,
+            Some(Hash::new_from_array([1; 32])),
+        )
+        .unwrap()
+        .wire;
+        let signed = apply_local_signatures(&wire, &[&payer as &dyn WalletSigner]).unwrap();
+
+        let hash = Hash::new_from_array([7; 32]);
+        let renewed = renew(&signed, hash, &[]).unwrap();
+        let tx = decode_v1_transaction(&renewed).unwrap();
+        assert_eq!(tx.lifetime, hash);
+        assert!(tx.signers.iter().all(|slot| !slot.filled));
+        let after = tx.native_instructions();
+        let read = read_advance(&after).unwrap();
+        assert_eq!(read.named_message, message);
+        assert_eq!(read.signers[0].signature, signature.to_vec());
+        assert_eq!(
+            advance_message(&after, &payer.pubkey(), &nonces).unwrap(),
+            message
+        );
     }
 }

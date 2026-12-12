@@ -12,8 +12,7 @@ use wallet_core::relay::{
     PASSTHROUGH_CU,
 };
 use wallet_core::vector::{
-    parse_passthrough, passthrough, withdraw, SchemeId, VectorAccount, ADVANCE_DISCRIMINATOR,
-    PROGRAM_ID,
+    parse_passthrough, passthrough, SchemeId, VectorAccount, ADVANCE_DISCRIMINATOR, PROGRAM_ID,
 };
 use wallet_core::{
     decode_v1_transaction, Instruction, KeypairSigner, WalletSigner, SYSTEM_PROGRAM_ID,
@@ -46,11 +45,13 @@ fn a_transfer_a_site_asked_of_a_vector_wallet_is_rebuilt_signed_here_and_lands()
     let tx = decode_v1_transaction(&adapted.wire).unwrap();
     let signers: Vec<Pubkey> = tx.signers.iter().map(|slot| slot.pubkey).collect();
     assert_eq!(signers, vec![desk.payer.pubkey()]);
-    // The Advance, then the transfer as the site built it, inside a
-    // Passthrough that signs as the wallet's address, its system PDA.
-    assert_eq!(tx.instructions.len(), 2);
-    assert_eq!(tx.instructions[0].data[0], ADVANCE_DISCRIMINATOR);
-    let inner = parse_passthrough(&tx.native_instructions()[1]).unwrap();
+    // The account's Verify, the Advance, then the transfer as the site
+    // built it, inside a Passthrough that signs as the wallet's address, its
+    // system PDA.
+    assert_eq!(tx.instructions.len(), 3);
+    assert_eq!(tx.instructions[0].program_id, SchemeId::Ed25519.verifier());
+    assert_eq!(tx.instructions[1].data[0], ADVANCE_DISCRIMINATOR);
+    let inner = parse_passthrough(&tx.native_instructions()[2]).unwrap();
     assert_eq!(
         inner.instructions,
         vec![transfer(&account.address, &receiver, SOL / 4)]
@@ -220,11 +221,12 @@ fn a_vector_wallet_pays_rent_for_the_accounts_it_creates() {
             transfer(&account.address, &fresh, empty_rent),
         ],
     );
-    // Both run as the site built them, inside one Passthrough.
+    // Both run as the site built them, inside one Passthrough, after the
+    // account's Verify and the Advance.
     let inner = parse_passthrough(
         &decode_v1_transaction(&adapted.wire)
             .unwrap()
-            .native_instructions()[1],
+            .native_instructions()[2],
     )
     .unwrap();
     assert_eq!(inner.instructions.len(), 2);
@@ -266,7 +268,13 @@ fn instructions_around_the_accounts_own_stay_where_the_site_put_them() {
     let programs: Vec<Pubkey> = tx.instructions.iter().map(|ix| ix.program_id).collect();
     assert_eq!(
         programs,
-        vec![PROGRAM_ID, SYSTEM_PROGRAM_ID, PROGRAM_ID, SYSTEM_PROGRAM_ID]
+        vec![
+            SchemeId::Ed25519.verifier(),
+            PROGRAM_ID,
+            SYSTEM_PROGRAM_ID,
+            PROGRAM_ID,
+            SYSTEM_PROGRAM_ID
+        ]
     );
     let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
     desk.land(&signed.wire);
@@ -292,15 +300,16 @@ fn two_vector_wallets_on_two_devices_sign_one_advance_in_either_order() {
             ],
         );
         let tx = decode_v1_transaction(&adapted.wire).unwrap();
-        // One Advance for both, and one Passthrough that runs as both.
-        assert_eq!(tx.instructions.len(), 2);
+        // A Verify for each, one Advance for both, and one Passthrough that
+        // runs as both.
+        assert_eq!(tx.instructions.len(), 4);
         let slots = authority_slots(&tx);
         assert_eq!(slots.len(), 2);
         assert_eq!(
             slots.iter().map(|slot| slot.address).collect::<Vec<_>>(),
             vec![a.account, b.account]
         );
-        // Both are Ed25519, so the length of the data tells where each goes
+        // Each has its own Verify, which says where its signature goes
         // without any context.
         assert!(slots.iter().all(|slot| slot.place.is_some()));
 
@@ -396,8 +405,9 @@ fn a_signature_does_not_outlive_its_nonce_or_its_instructions() {
     let mut changed = decode_v1_transaction(&signed[0])
         .unwrap()
         .native_instructions();
-    let more = [withdraw(SchemeId::Ed25519, &key, &receiver, SOL / 2).unwrap()];
-    changed[1] = passthrough(SchemeId::Ed25519, &key, &more).unwrap();
+    let more = [transfer(&account.address, &receiver, SOL / 2)];
+    let last = changed.len() - 1;
+    changed[last] = passthrough(SchemeId::Ed25519, &key, &more).unwrap();
     let (changed, _) = run(compile_fresh(&desk.node, desk.payer.pubkey(), changed)).unwrap();
     let err = desk.sign(&changed, &first.context).unwrap_err();
     assert!(err.contains("no longer verifies"), "{err}");
@@ -466,54 +476,6 @@ fn swapping_to_a_payer_an_instruction_names_voids_the_authorization() {
     let swapped = wallet_core::adapt::swap_fee_payer(&tx, &swap).unwrap();
     let err = desk.sign(&swapped, &adapted.context).unwrap_err();
     assert!(err.contains("no longer verifies"), "{err}");
-}
-
-#[test]
-fn a_secp256k1_vector_wallet_signs_a_transfer_that_lands() {
-    let mut desk = Desk::new();
-    let account = desk.add_secp("Secp");
-    let receiver = KeypairSigner::new_random().pubkey();
-    let before = nonce_of(&desk, &account.account);
-
-    let adapted = desk.rebuild(
-        account.address,
-        vec![transfer(&account.address, &receiver, SOL / 4)],
-    );
-    let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
-    assert_eq!((signed.authorizations, signed.signatures), (1, 1));
-    let landed = desk.land(&signed.wire);
-    println!(
-        "secp256k1 transfer, rebuilt: {} CU, {} bytes",
-        landed.compute_units, landed.size
-    );
-    let added = SchemeId::Secp256k1.advance_cu() + PASSTHROUGH_CU;
-    assert!(landed.compute_units < u64::from(added), "{landed:?}");
-    assert_eq!(desk.chain().balance(&receiver), SOL / 4);
-    assert_ne!(nonce_of(&desk, &account.account), before);
-}
-
-#[test]
-fn an_eip191_vector_wallet_signs_a_transfer_that_lands() {
-    let mut desk = Desk::new();
-    let account = desk.add_eip191("Eth");
-    let receiver = KeypairSigner::new_random().pubkey();
-    let before = nonce_of(&desk, &account.account);
-
-    let adapted = desk.rebuild(
-        account.address,
-        vec![transfer(&account.address, &receiver, SOL / 4)],
-    );
-    let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
-    assert_eq!((signed.authorizations, signed.signatures), (1, 1));
-    let landed = desk.land(&signed.wire);
-    println!(
-        "EIP-191 transfer, rebuilt: {} CU, {} bytes",
-        landed.compute_units, landed.size
-    );
-    let added = SchemeId::Eip191.advance_cu() + PASSTHROUGH_CU;
-    assert!(landed.compute_units < u64::from(added), "{landed:?}");
-    assert_eq!(desk.chain().balance(&receiver), SOL / 4);
-    assert_ne!(nonce_of(&desk, &account.account), before);
 }
 
 #[test]
@@ -1194,21 +1156,19 @@ fn an_xmss_wallet_may_skip_a_leaf_and_cannot_reuse_a_lower_one() {
     let ctx = AuthContext {
         vector: &stale.context,
     };
-    let forged = wallet_core::relay::sign_vector_authorizations(&stale.wire, &keys, &ctx).unwrap();
-    let mut empty = wallet_flows::sign::VectorSigning {
-        keys: &[],
-        known: &stale.context,
-        cache: None,
-        known_is_current: false,
-    };
-    let payer_signed = run(wallet_flows::sign::sign_with(
-        Some(&desk.node),
-        &forged.wire,
-        &[&desk.payer as &dyn WalletSigner],
-        &mut empty,
-    ))
-    .unwrap();
-    assert!(desk.chain().send_wire(&payer_signed.wire).is_err());
+    // The transaction names leaf 4: a signature at leaf 0 is refused here,
+    // before anything is signed. (The chain refuses one too: see
+    // `vector::an_xmss_account_keeps_its_key_across_advances_...`.)
+    let forged = wallet_core::relay::sign_vector_authorizations(&stale.wire, &keys, &ctx);
+    assert!(
+        matches!(
+            forged,
+            Err(wallet_core::SignError::Vector(
+                wallet_core::vector::VectorError::NotReserved(_)
+            ))
+        ),
+        "{forged:?}"
+    );
 }
 
 #[test]
@@ -1274,32 +1234,41 @@ fn the_last_xmss_leaf_must_rotate_and_rotation_resets_the_chain() {
 }
 
 #[test]
-fn an_ed25519_and_a_secp256k1_account_sign_one_advance_together() {
+fn an_ed25519_and_a_falcon_account_sign_one_advance_together() {
     let mut desk = Desk::new();
     let ed = desk.add_vector("Ed", true);
-    let secp = desk.add_secp("Secp");
+    let falcon = desk.add_falcon("Falcon");
     let receiver = KeypairSigner::new_random().pubkey();
 
     let adapted = desk.rebuild(
         desk.payer.pubkey(),
         vec![
             transfer(&ed.address, &receiver, SOL / 8),
-            transfer(&secp.address, &receiver, SOL / 8),
+            transfer(&falcon.address, &receiver, SOL / 8),
         ],
     );
     let tx = decode_v1_transaction(&adapted.wire).unwrap();
-    // One Advance for both, then one Passthrough that runs as both.
-    assert_eq!(tx.instructions[0].data[0], ADVANCE_DISCRIMINATOR);
-    assert_eq!(tx.instructions.len(), 2);
+    // A Verify for each, one Advance for both, then one Passthrough that
+    // runs as both.
+    let advance = wallet_core::vector::read_advance(&tx.native_instructions()).unwrap();
+    assert_eq!(advance.verifies(), 0..2);
+    assert_eq!(advance.index, 2);
+    assert_eq!(tx.instructions[2].data[0], ADVANCE_DISCRIMINATOR);
+    assert_eq!(tx.instructions.len(), 4);
+    let schemes: Vec<_> = advance.signers.iter().map(|signer| signer.scheme).collect();
+    assert_eq!(
+        schemes,
+        vec![Some(SchemeId::Ed25519), Some(SchemeId::Falcon512)]
+    );
 
     let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
     assert_eq!((signed.authorizations, signed.signatures), (2, 1));
     let landed = desk.land(&signed.wire);
     println!(
-        "Ed25519+secp256k1 Advance: {} CU, {} bytes",
+        "Ed25519+Falcon-512 Advance: {} CU, {} bytes",
         landed.compute_units, landed.size
     );
-    let added = SchemeId::Ed25519.advance_cu() + SchemeId::Secp256k1.advance_cu() + PASSTHROUGH_CU;
+    let added = SchemeId::Ed25519.advance_cu() + SchemeId::Falcon512.advance_cu() + PASSTHROUGH_CU;
     assert!(landed.compute_units < u64::from(added), "{landed:?}");
     assert_eq!(desk.chain().balance(&receiver), SOL / 4);
 }
@@ -1327,4 +1296,51 @@ fn rotation_key(desk: &Desk, wallet: wallet_core::WalletId) -> Vec<u8> {
     wallet_core::vector::VectorSigner::from_record(&desk.wallets, wallet)
         .unwrap()
         .key()
+}
+
+#[test]
+fn an_xmss_key_refuses_a_leaf_below_its_own_count_and_signs_once_rebuilt_for_its_floor() {
+    let mut desk = Desk::new();
+    let account = desk.add_xmss("Tree");
+    let receiver = KeypairSigner::new_random().pubkey();
+    let pay = |lamports| vec![transfer(&account.address, &receiver, lamports)];
+
+    // Leaf 0 signs a first transaction, which never lands.
+    let (wire, _) = run(compile_fresh(&desk.node, desk.payer.pubkey(), pay(SOL / 8))).unwrap();
+    let first = desk.rebuild_from_chain(&wire);
+    desk.sign(&first.wire, &first.context).unwrap();
+
+    // An online device that does not hold the key names the chain's leaf,
+    // 0, again: the key refuses it, and says which leaf to build for.
+    let (wire, _) = run(compile_fresh(&desk.node, desk.payer.pubkey(), pay(SOL / 4))).unwrap();
+    let second = desk.rebuild_from_chain(&wire);
+    let refused = desk.sign(&second.wire, &second.context).unwrap_err();
+    assert!(refused.contains("enter leaf 1"), "{refused}");
+    // This device holds the key, so its own rebuild of the same request
+    // names leaf 1 from its own count while the chain still says 0.
+    let local = desk.rebuild_wire(&wire);
+    assert_eq!(local.context[0].leaf_floor, 1);
+
+    // The transaction on screen, built again for leaf 1 as the key asked,
+    // signs and lands; the chain moves past it.
+    let again = desk.rebuild_for_leaf(&second.wire, &second.context, &account.account, 1);
+    assert_eq!(again.context[0].leaf_floor, 1);
+    let signed = desk.sign(&again.wire, &again.context).unwrap();
+    desk.land(&signed.wire);
+    let read = VectorAccount::parse(
+        &PROGRAM_ID,
+        &desk.chain().account(&account.account).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read.next_leaf(), Some(2));
+    assert_eq!(desk.chain().balance(&receiver), SOL / 4);
+
+    // This device holds the key, so its own rebuild starts past every leaf
+    // it used, with no refusal first.
+    let (wire, _) = run(compile_fresh(&desk.node, desk.payer.pubkey(), pay(SOL / 8))).unwrap();
+    let third = desk.rebuild_wire(&wire);
+    assert_eq!(third.context[0].leaf_floor, 2);
+    let signed = desk.sign(&third.wire, &third.context).unwrap();
+    desk.land(&signed.wire);
+    assert_eq!(desk.chain().balance(&receiver), SOL / 4 + SOL / 8);
 }

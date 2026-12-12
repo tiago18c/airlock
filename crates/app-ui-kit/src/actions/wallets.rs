@@ -322,7 +322,14 @@ pub async fn send_rotation(
     let wallet = session
         .wallet_summaries()
         .into_iter()
-        .find(|wallet| wallet.address == Some(account))
+        // A rotation names the program's account, not the wallet's address.
+        .find(|wallet| {
+            wallet
+                .contract
+                .as_ref()
+                .and_then(WalletKind::vector_account)
+                == Some(account)
+        })
         .ok_or_else(|| {
             format!("This rotation is for {account}, which is not a wallet on this device.")
         })?;

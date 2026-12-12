@@ -66,8 +66,8 @@ fn a_bad_phrase_and_a_key_that_never_moves_are_refused() {
         normalize_key_phrase(&bad_checksum),
         Err(VectorError::BadPhrase)
     );
-    assert!(phrase_key(PHRASE, SchemeId::Secp256k1, 0).is_err());
-    assert!(!made_from_phrase(SchemeId::Eip191));
+    assert!(phrase_key(PHRASE, SchemeId::Winternitz, 0).is_err());
+    assert!(!made_from_phrase(SchemeId::Winternitz));
     assert_eq!(new_key_phrase().split_whitespace().count(), 24);
 }
 

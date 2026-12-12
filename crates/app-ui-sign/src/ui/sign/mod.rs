@@ -365,6 +365,12 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
         .map_err(sentence)
         .transpose();
     let needs_rebuild = plan.is_some();
+    // XMSS accounts that keep their key and have not signed: a device that
+    // holds one may ask for another leaf, which needs a node to build.
+    let leaves: Vec<_> = wallet_core::relay::xmss_leaves(tx.as_ref())
+        .into_iter()
+        .filter(|leaf| !leaf.signed)
+        .collect();
     let relayed = !authority_slots_in(tx.as_ref(), &ctx).is_empty();
     let online = use_network().is_some();
     let reading = use_explained(tx.as_ref().clone());
@@ -591,8 +597,6 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
             RebuildBanner { plan, online }
         }
 
-        PersonalSignBox { tx: tx.clone(), status: status.clone() }
-
         // No node takes a transaction larger than its format allows: said
         // first, with what can be done, and Sign is not offered.
         if let Some(note) = tx.too_large_note(from_browser) {
@@ -642,6 +646,9 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
             }
             if let Some(hint) = signer_hint {
                 SignHintText { hint, class: "signer-hint" }
+            }
+            if online && !needs_rebuild && !leaves.is_empty() {
+                BuildForLeaf { leaves }
             }
         }
 

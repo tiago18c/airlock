@@ -21,9 +21,11 @@ pub struct PayerSwap {
 /// programmatic signer the transaction asks to sign, when there is one, and
 /// otherwise `selected`.
 ///
-/// Once a Vector `Advance` signature is in place, a swap that would put a
-/// new payer into an instruction the digest covers is refused: that changes
-/// the message the account signed.
+/// Once a Vector account's signature is in place, a swap that would put a
+/// new payer into an instruction its advance's message covers is refused:
+/// that changes the message the account signed. Before then the swap may
+/// change the message too, which the `Verify`s name, so it has to be
+/// computed and named again before anyone signs.
 ///
 /// This is an offer, not a requirement. The site chose its payer, and may
 /// refuse a transaction somebody else paid for. Simulate the result of
@@ -65,8 +67,9 @@ pub fn plan_payer_swap(
         .and_then(|wallet| signing_route(wallets, wallet.id).ok()?.fee_payer)
         .map(|(_, pubkey)| pubkey)
         .or_else(|| selected.and_then(hot))?;
-    // A filled Advance covers instruction account flags. Making `to` the
-    // fee payer when an instruction already names it would change those.
+    // A signed advance's message covers instruction account flags. Making
+    // `to` the fee payer when an instruction already names it would change
+    // those.
     let filled_advance = authority_slots(tx)
         .iter()
         .any(|slot| matches!(slot.authority, AuthorityId::Vector(_)) && slot.signed);

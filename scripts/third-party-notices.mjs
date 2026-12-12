@@ -119,6 +119,11 @@ export const FILES = {
   "token-2022.json": { program: "Token-2022 (and the associated token account program)" },
   "token.json": { program: "Token (and the associated token account program)" },
   "vector.json": { program: "Vector", project: "tiago18c/vector" },
+  "vector-ed25519.json": { program: "Vector Ed25519 verifier", project: "tiago18c/vector" },
+  "vector-falcon512.json": { program: "Vector Falcon-512 verifier", project: "tiago18c/vector" },
+  "vector-mldsa44.json": { program: "Vector ML-DSA-44 verifier", project: "tiago18c/vector" },
+  "vector-winternitz.json": { program: "Vector Winternitz verifier", project: "tiago18c/vector" },
+  "vector-xmss.json": { program: "Vector XMSS verifier", project: "tiago18c/vector" },
 
   // The IDL pack.
   "byreal-clmm.json": { program: "Byreal CLMM", project: "byreal-git/byreal-clmm" },

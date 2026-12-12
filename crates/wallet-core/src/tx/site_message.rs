@@ -12,8 +12,8 @@ use solana_transaction::versioned::VersionedTransaction;
 use super::decode::parse_wire;
 
 const SIGNATURE_BYTES: usize = 64;
-/// What a Vector key signs before an `Advance`'s digest. A message that
-/// starts with it is an authorization of a Vector account.
+/// What a Vector key signs before the message of an advance. A message
+/// that starts with it is an authorization of a Vector account.
 const VECTOR_PREFIX: &[u8] = b"vector:";
 /// How a message in Solana's offchain format starts.
 const OFFCHAIN_DOMAIN: &[u8] = b"\xffsolana offchain";
@@ -63,7 +63,7 @@ pub fn check_message(bytes: &[u8], origin: &str) -> Result<(), SiteMessageError>
     if reads_as_transaction(bytes) {
         return Err(SiteMessageError::Transaction);
     }
-    // A Vector key signs `vector:` and then an `Advance`'s digest. Whatever
+    // A Vector key signs `vector:` and then an advance's message. Whatever
     // follows the prefix, a site that builds the transaction can choose it,
     // so the prefix alone is refused.
     if bytes.starts_with(VECTOR_PREFIX) {
@@ -464,7 +464,7 @@ mod tests {
             check_message(&authorization, ORIGIN),
             Err(SiteMessageError::Digest)
         );
-        // A site that builds the transaction can grind its digest until the
+        // A site that builds the transaction can grind its message until the
         // whole message reads as text.
         let reads = b"vector:k7$Fz!mQ2_xR9@vL4#tN8&pW1*sY6%uC";
         assert!(message_text(reads).is_some());
@@ -480,8 +480,8 @@ mod tests {
 
     #[test]
     fn thirty_two_bytes_may_be_signed() {
-        // A bare digest authorizes nothing since Vector 2.0 prefixed what a
-        // key signs.
+        // A bare message authorizes nothing: what a key signs for an advance
+        // starts with `vector:`.
         assert_eq!(check_message(&[0xfe; 32], ORIGIN), Ok(()));
         let nonce = b"0123456789abcdefABCDEF0123456789";
         assert_eq!(check_message(nonce, ORIGIN), Ok(()));

@@ -91,7 +91,7 @@ fn a_scanned_next_key_goes_only_to_a_wallet_whose_key_is_elsewhere() {
 
     let there = outside("There", SchemeId::Xmss);
     let wallets = vec![here.clone(), there.clone()];
-    let byte = SchemeId::Xmss.byte();
+    let byte = &SchemeId::Xmss.verifier().to_bytes();
     assert_eq!(
         next_key_target(&wallets, None, byte, &[9; 41]),
         Ok(there.id)
@@ -110,7 +110,7 @@ fn a_scanned_next_key_names_its_wallet_or_is_refused() {
         outside("B", SchemeId::Winternitz),
     );
     let wallets = vec![a.clone(), b.clone()];
-    let byte = SchemeId::Winternitz.byte();
+    let byte = &SchemeId::Winternitz.verifier().to_bytes();
     assert_eq!(
         next_key_target(&wallets, None, byte, &[9; 41]),
         Err(RotationError::Choose("Winternitz"))
@@ -132,11 +132,16 @@ fn a_scanned_next_key_names_its_wallet_or_is_refused() {
         })
     );
     assert_eq!(
-        next_key_target(&wallets, None, SchemeId::Ed25519.byte(), &[9; 32]),
+        next_key_target(
+            &wallets,
+            None,
+            &SchemeId::Ed25519.verifier().to_bytes(),
+            &[9; 32]
+        ),
         Err(RotationError::KeepsItsKey("Ed25519"))
     );
     assert_eq!(
-        next_key_target(&wallets, None, 99, &[9; 41]),
+        next_key_target(&wallets, None, &[99; 32], &[9; 41]),
         Err(RotationError::UnknownScheme)
     );
 }
@@ -199,10 +204,13 @@ fn a_key_that_never_moves_made_from_a_phrase_is_never_restored_and_takes_no_next
             Err(RotationError::KeepsItsKey(scheme.label()))
         );
     }
-    // No phrase makes a key of these.
-    for scheme in [SchemeId::Secp256k1, SchemeId::Eip191, SchemeId::Winternitz] {
-        assert!(
-            WalletRecord::vector_from_phrase("Words", scheme, PROGRAM_ID, PHRASE, false).is_err()
-        );
-    }
+    // No phrase makes a Winternitz key.
+    assert!(WalletRecord::vector_from_phrase(
+        "Words",
+        SchemeId::Winternitz,
+        PROGRAM_ID,
+        PHRASE,
+        false
+    )
+    .is_err());
 }

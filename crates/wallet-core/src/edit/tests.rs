@@ -263,6 +263,7 @@ fn a_vector_passthrough_is_written_again_around_its_edit() {
         account,
         scheme: SchemeId::Ed25519,
         key: key.pubkey().to_bytes().to_vec(),
+        nonce: [0; 32],
         next_key: None,
     };
     let wire = wrap_for_vector(
@@ -274,16 +275,21 @@ fn a_vector_passthrough_is_written_again_around_its_edit() {
     )
     .unwrap();
     let tx = decode_v1_transaction(&wire).unwrap();
-    let original = tx.native_instructions()[1].clone();
+    let original = tx.native_instructions()[2].clone();
     let mut opened = open_for_edit(&store, &tx);
+    // The account's `Verify` and the `Advance` come first, as they are.
+    assert_eq!(
+        tx.native_instructions()[0].program_id,
+        SchemeId::Ed25519.verifier()
+    );
 
-    let (carrier, inner) = carried(&opened.instructions[1]);
+    let (carrier, inner) = carried(&opened.instructions[2]);
     assert!(matches!(carrier.kind, CarrierKind::Passthrough { .. }));
     // A transfer from the wallet runs as it is.
     assert_eq!(idl(&inner[0]).instruction, "transferSol");
-    assert_eq!(build(&store, &opened.instructions[1]), original);
+    assert_eq!(build(&store, &opened.instructions[2]), original);
 
-    let OpenedIx::Carried { inner, .. } = &mut opened.instructions[1] else {
+    let OpenedIx::Carried { inner, .. } = &mut opened.instructions[2] else {
         unreachable!()
     };
     inner.push(OpenedIx::Raw(RawDraft::from_instruction(&transfer(
@@ -291,7 +297,7 @@ fn a_vector_passthrough_is_written_again_around_its_edit() {
         &pk(3),
         7,
     ))));
-    let edited = build(&store, &opened.instructions[1]);
+    let edited = build(&store, &opened.instructions[2]);
     let parsed = parse_passthrough(&edited).unwrap();
     let before = parse_passthrough(&original).unwrap();
     assert_eq!(parsed.signers, before.signers);

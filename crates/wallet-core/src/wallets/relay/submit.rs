@@ -54,8 +54,9 @@ pub fn sign_authorizations(
     sign_authorizations_in(wire, signers, &AuthContext::default())
 }
 
-/// [`sign_authorizations`], with what `ctx` says of the Vector accounts: it
-/// tells where their signatures are, which a new `Submit` signature voids.
+/// [`sign_authorizations`], with what `ctx` says of the Vector accounts: a
+/// new `Submit` signature voids their signatures, and with every signer's
+/// nonce the `Verify`s are made to name the new message.
 pub fn sign_authorizations_in(
     wire: &[u8],
     signers: &[&dyn WalletSigner],
@@ -78,11 +79,15 @@ pub fn sign_authorizations_in(
                 signed += 1;
             }
         }
-        if signed > 0 {
-            clear_advance_signatures(message, &tx, ctx);
-        }
         Ok(())
     })?;
+    // The Vector message covers each `Submit`'s signature: the Vector
+    // signatures made before are void, and the `Verify`s name a new message.
+    let wire = if signed > 0 {
+        super::vector::after_change(wire, ctx)?
+    } else {
+        wire
+    };
     Ok(Authorized {
         wire,
         signed,
@@ -93,8 +98,9 @@ pub fn sign_authorizations_in(
 /// Write an authorization signature made elsewhere into the first `Submit`
 /// that is waiting for it. It is checked against the authorization message.
 ///
-/// Any Vector signatures already in an `Advance` are cleared: the Vector
-/// digest covers the `Submit`'s data, so they no longer hold.
+/// Any Vector signatures already in the transaction are cleared: the Vector
+/// message covers the `Submit`'s data, so they no longer hold. With every
+/// Vector signer's nonce in the context, the `Verify`s name the new message.
 pub fn insert_authority_signature(
     wire: &[u8],
     authority: &Pubkey,
@@ -104,7 +110,7 @@ pub fn insert_authority_signature(
 }
 
 /// [`insert_authority_signature`], with what `ctx` says of the Vector
-/// accounts, so their signatures can be found and cleared.
+/// accounts, so the message their `Verify`s name can be made again.
 pub fn insert_authority_signature_in(
     wire: &[u8],
     authority: &Pubkey,
@@ -130,7 +136,6 @@ pub fn insert_authority_signature_in(
                 continue;
             }
             fill(message, index, authority, &signature)?;
-            clear_advance_signatures(message, &tx, ctx);
             placed = true;
             break;
         }
@@ -145,6 +150,7 @@ pub fn insert_authority_signature_in(
             "this authority's signature is already in the transaction".into()
         }));
     }
+    let wire = super::vector::after_change(wire, ctx)?;
     Ok(Authorized {
         wire,
         signed: 1,
@@ -312,27 +318,4 @@ fn fill(
         .data;
     fill_submit_signature(data, authority, signature)
         .map_err(|err| SignError::Message(err.to_string()))
-}
-
-/// Zero every Vector signature in the `Advance` of `tx`, whose message is
-/// `message`. A later `Submit` fill changes what those signatures covered.
-///
-/// The next key a Winternitz or XMSS account moves to sits just before its
-/// signature, and is part of what it signs: it stays. A signature whose
-/// place `ctx` cannot tell stays too. Nothing here signs for a Vector
-/// account before every `Submit` is signed, so only a transaction made
-/// elsewhere has one, and it fails on chain.
-fn clear_advance_signatures(message: &mut v1::Message, tx: &DecodedTx, ctx: &AuthContext) {
-    for slot in super::vector::slots(tx, ctx) {
-        let Some((start, len)) = slot.place.filter(|_| slot.signed) else {
-            continue;
-        };
-        if let Some(signature) = message
-            .instructions
-            .get_mut(slot.instruction)
-            .and_then(|instruction| instruction.data.get_mut(start..start + len))
-        {
-            signature.fill(0);
-        }
-    }
 }

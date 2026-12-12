@@ -49,21 +49,48 @@ export const PROGRAMS = [
     address: "SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG",
     sha256: "456e8deeddccabde0d143cf18111fbb17bf00db03074569ade1997f46a25db2c",
   },
+  // Our deployment of the Vector program and its five verifier programs:
+  // github.com/tiago18c/vector, branch airlock/adapter, at c196ab8. Each
+  // deployed build is byte for byte the fork's target/deploy build. See
+  // docs/vector-fork.md.
   {
-    // Our deployment of the Vector program (2.0): github.com/tiago18c/vector,
-    // branch airlock/v2-redeploy, at 904c001. See docs/vector-fork.md.
     file: "vector.so",
-    address: "5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ",
-    sha256: "cae2bfba21b14e6984b01e3c72388f2a606eea54062b57297e6f3957c6e8ee76",
+    address: "DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib",
+    sha256: "c7d9d03960f3a03a084e4ba39ecb1d8b98a1a55f9808f05fb210338840368f76",
+  },
+  {
+    file: "vector_ed25519.so",
+    address: "HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM",
+    sha256: "41e9ce5d09f1294b91752942cb97e1065c481dd7c44f543d6d0915b68786808c",
+  },
+  {
+    file: "vector_falcon512.so",
+    address: "BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU",
+    sha256: "d3e0ce7db351547fab18deead3cd46014b67d259ef5376bd5b38a4fc535e153b",
+  },
+  {
+    file: "vector_mldsa44.so",
+    address: "6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh",
+    sha256: "d6a225f3400a90dfbf02149a7144aae3e1cd815c4918500ffceeb76fa242c54a",
+  },
+  {
+    file: "vector_winternitz.so",
+    address: "4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc",
+    sha256: "353e65ca16b5d3f1140525de20d72117c222a5db170166cacd93048c13d07045",
+  },
+  {
+    file: "vector_xmss.so",
+    address: "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp",
+    sha256: "450fc98a2c4423e4c2a3260ab0ea3d61c59aecdfd3e9e0ca06e5a464924b2ae3",
   },
   {
     // The Squads clear signing program: github.com/tiago18c/squads-cs-poc,
-    // the build deployed on 2026-12-10, which is e4bc65c under this address:
-    // verifyProposalCpi for the Vector program above, and
-    // assertProgramDeploySlot. Deployed on devnet only.
+    // the build of babe507 (branch assert-program-deploy-slot), which targets
+    // the Vector program at DbtwJU…, deployed on 2026-12-11 (slot 531951820).
+    // Deployed on devnet only.
     file: "squads_clear_signing.so",
     address: "7xs3LhQjKoCGfXm2qst7LUhismrG1bGxz5Jw6AHij7eu",
-    sha256: "1aba3006763ed3471f1da02e706942912f2b553d3fd91c70166127dce06c848d",
+    sha256: "46f6e276cc3de4885f6824860c1c78ecd832c7b3cb23161fc7e06963d5d7e78f",
   },
   {
     // The program-metadata program, which keeps programs' IDLs:

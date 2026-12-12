@@ -29,10 +29,12 @@ ignore = [
     { id = "RUSTSEC-2026-0194", reason = "build-time only, via wayland-scanner; input is the crate's own files" },
     { id = "RUSTSEC-2026-0195", reason = "build-time only, via wayland-scanner; input is the crate's own files" },
     # crypto-bigint 0.5 has no fixed release. It comes in through k256 0.13,
-    # which vector-core and solana-nostd-secp256k1-recover still use; the
-    # wallet's own secp256k1 keys sign with k256 0.14 (crypto-bigint 0.7.6+).
-    # Drop this once neither pins k256 0.13.
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 via k256 0.13 in vector-core and solana-nostd-secp256k1-recover; wallet signing is on k256 0.14" },
+    # which vector-core links for its secp256k1 and EIP-191 signing, and its
+    # secp256k1 verifier crate through solana-nostd-secp256k1-recover. Nothing
+    # else in the tree uses k256. The app has no secp256k1 or EIP-191 Vector
+    # wallets: nothing it runs reaches that code. Drop this once vector-core
+    # stops linking k256 0.13.
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 via k256 0.13 in vector-core's secp256k1/EIP-191 code, which the app never calls" },
     # zstd 0.13 and zstd-safe 7 are fixed only in zstd 0.14 and zstd-safe 8.2,
     # and solana-account-decoder 4.3.2 (the latest) requires zstd ^0.13. The
     # decoder decompresses only Base64Zstd accounts, and the app asks every
@@ -92,10 +94,13 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # A git dependency is pinned to a commit, never a branch or a tag.
 required-git-spec = "rev"
 allow-git = [
-    # vector-core, the Vector program's client crate. Our fork of
-    # blueshift-gg/vector 2.0, with our program ID compiled in. It is not on
-    # crates.io: the crate there of that name is unrelated. The verifiers it
-    # links (solana-ml-dsa, solana-winternitz, solana-xmss, solana-shake)
-    # come from crates.io.
+    # vector-core, the Vector program's client crate, and its verifier
+    # program crates (vector-verifier, vector-ed25519, vector-falcon512,
+    # vector-mldsa44, vector-winternitz, vector-xmss). Our fork of
+    # blueshift-gg/vector, with our program IDs compiled in. They are not on
+    # crates.io: the crate there named vector-core is unrelated. The
+    # libraries the verifiers build on (brine-ed25519, solana-falcon512,
+    # solana-ml-dsa, solana-winternitz, solana-xmss, solana-shake) come from
+    # crates.io.
     "https://github.com/tiago18c/vector",
 ]

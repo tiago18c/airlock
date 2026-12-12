@@ -1,7 +1,7 @@
 //! Site requests rebuilt as far as fits after the Vector wrap: the ladder
 //! of shapes, co-voters from the row, and measured sizes per scheme.
 
-use crate::support::vector::{run, Desk, SecpAccount};
+use crate::support::vector::{run, Desk, HeldAccount};
 use crate::support::{Chain, SOL};
 use wallet_core::adapt::{AdaptedStep, HeldBack};
 use wallet_core::programmatic::create_executor_nonce;
@@ -407,7 +407,7 @@ fn a_programmatic_creator_leaves_execute_to_its_vector_co_voter() {
     }
 }
 
-type AddScheme = fn(&mut Desk, &str) -> SecpAccount;
+type AddScheme = fn(&mut Desk, &str) -> HeldAccount;
 
 /// Bytes and compute units for one System transfer, per scheme × shape.
 #[test]
@@ -416,14 +416,12 @@ fn scheme_by_shape_sizes_for_one_system_transfer() {
     let schemes: &[(&str, AddScheme)] = &[
         ("ed25519", |d, l| {
             let a = d.add_vector(l, true);
-            SecpAccount {
+            HeldAccount {
                 address: a.address,
                 account: a.account,
                 wallet: a.wallet,
             }
         }),
-        ("secp256k1", Desk::add_secp),
-        ("eip191", Desk::add_eip191),
         ("mldsa44", Desk::add_mldsa),
         ("falcon512", Desk::add_falcon),
         ("xmss", Desk::add_xmss),

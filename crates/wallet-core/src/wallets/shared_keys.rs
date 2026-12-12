@@ -1,8 +1,8 @@
 //! Wallets moved between devices by their public keys alone.
 //!
 //! The device that holds a key exports what another device needs to act for
-//! it: the address of a key, the scheme and key a Vector account was made
-//! from, the authority of a programmatic signer, or a Squads multisig. The
+//! it: the address of a key, the scheme (its verifier program) and key a
+//! Vector account was made from, the authority of a programmatic signer, or a Squads multisig. The
 //! other device adds each one without its secret: an address as an offline
 //! wallet, a Vector account or a programmatic signer with its key elsewhere
 //! (or as the offline wallet of that key, when it has one), and a multisig
@@ -51,7 +51,7 @@ fn exportable_one(wallet: &WalletSummary) -> Option<Exportable> {
                 }
                 (
                     KeyRole::Vector {
-                        scheme: settings.scheme.byte(),
+                        verifier: settings.scheme.verifier().to_bytes(),
                     },
                     settings.key.to_vec(),
                     format!("Vector wallet · {}", settings.scheme.label()),
@@ -218,11 +218,14 @@ fn read_key(key: &WalletKey) -> Result<(Pubkey, String), (String, String)> {
             let (squad, vault, becomes) = squad_of(key)?;
             Ok((squad.vault(vault), becomes))
         }
-        KeyRole::Vector { scheme } => {
-            let Some(scheme) = SchemeId::from_byte(scheme) else {
+        KeyRole::Vector { verifier } => {
+            let verifier = Pubkey::new_from_array(verifier);
+            let Some(scheme) = SchemeId::from_verifier(&verifier) else {
                 return Err((
                     "Vector wallet".into(),
-                    format!("Scheme {scheme} is not one this build knows."),
+                    format!(
+                        "Its scheme's verifier program, {verifier}, is not one this build knows."
+                    ),
                 ));
             };
             let becomes = format!("Vector wallet · {}", scheme.label());
@@ -280,8 +283,9 @@ impl VaultData {
             let (address, _) = read_key(&entry.key).map_err(|(_, why)| RosterError::BadKey(why))?;
             let id = match entry.key.role {
                 KeyRole::Address => self.add_offline_wallet(label.clone(), address, fee_payer)?,
-                KeyRole::Vector { scheme } => {
-                    let scheme = SchemeId::from_byte(scheme).expect("read above");
+                KeyRole::Vector { verifier } => {
+                    let scheme = SchemeId::from_verifier(&Pubkey::new_from_array(verifier))
+                        .expect("read above");
                     let authority = self.authority_for(scheme, &entry.key.key);
                     let mut wallet = WalletRecord::vector(
                         label.clone(),
