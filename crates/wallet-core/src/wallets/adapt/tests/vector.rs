@@ -492,3 +492,55 @@ fn a_winternitz_wallet_always_moves_to_its_stored_next_key() {
         Err(AdaptError::Message(text)) if text.contains("Prepare the next public key")
     ));
 }
+
+/// Only the app's own close runs as a Vector account. A site's transaction
+/// that names the account itself as a signer, a `Close` or anything else,
+/// is not rebuilt for the wallet at all: nothing signs for the account, so
+/// it stays unsignable. The close `wrap_close` builds is already wrapped,
+/// and the account's key, held here, is what it waits for.
+#[test]
+fn only_the_apps_own_close_signs_as_the_account() {
+    use crate::wallets::relay::{wrap_close, VectorContext, VectorWrap};
+    use crate::wallets::vector::close;
+
+    let mut d = desk();
+    let key = KeypairSigner::new_random();
+    let (_, _, account) = add_vector(&mut d, &key);
+    let mut site_close = close(SchemeId::Ed25519, key.pubkey().as_ref(), &pk(9)).unwrap();
+    site_close.accounts[0].is_signer = true;
+    let site = decode_v1_transaction(
+        &compile_v1(d.payer.pubkey(), vec![site_close], None, Some(blockhash(1)))
+            .unwrap()
+            .wire,
+    )
+    .unwrap();
+    assert_eq!(plan_adaptation(&site, &d.wallets, None).unwrap(), None);
+
+    let wrap = VectorWrap {
+        account,
+        scheme: SchemeId::Ed25519,
+        key: key.pubkey().to_bytes().to_vec(),
+        nonce: [6; 32],
+        next_key: None,
+    };
+    let wire = wrap_close(&wrap, pk(9), d.payer.pubkey(), blockhash(2), SLOT).unwrap();
+    let ours = decode_v1_transaction(&wire).unwrap();
+    // Nothing to rebuild: it is ready for the account's key.
+    assert_eq!(plan_adaptation(&ours, &d.wallets, None).unwrap(), None);
+    let known = [VectorContext {
+        account,
+        scheme: SchemeId::Ed25519,
+        nonce: Some([6; 32]),
+        key: Some(key.pubkey().to_bytes().to_vec()),
+        leaf_floor: 0,
+    }];
+    let local = LocalKeys {
+        keys: &[d.payer.pubkey()],
+        vector: &[account],
+        devices: &[],
+    };
+    let status = signing_status_in(&ours, &local, &AuthContext { vector: &known });
+    assert_eq!(status.authorizations_here(), 1);
+    assert_eq!(status.authorizations_elsewhere(), 0);
+    assert!(status.signable > 0);
+}

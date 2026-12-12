@@ -16,7 +16,9 @@ use crate::ids::{STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOK
 use crate::review::blind::{blind_in, blind_in_carried, collapse_squads_notes, CHECKED_APPROVAL};
 use crate::review::checked::checked_in;
 use crate::review::explain::{ExplainedIx, ExplainedTx};
+use crate::wallets::vector::{SchemeId, CLOSE_DISCRIMINATOR, PROGRAM_ID as VECTOR_PROGRAM_ID};
 use solana_pubkey::Pubkey;
+use std::collections::HashSet;
 
 const UPGRADEABLE_LOADER_ID: Pubkey =
     Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
@@ -34,6 +36,8 @@ const STAKE_LOCKUP: &str = "Changes the lockup of a stake account, and who can c
 const VOTE_AUTHORITY: &str =
     "Hands over who can vote with a vote account, or who can withdraw from it.";
 const PROGRAM_CONTROL: &str = "Changes a program, or who can upgrade it.";
+const VECTOR_CLOSE: &str = "Closes a Vector wallet's account and sends its rent to the address named. Anything still at the wallet's address can't be moved until the account is created again.";
+const VECTOR_CLOSE_STATEFUL: &str = "Closes a Vector wallet's account and sends its rent to the address named. Its XMSS or Winternitz key is never used again, so anything still at the wallet's address can't be moved after this.";
 
 /// What is risky about one instruction, if anything.
 fn risk_of(program: &Pubkey, data: &[u8]) -> Option<&'static str> {
@@ -68,6 +72,11 @@ fn risk_of(program: &Pubkey, data: &[u8]) -> Option<&'static str> {
             _ => None,
         };
     }
+    if *program == VECTOR_PROGRAM_ID {
+        // Only a `Passthrough` that signs as the account runs it: see
+        // `relay::wrap_close`.
+        return (data == [CLOSE_DISCRIMINATOR]).then_some(VECTOR_CLOSE);
+    }
     if *program == UPGRADEABLE_LOADER_ID {
         // Upgrade, set authority, close, set authority checked, and the
         // move to loader v4.
@@ -89,8 +98,9 @@ fn risk_of(program: &Pubkey, data: &[u8]) -> Option<&'static str> {
 /// one note when both are present.
 pub fn risks_in(explained: &ExplainedTx) -> Vec<&'static str> {
     let mut found = Vec::new();
+    let stateful = stateful_accounts(&explained.instructions);
     for instruction in &explained.instructions {
-        collect(instruction, &mut found);
+        collect(instruction, &stateful, &mut found);
     }
     if !checked_in(explained).is_empty() {
         found.push(CHECKED_APPROVAL);
@@ -105,8 +115,9 @@ pub fn risks_in(explained: &ExplainedTx) -> Vec<&'static str> {
 /// [`super::blind::blind_in_carried`].
 pub fn risks_in_carried(instructions: &[ExplainedIx]) -> Vec<&'static str> {
     let mut found = Vec::new();
+    let stateful = stateful_accounts(instructions);
     for instruction in instructions {
-        collect(instruction, &mut found);
+        collect(instruction, &stateful, &mut found);
     }
     told_once(
         &mut found,
@@ -162,17 +173,38 @@ fn told_once(found: &mut Vec<&'static str>, more: impl Iterator<Item = &'static 
     }
 }
 
-fn collect(instruction: &ExplainedIx, found: &mut Vec<&'static str>) {
+fn collect(instruction: &ExplainedIx, stateful: &HashSet<Pubkey>, found: &mut Vec<&'static str>) {
     if let Some(risk) = risk_of(&instruction.program_id, &instruction.data) {
+        // What the transaction's advance says of the key: a Close of an
+        // account whose `Verify` is by the XMSS or Winternitz verifier.
+        let risk = match instruction.accounts.first() {
+            Some(account) if risk == VECTOR_CLOSE && stateful.contains(account) => {
+                VECTOR_CLOSE_STATEFUL
+            }
+            _ => risk,
+        };
         if !found.contains(&risk) {
             found.push(risk);
         }
     }
     if let Some(inner) = &instruction.inner {
         for instruction in &inner.instructions {
-            collect(instruction, found);
+            collect(instruction, stateful, found);
         }
     }
+}
+
+/// The Vector accounts a `Verify` among `instructions` names, by the
+/// verifier of an XMSS or Winternitz key: its first account is the
+/// account it signs for.
+fn stateful_accounts(instructions: &[ExplainedIx]) -> HashSet<Pubkey> {
+    instructions
+        .iter()
+        .filter(|instruction| {
+            SchemeId::from_verifier(&instruction.program_id).is_some_and(SchemeId::is_stateful)
+        })
+        .filter_map(|instruction| instruction.accounts.first().copied())
+        .collect()
 }
 
 #[cfg(test)]
@@ -240,6 +272,23 @@ mod tests {
         // Vote, withdraw, a new commission and a tower sync.
         for harmless in [2, 3, 5, 14] {
             assert!(of(VOTE_PROGRAM_ID, harmless).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_vector_close_is_told_and_nothing_else_of_the_program() {
+        assert_eq!(
+            risks_in(&one(VECTOR_PROGRAM_ID, vec![CLOSE_DISCRIMINATOR])),
+            [VECTOR_CLOSE]
+        );
+        // A Passthrough, an Advance, a Withdraw, and a Close with data.
+        for harmless in [
+            vec![1],
+            vec![2, 0],
+            vec![5, 1],
+            vec![CLOSE_DISCRIMINATOR, 0],
+        ] {
+            assert!(risks_in(&one(VECTOR_PROGRAM_ID, harmless)).is_empty());
         }
     }
 

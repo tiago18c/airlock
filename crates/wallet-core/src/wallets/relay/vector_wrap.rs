@@ -24,14 +24,19 @@
 //! account's nonce. The wrap is made online, with the accounts read from
 //! the chain, so it is built with a placeholder, its message computed from
 //! the nonces read, and named before the transaction is compiled.
+//!
+//! What a transaction asks is only ever signed as a wallet's address. The
+//! one thing that signs as the account itself is the app's own close of it
+//! ([`wrap_close`]), built here whole, with nothing from a site in it.
 
 use super::*;
-use crate::tx::builder::compile_message;
+use crate::tx::builder::{compile_message, DEFAULT_CU_PER_INSTRUCTION};
+use crate::tx::decode::TxBudget;
 use crate::wallets::programmatic::ED25519_SIGNER_PROGRAM_ID;
 use crate::wallets::vector::{
-    advance, advance_message, demoted_writable, multi_passthrough, name_message, passthrough_fits,
-    system_pda, valid_until, xmss_next_key, AdvanceEntry, SchemeId, VectorError, PENDING_MESSAGE,
-    XMSS_LEAVES,
+    account_passthrough, advance, advance_message, close, demoted_writable, multi_passthrough,
+    name_message, passthrough_fits, system_pda, valid_until, xmss_next_key, AdvanceEntry, SchemeId,
+    VectorError, PENDING_MESSAGE, XMSS_LEAVES,
 };
 use solana_instruction::Instruction;
 
@@ -130,12 +135,7 @@ pub fn wrap_for_vector(
     if !vector_accounts(tx).is_empty() {
         return Err(WrapError::AlreadyWrapped);
     }
-    if accounts
-        .iter()
-        .any(|wrap| wrap.account == relay_payer || wrap.address() == relay_payer)
-    {
-        return Err(WrapError::PayerCannotSign(relay_payer));
-    }
+    refuse_payer(accounts, relay_payer)?;
 
     let mut used: Vec<&VectorWrap> = Vec::new();
     let native = tx.native_instructions();
@@ -212,6 +212,96 @@ pub fn wrap_for_vector(
             .position(|other| other.account == wrap.account)
     });
 
+    let mut body = Vec::new();
+    let mut passthroughs = 0u32;
+    for (signers, run) in runs {
+        if signers.is_empty() {
+            body.extend(run);
+            continue;
+        }
+        let keys: Vec<(SchemeId, &[u8])> = signers
+            .iter()
+            .map(|wrap| (wrap.scheme, wrap.key.as_slice()))
+            .collect();
+        body.push(multi_passthrough(&keys, &run)?);
+        passthroughs += 1;
+    }
+    let instructions = authorize(&used, body, relay_payer, slot)?;
+    let limit = compute_limit(tx.stated_cu_limit(), &used, passthroughs);
+    let config = tx.budget.rebuilt_config(limit);
+    Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
+}
+
+/// The transaction that closes the account of `wrap`: its `Verify`, the
+/// `Advance`, and a `Passthrough` that signs as the account itself, not its
+/// system PDA, around the program's `Close`, which sends everything the
+/// account holds (its rent) to `receiver`.
+///
+/// ```text
+/// Verify       the account: next key, zeroed signature
+/// Advance      the account
+/// Passthrough  as the account (flag 0): Close(account, receiver)
+/// ```
+///
+/// Everything else is as [`wrap_for_vector`] does it: paid by
+/// `relay_payer`, which may be neither the account nor its address; on
+/// `blockhash`; the `Verify` names the message at `wrap.nonce`, with
+/// `wrap.next_key` (a Winternitz account's new key, an XMSS account's key
+/// at the leaf after the one it signs with); valid as [`valid_until`] of
+/// `slot` says; and the compute limit of one instruction, plus the
+/// signature's and the `Passthrough`'s.
+///
+/// Only this builds a `Passthrough` that runs as an account. What a site
+/// sends is wrapped by [`wrap_for_vector`], which signs only as a wallet's
+/// address, so a `Close` there runs as nothing and fails.
+///
+/// The receiver may be neither the account, which the program refuses, nor
+/// the wallet's address, whose SOL could not be moved until the account is
+/// created again. The chain decides the rest: the program refuses a close
+/// in the slot the account was created in.
+pub fn wrap_close(
+    wrap: &VectorWrap,
+    receiver: Pubkey,
+    relay_payer: Pubkey,
+    blockhash: Hash,
+    slot: u64,
+) -> Result<Vec<u8>, WrapError> {
+    let wraps = std::slice::from_ref(wrap);
+    refuse_payer(wraps, relay_payer)?;
+    if receiver == wrap.account || receiver == wrap.address() {
+        return Err(WrapError::CloseToItself(receiver));
+    }
+    let inner = close(wrap.scheme, &wrap.key, &receiver)?;
+    let body = vec![account_passthrough(wrap.scheme, &wrap.key, &[inner])?];
+    let instructions = authorize(&[wrap], body, relay_payer, slot)?;
+    // What a transaction of the one `Close` would state by default.
+    let limit = compute_limit(DEFAULT_CU_PER_INSTRUCTION, &[wrap], 1);
+    let config = TxBudget::default().rebuilt_config(limit);
+    Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
+}
+
+/// A fee payer that is one of `accounts`, or one's address, cannot sign:
+/// neither has a key.
+fn refuse_payer(accounts: &[VectorWrap], relay_payer: Pubkey) -> Result<(), WrapError> {
+    if accounts
+        .iter()
+        .any(|wrap| wrap.account == relay_payer || wrap.address() == relay_payer)
+    {
+        return Err(WrapError::PayerCannotSign(relay_payer));
+    }
+    Ok(())
+}
+
+/// `body` behind the advance of `used`: a `Verify` for each, in order, with
+/// what it holds next and a zeroed signature, then the `Advance`, valid as
+/// [`valid_until`] of `slot` says. Every `Verify` names the message of the
+/// whole, paid by `relay_payer`, at the nonces `used` give.
+fn authorize(
+    used: &[&VectorWrap],
+    body: Vec<Instruction>,
+    relay_payer: Pubkey,
+    slot: u64,
+) -> Result<Vec<Instruction>, WrapError> {
     let zeros: Vec<Vec<u8>> = used
         .iter()
         .map(|wrap| vec![0; wrap.scheme.signature_len()])
@@ -228,33 +318,22 @@ pub fn wrap_for_vector(
         .collect();
     let expiry = valid_until(slot, used.iter().map(|wrap| wrap.scheme));
     let mut instructions = advance(&PENDING_MESSAGE, expiry, &signers)?;
-    let mut passthroughs = 0u32;
-    for (signers, run) in runs {
-        if signers.is_empty() {
-            instructions.extend(run);
-            continue;
-        }
-        let keys: Vec<(SchemeId, &[u8])> = signers
-            .iter()
-            .map(|wrap| (wrap.scheme, wrap.key.as_slice()))
-            .collect();
-        instructions.push(multi_passthrough(&keys, &run)?);
-        passthroughs += 1;
-    }
+    instructions.extend(body);
     if let Some(key) = demoted_writable(&instructions, &relay_payer) {
         return Err(VectorError::DemotedWritable(key).into());
     }
     let nonces: Vec<[u8; 32]> = used.iter().map(|wrap| wrap.nonce).collect();
     let message = advance_message(&instructions, &relay_payer, &nonces)?;
     name_message(&mut instructions, &message)?;
+    Ok(instructions)
+}
 
+/// `base`, what the wrapped instructions take, plus each signature's and
+/// each `Passthrough`'s.
+fn compute_limit(base: u32, used: &[&VectorWrap], passthroughs: u32) -> u32 {
     let signatures: u32 = used.iter().map(|wrap| wrap.scheme.advance_cu()).sum();
-    let limit = tx
-        .stated_cu_limit()
-        .saturating_add(signatures)
-        .saturating_add(passthroughs.saturating_mul(PASSTHROUGH_CU));
-    let config = tx.budget.rebuilt_config(limit);
-    Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
+    base.saturating_add(signatures)
+        .saturating_add(passthroughs.saturating_mul(PASSTHROUGH_CU))
 }
 
 /// The accounts of `run` and of `more` together, in the order `accounts`

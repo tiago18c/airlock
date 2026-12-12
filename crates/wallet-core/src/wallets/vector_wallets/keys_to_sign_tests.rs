@@ -7,7 +7,8 @@ use super::{keys_to_sign_with, local_leaf_floor, FloorsFrom, LeafError};
 use crate::fixtures::{blockhash, compile, pk, transfer};
 use crate::tx::decode::decode_v1_transaction;
 use crate::wallets::relay::{
-    sign_vector_authorizations, wrap_for_vector, xmss_keep, AuthContext, VectorContext, VectorWrap,
+    sign_vector_authorizations, wrap_close, wrap_for_vector, xmss_keep, AuthContext, VectorContext,
+    VectorWrap,
 };
 use crate::wallets::vector::{
     system_pda, xmss_from_seed, xmss_next_key, SchemeId, VectorKey, XmssRetryCache, XMSS_LEAVES,
@@ -331,4 +332,25 @@ fn the_same_transaction_signed_again_after_a_restart_spends_no_leaf() {
 fn the_last_leaf_cannot_be_named_to_keep_the_key() {
     let key = device_key();
     assert!(xmss_keep(&key, XMSS_LEAVES - 1).is_err());
+}
+
+/// The close the app builds signs as any wrapped transaction does: one press
+/// reserves the leaf its `Verify` names, and the key signs with it.
+#[test]
+fn a_close_reserves_its_leaf_and_signs_like_any_wrap() {
+    let mut device = Device::new(0);
+    let wrap = VectorWrap {
+        account: device.account,
+        scheme: SchemeId::Xmss,
+        key: vec![7; SchemeId::Xmss.key_len()],
+        nonce: NONCE,
+        next_key: Some(xmss_keep(&device_key(), 0).unwrap()),
+    };
+    let wire = wrap_close(&wrap, pk(9), pk(1), blockhash(2), 1_000).unwrap();
+    let (_, known) = device.wrapped_transfer();
+    let keys = device.keys_for(&wire, &known);
+    assert_eq!(keys[0].leaf, Some(0));
+    assert_eq!(device.stored_next_leaf(), 1);
+    let signed = sign_vector_authorizations(&wire, &keys, &AuthContext { vector: &known }).unwrap();
+    assert_eq!(signed.signed, 1);
 }

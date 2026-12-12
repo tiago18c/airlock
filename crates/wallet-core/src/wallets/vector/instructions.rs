@@ -239,6 +239,39 @@ pub fn multi_passthrough(
     signers: &[(SchemeId, &[u8])],
     instructions: &[Instruction],
 ) -> Result<Instruction, VectorError> {
+    passthrough_as(signers, RunAs::SystemPda, instructions)
+}
+
+/// Run `instructions` as the account of `key` itself, not as its system
+/// PDA: what only the account may sign, which is its own `Close`
+/// ([`close`]). The transaction's advance has to list the account.
+///
+/// The app builds this only around the close it makes itself
+/// ([`wrap_close`](crate::wallets::relay::wrap_close)). A transaction from
+/// elsewhere is wrapped for the wallet's address alone, so nothing a site
+/// sends runs as the account.
+pub fn account_passthrough(
+    scheme: SchemeId,
+    key: &[u8],
+    instructions: &[Instruction],
+) -> Result<Instruction, VectorError> {
+    passthrough_as(&[(scheme, key)], RunAs::Account, instructions)
+}
+
+/// Who the signers of a `Passthrough` sign as.
+#[derive(Clone, Copy)]
+enum RunAs {
+    /// Each account's system PDA, the wallet's address (flag 1).
+    SystemPda,
+    /// Each account itself (flag 0).
+    Account,
+}
+
+fn passthrough_as(
+    signers: &[(SchemeId, &[u8])],
+    run_as: RunAs,
+    instructions: &[Instruction],
+) -> Result<Instruction, VectorError> {
     if signers.is_empty() {
         return Err(VectorError::NoSigners);
     }
@@ -263,7 +296,10 @@ pub fn multi_passthrough(
     let listed: Vec<_> = verifiers
         .iter()
         .zip(&identities)
-        .map(|(verifier, identity)| vector_core::PassthroughSigner::system(verifier, identity))
+        .map(|(verifier, identity)| match run_as {
+            RunAs::SystemPda => vector_core::PassthroughSigner::system(verifier, identity),
+            RunAs::Account => vector_core::PassthroughSigner::vector(verifier, identity),
+        })
         .collect();
     Ok(vector_core::create_passthrough_instruction(
         &listed,
@@ -325,8 +361,10 @@ pub fn withdraw(
 }
 
 /// Close the account of `key` and send what it holds to `receiver`. It runs
-/// only inside that account's `Passthrough`, and not in the slot the
-/// account was created in. Any scheme's account closes, Winternitz and XMSS
+/// only inside a `Passthrough` that signs as the account itself
+/// ([`account_passthrough`]), and not in the slot the account was created
+/// in. [`wrap_close`](crate::wallets::relay::wrap_close) builds the whole
+/// transaction. Any scheme's account closes, Winternitz and XMSS
 /// too: created again, it starts over at its first key, which for
 /// Winternitz has already signed, and for XMSS at leaf 0.
 pub fn close(scheme: SchemeId, key: &[u8], receiver: &Pubkey) -> Result<Instruction, VectorError> {

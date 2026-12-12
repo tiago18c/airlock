@@ -36,6 +36,8 @@ mod vector_wrap;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod vector_close_tests;
+#[cfg(test)]
 mod vector_sign_tests;
 #[cfg(test)]
 mod vector_tests;
@@ -49,7 +51,9 @@ pub use vector_sign::{
     digests_to_sign, insert_vector_signature, refuse_handover, sign_vector_authorizations,
     sign_vector_authorizations_in, to_sign_now, xmss_leaf_named, ToSign,
 };
-pub use vector_wrap::{wrap_for_vector, xmss_keep, xmss_rotate, VectorWrap, PASSTHROUGH_CU};
+pub use vector_wrap::{
+    wrap_close, wrap_for_vector, xmss_keep, xmss_rotate, VectorWrap, PASSTHROUGH_CU,
+};
 
 /// Who signs an authorization, as far as the transaction says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -305,6 +309,8 @@ pub enum WrapError {
     PayerCannotSign(Pubkey),
     #[error("Instruction {} is a programmatic authorization that {account} would have to sign. A Vector account cannot sign inside another authorization, so sign its instructions outside it.", instruction + 1)]
     VectorInsideSubmit { instruction: usize, account: Pubkey },
+    #[error("A Vector account cannot close to {0}: it is the account, or the wallet's own address. Choose another address to receive its rent.")]
+    CloseToItself(Pubkey),
     #[error(transparent)]
     Vector(#[from] crate::wallets::vector::VectorError),
     #[error(transparent)]

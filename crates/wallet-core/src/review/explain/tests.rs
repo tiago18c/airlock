@@ -3117,3 +3117,81 @@ fn every_recorded_instruction_of_the_pack_reads_as_recorded() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The close the app builds reads as a `Passthrough` that runs as the
+/// account itself, around the IDL's sentence for a `Close`, and is told as
+/// a warning: what the wallet's address still holds is stuck until the
+/// account is created again, and an XMSS or Winternitz key is not used
+/// again.
+#[test]
+fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
+    use crate::review::{risks_in, risks_told};
+    use crate::wallets::relay::{wrap_close, xmss_keep, VectorWrap};
+    use crate::wallets::vector::{address, new_held_key, SchemeId, PROGRAM_ID};
+
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let receiver = pk(9);
+    for scheme in [SchemeId::Ed25519, SchemeId::Xmss, SchemeId::Winternitz] {
+        let (key, _) = new_held_key(scheme);
+        let account = address(&PROGRAM_ID, scheme, &key).unwrap();
+        let next_key = match scheme {
+            SchemeId::Xmss => Some(xmss_keep(&key, 0).unwrap()),
+            SchemeId::Winternitz => Some(crate::wallets::vector::new_winternitz_authority().0),
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+        };
+        let wrap = VectorWrap {
+            account,
+            scheme,
+            key,
+            nonce: [4; 32],
+            next_key: next_key.clone(),
+        };
+        let wire = wrap_close(&wrap, receiver, pk(1), Hash::new_from_array([2; 32]), 10).unwrap();
+        let explained = explain_transaction(&store, &decode_v1_transaction(&wire).unwrap());
+
+        let passthrough = explained.instructions[2].inner.as_ref().unwrap();
+        assert_eq!(
+            passthrough.kind,
+            InnerKind::Passthrough {
+                signers: vec![RunsAs {
+                    account,
+                    system: None,
+                    next_key: next_key
+                        .filter(|_| scheme == SchemeId::Winternitz)
+                        .map(NextKey::Replaces),
+                }],
+            },
+            "{scheme:?}"
+        );
+        let close = passthrough.instructions[0].idl.as_ref().unwrap();
+        assert_eq!(
+            close.interpolated_intent.as_deref(),
+            Some(format!("Close vector {account} and send its balance to {receiver}").as_str())
+        );
+
+        let told = risks_told(&explained);
+        assert_eq!(told, risks_in(&explained));
+        assert_eq!(told.len(), 1, "{scheme:?}: {told:?}");
+        assert!(told[0].starts_with("Closes a Vector wallet's account and sends its rent"));
+        if scheme.is_stateful() {
+            assert!(
+                told[0].contains("XMSS or Winternitz key is never used again"),
+                "{told:?}"
+            );
+            assert!(told[0].contains("can't be moved after this"), "{told:?}");
+        } else {
+            assert!(!told[0].contains("XMSS"), "{told:?}");
+            assert!(
+                told[0].contains("can't be moved until the account is created again"),
+                "{told:?}"
+            );
+        }
+    }
+
+    // Carried for another transaction, with no `Verify` to name the key,
+    // it is still told.
+    let (key, _) = new_held_key(SchemeId::Xmss);
+    let close = crate::wallets::vector::close(SchemeId::Xmss, &key, &receiver).unwrap();
+    let carried = explain_instructions(&store, &[close]);
+    assert_eq!(crate::review::risks_told_carried(&carried).len(), 1);
+}
