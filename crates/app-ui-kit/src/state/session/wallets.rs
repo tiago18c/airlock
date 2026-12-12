@@ -4,6 +4,7 @@
 use super::*;
 use crate::state::forms::{GeneratedKey, MadeHere};
 use wallet_core::vector::RotationError;
+use wallet_core::{Bip39Seed, SeedId, SeedKind, SeedWallets};
 
 impl Session {
     /// Accounts this device can act as: the ones it holds a key for, and its
@@ -796,3 +797,308 @@ impl Session {
         Ok(())
     }
 }
+
+/// An account added from its words: its id, and whether it is new. An
+/// account already here with the same words is answered, and nothing is
+/// added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AddedSeed {
+    pub id: SeedId,
+    pub new: bool,
+}
+
+/// A wallet an account added, as the address book names it.
+struct Named {
+    id: WalletId,
+    address: Pubkey,
+    label: String,
+    /// This device holds its key: the book ties the address to the wallet.
+    holds_key: bool,
+}
+
+/// What a change made on a copy of the vault, away from the window.
+struct Prepared<T> {
+    before: VaultData,
+    after: VaultData,
+    out: T,
+}
+
+impl<T> Prepared<T> {
+    /// Keep what was made, when the vault is still what it was made from.
+    /// Otherwise make it again on what is there now.
+    fn apply(
+        self,
+        data: &mut VaultData,
+        change: impl FnOnce(&mut VaultData) -> Result<T, RosterError>,
+    ) -> Result<T, RosterError> {
+        if unchanged(data, &self.before) {
+            *data = self.after;
+            Ok(self.out)
+        } else {
+            change(data)
+        }
+    }
+}
+
+/// Whether `now` holds what `then` did.
+fn unchanged(now: &VaultData, then: &VaultData) -> bool {
+    // Every field is named, with no `..`: a field added has to be compared.
+    let VaultData {
+        wallets,
+        selected,
+        seeds,
+    } = now;
+    *wallets == then.wallets && *selected == then.selected && *seeds == then.seeds
+}
+
+/// The words of a recovery phrase as a seed, at once. Wrong words say so.
+fn seed_of_words(phrase: &str, passphrase: &str) -> Result<Bip39Seed, RosterError> {
+    Bip39Seed::from_phrase(phrase, passphrase).map_err(|err| {
+        RosterError::Derive(match err {
+            wallet_core::DeriveError::PhraseInvalid => {
+                "These words are not a recovery phrase. Check each word and their order."
+                    .to_string()
+            }
+            other => other.to_string(),
+        })
+    })
+}
+
+/// The ids of the wallets made from `seed`.
+fn wallets_of_seed(data: &VaultData, seed: SeedId) -> Vec<WalletId> {
+    data.wallets
+        .iter()
+        .filter(|wallet| {
+            wallet
+                .source
+                .as_ref()
+                .is_some_and(|source| source.seed == seed)
+        })
+        .map(|wallet| wallet.id)
+        .collect()
+}
+
+impl Session {
+    // Accounts: a recovery phrase kept once, and the wallets made from it.
+    // Each is a thin call into `VaultData`; the rules are in wallet-core.
+
+    /// Change the vault by `change`, which may refuse, and save it. Refused
+    /// while the vault is locked.
+    fn change_seeds<T>(
+        &self,
+        name: &'static str,
+        change: impl FnOnce(&mut VaultData) -> Result<T, RosterError>,
+    ) -> Result<T, EnrollError> {
+        if *self.core().slices().vault.get() != VaultState::Unlocked {
+            return Err(EnrollError::Locked);
+        }
+        let mut answer = None;
+        let saved = self.command(|core| {
+            core.vault_checked(name, |data| {
+                // On a copy, so that a refusal leaves nothing behind.
+                let mut next = data.clone();
+                let out = change(&mut next);
+                if out.is_ok() {
+                    *data = next;
+                }
+                answer = Some(out);
+            })
+        });
+        self.report_save(saved)?;
+        Ok(answer.ok_or(EnrollError::Locked)??)
+    }
+
+    /// Run `change` on a copy of the vault away from the window, since it
+    /// makes keys that take a moment (an XMSS key above all). What it made
+    /// is kept by [`Prepared::apply`] in the step that saves.
+    async fn prepare_off_window<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&mut VaultData) -> Result<T, RosterError> + Send + 'static,
+    ) -> Result<Prepared<T>, EnrollError> {
+        let before = self
+            .core()
+            .with_vault(|vault| Vault::data(vault).ok().cloned())
+            .ok_or(EnrollError::Locked)?;
+        crate::rt::off_the_window(move || {
+            let mut after = before.clone();
+            let out = change(&mut after)?;
+            Ok(Prepared { before, after, out })
+        })
+        .await
+    }
+
+    /// Add the account of `phrase` under `passphrase`, labelled `label`.
+    /// `made_here` says the words were made on this device. The words become
+    /// a seed at once, and nothing here keeps them. Words already here as an
+    /// account answer that account, with nothing added.
+    pub fn add_seed(
+        &self,
+        label: &str,
+        phrase: &str,
+        passphrase: &str,
+        made_here: bool,
+    ) -> Result<AddedSeed, EnrollError> {
+        let seed = seed_of_words(phrase, passphrase)?;
+        self.change_seeds("add_seed", |data| {
+            let mark = wallet_core::SeedMark(seed.mark());
+            let new = !data.seeds.iter().any(|known| known.mark == mark);
+            let id = data.add_seed(label, &seed, made_here)?;
+            Ok(AddedSeed { id, new })
+        })
+    }
+
+    /// Make sure number `sub` of the account is open. With `vector`, its
+    /// post-quantum public keys are made too, away from the window, and
+    /// kept so nothing makes them again.
+    pub async fn open_sub(&self, seed: SeedId, sub: u32, vector: bool) -> Result<(), EnrollError> {
+        let prepared = self
+            .prepare_off_window(move |data| data.open_sub(seed, sub, vector))
+            .await?;
+        self.change_seeds("open_sub", |data| {
+            prepared.apply(data, |data| data.open_sub(seed, sub, vector))
+        })
+    }
+
+    /// Add the wallet of `kind` at number `sub` of the account, labelled
+    /// `label`, and name it in the address book. A Signer and a Vector ·
+    /// Ed25519 wallet add the Key first when it is not here. Answers the
+    /// wallets added, the Key first. The keys are made away from the window.
+    pub async fn open_kind(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        kind: SeedKind,
+        label: &str,
+    ) -> Result<Vec<WalletId>, EnrollError> {
+        let label = label.to_string();
+        let open = move |data: &mut VaultData| {
+            let known: Vec<WalletId> = data.wallets.iter().map(|wallet| wallet.id).collect();
+            let added = data.open_kind(seed, sub, kind, &label)?;
+            // A standalone wallet taken into the account keeps its entry.
+            let named = data
+                .wallets
+                .iter()
+                .filter(|wallet| added.contains(&wallet.id) && !known.contains(&wallet.id))
+                .filter_map(|wallet| {
+                    let holds_key = match wallet.seed_kind()? {
+                        SeedKind::Key => true,
+                        SeedKind::Signer | SeedKind::Vector { .. } => false,
+                    };
+                    Some(Named {
+                        id: wallet.id,
+                        address: wallet.address()?,
+                        label: wallet.label.clone(),
+                        holds_key,
+                    })
+                })
+                .collect::<Vec<_>>();
+            Ok((added, named))
+        };
+        let again = open.clone();
+        let prepared = self.prepare_off_window(open).await?;
+        let (added, _) = self.enroll(
+            "open_kind",
+            |data| prepared.apply(data, again),
+            |book, (_, named)| {
+                for wallet in named {
+                    book.insert_account(
+                        wallet.address,
+                        wallet.label.clone(),
+                        wallet_core::Origin::Derived,
+                        wallet.holds_key.then_some(wallet.id),
+                    );
+                }
+            },
+        )?;
+        Ok(added)
+    }
+
+    /// The lowest sub-account number not open yet, for "Add sub-account".
+    /// `None` when there is no such account.
+    pub fn next_sub(&self, seed: SeedId) -> Option<u32> {
+        let view = (self.wallets)();
+        let account = view.seeds.iter().find(|known| known.id == seed)?;
+        (1..=u32::MAX).find(|index| account.sub(*index).is_none())
+    }
+
+    /// The sub-account `sub` of the account as it is kept, locked or not.
+    pub fn seed_sub(&self, seed: SeedId, sub: u32) -> Option<wallet_core::SubAccount> {
+        (self.wallets)()
+            .seeds
+            .iter()
+            .find(|known| known.id == seed)?
+            .sub(sub)
+            .cloned()
+    }
+
+    /// Rename the account. An empty label changes nothing.
+    pub fn rename_seed(&self, seed: SeedId, label: &str) -> Result<(), EnrollError> {
+        self.change_seeds("rename_seed", |data| {
+            data.rename_seed(seed, label);
+            Ok(())
+        })
+    }
+
+    /// Name number `sub` of the account, or clear its name with `None`.
+    pub fn set_sub_label(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        label: Option<&str>,
+    ) -> Result<(), EnrollError> {
+        self.change_seeds("set_sub_label", |data| {
+            data.set_sub_label(seed, sub, label);
+            Ok(())
+        })
+    }
+
+    /// Remove the account, and its wallets with it or not. Each wallet
+    /// removed goes as [`Self::remove_wallet`] takes one: out of the
+    /// selection, and untied from its address in the book.
+    pub fn remove_seed(&self, seed: SeedId, wallets: SeedWallets) -> Result<(), EnrollError> {
+        self.enroll(
+            "remove_seed",
+            |data| {
+                let removed = match wallets {
+                    SeedWallets::Remove => wallets_of_seed(data, seed),
+                    SeedWallets::Keep => Vec::new(),
+                };
+                data.remove_seed(seed, wallets)?;
+                Ok(removed)
+            },
+            |book, removed| {
+                for id in removed {
+                    book.forget_wallet(*id);
+                }
+            },
+        )
+        .map(|_| ())
+    }
+
+    /// Note that the wallet's kind was closed on chain, so it is not offered
+    /// again at its number.
+    pub fn mark_closed(&self, wallet: WalletId) -> Result<(), EnrollError> {
+        self.change_seeds("mark_closed", |data| {
+            data.mark_closed(wallet);
+            Ok(())
+        })
+    }
+
+    /// Choose the kind that stands for number `sub` of the account. `None`
+    /// is the Key.
+    pub fn set_default(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        kind: Option<SeedKind>,
+    ) -> Result<(), EnrollError> {
+        self.change_seeds("set_default", |data| {
+            data.set_default(seed, sub, kind);
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "wallets_tests.rs"]
+mod tests;

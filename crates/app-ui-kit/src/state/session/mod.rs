@@ -83,6 +83,7 @@ mod wallets;
 
 pub use vault::UnlockRequest;
 pub use wallet_core::WalletSummary;
+pub use wallets::AddedSeed;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {

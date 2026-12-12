@@ -1,0 +1,296 @@
+//! Accounts through the session: added from words, their wallets added and
+//! named, and kept grouped while the vault is locked.
+
+use super::super::vault::tests::Window;
+use super::*;
+use app_core::storage::WALLETS_FILE;
+use app_core::testing::{kit, kit_on};
+use wallet_core::{Origin, SeedSource};
+
+const PHRASE: &str =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+/// A window on an unlocked vault holding the account of [`PHRASE`].
+fn with_account() -> (Window, SeedId) {
+    let window = Window::new();
+    window.kit.core.create_vault("pw").unwrap();
+    let added = window
+        .read(|session| session.add_seed("Treasury", PHRASE, "", true))
+        .unwrap();
+    assert!(added.new);
+    (window, added.id)
+}
+
+async fn open_kind(
+    window: &mut Window,
+    seed: SeedId,
+    sub: u32,
+    kind: SeedKind,
+    label: &str,
+) -> Result<Vec<WalletId>, EnrollError> {
+    let session = window.session;
+    let label = label.to_string();
+    window
+        .run(async move { session.open_kind(seed, sub, kind, &label).await })
+        .await
+}
+
+fn view(window: &Window) -> Arc<WalletsView> {
+    window.read(|session| (session.wallets)())
+}
+
+#[tokio::test]
+async fn an_account_and_its_wallets_stay_grouped_while_locked() {
+    let (mut window, seed) = with_account();
+    let key = open_kind(&mut window, seed, 0, SeedKind::Key, "Treasury · Key")
+        .await
+        .unwrap();
+    assert_eq!(key.len(), 1);
+    // The Key is there, so the Signer adds only itself.
+    let signer = open_kind(&mut window, seed, 0, SeedKind::Signer, "Treasury · Signer")
+        .await
+        .unwrap();
+    assert_eq!(signer.len(), 1);
+
+    let open = view(&window);
+    assert_eq!(open.seeds.len(), 1);
+    assert_eq!(open.seeds[0].id, seed);
+    assert!(open.seeds[0].secret.is_none());
+    let source = Some(SeedSource {
+        seed,
+        sub: 0,
+        path: None,
+    });
+    let of = |view: &WalletsView, id: WalletId| {
+        view.summaries
+            .iter()
+            .find(|wallet| wallet.id == id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(of(&open, key[0]).source, source);
+    assert_eq!(of(&open, key[0]).seed_kind, Some(SeedKind::Key));
+    assert_eq!(of(&open, signer[0]).seed_kind, Some(SeedKind::Signer));
+
+    // The address book names both, made from the account.
+    let book = window.read(|session| (session.book)());
+    let key_entry = book.get(&of(&open, key[0]).address.unwrap()).unwrap();
+    assert_eq!(key_entry.label, "Treasury · Key");
+    assert_eq!(key_entry.origin, Origin::Derived);
+    assert_eq!(key_entry.wallet_id, Some(key[0]));
+    let signer_entry = book.get(&of(&open, signer[0]).address.unwrap()).unwrap();
+    assert_eq!(signer_entry.label, "Treasury · Signer");
+    assert_eq!(signer_entry.origin, Origin::Derived);
+
+    window.session.lock();
+    assert_eq!(window.state(), VaultState::Locked);
+    let locked = view(&window);
+    assert_eq!(locked.seeds, open.seeds);
+    assert_eq!(locked.summaries, open.summaries);
+    assert_eq!(of(&locked, signer[0]).source, source);
+
+    // Nothing of an account changes while locked.
+    let tried = window.read(|session| session.rename_seed(seed, "Ops"));
+    assert!(matches!(tried, Err(EnrollError::Locked)));
+}
+
+#[tokio::test]
+async fn the_same_words_again_are_the_same_account_and_add_nothing() {
+    let (mut window, seed) = with_account();
+    open_kind(&mut window, seed, 0, SeedKind::Key, "Key")
+        .await
+        .unwrap();
+    let before = view(&window);
+
+    let spaced = PHRASE.replace(' ', "  ");
+    let again = window
+        .read(|session| session.add_seed("Other", &spaced, "", false))
+        .unwrap();
+    assert_eq!(
+        again,
+        AddedSeed {
+            id: seed,
+            new: false
+        }
+    );
+    let after = view(&window);
+    assert_eq!(after.seeds, before.seeds);
+    assert_eq!(after.summaries, before.summaries);
+
+    // Another passphrase is another account.
+    let other = window
+        .read(|session| session.add_seed("Other", PHRASE, "pass", false))
+        .unwrap();
+    assert!(other.new);
+    assert_ne!(other.id, seed);
+
+    let wrong = window
+        .read(|session| session.add_seed("Wrong", &PHRASE.replace("about", "abandon"), "", false))
+        .unwrap_err();
+    assert_eq!(
+        wrong.to_string(),
+        "These words are not a recovery phrase. Check each word and their order."
+    );
+}
+
+#[tokio::test]
+async fn sub_accounts_open_in_order_and_their_kinds_are_kept() {
+    let (mut window, seed) = with_account();
+    assert_eq!(window.read(|session| session.next_sub(seed)), Some(1));
+    let session = window.session;
+    window
+        .run(async move { session.open_sub(seed, 1, false).await })
+        .await
+        .unwrap();
+    assert_eq!(window.read(|session| session.next_sub(seed)), Some(2));
+    let one = window.read(|session| session.seed_sub(seed, 1)).unwrap();
+    assert!(one.vector_keys.is_empty());
+
+    window
+        .read(|session| session.set_sub_label(seed, 1, Some("Payroll")))
+        .unwrap();
+    window
+        .read(|session| session.set_default(seed, 1, Some(SeedKind::Signer)))
+        .unwrap();
+    window
+        .read(|session| session.rename_seed(seed, "Ops"))
+        .unwrap();
+    let account = view(&window).seeds[0].clone();
+    assert_eq!(account.label, "Ops");
+    let one = account.sub(1).unwrap();
+    assert_eq!(one.label.as_deref(), Some("Payroll"));
+    assert_eq!(one.default, Some(SeedKind::Signer));
+
+    let wallets = open_kind(&mut window, seed, 1, SeedKind::Key, "Payroll · Key")
+        .await
+        .unwrap();
+    window
+        .read(|session| session.mark_closed(wallets[0]))
+        .unwrap();
+    assert_eq!(
+        view(&window).seeds[0].sub(1).unwrap().closed,
+        vec![SeedKind::Key]
+    );
+}
+
+#[tokio::test]
+async fn removing_an_account_with_its_wallets_removes_them_as_removing_a_wallet_does() {
+    let (mut window, seed) = with_account();
+    let key = open_kind(&mut window, seed, 0, SeedKind::Key, "Key")
+        .await
+        .unwrap()[0];
+    let address = view(&window)
+        .summaries
+        .iter()
+        .find(|wallet| wallet.id == key)
+        .and_then(|wallet| wallet.address)
+        .unwrap();
+    window
+        .run({
+            let session = window.session;
+            async move { session.select_wallet(key) }
+        })
+        .await
+        .unwrap();
+    window
+        .kit
+        .core
+        .with_wallets(|data| assert_eq!(data.unwrap().selected, Some(key)));
+
+    window
+        .read(|session| session.remove_seed(seed, SeedWallets::Remove))
+        .unwrap();
+    let after = view(&window);
+    assert!(after.seeds.is_empty());
+    assert!(after.summaries.is_empty());
+    assert_eq!(after.selected, None);
+    window
+        .kit
+        .core
+        .with_wallets(|data| assert_eq!(data.unwrap().selected, None));
+    // The address stays in the book, no longer tied to a wallet.
+    let book = window.read(|session| (session.book)());
+    assert_eq!(book.get(&address).unwrap().wallet_id, None);
+}
+
+#[tokio::test]
+async fn the_copy_on_disk_holds_no_seed() {
+    let (mut window, seed) = with_account();
+    open_kind(&mut window, seed, 0, SeedKind::Key, "Key")
+        .await
+        .unwrap();
+    let copy = String::from_utf8(window.kit.storage.read(WALLETS_FILE).unwrap()).unwrap();
+    let kept: serde_json::Value = serde_json::from_str(&copy).unwrap();
+    let account = &kept["seeds"][0];
+    assert_eq!(account["label"], "Treasury");
+    assert!(account.get("mark").is_some());
+    assert!(account.get("secret").is_none());
+
+    let bytes = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    let secret =
+        serde_json::to_string(&wallet_vault::SecretBytes(bytes.as_bytes().to_vec())).unwrap();
+    assert!(!copy.contains(secret.trim_matches('"')));
+    assert!(!copy.contains("abandon"));
+}
+
+#[tokio::test]
+async fn a_copy_kept_before_accounts_existed_still_reads() {
+    let before = kit();
+    before.core.create_vault("pw").unwrap();
+    let hot = WalletRecord::from_keypair_seed("Hot", [7; 32]);
+    let signers = vec![NewSigner {
+        pubkey: hot.address().unwrap(),
+        label: hot.label.clone(),
+        origin: Origin::Imported,
+        wallet: hot,
+    }];
+    before
+        .core
+        .enroll(
+            "add_signers",
+            |data| data.add_signers(&signers),
+            |book, _| wallet_core::name_signers(book, &signers),
+        )
+        .unwrap();
+    let copy = before.storage.read(WALLETS_FILE).unwrap();
+    assert!(!String::from_utf8_lossy(&copy).contains("seeds"));
+
+    let after = kit_on(before.storage.clone());
+    assert_eq!(*after.core.slices().vault.get(), VaultState::Locked);
+    let view = after.core.slices().wallets.get();
+    assert!(view.seeds.is_empty());
+    assert_eq!(view.summaries.len(), 1);
+}
+
+#[tokio::test]
+async fn post_quantum_keys_are_made_away_from_the_window_and_kept() {
+    let (mut window, seed) = with_account();
+    let session = window.session;
+    window
+        .run(async move { session.open_sub(seed, 0, true).await })
+        .await
+        .unwrap();
+    let zero = window.read(|session| session.seed_sub(seed, 0)).unwrap();
+    for scheme in wallet_core::SEED_SCHEMES {
+        assert!(zero.vector_key(scheme).is_some(), "{}", scheme.label());
+    }
+
+    let xmss = SeedKind::Vector {
+        scheme: wallet_core::vector::SchemeId::Xmss,
+    };
+    let added = open_kind(&mut window, seed, 0, xmss, "Treasury · XMSS")
+        .await
+        .unwrap();
+    assert_eq!(added.len(), 1);
+    let summary = view(&window)
+        .summaries
+        .iter()
+        .find(|wallet| wallet.id == added[0])
+        .cloned()
+        .unwrap();
+    assert_eq!(summary.seed_kind, Some(xmss));
+    let book = window.read(|session| (session.book)());
+    let entry = book.get(&summary.address.unwrap()).unwrap();
+    assert_eq!(entry.origin, Origin::Derived);
+    assert_eq!(entry.wallet_id, None);
+}
