@@ -1,0 +1,311 @@
+//! Accounts: a recovery phrase kept once in the vault, that wallets of every
+//! kind are made from without typing it again.
+//!
+//! An account is the 64-byte BIP-39 seed its words and passphrase make, and
+//! what was made from it. The words are not kept. The code says *seed* where
+//! the app says *account*, since *account* already means an account on chain.
+//!
+//! An account has numbered keys: under number `n`, one key per scheme. Number
+//! 0 is the account itself, and sub-accounts are numbers 1 and up, made from
+//! the same seed. Each has a [`SubAccount`], `subs[0]` being the account's own.
+//!
+//! A wallet made from an account is an ordinary [`WalletRecord`] that keeps
+//! the key it signs with, as any wallet does, and names where it came from in
+//! its `source`. Signing never reads an account: the seed is read only to add
+//! a wallet, to move an XMSS wallet to its next key, and to make public keys.
+//!
+//! Nothing here makes a key or an account yet: these are the shapes the vault
+//! stores.
+//!
+//! [`WalletRecord`]: crate::wallets::record::WalletRecord
+
+use crate::ids::{hex_bytes, SeedId};
+use crate::wallets::record::PublicBytes;
+use crate::wallets::vector::SchemeId;
+use serde::{Deserialize, Serialize};
+use solana_pubkey::Pubkey;
+use wallet_vault::SecretBytes;
+
+/// One recovery phrase with its passphrase, kept once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedRecord {
+    pub id: SeedId,
+    pub label: String,
+    /// Names the account, and finds it again when its words are typed in
+    /// again. Public.
+    pub mark: SeedMark,
+    /// The 64-byte BIP-39 seed. `None` when it is on another device and the
+    /// account only groups the wallets of its keys that this one has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<SecretBytes>,
+    /// The words were made on this device, not typed in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made_here: bool,
+    /// Number 0, the account itself, first, and always there; then the
+    /// sub-accounts opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subs: Vec<SubAccount>,
+}
+
+impl SeedRecord {
+    /// The same account with no seed in it, for the list kept outside the
+    /// vault.
+    pub fn without_secret(&self) -> SeedRecord {
+        // Every field is named, with no `..`: a field added here has to be
+        // sorted into secret or not before this builds.
+        let SeedRecord {
+            id,
+            label,
+            mark,
+            secret: _,
+            made_here,
+            subs,
+        } = self;
+        SeedRecord {
+            id: *id,
+            label: label.clone(),
+            mark: *mark,
+            secret: None,
+            made_here: *made_here,
+            subs: subs.clone(),
+        }
+    }
+}
+
+/// 16 bytes that name an account's seed, as hex in JSON. No secret: it says
+/// nothing of the seed but whether another is the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SeedMark(#[serde(with = "hex_bytes")] pub [u8; 16]);
+
+/// The keys under one number of an account: 0 for the account itself, 1 and
+/// up for its sub-accounts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubAccount {
+    pub index: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The Ed25519 key at `m/44'/501'/index'/0'`.
+    pub ed25519: Pubkey,
+    /// The public key of each post-quantum scheme, made once, when Vector is
+    /// offered, so nothing has to derive them again to list them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vector_keys: Vec<SchemeKey>,
+    /// The kinds ever added here on this device. It never shrinks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<SeedKind>,
+    /// The kinds closed on chain from this device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<SeedKind>,
+    /// The kind that acts, and whose address is given, when this number is
+    /// chosen. `None`, or a kind not added, is the Key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<SeedKind>,
+}
+
+/// A public key of one scheme.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemeKey {
+    pub scheme: SchemeId,
+    pub key: PublicBytes,
+}
+
+/// A wallet an account, or one of its sub-accounts, can have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SeedKind {
+    /// Its Ed25519 key.
+    Key,
+    /// That key's programmatic signer.
+    Signer,
+    /// A Vector wallet of one scheme.
+    Vector { scheme: SchemeId },
+}
+
+/// Where a wallet made from an account came from: which account, and which
+/// number under it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedSource {
+    pub seed: SeedId,
+    /// 0 for the account's own keys.
+    pub sub: u32,
+    /// The Ed25519 path, when it is not `m/44'/501'/sub'/0'`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn record() -> SeedRecord {
+        SeedRecord {
+            id: SeedId([0x11; 16]),
+            label: "Treasury".into(),
+            mark: SeedMark([0xa1; 16]),
+            secret: Some(SecretBytes(vec![0x5e; 64])),
+            made_here: true,
+            subs: vec![
+                SubAccount {
+                    index: 0,
+                    label: None,
+                    ed25519: Pubkey::new_from_array([3; 32]),
+                    vector_keys: vec![SchemeKey {
+                        scheme: SchemeId::Falcon512,
+                        key: PublicBytes(vec![1, 2, 3]),
+                    }],
+                    opened: vec![
+                        SeedKind::Key,
+                        SeedKind::Signer,
+                        SeedKind::Vector {
+                            scheme: SchemeId::Xmss,
+                        },
+                    ],
+                    closed: vec![SeedKind::Vector {
+                        scheme: SchemeId::MlDsa44,
+                    }],
+                    default: Some(SeedKind::Signer),
+                },
+                SubAccount {
+                    index: 1,
+                    label: Some("Payroll".into()),
+                    ed25519: Pubkey::new_from_array([4; 32]),
+                    vector_keys: Vec::new(),
+                    opened: Vec::new(),
+                    closed: Vec::new(),
+                    default: None,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn an_account_is_stored_under_these_names_and_read_back() {
+        let seed = record();
+        let saved = serde_json::to_value(&seed).unwrap();
+        let ed25519 = serde_json::to_value(Pubkey::new_from_array([3; 32])).unwrap();
+        let ed25519_1 = serde_json::to_value(Pubkey::new_from_array([4; 32])).unwrap();
+        assert_eq!(
+            saved,
+            json!({
+                "id": "11111111111111111111111111111111",
+                "label": "Treasury",
+                "mark": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "secret": serde_json::to_value(SecretBytes(vec![0x5e; 64])).unwrap(),
+                "madeHere": true,
+                "subs": [
+                    {
+                        "index": 0,
+                        "ed25519": ed25519,
+                        "vectorKeys": [{ "scheme": "falcon512", "key": "AQID" }],
+                        "opened": [
+                            { "type": "key" },
+                            { "type": "signer" },
+                            { "type": "vector", "scheme": "xmss" }
+                        ],
+                        "closed": [{ "type": "vector", "scheme": "mlDsa44" }],
+                        "default": { "type": "signer" }
+                    },
+                    { "index": 1, "label": "Payroll", "ed25519": ed25519_1 }
+                ]
+            })
+        );
+        let back: SeedRecord = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, seed);
+    }
+
+    #[test]
+    fn what_is_empty_is_left_out_and_reads_back_empty() {
+        let mut seed = record();
+        seed.secret = None;
+        seed.made_here = false;
+        seed.subs.clear();
+        let saved = serde_json::to_value(&seed).unwrap();
+        assert_eq!(
+            saved,
+            json!({
+                "id": "11111111111111111111111111111111",
+                "label": "Treasury",
+                "mark": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            })
+        );
+        assert_eq!(serde_json::from_value::<SeedRecord>(saved).unwrap(), seed);
+    }
+
+    #[test]
+    fn a_source_is_stored_under_these_names_and_read_back() {
+        let source = SeedSource {
+            seed: SeedId([0x22; 16]),
+            sub: 3,
+            path: Some("m/44'/501'/3'".into()),
+        };
+        let saved = serde_json::to_value(&source).unwrap();
+        assert_eq!(
+            saved,
+            json!({
+                "seed": "22222222222222222222222222222222",
+                "sub": 3,
+                "path": "m/44'/501'/3'"
+            })
+        );
+        assert_eq!(serde_json::from_value::<SeedSource>(saved).unwrap(), source);
+        let plain = SeedSource {
+            path: None,
+            ..source
+        };
+        let saved = serde_json::to_value(&plain).unwrap();
+        assert_eq!(
+            saved,
+            json!({ "seed": "22222222222222222222222222222222", "sub": 3 })
+        );
+        assert_eq!(serde_json::from_value::<SeedSource>(saved).unwrap(), plain);
+    }
+
+    #[test]
+    fn every_kind_is_named_and_read_back() {
+        let mut kinds = vec![
+            (SeedKind::Key, json!({ "type": "key" })),
+            (SeedKind::Signer, json!({ "type": "signer" })),
+        ];
+        for scheme in SchemeId::ALL {
+            let name = serde_json::to_value(scheme).unwrap();
+            assert!(name.is_string(), "a scheme is written by name: {name}");
+            kinds.push((
+                SeedKind::Vector { scheme },
+                json!({ "type": "vector", "scheme": name }),
+            ));
+        }
+        for (kind, json) in kinds {
+            assert_eq!(serde_json::to_value(kind).unwrap(), json);
+            assert_eq!(serde_json::from_value::<SeedKind>(json).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn an_account_without_its_secret_keeps_the_rest_and_prints_no_seed() {
+        let seed = record();
+        let shown = format!("{seed:?}");
+        assert!(
+            shown.contains("redacted") && !shown.contains("94, 94"),
+            "{shown}"
+        );
+
+        let copy = seed.without_secret();
+        assert_eq!(copy.secret, None);
+        assert_eq!(
+            SeedRecord {
+                secret: seed.secret.clone(),
+                ..copy.clone()
+            },
+            seed
+        );
+        let text = serde_json::to_string(&copy).unwrap();
+        let secret = serde_json::to_string(&SecretBytes(vec![0x5e; 64])).unwrap();
+        assert!(!text.contains(secret.trim_matches('"')), "{text}");
+    }
+}

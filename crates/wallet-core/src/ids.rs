@@ -26,6 +26,32 @@ impl std::fmt::Display for WalletId {
     }
 }
 
+/// 16-byte id of an account: a recovery phrase kept once in the vault.
+/// Stored as hex in JSON, as a [`WalletId`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SeedId(#[serde(with = "hex_bytes")] pub [u8; 16]);
+
+impl SeedId {
+    pub fn new() -> Self {
+        let mut bytes = [0u8; 16];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
+        Self(bytes)
+    }
+}
+
+impl Default for SeedId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Display for SeedId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&hex::encode(self.0))
+    }
+}
+
 pub(crate) mod pubkey_string {
     use serde::{Deserialize, Deserializer, Serializer};
     use solana_pubkey::Pubkey;
@@ -104,7 +130,8 @@ pub(crate) mod option_pubkey_string {
     }
 }
 
-mod hex_bytes {
+/// 16 bytes, as hex text.
+pub(crate) mod hex_bytes {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(bytes: &[u8; 16], serializer: S) -> Result<S::Ok, S::Error> {
@@ -116,7 +143,7 @@ mod hex_bytes {
         let v = hex::decode(&s).map_err(serde::de::Error::custom)?;
         let arr: [u8; 16] = v
             .try_into()
-            .map_err(|_| serde::de::Error::custom("wallet id must be 16 bytes"))?;
+            .map_err(|_| serde::de::Error::custom("expected 16 bytes"))?;
         Ok(arr)
     }
 }

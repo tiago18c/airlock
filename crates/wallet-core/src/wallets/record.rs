@@ -1,6 +1,7 @@
 use crate::ids::WalletId;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use crate::wallets::hardware::{DeviceSeen, HardwareVendor};
+use crate::wallets::seeds::SeedSource;
 use crate::wallets::squads::{Squad, SquadsProgram};
 use crate::wallets::vector::SchemeId;
 use base64::Engine;
@@ -16,6 +17,10 @@ pub struct WalletRecord {
     pub label: String,
     pub tags: BTreeSet<String>,
     pub kind: WalletKind,
+    /// The account this wallet was made from, and the number under it. `None`
+    /// for a standalone wallet. The record keeps its own key either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SeedSource>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +159,14 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
+fn is_empty_secret(value: &SecretString) -> bool {
+    value.0.is_empty()
+}
+
+fn no_secret() -> SecretString {
+    SecretString(String::new())
+}
+
 /// The program behind a programmatic signer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", rename_all = "camelCase")]
@@ -211,6 +224,9 @@ pub enum Protocol {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyPhrase {
+    /// Empty when the wallet was made from an account, whose seed the next
+    /// keys come from.
+    #[serde(default = "no_secret", skip_serializing_if = "is_empty_secret")]
     pub words: SecretString,
     /// The number of the key that signs now.
     pub index: u32,
@@ -327,6 +343,7 @@ impl WalletRecord {
             id: WalletId::new(),
             label: label.into(),
             tags: BTreeSet::new(),
+            source: None,
             kind: WalletKind::Offline {
                 pubkey,
                 fee_payer: None,
@@ -349,6 +366,7 @@ impl WalletRecord {
             id: WalletId::new(),
             label: label.into(),
             tags: BTreeSet::new(),
+            source: None,
             kind: WalletKind::Hardware {
                 vendor,
                 pubkey,
@@ -371,6 +389,7 @@ impl WalletRecord {
             id: WalletId::new(),
             label: label.into(),
             tags: BTreeSet::new(),
+            source: None,
             kind: WalletKind::Keypair {
                 secret_seed: SecretBytes(secret_seed.to_vec()),
                 pubkey,
@@ -397,6 +416,7 @@ impl WalletRecord {
             id: WalletId::new(),
             label: label.into(),
             tags: BTreeSet::new(),
+            source: None,
             kind: WalletKind::Seed {
                 mnemonic: SecretString(mnemonic.into()),
                 passphrase,
@@ -417,6 +437,7 @@ impl WalletRecord {
             id: WalletId::new(),
             label: label.into(),
             tags: BTreeSet::new(),
+            source: None,
             kind: WalletKind::Programmatic {
                 protocol: Protocol::Ed25519Signer {
                     authority,
@@ -440,6 +461,7 @@ impl WalletRecord {
             id: WalletId::new(),
             label: label.into(),
             tags: BTreeSet::new(),
+            source: None,
             kind: WalletKind::Programmatic {
                 protocol: Protocol::Vector {
                     scheme,
@@ -467,6 +489,7 @@ impl WalletRecord {
             id: WalletId::new(),
             label: label.into(),
             tags: BTreeSet::new(),
+            source: None,
             kind: WalletKind::Squads {
                 program: squad.program,
                 multisig: squad.address,

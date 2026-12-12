@@ -10,12 +10,24 @@ use zeroize::Zeroize;
 
 /// What a vault holds. Its shape has a number, sealed in with it.
 ///
-/// A vault whose number is not this build's is refused whole, before any of
-/// it is read as `Self`. Nothing reads two shapes: when the shape changes,
-/// the number goes up and older vaults stop opening, with an error that says
-/// that is why.
+/// When the shape changes, the number goes up. A vault of a number from
+/// [`READS`](Self::READS) up to [`FORMAT`](Self::FORMAT) is read as `Self`,
+/// and one older than `FORMAT` is brought up to it by
+/// [`upgrade`](Self::upgrade) and saved at once. An older format is read only
+/// to bring it up to the current one: nothing is ever written in an older
+/// shape. A vault of any other number, older or newer, is refused whole,
+/// before any of it is read, with an error that says that is why.
 pub trait Document: Serialize + DeserializeOwned + Default {
+    /// The number of the shape this build writes.
     const FORMAT: u32;
+    /// The oldest number this shape still reads. Unless a shape says
+    /// otherwise, only its own.
+    const READS: u32 = Self::FORMAT;
+
+    /// Bring a document read from format `from`, where
+    /// `READS <= from < FORMAT`, up to the current one. Called once, by the
+    /// unlock that read it, before the vault is saved in the current format.
+    fn upgrade(&mut self, _from: u32) {}
 }
 
 /// What is sealed: the document and the number of its shape.
@@ -101,7 +113,7 @@ impl<D: Document> Unlocking<D> {
         let mut unsealed = open_or_backup(password, &self.file, self.backup.as_deref())?;
         let opened = open::<D>(&unsealed.plaintext);
         unsealed.plaintext.zeroize();
-        let data = opened?;
+        let (data, upgraded) = opened?;
         // One that cannot be made now is tried at the next unlock.
         let stronger = unsealed
             .key
@@ -113,6 +125,7 @@ impl<D: Document> Unlocking<D> {
             key: unsealed.key,
             stronger,
             damaged: unsealed.from_backup.then_some(self.file),
+            upgraded,
         })
     }
 }
@@ -122,16 +135,19 @@ impl<D: Document> Unlocking<D> {
     /// [`Vault::seal_key_bytes`] gave it and a platform's secure hardware kept
     /// it. No key is derived, so it takes no time. A damaged file is not
     /// opened from its backup, and a vault below the current cost is not
-    /// raised: both wait for the password.
+    /// raised: both wait for the password. A vault of an older format is
+    /// upgraded, as with the password.
     pub fn open_with_key(self, key: &SealKey) -> Result<Unlocked<D>, VaultError> {
         let mut unsealed = open_with_key(key, &self.file)?;
         let opened = open::<D>(&unsealed.plaintext);
         unsealed.plaintext.zeroize();
+        let (data, upgraded) = opened?;
         Ok(Unlocked {
-            data: opened?,
+            data,
             key: unsealed.key,
             stronger: None,
             damaged: None,
+            upgraded,
         })
     }
 }
@@ -144,6 +160,9 @@ pub struct Unlocked<D> {
     stronger: Option<SealKey>,
     /// What the file held, when it was damaged and its backup opened instead.
     damaged: Option<Vec<u8>>,
+    /// It was of an older format, and [`Document::upgrade`] brought it up to
+    /// the current one, so it is saved.
+    upgraded: bool,
 }
 
 /// What changing a password needs from the store, read without either password.
@@ -282,7 +301,8 @@ impl<S: VaultStore, D: Document> Vault<S, D> {
     /// A file that turned out damaged was opened from the backup the store keeps
     /// of the save before: the damaged bytes are set aside, the file is written
     /// whole again, and [`take_recovered`](Self::take_recovered) says so. A vault
-    /// below the current cost is raised to it.
+    /// of an older format, upgraded on the way in, is saved in the current one.
+    /// A vault below the current cost is raised to it.
     pub fn finish_unlock(&mut self, unlocked: Unlocked<D>) -> bool {
         if self.open.is_some() {
             return false;
@@ -292,12 +312,17 @@ impl<S: VaultStore, D: Document> Vault<S, D> {
             key,
             stronger,
             damaged,
+            upgraded,
         } = unlocked;
         self.open = Some(Open { data, key });
         if let Some(bytes) = damaged {
             self.recovered = true;
             // What is open is right, and the next save tries again.
             let _ = self.store.set_aside(&bytes);
+            let _ = self.save();
+        } else if upgraded {
+            // The store keeps what was there as its backup. When the save
+            // fails, the next unlock reads the older format and upgrades again.
             let _ = self.save();
         }
         if let Some(stronger) = stronger {
@@ -384,18 +409,24 @@ impl<S: VaultStore, D: Document> Vault<S, D> {
     }
 }
 
-/// Read a decrypted vault as `D`, or say that it is of another shape.
-fn open<D: Document>(json: &[u8]) -> Result<D, VaultError> {
+/// Read a decrypted vault as `D`, or say that it is of a shape `D` does not
+/// read. One of an older format `D` still reads is upgraded, and the answer
+/// says so.
+fn open<D: Document>(json: &[u8]) -> Result<(D, bool), VaultError> {
     let serde = |e: serde_json::Error| VaultError::Serde(e.to_string());
     let Format { format: found } = serde_json::from_slice(json).map_err(serde)?;
-    if found != D::FORMAT {
+    if !(D::READS..=D::FORMAT).contains(&found) {
         return Err(VaultError::OtherFormat {
             found,
             expected: D::FORMAT,
         });
     }
-    let sealed: Sealed<D> = serde_json::from_slice(json).map_err(serde)?;
-    Ok(sealed.document)
+    let Sealed { mut document } = serde_json::from_slice::<Sealed<D>>(json).map_err(serde)?;
+    let upgraded = found < D::FORMAT;
+    if upgraded {
+        document.upgrade(found);
+    }
+    Ok((document, upgraded))
 }
 
 impl<S: VaultStore, D: Document + Clone> Vault<S, D> {
@@ -437,6 +468,129 @@ mod tests {
 
     impl Document for OldNotes {
         const FORMAT: u32 = 2;
+    }
+
+    /// The notes in the next shape, which still reads the one before.
+    #[derive(Clone, Default, Serialize, Deserialize)]
+    struct TitledNotes {
+        lines: Vec<String>,
+        #[serde(default)]
+        title: String,
+        /// The format of each upgrade that ran, in order.
+        #[serde(default)]
+        upgrades: Vec<u32>,
+    }
+
+    impl Document for TitledNotes {
+        const FORMAT: u32 = 4;
+        const READS: u32 = 3;
+
+        fn upgrade(&mut self, from: u32) {
+            self.upgrades.push(from);
+            self.title = format!("{} lines", self.lines.len());
+        }
+    }
+
+    /// A `Notes` vault, format 3, holding "Bob". Locked.
+    fn notes_vault(
+        store: &std::sync::Arc<MemoryStore>,
+    ) -> Vault<std::sync::Arc<MemoryStore>, Notes> {
+        let mut vault: Vault<_, Notes> = Vault::new(store.clone());
+        vault.create("pw").unwrap();
+        vault
+            .change(|notes| notes.lines.push("Bob".into()))
+            .unwrap();
+        vault.lock();
+        vault
+    }
+
+    /// The vault is format 4 now: a format 3 build refuses it.
+    fn assert_saved_as_format_4(store: &std::sync::Arc<MemoryStore>) {
+        let mut older: Vault<_, Notes> = Vault::new(store.clone());
+        assert!(matches!(
+            older.unlock("pw"),
+            Err(VaultError::OtherFormat {
+                found: 4,
+                expected: 3
+            })
+        ));
+    }
+
+    #[test]
+    fn an_older_format_it_still_reads_is_upgraded_once_and_saved() {
+        let store = std::sync::Arc::new(MemoryStore::new());
+        drop(notes_vault(&store));
+
+        let mut vault: Vault<_, TitledNotes> = Vault::new(store.clone());
+        vault.unlock("pw").unwrap();
+        let data = vault.data().unwrap();
+        assert_eq!(data.lines, ["Bob"]);
+        assert_eq!(data.title, "1 lines");
+        assert_eq!(data.upgrades, [3]);
+        assert!(!vault.take_recovered());
+        assert_saved_as_format_4(&store);
+
+        // What is stored is the new format, so a second unlock upgrades nothing
+        // and saves nothing.
+        vault.lock();
+        let file = store.load().unwrap();
+        vault.unlock("pw").unwrap();
+        assert_eq!(vault.data().unwrap().upgrades, [3]);
+        assert_eq!(store.load().unwrap(), file);
+    }
+
+    #[test]
+    fn an_upgrade_that_cannot_be_saved_opens_and_is_done_again_at_the_next_unlock() {
+        let store = std::sync::Arc::new(MemoryStore::new());
+        drop(notes_vault(&store));
+        let file = store.load().unwrap();
+
+        store.refuse_saves(true);
+        let mut vault: Vault<_, TitledNotes> = Vault::new(store.clone());
+        vault.unlock("pw").unwrap();
+        assert_eq!(vault.data().unwrap().upgrades, [3]);
+        assert_eq!(store.load().unwrap(), file);
+
+        store.refuse_saves(false);
+        vault.lock();
+        vault.unlock("pw").unwrap();
+        assert_eq!(vault.data().unwrap().upgrades, [3]);
+        assert_saved_as_format_4(&store);
+    }
+
+    #[test]
+    fn a_format_older_than_it_reads_is_refused() {
+        let store = std::sync::Arc::new(MemoryStore::new());
+        let mut old: Vault<_, OldNotes> = Vault::new(store.clone());
+        old.create("pw").unwrap();
+        let sealed = store.load().unwrap().unwrap();
+
+        let mut vault: Vault<_, TitledNotes> = Vault::new(store.clone());
+        assert!(matches!(
+            vault.unlock("pw"),
+            Err(VaultError::OtherFormat {
+                found: 2,
+                expected: 4
+            })
+        ));
+        assert!(!vault.is_unlocked());
+        assert_eq!(store.load().unwrap().unwrap(), sealed);
+    }
+
+    #[test]
+    fn the_key_kept_from_an_unlock_upgrades_too() {
+        let store = std::sync::Arc::new(MemoryStore::new());
+        let mut notes = notes_vault(&store);
+        notes.unlock("pw").unwrap();
+        let kept = notes.seal_key_bytes().unwrap();
+        notes.lock();
+
+        let mut vault: Vault<_, TitledNotes> = Vault::new(store.clone());
+        let key = SealKey::from_bytes(&kept).unwrap();
+        let opened = vault.begin_unlock().unwrap().open_with_key(&key).unwrap();
+        assert!(vault.finish_unlock(opened));
+        assert_eq!(vault.data().unwrap().upgrades, [3]);
+        assert_saved_as_format_4(&store);
     }
 
     fn cost_of(file: &[u8]) -> (u64, u64) {
