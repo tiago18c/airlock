@@ -62,8 +62,8 @@ pub use advance::{
 };
 pub use digest::{advance_message, demoted_writable, signed_nonce};
 pub use instructions::{
-    advance, close, initialize, initialize_mldsa44, multi_passthrough, passthrough,
-    passthrough_fits, rotation, rotation_message, verify_data, withdraw, AdvanceEntry,
+    account_passthrough, advance, close, initialize, initialize_mldsa44, multi_passthrough,
+    passthrough, passthrough_fits, rotation, rotation_message, verify_data, withdraw, AdvanceEntry,
     MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS, MAX_PASSTHROUGH_SIGNERS, PENDING_MESSAGE,
 };
 pub use keys::{
@@ -108,6 +108,9 @@ pub const PROGRAM_ID: Pubkey = vector_core::PROGRAM_ID;
 
 /// The first byte of an `Advance`'s data.
 pub const ADVANCE_DISCRIMINATOR: u8 = vector_core::ADVANCE_DISCRIMINATOR;
+
+/// The first byte, and all, of a `Close`'s data.
+pub const CLOSE_DISCRIMINATOR: u8 = vector_core::CLOSE_DISCRIMINATOR;
 
 /// Bytes of an `Advance`'s data: the discriminator, then `valid_until` (a
 /// slot, u64 little-endian), and nothing else.
