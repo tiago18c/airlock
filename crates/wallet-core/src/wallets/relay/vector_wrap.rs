@@ -30,7 +30,7 @@
 //! ([`wrap_close`]), built here whole, with nothing from a site in it.
 
 use super::*;
-use crate::tx::builder::{compile_message, DEFAULT_CU_PER_INSTRUCTION};
+use crate::tx::builder::compile_message;
 use crate::tx::decode::TxBudget;
 use crate::wallets::programmatic::ED25519_SIGNER_PROGRAM_ID;
 use crate::wallets::vector::{
@@ -44,6 +44,13 @@ use solana_instruction::Instruction;
 /// the calls it makes, and deriving each wallet's system PDA (about 1,500).
 /// What runs inside is counted in the stated limit.
 pub const PASSTHROUGH_CU: u32 = 5_000;
+
+/// Compute units a close asks for besides its signature's and its
+/// `Passthrough`'s: what the program's `Close` takes to empty the account
+/// into the receiver. A whole close was measured on the deployed programs
+/// at 7.0K CU for Ed25519, 38.4K for Winternitz, 40.0K for XMSS, 177K for
+/// Falcon-512 and 262K for ML-DSA-44, each under what this limit asks.
+pub const CLOSE_CU: u32 = 5_000;
 
 /// A Vector account a transaction may be wrapped for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,8 +255,8 @@ pub fn wrap_for_vector(
 /// `blockhash`; the `Verify` names the message at `wrap.nonce`, with
 /// `wrap.next_key` (a Winternitz account's new key, an XMSS account's key
 /// at the leaf after the one it signs with); valid as [`valid_until`] of
-/// `slot` says; and the compute limit of one instruction, plus the
-/// signature's and the `Passthrough`'s.
+/// `slot` says; and a compute limit of [`CLOSE_CU`], plus the signature's
+/// and the `Passthrough`'s.
 ///
 /// Only this builds a `Passthrough` that runs as an account. What a site
 /// sends is wrapped by [`wrap_for_vector`], which signs only as a wallet's
@@ -274,8 +281,7 @@ pub fn wrap_close(
     let inner = close(wrap.scheme, &wrap.key, &receiver)?;
     let body = vec![account_passthrough(wrap.scheme, &wrap.key, &[inner])?];
     let instructions = authorize(&[wrap], body, relay_payer, slot)?;
-    // What a transaction of the one `Close` would state by default.
-    let limit = compute_limit(DEFAULT_CU_PER_INSTRUCTION, &[wrap], 1);
+    let limit = compute_limit(CLOSE_CU, &[wrap], 1);
     let config = TxBudget::default().rebuilt_config(limit);
     Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
 }

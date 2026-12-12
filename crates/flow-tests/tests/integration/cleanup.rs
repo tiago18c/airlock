@@ -39,8 +39,8 @@ fn plant_accounts(chain: &mut Chain, owner: &Pubkey) -> Vec<Pubkey> {
         .collect()
 }
 
-/// The accounts as `cleanup::read` gives them. The local node does not list
-/// token accounts by owner, so they are read one by one.
+/// The accounts as `cleanup::read` gives them, read one by one so each test
+/// says exactly which are there.
 fn held(chain: &Chain, accounts: &[Pubkey]) -> Vec<Held> {
     accounts
         .iter()

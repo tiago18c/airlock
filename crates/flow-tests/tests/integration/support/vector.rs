@@ -270,6 +270,19 @@ impl Desk {
         }
     }
 
+    /// Create the account of `wallet` again once it is closed, as anyone may,
+    /// and fund its address with one SOL.
+    pub fn create_again(&self, wallet: WalletId) {
+        let settings = self
+            .wallets
+            .iter()
+            .find(|w| w.id == wallet)
+            .and_then(|w| w.kind.vector_settings())
+            .unwrap();
+        let (scheme, key) = (settings.scheme, settings.key.to_vec());
+        self.init_vector(scheme, &key);
+    }
+
     /// Create the account of `key` as the Wallets screen does, through the
     /// app's flow, and fund the wallet's address, its system PDA, with one
     /// SOL. Gives the account, then the address.

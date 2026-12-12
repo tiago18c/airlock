@@ -8,9 +8,10 @@ use crate::support::{logs, Chain, Landed, SOL};
 use solana_pubkey::Pubkey;
 use std::sync::Mutex;
 use wallet_core::vector::{
-    address, advance, advance_message, close, initialize_mldsa44, multi_passthrough, new_held_key,
-    rewrite_passthrough, system_pda, verify, xmss_next_key, AdvanceEntry, SchemeId, VectorAccount,
-    VectorError, VectorSigner, MLDSA44_SCRATCH_LEN, NEVER_EXPIRES, PENDING_MESSAGE, PROGRAM_ID,
+    account_passthrough, address, advance, advance_message, close, initialize_mldsa44,
+    multi_passthrough, new_held_key, system_pda, verify, xmss_next_key, AdvanceEntry, SchemeId,
+    VectorAccount, VectorError, VectorSigner, MLDSA44_SCRATCH_LEN, NEVER_EXPIRES, PENDING_MESSAGE,
+    PROGRAM_ID,
 };
 use wallet_core::{
     apply_local_signatures, compile_v1_budget, decode_v1_transaction, Authority, ComputeBudgetSpec,
@@ -131,7 +132,7 @@ enum RunsAs {
     /// The wallet's address, each account's system PDA: what the app builds.
     Wallet,
     /// The Vector account itself, which only its own `Close` and `Withdraw`
-    /// take. The app never builds it.
+    /// take. The app builds it only around a `Close`.
     Account,
 }
 
@@ -180,14 +181,12 @@ fn instructions_as(
         .collect();
     let passthrough = match runs_as {
         RunsAs::Wallet => multi_passthrough(&signers, inner).unwrap(),
+        // What `wrap_close` builds around a `Close`.
         RunsAs::Account => {
-            // The flag after the signer count says what each signs as: 0
-            // the account, 1 its system PDA. Written with none carried,
-            // then rewritten to carry `inner`, so the accounts that now
-            // sign are left for the program to sign for.
-            let mut empty = multi_passthrough(&signers, &[]).unwrap();
-            empty.data[2..2 + signers.len()].fill(0);
-            rewrite_passthrough(&empty, inner).unwrap()
+            let [(scheme, key)] = signers.as_slice() else {
+                panic!("one account signs as itself at a time");
+            };
+            account_passthrough(*scheme, key, inner).unwrap()
         }
     };
     built.push(passthrough);
