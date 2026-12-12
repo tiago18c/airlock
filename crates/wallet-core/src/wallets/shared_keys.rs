@@ -549,8 +549,11 @@ impl VaultData {
                 let id = self
                     .seed_wallet(seed, sub, one.kind)
                     .ok_or(RosterError::NoSuchSeed)?;
-                if let Some(wallet) = self.wallets.iter_mut().find(|wallet| wallet.id == id) {
-                    wallet.kind.set_fee_payer(fee_payer);
+                // With none chosen, it keeps the one the account gave it.
+                if fee_payer.is_some() {
+                    if let Some(wallet) = self.wallets.iter_mut().find(|wallet| wallet.id == id) {
+                        wallet.kind.set_fee_payer(fee_payer);
+                    }
                 }
                 id
             } else {
