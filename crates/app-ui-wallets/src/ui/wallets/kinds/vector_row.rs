@@ -314,8 +314,8 @@ pub(super) fn VectorFacts(
                 span { "{scheme.label()}" }
             }
             p { class: "wallet-fact",
-                span { class: "muted", "Key" }
-                span { class: "mono", "{shown_key}" }
+                span { class: "muted", title: "{scheme.shown_key_is()}", "{key_fact_name(scheme)}" }
+                span { class: "mono key-hash-text", title: "{scheme.shown_key_is()}", "{shown_key}" }
             }
             p { class: "wallet-fact",
                 span { class: "muted", "Signs with" }
@@ -658,4 +658,16 @@ fn leaves_left(account: &VectorAccount) -> Option<u32> {
     account
         .next_leaf()
         .map(|next| XMSS_LEAVES.saturating_sub(next))
+}
+
+/// The name of the line that shows a key by [`SchemeId::show_key`]: "Key"
+/// for an Ed25519 key, which is shown as itself, and what is shown for any
+/// other.
+pub(in crate::ui) fn key_fact_name(scheme: SchemeId) -> &'static str {
+    match scheme {
+        SchemeId::Ed25519 => "Key",
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Winternitz | SchemeId::Xmss => {
+            "Key's SHA-256"
+        }
+    }
 }

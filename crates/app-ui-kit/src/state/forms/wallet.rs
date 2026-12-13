@@ -269,7 +269,7 @@ mod tests {
             .iter()
             .map(|wallet| wallet.label.as_str())
             .collect();
-        assert_eq!(labels, ["Treasury · Key", "Treasury 2 · Key"]);
+        assert_eq!(labels, ["Treasury · Ed25519", "Treasury 2 · Ed25519"]);
         window.kit.core.with_wallets(|data| {
             for wallet in &data.unwrap().wallets {
                 assert!(matches!(

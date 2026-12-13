@@ -117,7 +117,7 @@ pub(in crate::ui) fn DefaultModal(
             div { class: "modal", onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Default wallet of {name}" }
-                    p { class: "lede", "The default wallet is the one that acts, and whose address is given, when this is chosen. It is the Key until another is chosen." }
+                    p { class: "lede", "The default wallet is the one that acts, and whose address is given, when this is chosen. It is the wallet of its Ed25519 key until another is chosen." }
                     div { class: "seed-default-list", role: "radiogroup", aria_label: "Default wallet",
                         for (kind, wallet) in number.kinds.clone() {
                             label { class: "check", key: "{wallet.id}",

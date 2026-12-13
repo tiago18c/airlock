@@ -1,0 +1,303 @@
+//! A post-quantum key of a number, and the dialog that asks whether to add
+//! its Vector wallet once it is added.
+//!
+//! A key is not a wallet: the chain has no address for it yet, so it has no
+//! balance and no Send, and is never a default wallet. It is shown by the
+//! SHA-256 of its public key, in hex and in full ([`SchemeId::show_key`]):
+//! base58 would read as an address, and SOL sent to one would be lost.
+
+use super::number::{add_wallet, number_name};
+use super::*;
+use std::rc::Rc;
+
+/// `hash` cut in the middle for a phone: its first and last 8 digits.
+pub(in crate::ui) fn short_hash(hash: &str) -> String {
+    match (
+        hash.get(..8),
+        hash.len().checked_sub(8).and_then(|at| hash.get(at..)),
+    ) {
+        (Some(start), Some(end)) if hash.len() > 20 => format!("{start}…{end}"),
+        _ => hash.to_string(),
+    }
+}
+
+/// A key's hash with what it is, and a copy button that copies all of it.
+#[component]
+fn KeyHash(scheme: SchemeId, public: Vec<u8>, #[props(default)] full: bool) -> Element {
+    let phone = crate::ui::use_phone_layout();
+    let hash = scheme.show_key(&public);
+    let shown = if phone && !full {
+        short_hash(&hash)
+    } else {
+        hash.clone()
+    };
+    let what = scheme.shown_key_is();
+    rsx! {
+        div { class: "addr-full key-hash",
+            span { class: "key-hash-label", title: "{what}. It is no address: nothing can be sent to it.", "SHA-256" }
+            code { class: "mono", title: "{what}: {hash}", "{shown}" }
+            CopyButton { text: hash.clone(), label: "Copy the SHA-256 of its public key" }
+        }
+    }
+}
+
+/// A post-quantum key added at a number: its scheme as its chip, the
+/// SHA-256 of its public key, and where Vector wallets are offered and its
+/// Vector wallet is not here, a button that adds it.
+#[component]
+pub(in crate::ui) fn KeyRow(
+    seed: SeedId,
+    account_label: String,
+    index: u32,
+    scheme: SchemeId,
+    public: Vec<u8>,
+    /// Its Vector wallet is here.
+    vector: bool,
+    /// Its Vector wallet was closed from here, and is not added again.
+    closed: bool,
+    /// This device holds the account's seed.
+    held: bool,
+) -> Element {
+    let session = use_context::<Session>();
+    let work = use_context::<SeedWork>();
+    let network = crate::state::use_network();
+    let locked = !session.is_unlocked();
+    let kind = SeedKind::Vector { scheme };
+    let offered = kinds_offered(session.vector_offered()).contains(&kind);
+    let busy = (work.adding)().contains_key(&(seed, index));
+    let name = format!(
+        "{} key of {}",
+        scheme.label(),
+        number_name(&account_label, index)
+    );
+    let hex_key = hex::encode(&public);
+    let can_add = offered && !vector && !closed && held && !locked;
+    let label = account_label.clone();
+    let add_vector = move |_| {
+        add_wallet(session, work, network, seed, label.clone(), index, kind);
+    };
+    let remove = move |_| {
+        let at = (seed, index);
+        work.set_error(at, None);
+        if let Err(err) = session.remove_key(seed, index, scheme) {
+            work.set_error(at, Some(crate::actions::sentence(err)));
+        }
+    };
+    let items = move |(class, role): (&'static str, Option<&'static str>)| {
+        let hex_key = hex_key.clone();
+        rsx! {
+            button { class,
+                role,
+                title: "Copy the whole public key, in hex: what a Vector wallet's \"A key held elsewhere\" takes",
+                onclick: move |_| {
+                    let _ = app_ui_kit::platform::copy_text(&hex_key);
+                },
+                Icon { glyph: Glyph::Copy }
+                span { "Copy public key" }
+            }
+            if held && !locked {
+                button { class: "{class} danger",
+                    role,
+                    disabled: vector,
+                    title: if vector {
+                        "Its Vector wallet is here. Remove that wallet first."
+                    } else {
+                        "Remove this key from this device. It can be added again from the same recovery phrase, and is the same key."
+                    },
+                    onclick: remove,
+                    Icon { glyph: Glyph::Trash }
+                    span { "Remove key" }
+                }
+            }
+        }
+    };
+    rsx! {
+        li { class: "wallet-row wallet-compact key-row", aria_label: "{name}",
+            div { class: "compact-line",
+                div { class: "compact-id",
+                    div { class: "compact-tags",
+                        span { class: "chip kind", title: "{name}", "{scheme.label()}" }
+                    }
+                    KeyHash { scheme, public: public.clone() }
+                }
+                div { class: "compact-end",
+                    div { class: "btn-row wallet-side",
+                        if can_add {
+                            button { class: "sm",
+                                r#type: "button",
+                                disabled: busy,
+                                title: "Add the Vector wallet of this key: an account on chain that it controls",
+                                onclick: add_vector,
+                                "Add Vector wallet"
+                            }
+                        }
+                        RowMenu { title: name.clone(), items }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the chain had at the Vector wallet's address of a key, in a
+/// sentence, from a read of its number. `None` when the read says nothing
+/// of it.
+pub(in crate::ui) fn chain_sentence(read: &[KindStatus], kind: SeedKind) -> Option<String> {
+    let status = read.iter().find(|status| status.kind == kind)?;
+    let balance = (status.lamports > 0).then(|| crate::ui::format_sol(status.lamports));
+    Some(match &status.vector {
+        Some(VectorState::Ready { leaves_left, .. }) => {
+            let mut words = String::from("Its account is on chain already");
+            if let Some(left) = leaves_left {
+                words.push_str(&format!(", with {left} leaves left"));
+            }
+            if let Some(balance) = balance {
+                words.push_str(&format!(", and its address holds {balance}"));
+            }
+            words.push('.');
+            words
+        }
+        Some(VectorState::Unusable(err)) => {
+            format!("There is an account at its address that this app cannot use: {err}")
+        }
+        Some(VectorState::Absent) | None => match balance {
+            Some(balance) => {
+                format!("Its address holds {balance} already, and its account is not created yet.")
+            }
+            None => "The chain has nothing at its address yet.".to_string(),
+        },
+    })
+}
+
+/// Asked once a post-quantum key is added while Vector wallets are
+/// offered: the key, what a Vector wallet of it is for, what the chain has
+/// where it would be, and Add Vector wallet or Not now. Escape, and a press
+/// outside it, are Not now. Tab stays inside.
+#[component]
+pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
+    let session = use_context::<Session>();
+    let work = use_context::<SeedWork>();
+    let network = crate::state::use_network();
+    let mut focus = use_signal(Vec::<Option<Rc<MountedData>>>::new);
+    let mut at = use_signal(|| 2usize);
+    let KeyAsk {
+        seed,
+        account_label,
+        index,
+        scheme,
+    } = ask.clone();
+    let public = session
+        .seed_sub(seed, index)
+        .and_then(|sub| sub.key(scheme).map(<[u8]>::to_vec));
+    let kind = SeedKind::Vector { scheme };
+    let key: NumberKey = (session.network_key(), seed, index);
+    let read = (work.statuses)().get(&key).cloned();
+    let reading = (work.reading)().contains(&key);
+    let chain = match (network.is_some(), read) {
+        (false, _) => None,
+        (true, Some(StatusRead::Read(found))) => chain_sentence(&found, kind),
+        (true, Some(StatusRead::Failed(why))) => {
+            Some(format!("What the chain has there was not read: {why}"))
+        }
+        (true, None) if reading => Some("Reading what the chain has there…".to_string()),
+        (true, None) => None,
+    };
+    let name = number_name(&account_label, index);
+    let not_now = move |_| work.ask(None);
+    let label = account_label.clone();
+    let add = move |_| {
+        work.ask(None);
+        add_wallet(session, work, network, seed, label.clone(), index, kind);
+    };
+    let mut keep = move |slot: usize, mounted: Rc<MountedData>| {
+        let mut all = focus.write();
+        if all.len() <= slot {
+            all.resize(slot + 1, None);
+        }
+        all[slot] = Some(mounted);
+    };
+    let mut cycle = move |back: bool| {
+        let all: Vec<Rc<MountedData>> = focus.peek().iter().flatten().cloned().collect();
+        if all.is_empty() {
+            return;
+        }
+        let n = all.len();
+        let next = if back {
+            (at() + n - 1) % n
+        } else {
+            (at() + 1) % n
+        };
+        at.set(next);
+        let target = all[next].clone();
+        spawn(async move {
+            let _ = target.set_focus(true).await;
+        });
+    };
+    rsx! {
+        div { class: "modal-backdrop", onclick: move |_| work.ask(None),
+            div { class: "modal vector-ask",
+                role: "dialog",
+                aria_modal: "true",
+                aria_labelledby: "vector-ask-title",
+                onclick: move |evt| evt.stop_propagation(),
+                onkeydown: move |evt: KeyboardEvent| {
+                    if evt.key() == Key::Escape {
+                        evt.prevent_default();
+                        work.ask(None);
+                    } else if evt.key() == Key::Tab {
+                        evt.prevent_default();
+                        cycle(evt.modifiers().shift());
+                    }
+                },
+                div { class: "stack",
+                    h3 { id: "vector-ask-title", "{scheme.label()} key added" }
+                    p { class: "lede",
+                        "The {scheme.label()} key of {name} is added. Adding it made nothing on chain."
+                    }
+                    if let Some(public) = public {
+                        div { class: "vector-ask-key",
+                            span { class: "chip kind", "{scheme.label()}" }
+                            div { class: "addr-full key-hash",
+                                span { class: "key-hash-label", "SHA-256 of its public key" }
+                                code { class: "mono", "{scheme.show_key(&public)}" }
+                                span {
+                                    onmounted: move |evt| keep(0, evt.data()),
+                                    onfocusin: move |_| at.set(0),
+                                    CopyButton { text: scheme.show_key(&public), label: "Copy the SHA-256 of its public key" }
+                                }
+                            }
+                        }
+                    }
+                    p {
+                        "The chain cannot check a {scheme.label()} signature by itself yet. A Vector wallet is an account on chain that this key controls: it holds funds, and this key signs for it."
+                    }
+                    if let Some(chain) = chain {
+                        p { class: "muted", role: "status", "{chain}" }
+                    }
+                    div { class: "btn-row",
+                        button { class: "ghost",
+                            r#type: "button",
+                            onmounted: move |evt| keep(1, evt.data()),
+                            onfocus: move |_| at.set(1),
+                            onclick: not_now,
+                            "Not now"
+                        }
+                        button { class: "primary",
+                            r#type: "button",
+                            onmounted: move |evt| {
+                                let data = evt.data();
+                                keep(2, data.clone());
+                                async move {
+                                    let _ = data.set_focus(true).await;
+                                }
+                            },
+                            onfocus: move |_| at.set(2),
+                            onclick: add,
+                            "Add Vector wallet"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

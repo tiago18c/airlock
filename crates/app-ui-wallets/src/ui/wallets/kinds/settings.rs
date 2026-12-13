@@ -1122,7 +1122,7 @@ pub(in crate::ui) fn WalletDetailsDialog(
                                 }
                                 if let Some((scheme, key, held_by, _)) = vector.clone() {
                                     Fact { name: "Scheme", span { "{scheme.label()}" } }
-                                    Fact { name: "Key", code { class: "mono", "{key}" } }
+                                    Fact { name: super::vector_row::key_fact_name(scheme), code { class: "mono key-hash-text", title: "{scheme.shown_key_is()}", "{key}" } }
                                     FactGroup { name: "On this device" }
                                     Fact { name: "Signs with",
                                         match vector_signer {

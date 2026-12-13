@@ -2,9 +2,11 @@
 //! sub-account, beside multisigs and standalone wallets, in the order they
 //! were added.
 //!
-//! An account is one recovery phrase. Its wallets at number 0 sit right under
-//! its row, then each sub-account (numbers 1 and up) nested once more, each
-//! with a line of the kinds not added yet. Every entry carries a chip that
+//! An account is one recovery phrase. Its keys and wallets at number 0 sit
+//! right under its row, then each sub-account (numbers 1 and up) nested once
+//! more. A number lists its Ed25519 key's wallet, then each post-quantum key
+//! added, each with the wallets that key controls set a step under it; a +
+//! adds the keys and wallets not added yet. Every entry carries a chip that
 //! says what holds it, which the header's filter narrows the list by.
 //!
 //! A wallet one key controls is listed under that key: a programmatic signer
@@ -18,7 +20,7 @@
 use crate::state::session::{Session, WalletSummary};
 use crate::ui::wallets::kinds::ContractWalletRow;
 use crate::ui::wallets::WalletRow;
-use crate::ui::{ActionSheet, Glyph, Icon, PaneMenu};
+use crate::ui::{ActionSheet, CopyButton, Glyph, Icon, PaneMenu};
 use dioxus::prelude::*;
 use std::collections::HashMap;
 use wallet_core::vector::{scheme_offered, signs_here, SchemeId};
@@ -30,6 +32,7 @@ use wallet_flows::seeds::{KindStatus, VectorState};
 
 mod account;
 mod dialogs;
+pub(in crate::ui) mod key_row;
 mod number;
 
 pub(in crate::ui) use account::AccountEntry;
@@ -198,6 +201,89 @@ impl NumberView {
         self.kinds.iter().any(|(added, _)| *added == kind)
     }
 
+    /// The wallet of `kind`, when it is added here.
+    pub(in crate::ui) fn wallet(&self, kind: SeedKind) -> Option<&WalletSummary> {
+        self.kinds
+            .iter()
+            .find(|(added, _)| *added == kind)
+            .map(|(_, wallet)| wallet)
+    }
+
+    /// The public key of `scheme` added here, when it is. Not the Ed25519
+    /// key, which is the Key's.
+    pub(in crate::ui) fn key(&self, scheme: SchemeId) -> Option<&[u8]> {
+        self.sub.as_ref()?.key(scheme)
+    }
+
+    /// What the number's card lists, in its order: the Ed25519 key's
+    /// wallet, then the wallets that key controls (Signer, Vector ·
+    /// Ed25519); then each post-quantum key added, in [`SEED_SCHEMES`]'
+    /// order, each followed by its Vector wallet; then the wallets at paths
+    /// of their own, and the ones its keys control that are not its kinds.
+    /// A wallet a key controls is a step under that key's line, when the
+    /// key's line is there.
+    pub(in crate::ui) fn lines(&self) -> Vec<Line> {
+        let mut out = Vec::new();
+        let mut listed: Vec<SeedKind> = Vec::new();
+        let key = self.wallet(SeedKind::Key).cloned();
+        let under_key = key.is_some();
+        if let Some(wallet) = key {
+            out.push(Line::Wallet {
+                wallet,
+                under_key: false,
+            });
+        }
+        listed.push(SeedKind::Key);
+        for kind in [
+            SeedKind::Signer,
+            SeedKind::Vector {
+                scheme: SchemeId::Ed25519,
+            },
+        ] {
+            listed.push(kind);
+            if let Some(wallet) = self.wallet(kind) {
+                out.push(Line::Wallet {
+                    wallet: wallet.clone(),
+                    under_key,
+                });
+            }
+        }
+        for scheme in SEED_SCHEMES {
+            let key = self.key(scheme);
+            if let Some(key) = key {
+                out.push(Line::Key {
+                    scheme,
+                    key: key.to_vec(),
+                    vector: self.has(SeedKind::Vector { scheme }),
+                });
+            }
+            let kind = SeedKind::Vector { scheme };
+            listed.push(kind);
+            if let Some(wallet) = self.wallet(kind) {
+                out.push(Line::Wallet {
+                    wallet: wallet.clone(),
+                    under_key: key.is_some(),
+                });
+            }
+        }
+        // Any kind not placed above: none today, kept so none is lost.
+        for (kind, wallet) in &self.kinds {
+            if !listed.contains(kind) {
+                out.push(Line::Wallet {
+                    wallet: wallet.clone(),
+                    under_key: false,
+                });
+            }
+        }
+        for wallet in self.paths.iter().chain(&self.controlled) {
+            out.push(Line::Wallet {
+                wallet: wallet.clone(),
+                under_key: false,
+            });
+        }
+        out
+    }
+
     /// The default wallet, when its kind is added.
     pub(in crate::ui) fn default_wallet(&self) -> Option<&WalletSummary> {
         let kind = self.default_kind();
@@ -237,14 +323,38 @@ impl NumberView {
         Some(format!("Acting as {}", acting_as(wallet)))
     }
 
-    /// What the + menu offers: each kind not added, and whether it was
-    /// closed here, which is listed but not added again.
-    pub(in crate::ui) fn to_add(&self, vector: bool) -> Vec<(SeedKind, bool)> {
-        kinds_offered(vector)
-            .into_iter()
-            .filter(|kind| !self.has(*kind))
-            .map(|kind| (kind, self.closed(kind)))
-            .collect()
+    /// What the + menu offers, in its order, each with whether it was
+    /// closed here, which is listed but not added again: first the keys not
+    /// added (each post-quantum scheme, and "Ed25519" where the Ed25519
+    /// key's wallet is not here), then the wallets not added whose key is
+    /// here, the Vector ones only while Vector wallets are offered.
+    pub(in crate::ui) fn to_add(&self, vector: bool) -> Vec<(Addable, bool)> {
+        let mut out = Vec::new();
+        if !self.has(SeedKind::Key) {
+            out.push((Addable::Wallet(SeedKind::Key), false));
+        }
+        for scheme in SEED_SCHEMES {
+            if self.key(scheme).is_none() {
+                out.push((Addable::Key(scheme), false));
+            }
+        }
+        for kind in kinds_offered(vector) {
+            let key_here = match kind {
+                SeedKind::Key => continue,
+                SeedKind::Signer => true,
+                SeedKind::Vector { scheme } => match scheme {
+                    SchemeId::Ed25519 => true,
+                    SchemeId::MlDsa44
+                    | SchemeId::Falcon512
+                    | SchemeId::Xmss
+                    | SchemeId::Winternitz => self.key(scheme).is_some(),
+                },
+            };
+            if key_here && !self.has(kind) {
+                out.push((Addable::Wallet(kind), self.closed(kind)));
+            }
+        }
+        out
     }
 
     /// Whether `kind` was closed on chain here, and so is not added again.
@@ -261,6 +371,43 @@ impl NumberView {
     }
 }
 
+/// One line of a number's card: see [`NumberView::lines`].
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) enum Line {
+    /// A wallet, a step under its key's line where `under_key`.
+    Wallet {
+        wallet: WalletSummary,
+        under_key: bool,
+    },
+    /// A post-quantum key added at the number, with whether its Vector
+    /// wallet is here.
+    Key {
+        scheme: SchemeId,
+        key: Vec<u8>,
+        vector: bool,
+    },
+}
+
+/// What the + of a number adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum Addable {
+    /// A post-quantum key, which is no wallet.
+    Key(SchemeId),
+    /// A wallet of a key here. `SeedKind::Key` is the Ed25519 key's.
+    Wallet(SeedKind),
+}
+
+impl Addable {
+    /// Its name in the + menu: "ML-DSA-44", "Ed25519", "Signer", "Vector ·
+    /// XMSS". A key and the Ed25519 key's wallet are named by their scheme.
+    pub(in crate::ui) fn label(self) -> String {
+        match self {
+            Addable::Key(scheme) => scheme.label().to_string(),
+            Addable::Wallet(kind) => kind.label(),
+        }
+    }
+}
+
 /// The `current` chip's tip, on the card of the number whose default wallet
 /// the app is acting as.
 pub(in crate::ui) const CURRENT_DEFAULT: &str = "The app is acting as this one's default wallet";
@@ -269,7 +416,10 @@ pub(in crate::ui) const CURRENT_DEFAULT: &str = "The app is acting as this one's
 /// "its wallet at m/44'/501'/1'", or the name of one its key controls.
 fn acting_as(wallet: &WalletSummary) -> String {
     match (wallet.seed_kind, path_of(wallet)) {
-        (Some(kind), _) => format!("its {}", kind.label()),
+        (Some(SeedKind::Key), _) => "its Ed25519 key".to_string(),
+        (Some(kind @ (SeedKind::Signer | SeedKind::Vector { .. })), _) => {
+            format!("its {}", kind.label())
+        }
         (None, Some(path)) => format!("its wallet at {path}"),
         (None, None) => wallet.label.clone(),
     }
@@ -297,7 +447,7 @@ pub(in crate::ui) fn compact_chip(wallet: &WalletSummary) -> String {
 
 /// Whether a number's card has a + : something is left to add, and it can
 /// be added here (the vault is open and holds the account's phrase).
-pub(in crate::ui) fn offers_add(to_add: &[(SeedKind, bool)], held: bool, locked: bool) -> bool {
+pub(in crate::ui) fn offers_add(to_add: &[(Addable, bool)], held: bool, locked: bool) -> bool {
     held && !locked && to_add.iter().any(|(_, closed)| !closed)
 }
 
@@ -426,7 +576,9 @@ pub(in crate::ui) fn CardCurrentChip(title: String) -> Element {
     }
 }
 
-/// Where a kind sits among the others of its number.
+/// Where a kind sits among the others of its number: the Ed25519 key's
+/// wallet and what it controls, then each scheme's Vector wallet in
+/// [`SEED_SCHEMES`]' order.
 fn kind_rank(kind: SeedKind) -> u8 {
     match kind {
         SeedKind::Key => 0,
@@ -639,6 +791,10 @@ pub(in crate::ui) fn WalletEntry(
     current: bool,
     #[props(default)] chip: Option<String>,
     #[props(default)] is_default: bool,
+    /// On an account's card: a step under the line of the key that
+    /// controls it.
+    #[props(default)]
+    under_key: bool,
     /// On an account's or a sub-account's card: the kind's chip, in place
     /// of the wallet's name. See [`compact_chip`].
     #[props(default)]
@@ -649,10 +805,10 @@ pub(in crate::ui) fn WalletEntry(
 ) -> Element {
     match wallet.class {
         WalletClass::SmartContract => rsx! {
-            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact }
+            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact, under_key }
         },
         WalletClass::Hot | WalletClass::Offline | WalletClass::Hardware => rsx! {
-            WalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact, nested }
+            WalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact, nested, under_key }
         },
     }
 }
@@ -662,10 +818,11 @@ pub(in crate::ui) fn WalletEntry(
 pub(in crate::ui) fn CompactEntry(
     wallet: WalletSummary,
     #[props(default)] is_default: bool,
+    #[props(default)] under_key: bool,
 ) -> Element {
     let chip = compact_chip(&wallet);
     rsx! {
-        WalletEntry { wallet, current: false, is_default, compact: Some(chip) }
+        WalletEntry { wallet, current: false, is_default, compact: Some(chip), under_key }
     }
 }
 
@@ -698,10 +855,33 @@ pub(in crate::ui) struct SeedWork {
     pub statuses: Signal<HashMap<NumberKey, StatusRead>>,
     /// Numbers whose status is being read.
     pub reading: Signal<Vec<NumberKey>>,
-    /// The kind being added at a number, or `None` for a sub-account.
-    pub adding: Signal<HashMap<(SeedId, u32), Option<SeedKind>>>,
+    /// What is being added at a number.
+    pub adding: Signal<HashMap<(SeedId, u32), Adding>>,
     /// Why an Add or another change at an account or a number was refused.
     pub errors: Signal<HashMap<(SeedId, u32), String>>,
+    /// A post-quantum key just added while Vector wallets are offered,
+    /// whose Vector wallet is asked about.
+    pub asked: Signal<Option<KeyAsk>>,
+}
+
+/// What is under way at a number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum Adding {
+    /// A sub-account, from the account's menu (kept at number 0).
+    Sub,
+    /// A wallet of one of its kinds.
+    Kind(SeedKind),
+    /// A post-quantum key.
+    Key(SchemeId),
+}
+
+/// The key a dialog asks about adding the Vector wallet of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ui) struct KeyAsk {
+    pub seed: SeedId,
+    pub account_label: String,
+    pub index: u32,
+    pub scheme: SchemeId,
 }
 
 impl SeedWork {
@@ -711,11 +891,13 @@ impl SeedWork {
         let reading = use_signal(Vec::new);
         let adding = use_signal(HashMap::new);
         let errors = use_signal(HashMap::new);
+        let asked = use_signal(|| None);
         use_context_provider(|| SeedWork {
             statuses,
             reading,
             adding,
             errors,
+            asked,
         })
     }
 
@@ -730,6 +912,10 @@ impl SeedWork {
         } = self;
         if reading.peek().contains(&key) {
             return;
+        }
+        // What was read before is not shown for what may have changed.
+        if let Ok(mut statuses) = statuses.try_write() {
+            statuses.remove(&key);
         }
         reading.write().push(key.clone());
         crate::actions::spawn_app_task(async move {
@@ -759,14 +945,22 @@ impl SeedWork {
         };
     }
 
-    pub(in crate::ui) fn set_adding(self, at: (SeedId, u32), kind: Option<Option<SeedKind>>) {
+    pub(in crate::ui) fn set_adding(self, at: (SeedId, u32), what: Option<Adding>) {
         let mut adding = self.adding;
         let Ok(mut adding) = adding.try_write() else {
             return;
         };
-        match kind {
-            Some(kind) => adding.insert(at, kind),
+        match what {
+            Some(what) => adding.insert(at, what),
             None => adding.remove(&at),
+        };
+    }
+
+    /// Ask about the Vector wallet of a key just added, or stop asking.
+    pub(in crate::ui) fn ask(self, ask: Option<KeyAsk>) {
+        let mut asked = self.asked;
+        if let Ok(mut now) = asked.try_write() {
+            *now = ask;
         };
     }
 }

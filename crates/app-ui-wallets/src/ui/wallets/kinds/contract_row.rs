@@ -23,6 +23,10 @@ pub fn ContractWalletRow(
     /// On an account's card: the kind's chip, and the row is compact.
     #[props(default)]
     compact: Option<String>,
+    /// On an account's card: a step under the line of the key that
+    /// controls it.
+    #[props(default)]
+    under_key: bool,
 ) -> Element {
     let session = use_context::<Session>();
     let wallets = (session.wallets)().summaries.clone();
@@ -168,6 +172,7 @@ pub fn ContractWalletRow(
                 label: wallet.label.clone(),
                 pubkey: wallet.address,
                 is_default,
+                under_key,
                 lamports,
                 show_balance: can_send,
                 notes,
