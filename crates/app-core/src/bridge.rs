@@ -151,6 +151,9 @@ pub struct SiteChoice {
     pub choice: ConnectChoice,
     /// The site is remembered, so the box starts ticked.
     pub remembered: bool,
+    /// No wallet is offered to sites (D26): the modal says so, and where
+    /// that is changed.
+    pub none_offered: bool,
 }
 
 /// A site with a page open that holds accounts now.

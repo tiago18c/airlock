@@ -4,7 +4,7 @@
 
 use bridge_protocol::reply::SiteAccount;
 use solana_pubkey::Pubkey;
-use wallet_core::{connect_choice, reconnect_accounts, ShareableAccount, SiteGrant};
+use wallet_core::{connect_choice, offer, reconnect_accounts, ShareableAccount, SiteGrant};
 
 use crate::bridge::{SiteChoice, SiteSign};
 
@@ -74,19 +74,22 @@ pub(crate) fn sign(site: &Site, accounts: &[Pubkey]) -> SiteSign {
     }
 }
 
-/// What the connect modal opens with for `site`.
+/// What the connect modal opens with for `site`. It lists the wallets
+/// offered, and what the site was already given, offered or not: turning a
+/// wallet off does not take it back from a site (D26).
 pub(crate) fn choice(
     site: &Site,
     shareable: &[ShareableAccount],
     current: Option<Pubkey>,
 ) -> SiteChoice {
+    let granted = site.grant.as_ref().map(|grant| grant.accounts.as_slice());
+    let offered = offer(shareable, |account| {
+        granted.is_some_and(|granted| granted.contains(&account.pubkey))
+    });
     SiteChoice {
-        choice: connect_choice(
-            &keys(shareable),
-            current,
-            site.grant.as_ref().map(|grant| grant.accounts.as_slice()),
-        ),
+        choice: connect_choice(&keys(&offered.listed), current, granted),
         remembered: site.remembered,
+        none_offered: offered.none_offered,
     }
 }
 
@@ -161,6 +164,7 @@ mod tests {
             contract: false,
             summary: String::new(),
             on_device: None,
+            offered: true,
         }
     }
 
@@ -343,5 +347,78 @@ mod tests {
         assert_eq!(labels, ["Wallet 2", "Wallet 1", ""]);
         let signs: Vec<bool> = sent.iter().map(|one| one.signs_messages).collect();
         assert_eq!(signs, [false, true, false]);
+    }
+
+    fn not_offered(byte: u8) -> ShareableAccount {
+        ShareableAccount {
+            offered: false,
+            ..account(byte)
+        }
+    }
+
+    #[test]
+    fn a_new_request_lists_only_the_wallets_offered_and_ticks_no_other() {
+        // 1, the current wallet, and 3 are not offered.
+        let shareable = vec![not_offered(1), account(2), not_offered(3)];
+        let first = choice(&Site::default(), &shareable, Some(key(1)));
+        assert_eq!(first.choice.order, vec![key(2)]);
+        // The current wallet is not offered, so it is neither listed nor
+        // ticked; the one wallet listed is.
+        assert_eq!(first.choice.current, None);
+        assert_eq!(first.choice.ticked, vec![key(2)]);
+        assert!(!first.choice.current_is_new);
+        assert!(!first.none_offered);
+    }
+
+    #[test]
+    fn a_request_from_a_site_given_a_wallet_since_turned_off_lists_it_ticked() {
+        let shareable = vec![account(1), not_offered(2), not_offered(3)];
+        let again = choice(&granted(&[2]), &shareable, Some(key(1)));
+        assert_eq!(again.choice.order, vec![key(1), key(2)]);
+        assert_eq!(again.choice.ticked, vec![key(2)]);
+        assert!(again.choice.current_is_new);
+    }
+
+    #[test]
+    fn with_no_wallet_offered_the_request_says_so() {
+        let shareable = vec![not_offered(1), not_offered(2)];
+        let none = choice(&Site::default(), &shareable, Some(key(1)));
+        assert!(none.choice.order.is_empty());
+        assert!(none.choice.ticked.is_empty());
+        assert!(none.none_offered);
+        // A site that was given one still sees it listed.
+        let given = choice(&granted(&[2]), &shareable, Some(key(1)));
+        assert_eq!(given.choice.order, vec![key(2)]);
+        assert!(given.none_offered);
+    }
+
+    #[test]
+    fn a_site_given_a_wallet_since_turned_off_reconnects_with_it_as_before() {
+        // 1 is the current wallet, and neither 1 nor 2 is offered now.
+        let shareable = vec![not_offered(1), not_offered(2), account(3)];
+        let current = Some(key(1));
+        for silent in [true, false] {
+            assert_eq!(
+                connect(&granted(&[2, 1]), silent, &shareable, current),
+                Connect::Reconnect {
+                    accounts: vec![key(1), key(2)],
+                    ended: false,
+                }
+            );
+        }
+        // A site that disconnected is back with them when it asks.
+        assert_eq!(
+            connect(&disconnected(&[1]), false, &shareable, current),
+            Connect::Reconnect {
+                accounts: vec![key(1)],
+                ended: true,
+            }
+        );
+        // And a site keeps them when the wallets change.
+        assert_eq!(
+            synced(&keys_of(&[2, 1]), &keys_of(&[2, 1]), &shareable, current),
+            vec![key(1), key(2)]
+        );
+        assert_eq!(sign(&granted(&[2]), &[key(2)]), SiteSign::Allowed);
     }
 }

@@ -528,6 +528,23 @@ impl Session {
         (self.wallets)().selected
     }
 
+    /// The wallets the picker of the wallet the app acts as lists: those
+    /// offered, and the one acting, so the picker always shows its value
+    /// (D26).
+    pub fn picker_wallets(&self) -> wallet_core::Offer<WalletSummary> {
+        let view = (self.wallets)();
+        wallet_core::offer(&view.summaries, |wallet| Some(wallet.id) == view.selected)
+    }
+
+    /// Say whether a wallet is offered in the wallet picker and to sites.
+    /// Nothing else changes: not the wallet the app acts as, nor what a site
+    /// was given.
+    pub fn set_wallet_offered(&self, id: WalletId, offered: bool) -> Result<(), VaultError> {
+        self.mutate_vault("set_wallet_offered", |data| {
+            data.set_offered(id, offered);
+        })
+    }
+
     /// Next Vector public key on `id`, when one was recorded.
     pub fn vector_next_pubkey(&self, id: WalletId) -> Option<Vec<u8>> {
         self.track_wallets();

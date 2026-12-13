@@ -1,7 +1,12 @@
 //! A site asking which accounts it may see.
 
 use super::*;
-use wallet_core::ShareableAccount;
+use wallet_core::{offer, ShareableAccount};
+
+/// What the connect and sign-in requests say when no wallet is offered to
+/// sites.
+pub(super) const NONE_OFFERED: &str =
+    "No wallet is offered to sites. Turn it on in a wallet's Settings, on Wallets.";
 
 #[component]
 pub(in crate::ui) fn ConnectRequest(current: BridgePrompt, on_close: EventHandler<()>) -> Element {
@@ -9,7 +14,13 @@ pub(in crate::ui) fn ConnectRequest(current: BridgePrompt, on_close: EventHandle
     let origin = current.origin.clone();
     let start = use_hook(move || session.site_choice(&origin));
     let order = start.choice.order.clone();
-    let accounts = in_order(session.shareable_accounts(), &order);
+    // What it opened with, and any wallet offered that was added since
+    // (D26). The rule is `offer`'s; the order is the opening one.
+    let shareable = session.shareable_accounts();
+    let any_shareable = !shareable.is_empty();
+    let listed = offer(&shareable, |account| order.contains(&account.pubkey)).listed;
+    let accounts = in_order(listed, &order);
+    let none_offered = start.none_offered;
     let current_key = start.choice.current;
     let current_is_new = start.choice.current_is_new;
     // Kept in the order they were ticked: the first goes to the site first.
@@ -24,8 +35,10 @@ pub(in crate::ui) fn ConnectRequest(current: BridgePrompt, on_close: EventHandle
         RequestHead { current: current.clone(), title: "Connect".to_string(), on_close }
         div { class: "request-body",
             p { class: "muted", "{current.detail}" }
-            if accounts.is_empty() {
+            if !any_shareable {
                 p { class: "warn", "This device has no account to share. Add a wallet first." }
+            } else if none_offered {
+                p { class: "warn", "{NONE_OFFERED}" }
             }
             for account in accounts {
                 label { class: "check", key: "{account.pubkey}",

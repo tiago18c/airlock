@@ -523,3 +523,42 @@ async fn a_sub_account_is_added_named_and_removed_when_empty() {
         .collect();
     assert_eq!(numbers, [0, 1, 3]);
 }
+
+#[tokio::test]
+async fn the_picker_lists_the_wallets_offered_and_the_one_acting_locked_or_not() {
+    let (mut window, seed) = with_account();
+    let key = open_kind(&mut window, seed, 0, SeedKind::Key, "Key")
+        .await
+        .unwrap()[0];
+    let signer = open_kind(&mut window, seed, 0, SeedKind::Signer, "Signer")
+        .await
+        .unwrap()[0];
+    window.read(|session| session.select_wallet(key)).unwrap();
+    let listed = |window: &Window| {
+        let offer = window.read(|session| session.picker_wallets());
+        let ids: Vec<WalletId> = offer.listed.iter().map(|wallet| wallet.id).collect();
+        (ids, offer.none_offered)
+    };
+    assert_eq!(listed(&window), (vec![key, signer], false));
+
+    window
+        .read(|session| session.set_wallet_offered(signer, false))
+        .unwrap();
+    assert_eq!(listed(&window), (vec![key], false));
+    // The wallet acting stays listed, and acting, once it is turned off.
+    window
+        .read(|session| session.set_wallet_offered(key, false))
+        .unwrap();
+    assert_eq!(window.read(|session| session.selected_wallet()), Some(key));
+    assert_eq!(listed(&window), (vec![key], true));
+
+    // The copy kept while locked says the same.
+    window.session.lock();
+    assert_eq!(listed(&window), (vec![key], true));
+
+    // Once another wallet is picked, the one before is gone from the list.
+    window
+        .read(|session| session.select_wallet(signer))
+        .unwrap();
+    assert_eq!(listed(&window), (vec![signer], true));
+}
