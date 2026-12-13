@@ -797,6 +797,22 @@ impl Session {
         })
     }
 
+    /// Set whether wallet `id`, when it pays the fee of another wallet's
+    /// transaction, is paid back by that wallet in the same transaction
+    /// (D29). Only a wallet that can pay fees takes it; any other is left
+    /// as it is.
+    pub fn set_refill_fees(&self, id: WalletId, on: bool) -> Result<(), VaultError> {
+        self.mutate_vault("set_refill_fees", |data| {
+            if let Some(wallet) = data
+                .wallets
+                .iter_mut()
+                .find(|wallet| wallet.id == id && wallet.kind.can_pay())
+            {
+                wallet.refill_fees = on;
+            }
+        })
+    }
+
     /// The wallet that acts as `pubkey`, when one of this device does.
     pub fn wallet_at(&self, pubkey: &Pubkey) -> Option<WalletSummary> {
         (self.wallets)()

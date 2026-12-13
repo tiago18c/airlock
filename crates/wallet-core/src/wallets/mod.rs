@@ -15,6 +15,7 @@ mod record_keys;
 mod record_kind;
 #[cfg(test)]
 mod record_tests;
+pub mod refill;
 pub mod relay;
 pub(crate) mod roster;
 pub(crate) mod route;

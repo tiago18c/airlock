@@ -142,18 +142,21 @@ pub(in crate::ui) fn WalletSettingsDialog(
     let mut approval_nonce = use_signal(|| stored_nonce);
     let stored_offered = wallet.offered;
     let mut offered = use_signal(|| stored_offered);
+    let refill = use_signal(|| wallet.refill_fees);
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
     let dirty = payer() != stored_payer
         || member() != stored_member
         || with() != stored_with
         || approval_nonce() != stored_nonce
-        || offered() != stored_offered;
+        || offered() != stored_offered
+        || refill() != wallet.refill_fees;
 
     let save = move |_| {
         error.set(None);
         let (payer, member, with, nonce) = (payer(), member(), with(), approval_nonce());
         let offered = offered();
+        let refill = refill();
         session.when_unlocked(CHANGE_WALLET, move || {
             let saved = session
                 .update_wallet(id, |kind| {
@@ -162,6 +165,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                     kind.set_approves_with(with);
                     kind.set_approval_nonce(nonce);
                 })
+                .and_then(|()| session.set_refill_fees(id, refill))
                 .and_then(|()| match offered == stored_offered {
                     true => Ok(()),
                     false => session.set_wallet_offered(id, offered),
@@ -388,6 +392,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                             }
                         }
                     }
+                    if !is_contract { FeeRefillTick { checked: refill } }
                     OfferSetting { offered: offered(), on_change: move |on| offered.set(on) }
                     if !is_contract {
                         if let Some(made_on) = nonce_elsewhere.clone() {
@@ -1196,10 +1201,12 @@ pub(in crate::ui) fn WalletDetailsDialog(
 }
 
 /// What a wallet's Settings button says it holds. A hot key's hold only
-/// whether it is offered.
+/// whether the fees it pays are refilled and whether it is offered.
 pub(in crate::ui) fn settings_title(wallet: &WalletSummary) -> &'static str {
     match wallet.class {
-        WalletClass::Hot => "Settings: whether it is offered in the wallet picker and to sites",
+        WalletClass::Hot => {
+            "Settings: whether the fees it pays are refilled, and whether it is offered"
+        }
         WalletClass::Hardware | WalletClass::SmartContract | WalletClass::Offline => {
             "Settings: who pays its fees, how it signs, and whether it is offered"
         }

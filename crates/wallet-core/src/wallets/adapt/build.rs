@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::wallets::proposals::{
-    executor_for, keyless_together, proposal_shapes, usable_voters, ChosenMember, ProposalShape,
+    executor_for, keyless_together, proposal_shapes, usable_voters, ChosenMember, MemberKind,
+    ProposalShape,
 };
 use crate::wallets::relay::{xmss_keep, xmss_rotate};
 use crate::wallets::squads::{
@@ -81,6 +82,9 @@ impl AdaptPlan {
             }
         }
         accounts.extend(self.nonce.as_ref().map(|nonce| nonce.account));
+        // Its balance says whether it can pay the fee back (D29). It is read
+        // with the rest, in the same request.
+        accounts.extend(self.refill.map(|ask| ask.from));
         accounts.extend(self.vector.iter().map(|plan| plan.account));
         // The slot now, from which a Vector authorization's expiry is set.
         let vector_member = self
@@ -111,6 +115,7 @@ impl AdaptPlan {
         let mut steps = Vec::new();
         let mut context = Vec::new();
         let mut current = tx.clone();
+        let refill;
 
         if let Some(plan) = &self.squads {
             let account = read(&plan.squad.address)
@@ -166,140 +171,35 @@ impl AdaptPlan {
             let shapes = proposal_shapes(&state, &[], &chosen);
             let structural = structural_held_back(&state, &chosen);
             let stored = site_instructions(tx, plan.vault);
-
-            // Enough members here to carry every vote and execute: a smart
-            // account runs it at once. When that does not fit or cannot be
-            // wrapped, the proposal is built as usual.
-            let at_once = self
-                .at_once
-                .then(|| sync_signers(plan, &state, &chosen, shapes.first()))
-                .flatten();
-            let sync = at_once.and_then(|signers| {
-                let mut context_sync = Vec::new();
-                let (wire, wrap_steps) = try_sync(
-                    self,
-                    plan,
-                    tx,
-                    &stored,
-                    &signers,
-                    read,
-                    blockhash,
-                    &mut context_sync,
-                )
-                .ok()?;
-                Some((wire, wrap_steps, signers, context_sync))
-            });
-            if let Some((wire, wrap_steps, signers, context_sync)) = sync {
-                steps.push(AdaptedStep::SquadsSync {
-                    wallet: plan.label.clone(),
-                    vault: plan.vault,
-                    member: plan.member,
-                    threshold: state.threshold,
-                    signers,
-                });
-                steps.extend(wrap_steps);
-                context.extend(context_sync);
-                current = decode_v1_transaction(&wire)
-                    .map_err(|err| AdaptError::Message(err.to_string()))?;
-                return Ok(Adapted {
-                    wire: current.wire,
-                    steps,
-                    fee_payer: self.fee_payer,
-                    voided: tx.signers.iter().filter(|slot| slot.filled).count(),
-                    context,
-                });
-            }
-
-            let mut previous_failure: Option<HeldBack> = None;
-            let mut built = None;
-            for (at, shape) in shapes.iter().enumerate() {
-                match try_squads_shape(
-                    self,
-                    plan,
-                    tx,
-                    &stored,
-                    index,
-                    shape,
-                    &chosen,
-                    read,
-                    blockhash,
-                    &mut context,
-                ) {
-                    Ok((wire, wrap_steps, shape)) => {
-                        let held_back = if at == 0 && shape.executor.is_some() {
-                            None
-                        } else if at == 0 {
-                            Some(structural.clone())
-                        } else {
-                            previous_failure.clone()
-                        };
-                        // A key made here signs only the transaction that
-                        // executes, and is not kept for a later one.
-                        if let (Some(signer), Some(held)) = (plan.one_time.first(), &held_back) {
-                            return Err(AdaptError::NotAtOnce {
-                                squad: plan.label.clone(),
-                                signer: *signer,
-                                held: held.clone(),
-                            });
-                        }
-                        steps.push(AdaptedStep::Squads {
-                            wallet: plan.label.clone(),
-                            vault: plan.vault,
-                            member: plan.member,
-                            index,
-                            threshold: state.threshold,
-                            voters: shape.voters.clone(),
-                            executor: shape.executor,
-                            held_back,
-                        });
-                        steps.extend(wrap_steps);
-                        built = Some(wire);
-                        break;
-                    }
-                    Err(Err(skip)) => {
-                        previous_failure = Some(match skip {
-                            ShapeSkip::Size(bytes) => HeldBack::Size { bytes },
-                            ShapeSkip::Order => HeldBack::Order,
-                        });
-                    }
-                    Err(Ok(error)) => return Err(error),
-                }
-            }
-            let wire = built.ok_or_else(|| {
-                let bytes = previous_failure
-                    .and_then(|held| match held {
-                        HeldBack::Size { bytes } => Some(bytes),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                AdaptError::Message(format!(
-                    "the stored instructions are too large for this member's scheme in one transaction ({bytes} bytes)"
-                ))
-            })?;
-            current =
-                decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+            let at = SquadsAt {
+                plan,
+                state: &state,
+                index,
+                chosen: &chosen,
+                shapes: &shapes,
+                structural: &structural,
+            };
+            let plain = self.squads_wire(&at, tx, &stored, read, blockhash)?;
+            let (built, outcome) = match self.refill {
+                Some(ask) => self.squads_refilled(&at, tx, &stored, ask, plain, read, blockhash),
+                None => (plain, None),
+            };
+            let (wire, wrap_steps, wrap_context) = built;
+            steps.extend(wrap_steps);
+            context.extend(wrap_context);
+            current = wire;
+            refill = outcome;
         } else {
-            // Programmatic first so a Vector wrap can cover the `Execute`.
-            if let Some(planned) = &self.nonce {
-                let (wire, wrap_steps) = wrap_programmatic_plans(
-                    self,
-                    &self.programmatic,
-                    planned,
-                    &current,
-                    read,
-                    blockhash,
-                )?;
-                steps.extend(wrap_steps);
-                current = decode_v1_transaction(&wire)
-                    .map_err(|err| AdaptError::Message(err.to_string()))?;
-            }
-            if !self.vector.is_empty() {
-                let (wire, wrap_steps) =
-                    wrap_vector_plans(self, &self.vector, &current, read, blockhash, &mut context)?;
-                steps.extend(wrap_steps);
-                current = decode_v1_transaction(&wire)
-                    .map_err(|err| AdaptError::Message(err.to_string()))?;
-            }
+            let plain = self.wrap_keyless(&current, read, blockhash)?;
+            let (wrapped, outcome) = match self.refill {
+                Some(ask) => self.refilled(tx, ask, plain, read, blockhash)?,
+                None => (plain, None),
+            };
+            let (wrapped, wrap_steps, wrap_context) = wrapped;
+            steps.extend(wrap_steps);
+            context.extend(wrap_context);
+            current = wrapped;
+            refill = outcome;
         }
 
         Ok(Adapted {
@@ -308,8 +208,352 @@ impl AdaptPlan {
             fee_payer: self.fee_payer,
             voided: tx.signers.iter().filter(|slot| slot.filled).count(),
             context,
+            refill,
         })
     }
+
+    /// The transaction that stores `stored` for the vault of `at` and takes
+    /// its proposal as far as fits, or runs it at once.
+    fn squads_wire<'a>(
+        &self,
+        at: &SquadsAt<'_>,
+        tx: &DecodedTx,
+        stored: &[Instruction],
+        read: impl Fn(&Pubkey) -> Option<&'a RawAccount> + Copy,
+        blockhash: Hash,
+    ) -> Result<Wrapped, AdaptError> {
+        let SquadsAt {
+            plan,
+            state,
+            index,
+            chosen,
+            shapes,
+            structural,
+        } = *at;
+        let stored = stored.to_vec();
+        let mut steps = Vec::new();
+        let mut context = Vec::new();
+
+        // Enough members here to carry every vote and execute: a smart
+        // account runs it at once. When that does not fit or cannot be
+        // wrapped, the proposal is built as usual.
+        let at_once = self
+            .at_once
+            .then(|| sync_signers(plan, state, chosen, shapes.first()))
+            .flatten();
+        let sync = at_once.and_then(|signers| {
+            let mut context_sync = Vec::new();
+            let (wire, wrap_steps) = try_sync(
+                self,
+                plan,
+                tx,
+                &stored,
+                &signers,
+                read,
+                blockhash,
+                &mut context_sync,
+            )
+            .ok()?;
+            Some((wire, wrap_steps, signers, context_sync))
+        });
+        if let Some((wire, wrap_steps, signers, context_sync)) = sync {
+            steps.push(AdaptedStep::SquadsSync {
+                wallet: plan.label.clone(),
+                vault: plan.vault,
+                member: plan.member,
+                threshold: state.threshold,
+                signers,
+            });
+            steps.extend(wrap_steps);
+            context.extend(context_sync);
+            let current =
+                decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+            return Ok((current, steps, context));
+        }
+
+        let mut previous_failure: Option<HeldBack> = None;
+        let mut built = None;
+        for (at, shape) in shapes.iter().enumerate() {
+            match try_squads_shape(
+                self,
+                plan,
+                tx,
+                &stored,
+                index,
+                shape,
+                chosen,
+                read,
+                blockhash,
+                &mut context,
+            ) {
+                Ok((wire, wrap_steps, shape)) => {
+                    let held_back = if at == 0 && shape.executor.is_some() {
+                        None
+                    } else if at == 0 {
+                        Some(structural.clone())
+                    } else {
+                        previous_failure.clone()
+                    };
+                    // A key made here signs only the transaction that
+                    // executes, and is not kept for a later one.
+                    if let (Some(signer), Some(held)) = (plan.one_time.first(), &held_back) {
+                        return Err(AdaptError::NotAtOnce {
+                            squad: plan.label.clone(),
+                            signer: *signer,
+                            held: held.clone(),
+                        });
+                    }
+                    steps.push(AdaptedStep::Squads {
+                        wallet: plan.label.clone(),
+                        vault: plan.vault,
+                        member: plan.member,
+                        index,
+                        threshold: state.threshold,
+                        voters: shape.voters.clone(),
+                        executor: shape.executor,
+                        held_back,
+                    });
+                    steps.extend(wrap_steps);
+                    built = Some(wire);
+                    break;
+                }
+                Err(Err(skip)) => {
+                    previous_failure = Some(match skip {
+                        ShapeSkip::Size(bytes) => HeldBack::Size { bytes },
+                        ShapeSkip::Order => HeldBack::Order,
+                    });
+                }
+                Err(Ok(error)) => return Err(error),
+            }
+        }
+        let wire = built.ok_or_else(|| {
+            let bytes = previous_failure
+                .and_then(|held| match held {
+                    HeldBack::Size { bytes } => Some(bytes),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            AdaptError::Message(format!(
+                "the stored instructions are too large for this member's scheme in one transaction ({bytes} bytes)"
+            ))
+        })?;
+        let current =
+            decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+        Ok((current, steps, context))
+    }
+
+    /// `plain`, the transaction for the vault of `at`, again with the refill
+    /// of `ask` at the end of what the vault runs (D29), for the amount
+    /// [`squads_refill_lamports`] says. It is left out, and `plain` goes as
+    /// it is, when the balance read says the vault cannot pay it, or when
+    /// with it the proposal would go less far than without it (an approval
+    /// or the execution held back for size), or the execution, when it is
+    /// left for later, would no longer fit one transaction.
+    #[allow(clippy::too_many_arguments)]
+    fn squads_refilled<'a>(
+        &self,
+        at: &SquadsAt<'_>,
+        tx: &DecodedTx,
+        stored: &[Instruction],
+        ask: RefillAsk,
+        plain: Wrapped,
+        read: impl Fn(&Pubkey) -> Option<&'a RawAccount> + Copy,
+        blockhash: Hash,
+    ) -> (Wrapped, Option<Refill>) {
+        let RefillAsk { from, to } = ask;
+        let Some(goes) = reach(&plain.1) else {
+            return (plain, None);
+        };
+        // The acting member signs the execution itself, besides the fee
+        // payer, when it is a key.
+        let member_signs = at.plan.member != self.fee_payer
+            && at
+                .plan
+                .members
+                .first()
+                .is_some_and(|member| match member.kind {
+                    MemberKind::HotKey | MemberKind::Offline => true,
+                    MemberKind::Programmatic { .. } | MemberKind::Vector => false,
+                });
+        let amount = |built: &Wrapped| {
+            let executes =
+                reach(&built.1).is_some_and(|(_, executor, sync)| sync || executor.is_some());
+            squads_refill_lamports(&built.0, executes, member_signs)
+        };
+        let lamports = amount(&plain);
+        let balance = read(&from).map_or(0, |account| account.lamports);
+        let spent = moved_out(stored, &from);
+        if !can_pay(balance, spent, lamports) {
+            let left_out = Refill::CannotPay {
+                from,
+                to,
+                lamports,
+                balance,
+            };
+            return (plain, Some(left_out));
+        }
+        let try_with = |lamports: u64| -> Option<Wrapped> {
+            let mut with = stored.to_vec();
+            with.push(refill_instruction(&from, &to, lamports));
+            let built = self.squads_wire(at, tx, &with, read, blockhash).ok()?;
+            if reach(&built.1).as_ref() != Some(&goes) || built.0.too_large() {
+                return None;
+            }
+            // Left for later, the execution has to fit a transaction of
+            // its own, with the refill in what it runs.
+            let (_, executor, sync) = &goes;
+            if !*sync && executor.is_none() {
+                self.execution_fits(at, tx, &with, read, blockhash)
+                    .then_some(())?;
+            }
+            Some(built)
+        };
+        // The amount stands once the transaction that carries it says the
+        // same fee.
+        let built = try_with(lamports).filter(|built| amount(built) == lamports);
+        match built {
+            Some(built) => (built, Some(Refill::Added { from, to, lamports })),
+            None => (plain, Some(Refill::DoesNotFit { from, to })),
+        }
+    }
+
+    /// Whether the proposal's execution, run by the acting member and paid
+    /// by this plan's fee payer, fits one transaction once `stored` is what
+    /// the vault runs.
+    fn execution_fits<'a>(
+        &self,
+        at: &SquadsAt<'_>,
+        tx: &DecodedTx,
+        stored: &[Instruction],
+        read: impl Fn(&Pubkey) -> Option<&'a RawAccount> + Copy,
+        blockhash: Hash,
+    ) -> bool {
+        let squads = at.plan;
+        let execute = squads
+            .squad
+            .execute(at.index, squads.vault_index, stored, &squads.member);
+        let limit = tx.stated_cu_limit().saturating_add(SQUADS_OVERHEAD_CU);
+        let mut context = Vec::new();
+        compile_and_wrap(
+            self,
+            squads,
+            tx,
+            &[execute],
+            &[squads.member],
+            limit,
+            read,
+            blockhash,
+            &mut context,
+        )
+        .is_ok()
+    }
+
+    /// `tx` wrapped for the programmatic signers, then the Vector wallets.
+    fn wrap_keyless<'a>(
+        &self,
+        tx: &DecodedTx,
+        read: impl Fn(&Pubkey) -> Option<&'a RawAccount> + Copy,
+        blockhash: Hash,
+    ) -> Result<Wrapped, AdaptError> {
+        let mut current = tx.clone();
+        let mut steps = Vec::new();
+        let mut context = Vec::new();
+        // Programmatic first so a Vector wrap can cover the `Execute`.
+        if let Some(planned) = &self.nonce {
+            let (wire, wrap_steps) = wrap_programmatic_plans(
+                self,
+                &self.programmatic,
+                planned,
+                &current,
+                read,
+                blockhash,
+            )?;
+            steps.extend(wrap_steps);
+            current =
+                decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+        }
+        if !self.vector.is_empty() {
+            let (wire, wrap_steps) =
+                wrap_vector_plans(self, &self.vector, &current, read, blockhash, &mut context)?;
+            steps.extend(wrap_steps);
+            current =
+                decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+        }
+        Ok((current, steps, context))
+    }
+
+    /// `plain`, the wrap of `tx`, again with the refill of `ask` inside what
+    /// the wallet authorizes, for the fee the wrap pays (D29). It is left out,
+    /// and `plain` goes as it is, when the balance read says the wallet
+    /// cannot pay it or the transaction with it does not fit.
+    fn refilled<'a>(
+        &self,
+        tx: &DecodedTx,
+        ask: RefillAsk,
+        plain: Wrapped,
+        read: impl Fn(&Pubkey) -> Option<&'a RawAccount> + Copy,
+        blockhash: Hash,
+    ) -> Result<(Wrapped, Option<Refill>), AdaptError> {
+        let RefillAsk { from, to } = ask;
+        // The refill adds no signature and leaves the priority fee as it is,
+        // so the fee of the plain wrap is the fee of the refilled one.
+        let lamports = plain.0.fee_lamports();
+        // The wallet's account was read with the plan's: one that does not
+        // exist holds nothing.
+        let balance = read(&from).map_or(0, |account| account.lamports);
+        if !can_pay(
+            balance,
+            moved_out(&tx.native_instructions(), &from),
+            lamports,
+        ) {
+            let left_out = Refill::CannotPay {
+                from,
+                to,
+                lamports,
+                balance,
+            };
+            return Ok((plain, Some(left_out)));
+        }
+        let built = with_refill(tx, &ask, lamports)
+            .map_err(AdaptError::from)
+            .and_then(|with| self.wrap_keyless(&with, read, blockhash));
+        match built {
+            Ok(wrapped) if wrapped.0.fee_lamports() == lamports && !wrapped.0.too_large() => {
+                Ok((wrapped, Some(Refill::Added { from, to, lamports })))
+            }
+            // Over the size the chain takes, or a wrap that cannot carry one
+            // more instruction: the transaction goes as it would have.
+            Ok(_) | Err(_) => Ok((plain, Some(Refill::DoesNotFit { from, to }))),
+        }
+    }
+}
+
+/// A transaction wrapped for the wallets without a key, the steps that did
+/// it, and the Vector accounts as they were read.
+type Wrapped = (DecodedTx, Vec<AdaptedStep>, Vec<VectorContext>);
+
+/// What a vault's rebuild knows once the multisig is read.
+#[derive(Clone, Copy)]
+struct SquadsAt<'a> {
+    plan: &'a SquadsPlan,
+    state: &'a SquadState,
+    /// The number the stored transaction gets.
+    index: u64,
+    chosen: &'a [ChosenMember],
+    shapes: &'a [ProposalShape],
+    structural: &'a HeldBack,
+}
+
+/// How far a vault's transaction goes: run at once by these signers, or
+/// proposed with these voters and this executor.
+fn reach(steps: &[AdaptedStep]) -> Option<(Vec<Pubkey>, Option<Pubkey>, bool)> {
+    steps.iter().find_map(|step| match step {
+        AdaptedStep::SquadsSync { signers, .. } => Some((signers.clone(), None, true)),
+        AdaptedStep::Squads {
+            voters, executor, ..
+        } => Some((voters.clone(), *executor, false)),
+        AdaptedStep::Programmatic { .. } | AdaptedStep::Vector { .. } => None,
+    })
 }
 
 /// Why the fullest shape has no execute, when it is permissions or the

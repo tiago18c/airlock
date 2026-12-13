@@ -386,3 +386,23 @@ fn a_key_phrase_with_no_words_writes_none_and_reads_back_empty() {
     let loaded: KeyPhrase = serde_json::from_value(saved).unwrap();
     assert_eq!(loaded, phrase);
 }
+
+/// D29: a record written before the refill tick reads with it off, one
+/// written with it off does not name it, and one with it on keeps it,
+/// with and without its secrets.
+#[test]
+fn the_refill_tick_reads_as_off_from_a_record_written_before_it() {
+    let wallet = WalletRecord::from_keypair_seed("Fees", [7; 32]);
+    let json = serde_json::to_string(&wallet).unwrap();
+    assert!(!json.contains("refillFees") && !json.contains("refill_fees"));
+    let back: WalletRecord = serde_json::from_str(&json).unwrap();
+    assert!(!back.refill_fees);
+
+    let mut on = wallet.clone();
+    on.refill_fees = true;
+    let json = serde_json::to_string(&on).unwrap();
+    assert!(json.contains("\"refillFees\":true"));
+    let back: WalletRecord = serde_json::from_str(&json).unwrap();
+    assert!(back.refill_fees);
+    assert!(on.without_secrets().refill_fees);
+}

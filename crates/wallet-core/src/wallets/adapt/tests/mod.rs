@@ -175,6 +175,7 @@ fn is_plain_account(tx: &DecodedTx, address: &Pubkey) -> bool {
 
 mod payer;
 mod programmatic;
+mod refill;
 mod refusals;
 mod squads;
 mod squads_sync;

@@ -96,11 +96,14 @@ pub(in crate::ui) fn WalletRowMenu(
     wallet: WalletSummary,
     /// The wallet has Details where it is a smart contract wallet: every
     /// wallet but a hot key. Every wallet has Settings, a hot key's holding
-    /// only whether it is offered.
+    /// only whether it is offered and whether the fees it pays are refilled.
     dialogs: bool,
     on_remove: EventHandler<()>,
 ) -> Element {
     let session = use_context::<Session>();
+    // A hot key's Settings hold its refill tick (D29), which every wallet
+    // that can pay fees has.
+    let dialogs = dialogs || wallet.class == WalletClass::Hot;
     let phone = app_ui_kit::ui::use_phone_layout();
     let mut export_open = use_signal(|| false);
     let mut sheet_open = use_signal(|| false);

@@ -4,6 +4,7 @@ mod cleanup;
 mod combined_approvals;
 mod compressed_templates;
 mod core_templates;
+mod fee_refill;
 mod marinade_templates;
 mod metadata_templates;
 mod migrate;

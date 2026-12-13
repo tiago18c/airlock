@@ -38,6 +38,9 @@ use crate::tx::decode::{decode_v1_transaction, DecodedTx};
 use crate::wallets::programmatic::{SignerNonce, ED25519_SIGNER_PROGRAM_ID};
 use crate::wallets::proposals::MemberKind;
 use crate::wallets::record::{Protocol, WalletKind, WalletRecord};
+use crate::wallets::refill::{
+    can_pay, moved_out, refill_instruction, squads_refill_lamports, with_refill, Refill, RefillAsk,
+};
 use crate::wallets::relay::{
     authority_slots, wrap_for_programmatic, wrap_for_vector, VectorContext, VectorWrap, WrapError,
 };
@@ -285,6 +288,8 @@ pub struct AdaptPlan {
     /// Whether a smart account may run it at once, when its members here
     /// can (see [`AdaptedStep::SquadsSync`]).
     at_once: bool,
+    /// The fee payer wants the fee back from the wallet that acts (D29).
+    refill: Option<RefillAsk>,
 }
 
 /// A wallet without a key that a plan rebuilds the transaction for, for the
@@ -367,6 +372,9 @@ pub struct Adapted {
     /// The Vector accounts as they were read for the rebuild: what signing
     /// for them needs.
     pub context: Vec<VectorContext>,
+    /// The refill of the fee payer, when it asked for one: added, or why it
+    /// was left out (D29).
+    pub refill: Option<Refill>,
 }
 
 impl AdaptPlan {

@@ -87,6 +87,7 @@ impl WalletRecord {
             kind: _,
             source: _,
             offered: _,
+            refill_fees: _,
         } = &copy;
         // Every field is named, with no `..`: a field added to any kind has
         // to be sorted here into secret or not before this builds.

@@ -50,6 +50,9 @@ pub struct WalletSummary {
     /// Listed in the picker of the wallet the app acts as and in a site's
     /// connect request: see [`offer`](crate::wallets::offered::offer).
     pub offered: bool,
+    /// When it pays the fee of another wallet's transaction, that wallet
+    /// sends the fee back in the same transaction (D29).
+    pub refill_fees: bool,
 }
 
 /// An account a site can be shown.
@@ -231,6 +234,7 @@ impl VaultData {
                 on_device: wallet.kind.hardware_vendor(),
                 device: wallet.kind.hardware_device().map(str::to_string),
                 offered: wallet.offered,
+                refill_fees: wallet.refill_fees,
             })
             .collect()
     }

@@ -1,6 +1,7 @@
 //! Whether a wallet is offered in the wallet picker and to sites (D26): the
-//! tick in a wallet's Settings, the Settings of a hot key, which hold only
-//! that, and the note on a row of a wallet that is not offered.
+//! tick in a wallet's Settings, the Settings of a hot key, which hold that
+//! and whether the fees it pays are refilled (D29), and the note on a row of
+//! a wallet that is not offered.
 
 use super::*;
 use crate::ui::{NoteTip, NoteTone};
@@ -43,8 +44,9 @@ pub(in crate::ui) fn NotOfferedNote(wallet: WalletSummary) -> Element {
     }
 }
 
-/// The Settings of a hot key: whether it is offered, and nothing else to
-/// change. Writes nothing until Save, as every wallet's Settings.
+/// The Settings of a hot key: whether the fees it pays for other wallets
+/// come back to it, and whether it is offered. Writes nothing until Save, as
+/// every wallet's Settings.
 #[component]
 pub(in crate::ui) fn KeySettingsDialog(
     wallet: WalletSummary,
@@ -54,13 +56,24 @@ pub(in crate::ui) fn KeySettingsDialog(
     let id = wallet.id;
     let stored = wallet.offered;
     let mut offered = use_signal(|| stored);
+    let stored_refill = wallet.refill_fees;
+    let refill = use_signal(|| stored_refill);
     let mut error = use_signal(|| None::<String>);
-    let dirty = offered() != stored;
+    let dirty = offered() != stored || refill() != stored_refill;
     let save = move |_| {
         error.set(None);
         let offered = offered();
+        let refill = refill();
         session.when_unlocked(CHANGE_WALLET, move || {
-            match session.set_wallet_offered(id, offered) {
+            let saved = match refill == stored_refill {
+                true => Ok(()),
+                false => session.set_refill_fees(id, refill),
+            }
+            .and_then(|()| match offered == stored {
+                true => Ok(()),
+                false => session.set_wallet_offered(id, offered),
+            });
+            match saved {
                 Ok(()) => on_close.call(()),
                 Err(err) => error.set(Some(err.to_string())),
             }
@@ -79,6 +92,7 @@ pub(in crate::ui) fn KeySettingsDialog(
                         "{wallet.label}"
                         span { class: "muted", "Settings" }
                     }
+                    FeeRefillTick { checked: refill }
                     OfferSetting { offered: offered(), on_change: move |on| offered.set(on) }
                     if let Some(err) = error() {
                         p { class: "error", "{err}" }

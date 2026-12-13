@@ -106,11 +106,11 @@ pub use tx::{change_for, landed_accounts, landed_balances, LandedChange, TokenDe
 pub use wallets::seed_status;
 pub use wallets::{
     acting_wallet, adapt, enroll, hardware, name_offline_wallet, name_signers, offline_nonce,
-    programmatic, proposals, refresh_targets, relay, shareable_accounts, shared_keys, signer_of,
-    signing_route, squads, stake, vector, Authority, DeviceSeen, EnrollError, HardwareVendor,
-    KeyPhrase, NewSigner, OfflinePath, Protocol, PublicBytes, RosterError, RouteError, RouteStep,
-    ShareableAccount, SigningRoute, Vault, VaultData, VectorSettings, WalletClass, WalletKind,
-    WalletListStore, WalletRecord, WalletSummary,
+    programmatic, proposals, refill, refresh_targets, relay, shareable_accounts, shared_keys,
+    signer_of, signing_route, squads, stake, vector, Authority, DeviceSeen, EnrollError,
+    HardwareVendor, KeyPhrase, NewSigner, OfflinePath, Protocol, PublicBytes, RosterError,
+    RouteError, RouteStep, ShareableAccount, SigningRoute, Vault, VaultData, VectorSettings,
+    WalletClass, WalletKind, WalletListStore, WalletRecord, WalletSummary,
 };
 pub use wallets::{
     default_label, key_kinds, key_order, of_no_number, sub_label, SeedWallets, SEED_SCHEMES,

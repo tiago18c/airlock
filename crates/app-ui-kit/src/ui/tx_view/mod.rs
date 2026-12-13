@@ -11,6 +11,7 @@ use crate::ui::{format_sol, short_checksum, Address, AddressRow, BalanceDeltas};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use std::collections::{HashMap, HashSet};
+use wallet_core::refill::{refill_lamports, PaidFee};
 use wallet_core::{
     display_note, explain_with_note, group_thousands, ContextPinMatch, DecodedTx, ExplainedIx,
     ExplainedTx, IdlExplanation, IdlOrigin, IdlPinStatus, InnerKind, InnerMessage, IntentBody,
@@ -167,7 +168,7 @@ pub fn TxView(
             }
         }
         if !waiting {
-            InstructionList { instructions: explained.instructions.clone(), inspect }
+            InstructionList { instructions: explained.instructions.clone(), inspect, paid: PaidFee::of(&shown) }
         }
         if !unnamed.is_empty() {
             p { class: "fee-line muted",
@@ -262,9 +263,14 @@ fn summary_addresses(instructions: &[ExplainedIx], named: &mut HashSet<Pubkey>) 
 /// Instructions in order, each numbered within its own level. Summary leaves
 /// out ComputeBudget instructions: what they cost is the fee line, and
 /// Inspect states the limits. The rest keep their numbers, the ones a failed
-/// simulation names.
+/// simulation names. `paid`: the fee of the transaction they are in, so a
+/// transfer that pays it back to the fee payer is named a refill (D29).
 #[component]
-pub fn InstructionList(instructions: Vec<ExplainedIx>, inspect: bool) -> Element {
+pub fn InstructionList(
+    instructions: Vec<ExplainedIx>,
+    inspect: bool,
+    #[props(default)] paid: Option<PaidFee>,
+) -> Element {
     rsx! {
         ol { class: "ix-list",
             for (i, ix) in instructions
@@ -275,7 +281,10 @@ pub fn InstructionList(instructions: Vec<ExplainedIx>, inspect: bool) -> Element
                 li { class: "ix-card", key: "{i}",
                     span { class: "ix-num", "aria-hidden": "true", "{i + 1}" }
                     div { class: "ix-body",
-                        InstructionBody { ix, inspect }
+                        if let Some(lamports) = paid.and_then(|paid| refill_lamports(&paid, &ix.program_id, &ix.accounts, &ix.data)) {
+                            FeeRefillLine { lamports }
+                        }
+                        InstructionBody { ix, inspect, paid }
                     }
                 }
             }
@@ -284,7 +293,7 @@ pub fn InstructionList(instructions: Vec<ExplainedIx>, inspect: bool) -> Element
 }
 
 #[component]
-fn InstructionBody(ix: ExplainedIx, inspect: bool) -> Element {
+fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Element {
     // A programmatic signer's Execute only carries other instructions. In
     // Summary it is a heading for what it carries. So is a Squads
     // check, whose heading says all its own row would.
@@ -323,13 +332,28 @@ fn InstructionBody(ix: ExplainedIx, inspect: bool) -> Element {
             }
         }
         if let Some(inner) = inner {
-            InnerBlock { inner, inspect }
+            InnerBlock { inner, inspect, paid }
+        }
+    }
+}
+
+/// Above a transfer that pays the fee payer back the fee of its
+/// transaction: what it is, and that the app adds it for a fee payer whose
+/// refill is on (D29).
+#[component]
+fn FeeRefillLine(lamports: u64) -> Element {
+    rsx! {
+        p { class: "chip-row ix-refill",
+            span { class: "chip kind", "Fee refill" }
+            span { class: "muted",
+                "Pays the fee payer back this transaction's fee, {format_sol(lamports)}. Airlock adds it when the fee payer's refill is on."
+            }
         }
     }
 }
 
 #[component]
-fn InnerBlock(inner: InnerMessage, inspect: bool) -> Element {
+fn InnerBlock(inner: InnerMessage, inspect: bool, paid: Option<PaidFee>) -> Element {
     rsx! {
         div { class: "inner-block",
             match inner.kind.clone() {
@@ -475,7 +499,7 @@ fn InnerBlock(inner: InnerMessage, inspect: bool) -> Element {
                     }
                 },
             }
-            InstructionList { instructions: inner.instructions.clone(), inspect }
+            InstructionList { instructions: inner.instructions.clone(), inspect, paid }
         }
     }
 }

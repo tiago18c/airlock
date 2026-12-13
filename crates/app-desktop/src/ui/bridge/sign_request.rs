@@ -446,7 +446,7 @@ fn prepared_body(prep: &PreparedRequest) -> Element {
                     p { class: "muted", role: "status", "Looking for the IDLs of its programs…" }
                 } else if verdict.cleartext() {
                     h4 { "What it does" }
-                    InstructionList { instructions: explained.instructions.clone(), inspect: false }
+                    InstructionList { instructions: explained.instructions.clone(), inspect: false, paid: wallet_core::refill::PaidFee::of(&tx) }
                     FeeLine { tx: tx.clone() }
                     StageLine {
                         step: prep.step,
