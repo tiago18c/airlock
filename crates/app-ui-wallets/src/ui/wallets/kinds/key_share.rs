@@ -86,6 +86,11 @@ pub(in crate::ui) fn KeyExportModal(keys: Vec<WalletKey>, on_close: EventHandler
 /// instead, titled with the wallet's name, that lists Details and Settings
 /// too: one place for each, and the card keeps only what starts something.
 ///
+/// On a wallet's line of an account's card, a phone's width moves Details
+/// and Settings into the three-dot menu on a wider build too, as the
+/// sheet has them: the line keeps its chips, balance and buttons on one
+/// line.
+///
 /// The dialogs live here, not in the menu or the sheet, so they outlast it.
 /// The sheet is an [`ActionSheet`], as the pane's menu is on a phone. The
 /// three dots sit at the end of the card's name line, drawn without a box,
@@ -159,6 +164,29 @@ pub(in crate::ui) fn WalletRowMenu(
         } else {
             WalletDialogButtons { wallet: wallet.clone() }
             PaneMenu { label: "More actions", glyph: Glyph::More, small: true,
+                // Drawn only on a wallet's line of an account's card at a
+                // phone's width, where its Details and Settings buttons
+                // leave the line for its menu (`.narrow-item` in main.css).
+                if has_details {
+                    button { class: "pane-menu-item narrow-item",
+                        role: "menuitem",
+                        title: "Details: its addresses, members and how it is set up",
+                        aria_label: "Details of {label}",
+                        aria_haspopup: "dialog",
+                        onclick: move |_| details_open.set(true),
+                        Icon { glyph: Glyph::Info }
+                        "Details"
+                    }
+                }
+                button { class: "pane-menu-item narrow-item",
+                    role: "menuitem",
+                    title: settings_title,
+                    aria_label: "Settings of {label}",
+                    aria_haspopup: "dialog",
+                    onclick: move |_| settings_open.set(true),
+                    Icon { glyph: Glyph::Gear }
+                    "Settings"
+                }
                 button { class: "pane-menu-item",
                     role: "menuitem",
                     aria_haspopup: "dialog",

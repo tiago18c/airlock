@@ -5,7 +5,10 @@
 // adds a kind and a sub-account to the account it becomes and a programmatic
 // signer to one of its standalone offline keys, and shoots the whole list at
 // the window's width and, copied into a frame, at a phone's (from its top,
-// and from that offline key), then the end of the list. Then it opens an
+// and from that offline key; the account also at 360 px, with the longest
+// balance written into a copy, its sub-account's card and a key with no
+// wallet, logging the card's height and the width of an address in a
+// sub-account), then the end of the list. Then it opens an
 // account's menu, its Export public keys, and reads another device's account
 // on Add wallet, From another device (`share-*.png`). `add-wallet` shoots
 // each form of the Add wallet dialog, at desktop and at phone width, and
@@ -13,7 +16,7 @@
 // section. `other-paths` adds an account of the public test phrase, then a
 // wallet of the same words at a path of the person's own through Add
 // wallet, and shoots the account's card with its Other paths card open and
-// folded, at desktop and phone width (`other-paths-*.png`). `sub-accounts`
+// folded, at desktop and phone width, 400 and 360 px (`other-paths-*.png`). `sub-accounts`
 // adds the same account, then sub-accounts through the dialog that names
 // them, removes an empty one, and shows that one with a wallet is not
 // removable (`sub-accounts-*.png`). `fee-refill` adds the same account's
@@ -723,6 +726,38 @@ const PHRASE = "abandon ".repeat(23) + "art";
 // is never narrower than 720px, so the list is copied into a frame this
 // wide, with the page's own stylesheets, where the phone's rules apply.
 const PHONE_WIDTH = 400;
+// The narrowest phone a wallet's line is laid out for.
+const PHONE_NARROW = 360;
+// The longest balance a wallet's line is laid out for.
+const LONGEST_BALANCE = "1,234.567890123 SOL";
+// What a phone shot logs of its frame: the account card's height, the
+// width an address has in a sub-account's row, and every wallet's first
+// line that is more than one line high (it wrapped).
+const MEASURE = `(doc) => {
+  const card = doc.querySelector('.seed-entry');
+  const sub = doc.querySelector('.seed-sub .compact-wallet:not(.key-line)');
+  const addr = sub?.querySelector('.addr-full, .copy-addr');
+  const top = (e) => Math.round(e.getBoundingClientRect().top);
+  const height = (e) => e.getBoundingClientRect().height;
+  // More than one row: taller than its tallest child.
+  const tall = (e) => [...e.children].length > 1 && height(e) > Math.max(...[...e.children].map(height)) + 2;
+  const name = (l) => l.closest('[aria-label]')?.getAttribute('aria-label');
+  const lines = [...doc.querySelectorAll('.compact-line')];
+  // A first line that wrapped: its balance and buttons on more than one
+  // row, or not level with its chips.
+  const wrapped = lines.filter((l) => {
+    const tags = l.querySelector('.compact-tags'), end = l.querySelector('.compact-end');
+    return end && (tall(end) || tall(end.querySelector('.wallet-side') ?? end) || (tags && Math.abs(top(tags) - top(end)) > 12));
+  }).map(name);
+  // Chips on more than one row, in their own column.
+  const chipRows = lines.filter((l) => { const t = l.querySelector('.compact-tags'); return t && tall(t); }).map(name);
+  return {
+    card: card && Math.round(card.getBoundingClientRect().height),
+    subAddress: addr && Math.round(addr.closest('.compact-line').getBoundingClientRect().width),
+    wrapped,
+    chipRows,
+  };
+}`;
 // Another public test phrase, for words that are no account here yet.
 const PHRASE_2 = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 
@@ -999,7 +1034,12 @@ const walletsScreen = async () => {
   // The list as it is now, in a frame as wide as a phone. With `from`, the
   // frame's list starts at the entry whose text has it: the shot is no
   // taller than the window, and a phone's list is taller than that.
-  const phoneShot = async (name, from) => {
+  // `width` is the frame's (PHONE_WIDTH, or PHONE_NARROW); `crop` shoots
+  // only the first element it matches whose text has `cropText`; `longest`
+  // writes the longest balance the screen has into every wallet's line of
+  // the copy first (it is a copy: nothing is funded), to show its first
+  // line holds it. Each shot logs what `measure` says of the frame.
+  const phoneShot = async (name, from, { width = PHONE_WIDTH, crop = null, cropText = null, longest = false } = {}) => {
     const frame = await run(`
       const page = document.querySelector('section.page');
       if (!page) return null;
@@ -1007,7 +1047,7 @@ const walletsScreen = async () => {
       const theme = document.documentElement.getAttribute('data-theme');
       const f = document.createElement('iframe');
       f.id = 'drive-phone';
-      f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE_WIDTH}px;height:3000px;border:0;z-index:99999;background:var(--bg)';
+      f.style.cssText = 'position:fixed;left:0;top:0;width:${width}px;height:3000px;border:0;z-index:99999;background:var(--bg)';
       document.body.appendChild(f);
       // Written into a blank frame, which shares the page's origin, so the
       // stylesheets load as they do for the page.
@@ -1024,20 +1064,50 @@ const walletsScreen = async () => {
         if (at < 0) return null;
         items.forEach((li, i) => { if (i < at || i > at + 2) li.remove(); });
       }
+      if (${longest}) {
+        for (const end of f.contentDocument.querySelectorAll('.compact-end')) {
+          let b = end.querySelector('.balance');
+          if (!b && end.closest('.compact-wallet:not(.key-line)')) { b = f.contentDocument.createElement('span'); b.className = 'balance'; end.prepend(b); }
+          if (b) b.textContent = ${JSON.stringify(LONGEST_BALANCE)};
+        }
+      }
       await w(1200);
       const h = Math.min(3000, f.contentDocument.querySelector('section.page').scrollHeight + 32);
       f.style.height = h + 'px';
       await w(300);
-      return { x: 0, y: 0, width: ${PHONE_WIDTH}, height: h };
+      const doc2 = f.contentDocument;
+      const measured = (${MEASURE})(doc2);
+      const crop = ${JSON.stringify(crop)}, cropText = ${JSON.stringify(cropText)};
+      if (crop) {
+        const el = [...doc2.querySelectorAll(crop)].find((e) => !cropText || e.innerText.includes(cropText) || e.getAttribute('aria-label')?.includes(cropText));
+        if (!el) return null;
+        el.scrollIntoView({ block: 'start' });
+        await w(200);
+        const r = el.getBoundingClientRect();
+        return { x: Math.max(0, Math.floor(r.x) - 8), y: Math.max(0, Math.floor(r.y) - 8), width: Math.min(${width}, Math.ceil(r.width) + 16), height: Math.ceil(r.height) + 16, measured };
+      }
+      return { x: 0, y: 0, width: ${width}, height: h, measured };
     `);
-    if (frame) writeFileSync(join(out, name), await capture(frame));
-    else console.error(`wallets: no ${name}`);
+    if (frame) {
+      console.log(`wallets: ${name}: ${JSON.stringify(frame.measured)}`);
+      delete frame.measured;
+      writeFileSync(join(out, name), await capture(frame));
+    } else console.error(`wallets: no ${name}`);
     await evaluate(`(() => { document.getElementById('drive-phone')?.remove(); return 1; })()`);
   };
   await phoneShot("wallets-phone.png");
   // The account alone at a phone's width.
   const accountName = await evaluate(`document.querySelector(${JSON.stringify(WALLETS.account)} + ' .seed-name')?.innerText.trim() ?? null`);
-  if (accountName) await phoneShot("wallets-rows-phone.png", accountName);
+  if (accountName) {
+    await phoneShot("wallets-rows-phone.png", accountName);
+    await phoneShot("wallets-rows-phone-360.png", accountName, { width: PHONE_NARROW });
+    // The longest first line the screen has, at the narrowest width.
+    await phoneShot("wallets-rows-phone-longest-360.png", accountName, { width: PHONE_NARROW, longest: true });
+    // A sub-account's card, and a post-quantum key's line with no wallet.
+    await phoneShot("wallets-sub-phone.png", accountName, { crop: WALLETS.sub, cropText: WALLETS.subName });
+    await phoneShot("wallets-sub-phone-360.png", accountName, { width: PHONE_NARROW, crop: WALLETS.sub, cropText: WALLETS.subName });
+    await phoneShot("wallets-key-alone-phone-360.png", accountName, { width: PHONE_NARROW, crop: WALLETS.keyRow, cropText: WALLETS.keyAlone + " key" });
+  }
   if (fromFixture) await phoneShot("wallets-phone-key.png", WALLETS.authorityKey);
   // The + of the account's first sub-account, open, after its status read.
   await resize(VIEW);
@@ -1085,6 +1155,7 @@ const walletsScreen = async () => {
     await shotPage(join(out, "wallets-collapsed.png"));
     await shotAccount("wallets-collapsed-account.png");
     await phoneShot("wallets-collapsed-phone.png");
+    await phoneShot("wallets-collapsed-phone-360.png", null, { width: PHONE_NARROW });
     await run(`const t = ${t}; document.querySelector(t.account + ' ' + t.fold)?.click(); await w(300); return 1;`);
   }
   // The end of the list, which a list taller than the shot leaves out: where
@@ -1108,7 +1179,7 @@ const walletsScreen = async () => {
   }
   await shotPage(join(out, "wallets-add.png"));
   await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
-  console.log("wallets: wallets.png, wallets-rows.png, wallets-make-default.png, wallets-eps-default.png, wallets-rows-phone.png, wallets-collapsed-account.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png, wallets-vector-details.png");
+  console.log("wallets: wallets.png, wallets-rows.png, wallets-make-default.png, wallets-eps-default.png, wallets-rows-phone.png, wallets-rows-phone-360.png, wallets-rows-phone-longest-360.png, wallets-sub-phone.png, wallets-sub-phone-360.png, wallets-key-alone-phone-360.png, wallets-collapsed-account.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-collapsed-phone-360.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png, wallets-vector-details.png");
 };
 
 // ---- add-wallet: each form of Add wallet, at desktop and at phone width ----
@@ -1994,7 +2065,7 @@ const otherPathsScreen = async () => {
   };
   // The account's card copied into a frame as wide as a phone, where the
   // phone's rules apply.
-  const phone = async (file) => {
+  const phone = async (file, width = PHONE_WIDTH) => {
     const frame = await run(`
       const page = document.querySelector('section.page');
       if (!page) return null;
@@ -2002,7 +2073,7 @@ const otherPathsScreen = async () => {
       const theme = document.documentElement.getAttribute('data-theme');
       const f = document.createElement('iframe');
       f.id = 'drive-phone';
-      f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE_WIDTH}px;height:2400px;border:0;z-index:99999;background:var(--bg)';
+      f.style.cssText = 'position:fixed;left:0;top:0;width:${width}px;height:2400px;border:0;z-index:99999;background:var(--bg)';
       document.body.appendChild(f);
       const doc = await until(() => f.contentDocument, 5000);
       if (!doc) return null;
@@ -2018,7 +2089,7 @@ const otherPathsScreen = async () => {
       const h = Math.min(2400, f.contentDocument.querySelector('section.page').scrollHeight + 32);
       f.style.height = h + 'px';
       await w(300);
-      return { x: 0, y: 0, width: ${PHONE_WIDTH}, height: h };
+      return { x: 0, y: 0, width: ${width}, height: h };
     `);
     if (frame) {
       await resize({ width: VIEW.width, height: Math.max(VIEW.height, frame.height) });
@@ -2031,6 +2102,7 @@ const otherPathsScreen = async () => {
   await shotPage(join(out, "other-paths.png"));
   await card("other-paths-card.png");
   await phone("other-paths-phone.png");
+  await phone("other-paths-phone-360.png", PHONE_NARROW);
   // Other paths folded to its header. A build without the card says so.
   const folded = await run(`
     const t = ${t};
@@ -2046,10 +2118,11 @@ const otherPathsScreen = async () => {
     await tall();
     await card("other-paths-folded.png");
     await phone("other-paths-folded-phone.png");
+    await phone("other-paths-folded-phone-360.png", PHONE_NARROW);
     await run(`const t = ${t}; document.querySelector(t.account + ' ' + t.card + ' ' + t.fold)?.click(); await w(300); return 1;`);
   }
   await resize(VIEW);
-  console.log("other-paths: other-paths-add.png, other-paths.png, other-paths-card.png, other-paths-phone.png, other-paths-folded.png, other-paths-folded-phone.png");
+  console.log("other-paths: other-paths-add.png, other-paths.png, other-paths-card.png, other-paths-phone.png, other-paths-phone-360.png, other-paths-folded.png, other-paths-folded-phone.png, other-paths-folded-phone-360.png");
 };
 
 // ---- sub-accounts: one named as it is added, and an empty one removed ----
