@@ -70,7 +70,9 @@ pub(in crate::ui) fn number_name(account_label: &str, index: u32) -> String {
 
 /// Add the wallet of `kind` at number `index`, under [`default_label`], and
 /// read the number's status again once it is added. What is under way and
-/// a refusal show under the number's header ([`NumberWork`]).
+/// a refusal show under the number's header ([`NumberWork`]). A signer or a
+/// Vector wallet added online is then asked about ([`InitAsk`], D30), which
+/// waits for that read.
 pub(in crate::ui) fn add_wallet(
     session: Session,
     work: SeedWork,
@@ -89,9 +91,24 @@ pub(in crate::ui) fn add_wallet(
         let added = session.open_kind(seed, index, kind, &label).await;
         work.set_adding(at, None);
         match added {
-            Ok(_) => {
+            Ok(added) => {
                 if let Some(network) = network {
-                    work.read(network, key);
+                    work.read(network, key.clone());
+                    let asks = match kind {
+                        SeedKind::Key => false,
+                        SeedKind::Signer | SeedKind::Vector { .. } => true,
+                    };
+                    // The Key comes first when it is added with it.
+                    if let Some(&wallet) = added.last().filter(|_| asks) {
+                        work.ask_init(Some(InitAsk {
+                            seed,
+                            account_label: account_label.clone(),
+                            index,
+                            kind,
+                            wallet,
+                            network: key.0,
+                        }));
+                    }
                 }
             }
             Err(err) => work.set_error(at, Some(crate::actions::sentence(err))),

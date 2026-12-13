@@ -59,6 +59,16 @@
 // (`offered-*-none.png`). Each request is rejected, and both wallets are
 // offered again after.
 //
+// `init-ask` adds an account of the public test phrase with Vector wallets on,
+// then its EPS from the +, a Falcon-512 key and its Vector wallet from the
+// key's line, an XMSS key and its Vector wallet from the dialog that asks,
+// and Vector · Ed25519 from the +, and shoots each right after it is added:
+// on a build with D30 the dialog that asks to set it up, at desktop width and
+// at a phone's (`init-ask-*.png`, `init-ask-*-phone.png`). Each is answered
+// Not now but the last, whose Initialize opens Review and Sign
+// (`init-ask-review.png`), where nothing is signed. It only reads the
+// cluster: nothing is funded.
+//
 // For before and after screenshots, build `main`, run this into one folder,
 // then build the branch and run it into another. With DRIVE_REVIEW=1 each
 // request is also opened on Review and Sign and shot as `<scenario>-review.png`.
@@ -399,7 +409,7 @@ const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts", "offered", "fee-refill"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -619,6 +629,17 @@ const helpers = `
   const type = (el, value) => { const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); };
   const until = async (f, ms = 15000) => { for (let t = 0; t < ms; t += 200) { const v = f(); if (v) return v; await w(200); } return null; };
   const buttons = () => [...document.querySelectorAll('button')].filter(visible).map((b) => b.innerText.trim()).join(' | ');
+  // D30: once an account's EPS or Vector wallet is added, a dialog may ask to
+  // set it up, after the chain is read: answer Not now. A build without it,
+  // or a wallet already set up, waits \`ms\` for nothing.
+  const notNowInit = async (ms = 20000) => {
+    const ask = await until(() => document.querySelector('.modal.init-ask'), ms);
+    if (!ask) return false;
+    button('Not now', ask)?.click();
+    await until(() => !document.querySelector('.modal.init-ask'));
+    await w(300);
+    return true;
+  };
 `;
 const run = (body) => evaluate(`(async () => { ${helpers} ${body} })()`);
 
@@ -835,6 +856,7 @@ const walletsScreen = async () => {
     }
     if (!added) return 'no ' + t.signer[0] + ' to add';
     if (!await until(() => signers() > left, 30000)) return t.signer[0] + ' was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    await notNowInit();
     // Sub-account 1 is named.
     const sub = () => account().querySelector(t.sub);
     if (!sub()) return 'no sub-account';
@@ -893,6 +915,7 @@ const walletsScreen = async () => {
     button(${JSON.stringify(answer === "add")} ? t.addVector : t.notNow, ask).click();
     if (!await until(() => !document.querySelector(t.ask))) return 'dialog stayed open';
     if (${JSON.stringify(answer === "add")} && !await until(() => rows() > had, 60000)) return 'no Vector wallet added: ' + (document.querySelector(t.account).querySelector('.error')?.innerText ?? '');
+    if (${JSON.stringify(answer === "add")}) await notNowInit();
     await w(800);
     return 'ok';
   `);
@@ -942,6 +965,7 @@ const walletsScreen = async () => {
     const had = account().querySelectorAll(t.row).length;
     item.click();
     if (!await until(() => account().querySelectorAll(t.row).length > had, 60000)) return 'not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    await notNowInit();
     await w(800);
     return 'ok';
   `);
@@ -1662,12 +1686,14 @@ const vectorCloseScreen = async () => {
       if (!ask) return 'no dialog after the key: ' + (account().querySelector('.error')?.innerText ?? '');
       button(t.addVector, ask).click();
       if (!await until(() => rows() > had, 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+      await notNowInit();
       await w(1000);
       return 'ok';
     }
     if (!kind) return 'no ${name} to add';
     kind.click();
     if (!await until(() => rows() > had, 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    await notNowInit();
     await w(1000);
     return 'ok';
   `);
@@ -2552,6 +2578,9 @@ const feeRefillScreen = async () => {
     if (!kind) return 'no ' + t.signer[0] + ' in the + menu';
     kind.click();
     if (!await until(() => rowOf(t.signer), 30000)) return 'not added';
+    // The dialog that asks to create its nonce account (D30): Not now. It is
+    // created from the signer's Settings below, once the key is funded.
+    await notNowInit();
     await w(1500);
     return 'ok';
   `);
@@ -2668,6 +2697,176 @@ const feeRefillScreen = async () => {
   console.log("fee-refill: fee-refill-account.png, fee-refill-settings-off.png, fee-refill-settings.png, fee-refill-settings-phone.png, fee-refill-review.png, fee-refill-review-refill.png");
 };
 
+// ---- init-ask: adding an account's EPS or Vector wallet asks to set it up (D30) ----
+
+// What the scenario reads. The pull requests that change them change this table.
+const INIT = {
+  ...WALLETS,
+  initAsk: ".modal.init-ask",
+  name: "Init", // the account's name
+  falcon: "Falcon-512", // a key added from the +, then its Vector wallet from its line
+  xmss: "XMSS", // a key added from the +, then its Vector wallet from the dialog that follows
+  vectorEd: "Vector · Ed25519", // a Vector wallet added from the +, then initialized
+  initialize: "Initialize",
+  review: "Review and Sign", // the page's h2
+};
+
+const initAskScreen = async () => {
+  const t = `const t = ${JSON.stringify(INIT)};`;
+  const account = `const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(t.name));`;
+  // Vector wallets on, as a person turns them on.
+  const on = await run(`
+    ${t}
+    [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === ${JSON.stringify(VECTOR.settingsNav)})?.click();
+    const card = await until(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === ${JSON.stringify(VECTOR.vectorCard)}));
+    if (!card) return 'no Vector wallets card';
+    button(${JSON.stringify(VECTOR.on)}, card)?.click();
+    await w(500);
+    [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === t.nav)?.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    return 'ok';
+  `);
+  if (on !== "ok") {
+    console.error(`init-ask: ${on}`);
+    stop(1);
+  }
+  // An account of the public test phrase, its number 0 only. Never funded.
+  const added = await run(`
+    ${t}
+    ${account}
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog';
+    button(t.existing, dialog)?.click();
+    await w(300);
+    button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+    if (!await until(() => first(t.phrase, dialog)?.querySelector('textarea'))) return 'no phrase field';
+    type(first(t.label, dialog).querySelector('input'), t.name);
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    const boxes = await until(() => dialog.querySelectorAll(t.derived).length && dialog.querySelectorAll(t.derived));
+    if (!boxes) return 'no derived accounts';
+    if (!boxes[0].checked) boxes[0].click();
+    await w(300);
+    t.save.map((n) => button(n, dialog)).find(Boolean).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? '');
+    if (!await until(() => account())) return 'no account ' + t.name;
+    await w(1500);
+    return 'ok';
+  `);
+  if (added !== "ok") {
+    console.error(`init-ask: ${added}`);
+    stop(1);
+  }
+  /** Pick `name` from the account's +, then wait for what follows it: the
+   * key's dialog for a key, the setup dialog (or, on a build without it,
+   * nothing) for a wallet. */
+  const pick = (name, wait) => run(`
+    ${t}
+    ${account}
+    const plus = account()?.querySelector(t.accountHead + ' ' + t.plus);
+    if (!plus) return 'no + on the account';
+    plus.scrollIntoView({ block: 'center' });
+    plus.click();
+    const item = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === ${JSON.stringify(name)}));
+    if (!item || item.disabled) { document.querySelector('.pane-menu-backdrop')?.click(); return 'no ' + ${JSON.stringify(name)} + ' in the +'; }
+    item.click();
+    return await until(() => document.querySelector(${JSON.stringify(wait)}), 60000) ? 'asked' : 'not asked: ' + (account().querySelector('.error')?.innerText ?? '');
+  `);
+  /** The setup dialog, or with none, the account's row named `row`. */
+  const shoot = async (name, row) => {
+    await resize(VIEW);
+    await evaluate(`(() => { const t = ${JSON.stringify(INIT)}; if (document.querySelector(t.initAsk)) return 1; const r = [...document.querySelectorAll(t.account + ' ' + t.row)].find((r) => r.innerText.includes(${JSON.stringify(row)}) || (r.getAttribute('aria-label') ?? '').includes(${JSON.stringify(row)})); r?.scrollIntoView({ block: 'center' }); return 1; })()`);
+    await sleep(600);
+    await shotPage(join(out, `${name}.png`));
+    if (windows || PHONE.width >= MIN_WINDOW_WIDTH) {
+      await resize(PHONE);
+      await sleep(600);
+      await shotPage(join(out, `${name}-phone.png`));
+    } else {
+      await resize({ width: MIN_WINDOW_WIDTH, height: PHONE.height });
+      await narrow(PHONE.width, PHONE.height);
+      await sleep(600);
+      writeFileSync(join(out, `${name}-phone.png`), await capture({ x: 0, y: 0, ...PHONE }));
+      await narrow(null, null);
+    }
+    await resize(VIEW);
+  };
+  /** What the setup dialog says, in a line, then Not now. */
+  const notNow = () => run(`
+    ${t}
+    const ask = await until(() => document.querySelector(t.initAsk), 20000);
+    if (!ask) return 'no setup dialog';
+    const said = ask.innerText.split('\\n').filter(Boolean).join(' / ');
+    button(t.notNow, ask).click();
+    if (!await until(() => !document.querySelector(t.initAsk))) return 'dialog stayed open';
+    await w(500);
+    return 'Not now on: ' + said;
+  `);
+  // 1. Its EPS, from the +: asked, then Not now.
+  const eps = await pick(INIT.signer[0], INIT.initAsk);
+  console.log(`init-ask: EPS: ${eps}`);
+  await shoot("init-ask-eps", INIT.signer[0]);
+  console.log(`init-ask: ${await notNow()}`);
+  await shoot("init-ask-eps-not-now", INIT.signer[0]);
+  // 2. A Falcon-512 key, Not now to its Vector wallet; then its wallet from
+  // the key's line: asked to initialize it.
+  console.log(`init-ask: ${INIT.falcon} key: ${await pick(INIT.falcon, INIT.ask)}`);
+  const fromLine = await run(`
+    ${t}
+    ${account}
+    const ask = document.querySelector(t.ask);
+    if (!ask) return 'no key dialog';
+    button(t.notNow, ask).click();
+    if (!await until(() => !document.querySelector(t.ask))) return 'key dialog stayed open';
+    const line = await until(() => [...account().querySelectorAll('.key-line')].find((l) => (l.getAttribute('aria-label') ?? '').startsWith(t.falcon)));
+    if (!line) return 'no ' + t.falcon + ' key line';
+    const add = button(t.addVector, line);
+    if (!add) return 'no ' + t.addVector + ' on the line';
+    add.click();
+    return await until(() => document.querySelector(t.initAsk), 60000) ? 'asked' : 'not asked: ' + (account().querySelector('.error')?.innerText ?? '');
+  `);
+  console.log(`init-ask: Vector · ${INIT.falcon} from its line: ${fromLine}`);
+  await shoot("init-ask-key-line", `Vector · ${INIT.falcon}`);
+  console.log(`init-ask: ${await notNow()}`);
+  // 3. An XMSS key, Add Vector wallet in the key's dialog: the setup dialog
+  // follows once the wallet is added.
+  console.log(`init-ask: ${INIT.xmss} key: ${await pick(INIT.xmss, INIT.ask)}`);
+  const fromDialog = await run(`
+    ${t}
+    ${account}
+    const ask = document.querySelector(t.ask);
+    if (!ask) return 'no key dialog';
+    button(t.addVector, ask).click();
+    if (!await until(() => !document.querySelector(t.ask))) return 'key dialog stayed open';
+    return await until(() => document.querySelector(t.initAsk), 90000) ? 'asked' : 'not asked: ' + (account().querySelector('.error')?.innerText ?? '');
+  `);
+  console.log(`init-ask: Vector · ${INIT.xmss} from the key's dialog: ${fromDialog}`);
+  await shoot("init-ask-xmss", `Vector · ${INIT.xmss}`);
+  console.log(`init-ask: ${await notNow()}`);
+  // 4. Vector · Ed25519 from the +: asked, and Initialize opens Review and
+  // Sign with the transaction that creates its account. Nothing is signed.
+  const vector = await pick(INIT.vectorEd, INIT.initAsk);
+  console.log(`init-ask: ${INIT.vectorEd}: ${vector}`);
+  await shoot("init-ask-vector", INIT.vectorEd);
+  if (vector === "asked") {
+    const landed = await run(`
+      ${t}
+      const ask = document.querySelector(t.initAsk);
+      button(t.initialize, ask).click();
+      const page = await until(() => [...document.querySelectorAll('h2')].find((h) => h.innerText.trim() === t.review && visible(h)), 30000);
+      const left = document.querySelector(t.initAsk);
+      if (!page) return 'not on ' + t.review + ': ' + (left?.querySelector('.error')?.innerText ?? buttons());
+      await w(4000);
+      return 'on ' + t.review + (left ? ' (the dialog is still open)' : '');
+    `);
+    console.log(`init-ask: ${INIT.initialize}: ${landed}`);
+    await resize(VIEW);
+    await shotPage(join(out, "init-ask-review.png"));
+  }
+  console.log("init-ask: init-ask-eps, init-ask-eps-not-now, init-ask-key-line, init-ask-xmss, init-ask-vector (each with -phone), init-ask-review");
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) {
     await walletsScreen();
@@ -2678,6 +2877,7 @@ if (!signing.length) {
   if (chosen.includes("other-paths")) await otherPathsScreen();
   if (chosen.includes("sub-accounts")) await subAccountsScreen();
   if (chosen.includes("fee-refill")) await feeRefillScreen();
+  if (chosen.includes("init-ask")) await initAskScreen();
   // `offered` sends its requests through bridge-host, started below.
   if (!chosen.includes("offered")) stop(0);
 }
