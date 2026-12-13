@@ -147,7 +147,7 @@ pub(in crate::ui) fn chain_sentence(read: &[KindStatus], kind: SeedKind) -> Opti
     let balance = (status.lamports > 0).then(|| crate::ui::format_sol(status.lamports));
     Some(match &status.vector {
         Some(VectorState::Ready { leaves_left, .. }) => {
-            let mut words = String::from("Its account is on chain already");
+            let mut words = String::from("That Vector wallet's account is on chain already");
             if let Some(left) = leaves_left {
                 words.push_str(&format!(", with {left} leaves left"));
             }
@@ -158,13 +158,13 @@ pub(in crate::ui) fn chain_sentence(read: &[KindStatus], kind: SeedKind) -> Opti
             words
         }
         Some(VectorState::Unusable(err)) => {
-            format!("There is an account at its address that this app cannot use: {err}")
+            format!("There is an account at that Vector wallet's address that this app cannot use: {err}")
         }
         Some(VectorState::Absent) | None => match balance {
             Some(balance) => {
-                format!("Its address holds {balance} already, and its account is not created yet.")
+                format!("That Vector wallet's address holds {balance} already, and its account is not created yet.")
             }
-            None => "The chain has nothing at its address yet.".to_string(),
+            None => "The chain has nothing at that Vector wallet's address yet.".to_string(),
         },
     })
 }
@@ -193,6 +193,18 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
     let key: NumberKey = (session.network_key(), seed, index);
     let read = (work.statuses)().get(&key).cloned();
     let reading = (work.reading)().contains(&key);
+    // A read made before the key was in the list of the number says
+    // nothing of its Vector wallet: read once more.
+    let missing = public.is_some()
+        && matches!(&read, Some(StatusRead::Read(found)) if !found.iter().any(|status| status.kind == kind));
+    let mut again = use_signal(|| false);
+    let again_key = key.clone();
+    use_effect(use_reactive!(|(missing, reading)| {
+        if let Some(network) = network.filter(|_| missing && !reading && !*again.peek()) {
+            again.set(true);
+            work.read(network, again_key.clone());
+        }
+    }));
     let chain = match (network.is_some(), read) {
         (false, _) => None,
         (true, Some(StatusRead::Read(found))) => chain_sentence(&found, kind),
@@ -256,20 +268,29 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
                     }
                     if let Some(public) = public {
                         div { class: "vector-ask-key",
-                            span { class: "chip kind", "{scheme.label()}" }
-                            div { class: "addr-full key-hash",
+                            div { class: "vector-ask-key-head",
+                                span { class: "chip kind", "{scheme.label()}" }
                                 span { class: "key-hash-label", "SHA-256 of its public key" }
-                                code { class: "mono", "{scheme.show_key(&public)}" }
                                 span {
                                     onmounted: move |evt| keep(0, evt.data()),
                                     onfocusin: move |_| at.set(0),
                                     CopyButton { text: scheme.show_key(&public), label: "Copy the SHA-256 of its public key" }
                                 }
                             }
+                            {
+                                let hash = scheme.show_key(&public);
+                                let (start, end) = hash.split_at(hash.len() / 2);
+                                rsx! {
+                                    code { class: "mono vector-ask-hash",
+                                        span { "{start}" }
+                                        span { "{end}" }
+                                    }
+                                }
+                            }
                         }
                     }
                     p {
-                        "The chain cannot check a {scheme.label()} signature by itself yet. A Vector wallet is an account on chain that this key controls: it holds funds, and this key signs for it."
+                        "The chain cannot check {scheme.label()} signatures by itself yet. A Vector wallet is an account on chain that this key controls: it holds funds, and this key signs for it."
                     }
                     if let Some(chain) = chain {
                         p { class: "muted", role: "status", "{chain}" }

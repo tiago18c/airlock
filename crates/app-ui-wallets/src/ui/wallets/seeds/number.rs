@@ -37,7 +37,7 @@ pub(in crate::ui) fn NumberItems(
                         key: "{wallet.id}",
                         is_default: Some(wallet.id) == default,
                         under_key,
-                        wallet,
+                        wallet: *wallet,
                     }
                 },
                 Line::Key { scheme, key, vector } => rsx! {

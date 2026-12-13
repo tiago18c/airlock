@@ -229,7 +229,7 @@ impl NumberView {
         let under_key = key.is_some();
         if let Some(wallet) = key {
             out.push(Line::Wallet {
-                wallet,
+                wallet: Box::new(wallet),
                 under_key: false,
             });
         }
@@ -243,7 +243,7 @@ impl NumberView {
             listed.push(kind);
             if let Some(wallet) = self.wallet(kind) {
                 out.push(Line::Wallet {
-                    wallet: wallet.clone(),
+                    wallet: Box::new(wallet.clone()),
                     under_key,
                 });
             }
@@ -261,7 +261,7 @@ impl NumberView {
             listed.push(kind);
             if let Some(wallet) = self.wallet(kind) {
                 out.push(Line::Wallet {
-                    wallet: wallet.clone(),
+                    wallet: Box::new(wallet.clone()),
                     under_key: key.is_some(),
                 });
             }
@@ -270,14 +270,14 @@ impl NumberView {
         for (kind, wallet) in &self.kinds {
             if !listed.contains(kind) {
                 out.push(Line::Wallet {
-                    wallet: wallet.clone(),
+                    wallet: Box::new(wallet.clone()),
                     under_key: false,
                 });
             }
         }
         for wallet in self.paths.iter().chain(&self.controlled) {
             out.push(Line::Wallet {
-                wallet: wallet.clone(),
+                wallet: Box::new(wallet.clone()),
                 under_key: false,
             });
         }
@@ -376,7 +376,7 @@ impl NumberView {
 pub(in crate::ui) enum Line {
     /// A wallet, a step under its key's line where `under_key`.
     Wallet {
-        wallet: WalletSummary,
+        wallet: Box<WalletSummary>,
         under_key: bool,
     },
     /// A post-quantum key added at the number, with whether its Vector

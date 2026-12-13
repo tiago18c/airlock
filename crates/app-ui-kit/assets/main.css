@@ -4300,8 +4300,11 @@ textarea.editor-input:focus { box-shadow: none; }
   background: var(--surface-2);
   min-width: 0;
 }
-.vector-ask-key .key-hash { flex-wrap: wrap; min-width: 0; }
-.vector-ask-key .key-hash code { overflow-wrap: anywhere; }
+.vector-ask-key { flex-direction: column; align-items: stretch; }
+.vector-ask-key-head { display: flex; align-items: center; gap: var(--space-2); }
+.vector-ask-key-head > span:last-child { margin-left: auto; }
+/* All 32 bytes, as two even lines of 32 digits. */
+.vector-ask-hash { display: flex; flex-direction: column; font-size: var(--text-sm); color: var(--text-2); overflow-wrap: anywhere; }
 /* A key's card holds the wallets it controls, under its head. */
 .wallet-group > .seed-body { margin-top: var(--space-1); }
 .wallet-group > .seed-body > .wallet-row { background: var(--surface-2); }

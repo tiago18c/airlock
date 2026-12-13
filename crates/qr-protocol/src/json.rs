@@ -181,7 +181,9 @@ enum Key {
         #[serde(with = "b58")]
         key: [u8; PUBKEY_BYTES],
     },
-    Key {
+    /// A key with no wallet, `"role": "key"`.
+    #[serde(rename = "key")]
+    Lone {
         #[serde(default)]
         label: String,
         #[serde(with = "b58")]
@@ -405,7 +407,7 @@ impl From<WalletKey> for Key {
                 vault,
                 key: key.key.try_into().unwrap_or_default(),
             },
-            KeyRole::Key { verifier } => Key::Key {
+            KeyRole::Key { verifier } => Key::Lone {
                 label: key.label,
                 verifier,
                 key: key.key,
@@ -446,7 +448,7 @@ impl From<Key> for WalletKey {
                 label,
                 key: key.to_vec(),
             },
-            Key::Key {
+            Key::Lone {
                 label,
                 verifier,
                 key,
