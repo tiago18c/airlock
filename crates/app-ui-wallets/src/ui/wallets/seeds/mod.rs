@@ -35,6 +35,7 @@ mod dialogs;
 pub(in crate::ui) mod key_row;
 mod number;
 mod other_paths;
+mod sub_dialogs;
 
 pub(in crate::ui) use other_paths::OtherPaths;
 

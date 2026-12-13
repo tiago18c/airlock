@@ -94,6 +94,14 @@ pub enum RosterError {
     KeyAlwaysThere,
     #[error("{wallet} is the Vector wallet of this {key} key. Remove that wallet first.")]
     KeyInUse { key: &'static str, wallet: String },
+    #[error("Number 0 is the account itself, not a sub-account.")]
+    NotASub,
+    #[error("Sub-account {0} is already here.")]
+    SubOpen(u32),
+    #[error("Remove {} first: only an empty sub-account is removed.", if *.0 == 1 { "its wallet".to_string() } else { format!("its {} wallets", .0) })]
+    SubHasWallets(usize),
+    #[error("Its {0} wallet was closed on chain, and the sub-account stays so that key is not used again.")]
+    SubClosed(String),
 }
 
 impl VaultData {

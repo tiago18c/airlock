@@ -13,8 +13,11 @@
 // section. `other-paths` adds an account of the public test phrase, then a
 // wallet of the same words at a path of the person's own through Add
 // wallet, and shoots the account's card with its Other paths card open and
-// folded, at desktop and phone width (`other-paths-*.png`). See "Driving the
-// desktop app" in AGENTS.md.
+// folded, at desktop and phone width (`other-paths-*.png`). `sub-accounts`
+// adds the same account, then sub-accounts through the dialog that names
+// them, removes an empty one, and shows that one with a wallet is not
+// removable (`sub-accounts-*.png`). See "Driving the desktop app" in
+// AGENTS.md.
 //
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
@@ -380,7 +383,7 @@ const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -667,6 +670,7 @@ const WALLETS = {
   signer: "Signer", // the kind added by the scenario
   menu: "More actions", // a row's three dots, by its accessible name
   addSub: "Add sub-account", // in an account's menu
+  addSubConfirm: "Add", // in the dialog it opens
   nameSub: "Name", // in a sub-account's menu
   subName: "Payroll",
   nameSave: "Save",
@@ -791,6 +795,9 @@ const walletsScreen = async () => {
     menu(account().querySelector(t.accountHead)).click();
     await w(300);
     item(t.addSub)?.click();
+    // A build that asks for its name first: add it unnamed.
+    const asked = await until(() => modal() && button(t.addSubConfirm, modal()), 3000);
+    asked?.click();
     if (!await until(() => account().querySelectorAll(t.sub).length > before, 30000)) return 'no sub-account added: ' + (account().querySelector('.error')?.innerText ?? '');
     // What the chain has, read once per number.
     await until(() => !document.body.innerText.includes(t.reading), 180000);
@@ -1953,6 +1960,223 @@ const otherPathsScreen = async () => {
   console.log("other-paths: other-paths-add.png, other-paths.png, other-paths-card.png, other-paths-phone.png, other-paths-folded.png, other-paths-folded-phone.png");
 };
 
+// ---- sub-accounts: one named as it is added, and an empty one removed ----
+
+// What the scenario reads on the account's card, beside WALLETS. The pull
+// requests that change them change this table.
+const SUBS = {
+  addTitle: "Add sub-account", // the dialog's heading, then its number
+  name: "Payroll",
+  remove: "Remove", // last in a sub-account's menu
+  confirm: "Remove sub-account", // the confirmation's button
+  unnamed: "Sub-account",
+};
+
+const subAccountsScreen = async () => {
+  const t = JSON.stringify({ ...WALLETS, ...SUBS });
+  const pre = `
+    const t = ${t};
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    const account = () => document.querySelector(t.account);
+    const sub = (n) => account()?.querySelector('[aria-label="Sub-account ' + n + '"]');
+    const numbers = () => [...account().querySelectorAll(t.sub)].map((s) => s.getAttribute('aria-label').replace('Sub-account ', '')).join(',');
+    const menu = (head) => head.querySelector('[aria-label="' + t.menu + '"]');
+    const item = (text) => [...document.querySelectorAll('.pane-menu-list button, .more-item')].find((b) => b.innerText.trim() === text && visible(b));
+    const closeMenu = async () => { document.querySelector('.pane-menu-backdrop')?.click(); await w(300); };
+    const escape = (el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    const openAdd = async () => {
+      menu(account().querySelector(t.accountHead)).click();
+      await w(300);
+      const add = item(t.addSub);
+      if (!add) return null;
+      add.click();
+      return await until(() => modal()?.querySelector('h3')?.innerText.startsWith(t.addTitle) && modal(), 5000);
+    };
+  `;
+  const step = async (name, body) => {
+    const got = await run(`${pre} ${body}`);
+    console.log(`sub-accounts ${name}: ${got}`);
+    if (!String(got).startsWith("ok")) stop(1);
+  };
+  // A clip of what `selector` matches, with a margin.
+  const clip = async (selector, file) => {
+    const rect = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && { x: Math.max(0, Math.floor(r.x) - 8), y: Math.max(0, Math.floor(r.y) - 8), width: Math.ceil(r.width) + 16, height: Math.ceil(r.height) + 16 }; })()`);
+    if (rect) writeFileSync(join(out, file), await capture(rect));
+    else console.error(`sub-accounts: nothing at ${selector} for ${file}`);
+  };
+  // The account's card alone, in a frame as wide as a phone, under the
+  // page's header, where the phone's rules apply.
+  const phoneCard = async (file) => {
+    const frame = await run(`
+      const page = document.querySelector('section.page');
+      if (!page) return null;
+      const head = [...document.querySelectorAll('link[rel=stylesheet], style')].map((e) => e.outerHTML).join('');
+      const theme = document.documentElement.getAttribute('data-theme');
+      const f = document.createElement('iframe');
+      f.id = 'drive-phone';
+      f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE_WIDTH}px;height:1600px;border:0;z-index:99999;background:var(--bg)';
+      document.body.appendChild(f);
+      const doc = await until(() => f.contentDocument, 5000);
+      if (!doc) return null;
+      doc.open();
+      doc.write('<!doctype html><html' + (theme ? ' data-theme="' + theme + '"' : '') + '><head><meta name="viewport" content="width=device-width">' + head + '</head><body><div class="app phone"><main class="main">' + page.outerHTML + '</main></div></body></html>');
+      doc.close();
+      if (!await until(() => f.contentDocument?.querySelector('section.page'), 5000)) return null;
+      for (const li of f.contentDocument.querySelectorAll('.wallet-list > li')) {
+        if (!li.matches(${JSON.stringify(WALLETS.account)})) li.remove();
+      }
+      await w(1200);
+      const card = f.contentDocument.querySelector(${JSON.stringify(WALLETS.account)});
+      if (!card) return null;
+      const h = Math.min(1600, Math.ceil(card.getBoundingClientRect().bottom) + 16);
+      f.style.height = h + 'px';
+      await w(300);
+      return { x: 0, y: 0, width: ${PHONE_WIDTH}, height: h };
+    `);
+    if (frame) {
+      await resize({ width: VIEW.width, height: Math.max(VIEW.height, frame.height) });
+      await sleep(500);
+      writeFileSync(join(out, file), await capture(frame));
+    } else console.error(`sub-accounts: no ${file}`);
+    await evaluate(`(() => { document.getElementById('drive-phone')?.remove(); return 1; })()`);
+    await resize(VIEW);
+  };
+  await resize(VIEW);
+  // The account of the public test phrase, numbers 0 and 1, as `wallets`.
+  await step("account", `
+    const nav = [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === t.nav);
+    nav?.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog';
+    button(t.existing, dialog)?.click();
+    await w(300);
+    button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+    if (!await until(() => first(t.phrase, dialog)?.querySelector('textarea'))) return 'no seed form';
+    type(first(t.label, dialog).querySelector('input'), 'Seed');
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 2 && b; });
+    if (!boxes) return 'no derived accounts';
+    if (!boxes[0].checked) boxes[0].click();
+    if (!boxes[1].checked) boxes[1].click();
+    await w(300);
+    t.save.map((n) => button(n, dialog)).find(Boolean).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open';
+    await w(1000);
+    await until(() => !document.body.innerText.includes(t.reading), 120000);
+    await w(500);
+    return 'ok: numbers ' + numbers() + '; header reads "' + account().querySelector(t.accountHead).innerText.replace(/\\s+/g, ' ').trim() + '"';
+  `);
+  await clip(`${WALLETS.account} ${WALLETS.accountHead}`, "sub-accounts-head.png");
+  await phoneCard("sub-accounts-head-phone.png");
+  // Escape leaves the dialog with nothing added.
+  await step("escape", `
+    const before = numbers();
+    const dialog = await openAdd();
+    if (!dialog) return 'no add dialog';
+    const input = dialog.querySelector('input[type=text]');
+    await w(300);
+    const focused = document.activeElement === input;
+    type(input, 'Gone');
+    escape(input);
+    if (!await until(() => !modal(), 3000)) return 'Escape left it open';
+    await w(500);
+    return numbers() === before ? 'ok: focus in the field: ' + focused : 'added on Escape: ' + numbers();
+  `);
+  // Named through the dialog, added with Enter.
+  await step("named", `
+    const dialog = await openAdd();
+    if (!dialog) return 'no add dialog';
+    const title = dialog.querySelector('h3').innerText;
+    const input = dialog.querySelector('input[type=text]');
+    await w(300);
+    type(input, t.name);
+    await w(200);
+    return 'ok: ' + title + ' | ' + buttons();
+  `);
+  await shotPage(join(out, "sub-accounts-add.png"));
+  await phoneShot(".modal-backdrop", "sub-accounts-add-phone.png");
+  await step("named added", `
+    modal().querySelector('form').requestSubmit();
+    if (!await until(() => !modal(), 30000)) return 'dialog stayed open: ' + (modal()?.querySelector('.error')?.innerText ?? '');
+    if (!await until(() => sub(2)?.querySelector(t.subHead).innerText.includes(t.name), 10000)) return 'no sub-account 2 named ' + t.name;
+    return 'ok: numbers ' + numbers();
+  `);
+  // With its name left empty.
+  await step("unnamed", `
+    const dialog = await openAdd();
+    if (!dialog) return 'no add dialog';
+    const title = dialog.querySelector('h3').innerText;
+    await w(300);
+    button('Add', dialog).click();
+    if (!await until(() => !modal(), 30000)) return 'dialog stayed open: ' + (modal()?.querySelector('.error')?.innerText ?? '');
+    if (!await until(() => sub(3)?.querySelector(t.subHead).innerText.includes(t.unnamed), 10000)) return 'no unnamed sub-account 3';
+    await until(() => !document.body.innerText.includes(t.reading), 120000);
+    await w(500);
+    return 'ok: ' + title + '; numbers ' + numbers();
+  `);
+  // Sub-account 2's menu, with Remove last.
+  await step("menu", `
+    sub(2).scrollIntoView({ block: 'center' });
+    menu(sub(2).querySelector(t.subHead)).click();
+    await w(400);
+    const remove = item(t.remove);
+    if (!remove) return 'no ' + t.remove + ': ' + buttons();
+    return 'ok: enabled ' + !remove.disabled + ', title "' + remove.title + '"';
+  `);
+  await shotPage(join(out, "sub-accounts-menu.png"));
+  await step("confirm", `
+    item(t.remove).click();
+    if (!await until(() => modal() && button(t.confirm, modal()), 5000)) return 'no confirmation';
+    await w(300);
+    return 'ok: ' + modal().innerText.replace(/\\s+/g, ' ').trim();
+  `);
+  await shotPage(join(out, "sub-accounts-remove.png"));
+  await step("removed", `
+    button(t.confirm, modal()).click();
+    if (!await until(() => !modal() && !sub(2), 5000)) return 'not removed: ' + (modal()?.querySelector('.error')?.innerText ?? '');
+    await w(300);
+    return 'ok: numbers ' + numbers();
+  `);
+  // Sub-account 1 has its Ed25519 wallet: Remove is there, disabled.
+  await step("with a wallet", `
+    sub(1).scrollIntoView({ block: 'center' });
+    menu(sub(1).querySelector(t.subHead)).click();
+    await w(400);
+    const remove = item(t.remove);
+    if (!remove) return 'no ' + t.remove + ': ' + buttons();
+    return remove.disabled ? 'ok: disabled, title "' + remove.title + '"' : 'Remove is enabled';
+  `);
+  await shotPage(join(out, "sub-accounts-menu-disabled.png"));
+  // The next one added is number 2 again, the lowest free.
+  await step("next", `
+    await closeMenu();
+    const dialog = await openAdd();
+    if (!dialog) return 'no add dialog';
+    const title = dialog.querySelector('h3').innerText;
+    escape(dialog.querySelector('input[type=text]'));
+    await until(() => !modal(), 3000);
+    window.scrollTo(0, 0);
+    await w(300);
+    return title === t.addTitle + ' 2' ? 'ok: ' + title : 'next is ' + title;
+  `);
+  await clip(WALLETS.account, "sub-accounts-after.png");
+  // The account's own Remove, which shows its phrase's mark, then Cancel.
+  await step("account remove", `
+    menu(account().querySelector(t.accountHead)).click();
+    await w(300);
+    item(t.remove)?.click();
+    if (!await until(() => modal()?.querySelector('h3')?.innerText.startsWith('Remove'), 5000)) return 'no remove dialog';
+    await w(300);
+    return 'ok: ' + modal().innerText.replace(/\\s+/g, ' ').trim();
+  `);
+  await shotPage(join(out, "sub-accounts-remove-account.png"));
+  await run(`button('Cancel', modal())?.click(); await w(300); return 1;`);
+  await resize(VIEW);
+  console.log("sub-accounts: sub-accounts-head.png, sub-accounts-head-phone.png, sub-accounts-add.png, sub-accounts-add-phone.png, sub-accounts-menu.png, sub-accounts-remove.png, sub-accounts-menu-disabled.png, sub-accounts-after.png, sub-accounts-remove-account.png");
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) {
     await walletsScreen();
@@ -1961,6 +2185,7 @@ if (!signing.length) {
   if (chosen.includes("add-wallet")) await addWalletScreen();
   if (chosen.includes("vector-close")) await vectorCloseScreen();
   if (chosen.includes("other-paths")) await otherPathsScreen();
+  if (chosen.includes("sub-accounts")) await subAccountsScreen();
   stop(0);
 }
 

@@ -459,12 +459,9 @@ impl VaultData {
     }
 
     /// Name number `sub` of the account, or clear its name with `None` or
-    /// an empty one.
+    /// an empty one, by the rule of `seed_subs::sub_label`.
     pub fn set_sub_label(&mut self, seed: SeedId, sub: u32, label: Option<&str>) {
-        let label = label
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(str::to_string);
+        let label = crate::wallets::seed_subs::sub_label(label);
         if let Some(open) = self
             .seed_record_mut(seed)
             .ok()

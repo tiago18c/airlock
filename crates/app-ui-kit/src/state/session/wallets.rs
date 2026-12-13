@@ -1158,12 +1158,12 @@ impl Session {
         Ok(added)
     }
 
-    /// The lowest sub-account number not open yet, for "Add sub-account".
-    /// `None` when there is no such account.
+    /// The number "Add sub-account" adds: the lowest one not open, as
+    /// `SeedRecord::next_sub` says. `None` when there is no such account.
     pub fn next_sub(&self, seed: SeedId) -> Option<u32> {
         let view = (self.wallets)();
         let account = view.seeds.iter().find(|known| known.id == seed)?;
-        (1..=u32::MAX).find(|index| account.sub(*index).is_none())
+        Some(account.next_sub())
     }
 
     /// The accounts whose seed is on this device, so that wallets are made
@@ -1201,6 +1201,41 @@ impl Session {
             data.set_sub_label(seed, sub, label);
             Ok(())
         })
+    }
+
+    /// Add sub-account `sub` of the account, named `label` or unnamed, in
+    /// one save. Its key is made away from the window, as
+    /// [`Self::open_sub`] makes it.
+    pub async fn add_sub(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        label: Option<String>,
+    ) -> Result<(), EnrollError> {
+        let again = label.clone();
+        let prepared = self
+            .prepare_off_window(move |data| data.add_sub(seed, sub, label.as_deref()))
+            .await?;
+        self.change_seeds("add_sub", |data| {
+            prepared.apply(data, |data| data.add_sub(seed, sub, again.as_deref()))
+        })
+    }
+
+    /// Whether sub-account `sub` of the account can be removed, and the
+    /// reason when it cannot, as `VaultData::sub_removable` decides. Read
+    /// from the copy kept while the vault is locked too.
+    pub fn sub_removable(&self, seed: SeedId, sub: u32) -> Result<(), String> {
+        self.track_wallets();
+        self.core()
+            .with_wallets(|data| data.map(|data| data.sub_removable(seed, sub)))
+            .unwrap_or(Err(RosterError::NoSuchSeed))
+            .map_err(|err| err.to_string())
+    }
+
+    /// Remove sub-account `sub` of the account, with the keys added there.
+    /// Refused while a wallet is of it, or while it notes one closed.
+    pub fn remove_sub(&self, seed: SeedId, sub: u32) -> Result<(), EnrollError> {
+        self.change_seeds("remove_sub", |data| data.remove_sub(seed, sub))
     }
 
     /// Remove the account, and its wallets with it or not. Each wallet
