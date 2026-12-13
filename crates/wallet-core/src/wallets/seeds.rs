@@ -24,7 +24,7 @@
 
 use crate::error::DeriveError;
 use crate::ids::{hex_bytes, SeedId};
-use crate::keys::derive::{sub_account_path, Bip39Seed};
+use crate::keys::derive::{sub_account_of, sub_account_path, Bip39Seed};
 use crate::wallets::record::PublicBytes;
 use crate::wallets::vector::SchemeId;
 use serde::{Deserialize, Serialize};
@@ -254,18 +254,48 @@ pub enum SeedKind {
 }
 
 /// Where a wallet made from an account came from: which account, and which
-/// number under it.
+/// number under it, or none (see [`SeedSource::number`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeedSource {
     pub seed: SeedId,
-    /// 0 for the account's own keys.
+    /// 0 for the account's own keys, and for a wallet of no number. Read it
+    /// through [`SeedSource::number`].
     pub sub: u32,
     /// The Ed25519 path, when it is not `m/44'/501'/sub'/0'`. A wallet with
-    /// one is listed under its account and number, and is not the Key
-    /// there: see `WalletRecord::seed_kind`.
+    /// one is listed under its account, and is not the Key of any number:
+    /// see `WalletRecord::seed_kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+}
+
+impl SeedSource {
+    /// A wallet of the account `seed` at `path`, a path of the person's own
+    /// that no number has (D23).
+    pub fn other_path(seed: SeedId, path: String) -> SeedSource {
+        SeedSource {
+            seed,
+            sub: 0,
+            path: Some(path),
+        }
+    }
+
+    /// The number the wallet is of. `None` for a wallet at a path that is
+    /// none of the presets `sub_account_of` reads: it is of its account and
+    /// of none of its numbers, so it is never a number's, never exported
+    /// with a number's keys and never a number's default. The one place the
+    /// rule is written.
+    pub fn number(&self) -> Option<u32> {
+        match &self.path {
+            Some(path) => sub_account_of(path).map(|_| self.sub),
+            None => Some(self.sub),
+        }
+    }
+
+    /// Whether the wallet is of number `sub` of the account `seed`.
+    pub fn is_at(&self, seed: SeedId, sub: u32) -> bool {
+        self.seed == seed && self.number() == Some(sub)
+    }
 }
 
 #[cfg(test)]

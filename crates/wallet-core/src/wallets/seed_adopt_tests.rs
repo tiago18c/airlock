@@ -211,8 +211,14 @@ fn a_record_whose_check_fails_is_left_exactly_as_it_was() {
         FIRST_PATH,
         Pubkey::new_unique(),
     );
-    // A path outside the presets has no number to go under.
-    let deep = seed_wallet("Deep", ZOO, None, "m/44'/501'/0'/0'/1'");
+    // A path outside the presets, whose address its words do not give.
+    let deep = WalletRecord::from_seed_phrase(
+        "Deep",
+        ZOO,
+        None,
+        "m/44'/501'/0'/0'/1'",
+        Pubkey::new_unique(),
+    );
     let bad_words = WalletRecord::from_seed_phrase(
         "Not a phrase",
         "zoo zoo",
@@ -393,4 +399,76 @@ fn the_signer_and_vector_wallet_of_a_key_taken_in_go_with_it() {
         ]
     );
     assert!(account(&data, a).sub(4).unwrap().opened.is_empty());
+}
+
+#[test]
+fn a_wallet_at_a_path_outside_the_presets_is_of_its_account_and_of_no_number() {
+    let key = seed_wallet("Key", ABANDON, None, FIRST_PATH);
+    let deep = seed_wallet("Deep", ABANDON, None, "m/44'/501'/0'/0'/3'");
+    // No 44'/501' at all.
+    let bare = seed_wallet("Bare", ABANDON, None, "m/0'/7'");
+    let zoo = seed_wallet("Zoo", ZOO, None, "m/1'/2'");
+    let ids = [key.id, deep.id, bare.id, zoo.id];
+    let addresses: Vec<Option<Pubkey>> = [&key, &deep, &bare, &zoo]
+        .into_iter()
+        .map(WalletRecord::address)
+        .collect();
+    let data = upgraded(vec![key, deep, bare, zoo]);
+
+    // Two phrases, two accounts, each with number 0 only.
+    assert_eq!(data.seeds.len(), 2);
+    let (a, z) = (data.seeds[0].id, data.seeds[1].id);
+    assert_eq!(subs(account(&data, a)), [0]);
+    assert_eq!(subs(account(&data, z)), [0]);
+    // The Key of number 0 is grouped as before.
+    assert_eq!(source(&data, ids[0]), Some((a, 0, None)));
+    assert_eq!(data.seed_wallet(a, 0, SeedKind::Key), Some(ids[0]));
+    assert_eq!(account(&data, a).subs[0].opened, [SeedKind::Key]);
+    for (id, at, path) in [
+        (ids[1], a, "m/44'/501'/0'/0'/3'"),
+        (ids[2], a, "m/0'/7'"),
+        (ids[3], z, "m/1'/2'"),
+    ] {
+        let wallet = record(&data, id);
+        let kept = wallet.source.clone().unwrap();
+        assert_eq!(kept, SeedSource::other_path(at, path.into()));
+        assert_eq!(kept.number(), None);
+        assert_eq!(wallet.seed_kind(), None);
+        assert!(matches!(wallet.kind, WalletKind::Keypair { .. }));
+        let phrase = if at == a { ABANDON } else { ZOO };
+        assert_eq!(
+            wallet.signer().unwrap().pubkey(),
+            key_at(phrase, "", path),
+            "it signs with the key at its path"
+        );
+        let text = serde_json::to_string(wallet).unwrap();
+        assert!(!text.contains("abandon") && !text.contains("zoo"));
+    }
+    // Ids and addresses do not change.
+    let after: Vec<Option<Pubkey>> = ids.iter().map(|id| record(&data, *id).address()).collect();
+    assert_eq!(after, addresses);
+    assert_eq!(
+        data.summary_of(record(&data, ids[1])),
+        "Recovery phrase 1 · m/44'/501'/0'/0'/3'"
+    );
+}
+
+#[test]
+fn a_wallet_at_a_path_outside_the_presets_alone_makes_its_account() {
+    let deep = seed_wallet("Deep", ABANDON, Some("pass"), "m/44'/501'/0'/0'/3'");
+    let id = deep.id;
+    let data = upgraded(vec![deep]);
+    assert_eq!(data.seeds.len(), 1);
+    let made = Bip39Seed::from_phrase(ABANDON, "pass").unwrap();
+    assert_eq!(data.seeds[0].mark, SeedMark(made.mark()));
+    assert_eq!(subs(&data.seeds[0]), [0]);
+    assert!(data.seeds[0].subs[0].opened.is_empty());
+    assert_eq!(
+        record(&data, id).source,
+        Some(SeedSource::other_path(
+            data.seeds[0].id,
+            "m/44'/501'/0'/0'/3'".into()
+        ))
+    );
+    assert_eq!(data.seed_wallet(data.seeds[0].id, 0, SeedKind::Key), None);
 }

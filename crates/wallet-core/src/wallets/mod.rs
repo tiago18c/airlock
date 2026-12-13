@@ -19,6 +19,7 @@ pub(crate) mod roster;
 pub(crate) mod route;
 pub(crate) mod seed_adopt;
 pub(crate) mod seed_ops;
+pub(crate) mod seed_paths;
 pub mod seed_status;
 pub(crate) mod seeds;
 pub mod shared_keys;
@@ -42,5 +43,6 @@ pub use roster::{
 };
 pub use route::{signing_route, RouteError, RouteStep, SigningRoute};
 pub use seed_ops::{default_label, SeedWallets, SEED_SCHEMES};
+pub use seed_paths::of_no_number;
 pub use seeds::{SchemeKey, SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
 pub use vault::{Vault, VaultData};

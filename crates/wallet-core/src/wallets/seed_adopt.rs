@@ -74,8 +74,10 @@ struct Grouping<'a> {
 impl Grouping<'_> {
     /// A `WalletKind::Seed` record whose words make its own address becomes
     /// a key of its account, with no words: the Key of its number when its
-    /// path is `m/44'/501'/n'/0'`, and otherwise a wallet of that number
-    /// that keeps its path. Answers its source when it did.
+    /// path is `m/44'/501'/n'/0'`, a wallet of that number that keeps its
+    /// path at the other two presets, and at any other path a wallet of the
+    /// account and of no number, that keeps its path (D23). Answers its
+    /// source when it did.
     fn adopt_seed_wallet(&mut self, wallet: &mut WalletRecord) -> Option<SeedSource> {
         let WalletKind::Seed {
             mnemonic,
@@ -96,12 +98,16 @@ impl Grouping<'_> {
         } else {
             path.trim().to_string()
         };
-        let sub = sub_account_of(&path)?;
         let (secret, derived) = seed.ed25519_at(&path).ok()?;
         let secret = Zeroizing::new(secret);
         if wallet.address() != Some(derived) {
             return None;
         }
+        let Some(sub) = sub_account_of(&path) else {
+            let account = self.account_of(&seed)?;
+            keep_key(wallet, &secret, derived);
+            return Some(SeedSource::other_path(account, path));
+        };
         // The Key of a number is the key at `m/44'/501'/n'/0'`. A wallet at
         // another path of that number is taken in with its path, beside the
         // Key and not in its place.
@@ -116,10 +122,7 @@ impl Grouping<'_> {
         } else {
             self.open(account, &seed, sub, None)?;
         }
-        wallet.kind = WalletKind::Keypair {
-            secret_seed: SecretBytes(secret.to_vec()),
-            pubkey: Some(derived),
-        };
+        keep_key(wallet, &secret, derived);
         Some(SeedSource {
             seed: account,
             sub,
@@ -309,6 +312,15 @@ impl Grouping<'_> {
         self.sub_mut(account, sub)
             .is_some_and(|open| open.opened.contains(&kind))
     }
+}
+
+/// Make `wallet` keep the key its words gave, checked against its address,
+/// in place of the words.
+fn keep_key(wallet: &mut WalletRecord, secret: &[u8; 32], derived: solana_pubkey::Pubkey) {
+    wallet.kind = WalletKind::Keypair {
+        secret_seed: SecretBytes(secret.to_vec()),
+        pubkey: Some(derived),
+    };
 }
 
 #[cfg(test)]

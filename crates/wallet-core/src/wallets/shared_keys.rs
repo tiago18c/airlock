@@ -131,7 +131,7 @@ pub fn exportable_sub(vault: &VaultData, seed: SeedId, sub: u32) -> Result<SeedK
                 && wallet
                     .source
                     .as_ref()
-                    .is_some_and(|source| source.seed == seed && source.sub == sub)
+                    .is_some_and(|source| source.is_at(seed, sub))
         })
         .filter_map(exportable_one)
         .map(|one| one.key)

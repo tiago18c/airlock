@@ -4,6 +4,7 @@
 use super::dialogs::{DefaultModal, NameModal, RemoveSeedModal};
 use super::key_row::VectorAskModal;
 use super::number::{AddMenu, NumberItems, NumberWork};
+use super::other_paths::OtherPathsItem;
 use super::*;
 use crate::ui::wallets::kinds::SeedKeysExportModal;
 
@@ -36,7 +37,8 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
         .numbers
         .iter()
         .map(|number| number.kinds.len() + number.paths.len())
-        .sum::<usize>();
+        .sum::<usize>()
+        + account.other.wallets.len();
     let adding_sub = (work.adding)().get(&(seed, 0)) == Some(&Adding::Sub);
     let asked = (work.asked)().filter(|ask| ask.seed == seed);
     let error = (work.errors)().get(&(seed, u32::MAX)).cloned();
@@ -170,6 +172,7 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
                             current,
                         }
                     }
+                    OtherPathsItem { seed, other: account.other.clone(), current }
                 }
             }
         }

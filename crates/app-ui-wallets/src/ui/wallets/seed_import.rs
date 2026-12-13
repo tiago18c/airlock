@@ -32,7 +32,7 @@ pub(in crate::ui) fn KeepWordsChoice(state: ModalState) -> Element {
             }
             p { class: "hint",
                 if keep_words() {
-                    "Each wallet keeps its own copy of the words, at the derivation path you choose. No account is made, so no other kind of wallet comes from them."
+                    "Each wallet keeps its own copy of the words, at the derivation path you choose. No account is made, so no other kind of wallet comes from them. A custom path that is none of these is the exception: its wallet goes into the account of the words."
                 } else {
                     "An account keeps the words once and makes its keys at m/44'/501'/n'/0' only. To use another derivation path, keep the words with each wallet."
                 }
@@ -66,6 +66,9 @@ pub(in crate::ui) fn SeedImportFields(
         None => Vec::new(),
     };
     let more_from = listed_path(keep_words(), &path_template()).to_string();
+    // Wallet-core says which paths are of no number: those go into the
+    // account of the words, not stored with them.
+    let own_path = !account && rows.iter().any(|row| wallet_core::of_no_number(&row.path));
 
     rsx! {
         label { "Recovery phrase"
@@ -143,6 +146,11 @@ pub(in crate::ui) fn SeedImportFields(
                         },
                     }
                 }
+            }
+        }
+        if own_path {
+            p { class: "note account-here",
+                "A wallet at a path of your own goes into the account of these words, under Other paths, and the words are kept once, by the account. If the account is not here yet, it is made and named as above."
             }
         }
         if let Some((_, name)) = known.as_ref().filter(|_| account) {

@@ -328,7 +328,18 @@ pub(in crate::ui) fn save_wallet(session: Session, form: WalletForm, derived: &[
             )
         }
     };
-    if let Err(err) = session.add_signers(signers) {
+    // A wallet at a path of the person's own goes into the phrase's
+    // account (D23): wallet-core decides, from the path.
+    let stored = match (form.mode)() {
+        AddWalletMode::Seed if !(form.creating)() => session.add_phrase_wallets(
+            &label_text,
+            &form.secret.read(),
+            &form.passphrase.read(),
+            signers,
+        ),
+        _ => session.add_signers(signers),
+    };
+    if let Err(err) = stored {
         error.set(Some(err.to_string()));
         return;
     }

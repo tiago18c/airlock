@@ -203,6 +203,27 @@ impl Session {
         )
     }
 
+    /// Store the wallets made from a recovery phrase whose words are kept
+    /// with each wallet, as Add wallet does, with one vault save and one
+    /// address-book save. A wallet at a path of the person's own goes into
+    /// the phrase's account, made named `label` when it is not here: see
+    /// `VaultData::add_phrase_wallets`. The words become a seed at once.
+    pub fn add_phrase_wallets(
+        &self,
+        label: &str,
+        phrase: &str,
+        passphrase: &str,
+        signers: Vec<NewSigner>,
+    ) -> Result<(), EnrollError> {
+        let seed = seed_of_words(phrase, passphrase)?;
+        self.enroll(
+            "add_phrase_wallets",
+            |data| data.add_phrase_wallets(label, &seed, &signers),
+            |book, _| wallet_core::name_signers(book, &signers),
+        )
+        .map(|_| ())
+    }
+
     /// Addresses this device can sign for: the vault's keys, which sign once
     /// it is unlocked, and the keypairs Build made for this run of the app.
     pub fn local_signer_pubkeys(&self) -> Vec<Pubkey> {
