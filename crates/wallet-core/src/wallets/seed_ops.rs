@@ -32,7 +32,8 @@ pub enum SeedWallets {
 }
 
 /// The label a screen offers for the wallet of `kind` at number `sub` of
-/// the account `account_label`: "Treasury · Key", "Treasury 1 · Signer".
+/// the account `account_label`: "Treasury · Ed25519", "Treasury 1 ·
+/// Signer".
 pub fn default_label(account_label: &str, sub: u32, kind: SeedKind) -> String {
     let account = account_label.trim();
     match sub {
@@ -125,12 +126,65 @@ impl VaultData {
     }
 
     /// Make sure number `sub` of the account is open, with its Ed25519 key.
-    /// With `vector`, also make and keep the public keys of its ML-DSA-44,
-    /// Falcon-512 and XMSS keys, which takes a moment, so it is done here
-    /// once and nowhere else.
-    pub fn open_sub(&mut self, seed: SeedId, sub: u32, vector: bool) -> Result<(), RosterError> {
-        let schemes: &[SchemeId] = if vector { &SEED_SCHEMES } else { &[] };
-        self.open_sub_with(seed, sub, schemes)
+    /// No post-quantum key is made: each is added by itself, with
+    /// [`Self::add_key`].
+    pub fn open_sub(&mut self, seed: SeedId, sub: u32) -> Result<(), RosterError> {
+        self.open_sub_with(seed, sub, &[])
+    }
+
+    /// Add the key of `scheme` at number `sub` of the account, opening the
+    /// number when it is not open. It makes the key and keeps its public
+    /// key, which takes a moment for XMSS, and nothing else: no wallet, and
+    /// nothing on chain. A key added already is left as it is.
+    ///
+    /// Refused for Ed25519, whose key every number has from the start, for
+    /// a scheme an account makes no key of, and when the account's seed is
+    /// on another device. Nothing changes on a refusal.
+    pub fn add_key(&mut self, seed: SeedId, sub: u32, scheme: SchemeId) -> Result<(), RosterError> {
+        match scheme {
+            SchemeId::Ed25519 => return Err(RosterError::KeyAlwaysThere),
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
+                made_by_account(scheme)?
+            }
+        }
+        let record = self.seed_record(seed)?;
+        if record.secret.is_none() {
+            return Err(RosterError::SeedElsewhere(record.label.clone()));
+        }
+        self.open_sub_with(seed, sub, &[scheme])
+    }
+
+    /// Remove the key of `scheme` at number `sub` of the account. Refused
+    /// while a wallet here is of it: its Vector wallet, which goes first.
+    /// It can be added again from the same phrase, and is the same key. A
+    /// key not added is no change.
+    pub fn remove_key(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        scheme: SchemeId,
+    ) -> Result<(), RosterError> {
+        match scheme {
+            SchemeId::Ed25519 => return Err(RosterError::KeyAlwaysThere),
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {}
+        }
+        self.seed_record(seed)?;
+        if let Some(wallet) = self.seed_wallet(seed, sub, SeedKind::Vector { scheme }) {
+            let label = self
+                .wallets
+                .iter()
+                .find(|record| record.id == wallet)
+                .map(|record| record.label.clone())
+                .unwrap_or_default();
+            return Err(RosterError::KeyInUse {
+                key: scheme.label(),
+                wallet: label,
+            });
+        }
+        if let Some(open) = self.seed_record_mut(seed)?.sub_mut(sub) {
+            open.drop_key(scheme);
+        }
+        Ok(())
     }
 
     /// Open number `sub`, and make the keys of `schemes` not kept yet.
@@ -145,7 +199,7 @@ impl VaultData {
             Some(open) => schemes
                 .iter()
                 .copied()
-                .filter(|scheme| open.vector_key(*scheme).is_none())
+                .filter(|scheme| open.key(*scheme).is_none())
                 .collect(),
             None => schemes.to_vec(),
         };
@@ -160,7 +214,7 @@ impl VaultData {
         for scheme in missing {
             made_by_account(scheme)?;
             let (public, _) = vector::tree_key(&tree, scheme, sub, 0).map_err(derive_err)?;
-            open.keep_vector_key(scheme, public);
+            open.keep_key(scheme, public);
         }
         self.seed_record_mut(seed)?.insert_sub(open);
         Ok(())
@@ -181,7 +235,9 @@ impl VaultData {
     }
 
     /// Add the wallet of `kind` at number `sub` of the account, opening the
-    /// number when it is not open. `label` names that wallet. A Signer and
+    /// number when it is not open. `label` names that wallet. A Vector
+    /// wallet is of a key: the key of its scheme is added first when it is
+    /// not, and the wallet keeps its own copy of it to sign with. A Signer and
     /// a Vector · Ed25519 wallet need the Key's wallet: one is added first,
     /// under [`default_label`], when it is not here. Answers the wallets
     /// added, the Key first.

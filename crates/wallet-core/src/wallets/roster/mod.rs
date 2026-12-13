@@ -90,6 +90,10 @@ pub enum RosterError {
     KeepsSeed(String),
     #[error("{0}")]
     Derive(String),
+    #[error("Every number of an account has its Ed25519 key from the start. It is not added or removed.")]
+    KeyAlwaysThere,
+    #[error("{wallet} is the Vector wallet of this {key} key. Remove that wallet first.")]
+    KeyInUse { key: &'static str, wallet: String },
 }
 
 impl VaultData {

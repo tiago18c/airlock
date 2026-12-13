@@ -239,16 +239,34 @@ impl SchemeId {
         hex::encode(&nonce[..4])
     }
 
-    /// `key` as a person reads it: base58 for an Ed25519 key. A longer key
-    /// is shown by its length and the start of its SHA-256.
+    /// What names a key of this scheme that is not an Ed25519 key: the
+    /// SHA-256 of its public key, as its holder has it. It is no address:
+    /// the chain has not said what the address of such a key will be.
+    pub fn key_hash(key: &[u8]) -> [u8; 32] {
+        Sha256::digest(key).into()
+    }
+
+    /// `key` as a person reads it: base58 for an Ed25519 key, which is its
+    /// address. Any other key is shown by [`Self::key_hash`], all 32 bytes
+    /// in hex: base58 of 32 bytes would read as a Solana address, and SOL
+    /// sent to it would be lost.
     pub fn show_key(self, key: &[u8]) -> String {
         match self {
             Self::Ed25519 => bs58::encode(key).into_string(),
-            Self::Falcon512 | Self::MlDsa44 | Self::Winternitz | Self::Xmss => format!(
-                "{}-byte key, hash {}…",
-                key.len(),
-                hex::encode(&Sha256::digest(key)[..8])
-            ),
+            Self::Falcon512 | Self::MlDsa44 | Self::Winternitz | Self::Xmss => {
+                hex::encode(Self::key_hash(key))
+            }
+        }
+    }
+
+    /// What [`Self::show_key`] shows, in a few words, for a label or a
+    /// tooltip beside it.
+    pub const fn shown_key_is(self) -> &'static str {
+        match self {
+            Self::Ed25519 => "Its address",
+            Self::Falcon512 | Self::MlDsa44 | Self::Winternitz | Self::Xmss => {
+                "SHA-256 of its public key"
+            }
         }
     }
 

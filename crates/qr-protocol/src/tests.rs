@@ -1012,3 +1012,30 @@ fn a_payload_that_is_not_what_its_id_names_is_refused() {
     // Refused, the transfer can be scanned again from the start.
     assert_eq!(asm.expected(), 0);
 }
+
+#[test]
+fn a_key_with_no_wallet_travels_with_its_account_and_round_trips() {
+    let mut seed = sub_account();
+    seed.keys.push(WalletKey {
+        role: KeyRole::Key { verifier: [9; 32] },
+        label: String::new(),
+        key: vec![3; 1312],
+    });
+    let object = QrObject::SeedKeys(seed);
+    let encoded = encode_object(&object).unwrap();
+    assert_eq!(decode_object(&encoded).unwrap(), object);
+    let json = payload_json(std::slice::from_ref(&object)).unwrap();
+    assert!(json.contains("\"role\": \"key\""), "{json}");
+    assert_eq!(parse_payload_json(&json).unwrap(), vec![object]);
+}
+
+#[test]
+fn a_key_with_no_wallet_is_refused_on_its_own() {
+    let alone = QrObject::WalletKeys(vec![WalletKey {
+        role: KeyRole::Key { verifier: [9; 32] },
+        label: String::new(),
+        key: vec![3; 1312],
+    }]);
+    assert_eq!(encode_object(&alone), Err(ProtocolError::BadObject));
+    assert!(!KeyRole::Key { verifier: [9; 32] }.is_address());
+}

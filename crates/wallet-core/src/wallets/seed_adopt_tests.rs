@@ -292,7 +292,7 @@ fn a_vector_wallet_of_a_phrase_joins_its_account_at_the_key_it_is_at() {
     };
     let open = &account(&data, a).subs[0];
     assert_eq!(open.opened, [SeedKind::Key, xmss_kind]);
-    assert_eq!(open.vector_key(SchemeId::Xmss), Some(first_key.as_slice()));
+    assert_eq!(open.key(SchemeId::Xmss), Some(first_key.as_slice()));
     let open = &account(&data, z).subs[0];
     assert_eq!(
         open.opened,

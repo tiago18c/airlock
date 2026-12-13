@@ -441,12 +441,15 @@ fn a_key_is_shown_the_way_its_scheme_writes_it() {
     let long = key_of(SchemeId::MlDsa44);
     let shown = SchemeId::MlDsa44.show_key(&long);
     use sha2::Digest;
+    let hash: [u8; 32] = sha2::Sha256::digest(&long).into();
+    assert_eq!(SchemeId::key_hash(&long), hash);
+    assert_eq!(shown, hex::encode(hash));
+    assert_eq!(shown.len(), 64);
+    // Hex, never base58: it must not read as an address.
+    assert!(shown.parse::<Pubkey>().is_err());
     assert_eq!(
-        shown,
-        format!(
-            "1312-byte key, hash {}…",
-            hex::encode(&sha2::Sha256::digest(&long)[..8])
-        )
+        SchemeId::MlDsa44.shown_key_is(),
+        "SHA-256 of its public key"
     );
 }
 

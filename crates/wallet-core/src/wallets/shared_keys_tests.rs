@@ -424,10 +424,7 @@ mod accounts {
         let open = account.sub(0).unwrap();
         assert_eq!(open.ed25519, a.seeds[0].subs[0].ed25519);
         assert_eq!(open.opened, [SeedKind::Key, SeedKind::Signer, ML_DSA]);
-        assert_eq!(
-            open.vector_key(SchemeId::MlDsa44),
-            Some(&keys.keys[2].key[..])
-        );
+        assert_eq!(open.key(SchemeId::MlDsa44), Some(&keys.keys[2].key[..]));
 
         for (id, kind) in added.iter().zip([SeedKind::Key, SeedKind::Signer, ML_DSA]) {
             let here = wallet(&b, *id);
@@ -679,10 +676,113 @@ mod accounts {
             exportable_sub(&a, seed, 2).unwrap_err().to_string(),
             "Treasury has no sub-account 2 on this device."
         );
-        a.open_sub(seed, 2, false).unwrap();
+        a.open_sub(seed, 2).unwrap();
         assert_eq!(
             exportable_sub(&a, seed, 2).unwrap_err().to_string(),
             "Sub-account 2 of Treasury has no wallet on this device that another device can add."
         );
+    }
+
+    #[test]
+    fn a_key_with_no_wallet_crosses_with_its_number_and_arrives_as_a_key() {
+        let (mut a, seed) = device_a();
+        // Number 0 has its ML-DSA-44 key through its Vector wallet; a
+        // Falcon-512 key is added alone.
+        a.add_key(seed, 0, SchemeId::Falcon512).unwrap();
+        let falcon = a.seeds[0].subs[0]
+            .key(SchemeId::Falcon512)
+            .unwrap()
+            .to_vec();
+        let keys = carried(&a, seed, 0);
+        let roles: Vec<KeyRole> = keys.keys.iter().map(|key| key.role).collect();
+        assert_eq!(
+            roles,
+            [
+                KeyRole::Address,
+                KeyRole::Programmatic,
+                KeyRole::Vector {
+                    verifier: SchemeId::MlDsa44.verifier().to_bytes()
+                },
+                KeyRole::Key {
+                    verifier: SchemeId::Falcon512.verifier().to_bytes()
+                },
+            ]
+        );
+        assert_eq!(keys.keys[3].key, falcon);
+
+        // A device without the seed keeps it as a key, with no wallet.
+        let mut b = VaultData::default();
+        let added = add(&mut b, &keys).unwrap();
+        assert_eq!(added.len(), 3);
+        assert_eq!(b.wallets.len(), 3);
+        let open = b.seeds[0].sub(0).unwrap();
+        assert_eq!(open.key(SchemeId::Falcon512), Some(falcon.as_slice()));
+        assert!(open.key(SchemeId::MlDsa44).is_some());
+        // Arriving twice changes nothing.
+        let before = snapshot(&b);
+        add(&mut b, &keys).unwrap();
+        assert_eq!(snapshot(&b), before);
+
+        // The device that holds the seed makes it, and it is the same.
+        let mut c = VaultData::default();
+        c.add_seed("Mine", &Bip39Seed::from_phrase(PHRASE, "").unwrap(), false)
+            .unwrap();
+        add(&mut c, &keys).unwrap();
+        assert_eq!(
+            c.seeds[0].sub(0).unwrap().key(SchemeId::Falcon512),
+            Some(falcon.as_slice())
+        );
+    }
+
+    #[test]
+    fn a_number_with_keys_and_no_wallet_still_shows_them() {
+        let (mut a, seed) = device_a();
+        a.add_key(seed, 2, SchemeId::Xmss).unwrap();
+        let keys = carried(&a, seed, 2);
+        let roles: Vec<KeyRole> = keys.keys.iter().map(|key| key.role).collect();
+        // The Ed25519 key goes too, so the other device can open the number.
+        assert_eq!(
+            roles,
+            [
+                KeyRole::Key {
+                    verifier: SchemeId::Ed25519.verifier().to_bytes()
+                },
+                KeyRole::Key {
+                    verifier: SchemeId::Xmss.verifier().to_bytes()
+                },
+            ]
+        );
+        let mut b = VaultData::default();
+        assert_eq!(add(&mut b, &keys).unwrap(), Vec::<WalletId>::new());
+        assert!(b.wallets.is_empty());
+        let open = b.seeds[0].sub(2).unwrap();
+        assert_eq!(open.ed25519, a.seeds[0].sub(2).unwrap().ed25519);
+        assert_eq!(
+            open.key(SchemeId::Xmss),
+            a.seeds[0].sub(2).unwrap().key(SchemeId::Xmss)
+        );
+    }
+
+    #[test]
+    fn a_key_that_is_not_the_one_kept_here_or_on_its_own_is_refused() {
+        let (mut a, seed) = device_a();
+        a.add_key(seed, 0, SchemeId::Falcon512).unwrap();
+        let mut keys = carried(&a, seed, 0);
+        let mut b = VaultData::default();
+        add(&mut b, &keys).unwrap();
+        let before = snapshot(&b);
+        keys.keys[3].key[0] ^= 1;
+        let refused = add(&mut b, &keys).unwrap_err().to_string();
+        assert!(refused.contains("not the one"), "{refused}");
+        assert_eq!(snapshot(&b), before);
+        // Of the wrong length.
+        keys.keys[3].key.pop();
+        assert!(add(&mut b, &keys).is_err());
+        // Alone, it is no wallet to add.
+        let alone = KeyToAdd {
+            key: keys.keys[3].clone(),
+            label: "Falcon".into(),
+        };
+        assert!(b.add_wallet_keys(&[alone], None).is_err());
     }
 }

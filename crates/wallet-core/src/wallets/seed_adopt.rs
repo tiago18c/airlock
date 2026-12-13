@@ -180,7 +180,7 @@ impl Grouping<'_> {
         self.open(account, &seed, 0, Some(kind))?;
         if scheme != SchemeId::Ed25519 {
             if let Some(open) = self.sub_mut(account, 0) {
-                open.keep_vector_key(scheme, first);
+                open.keep_key(scheme, first);
             }
         }
         if let WalletKind::Programmatic {
@@ -236,7 +236,7 @@ impl Grouping<'_> {
         // Only the Key's own address is read: the other schemes' keys are
         // not needed, and an ML-DSA-44 key takes a moment to expand.
         let open = SubAccount {
-            vector_keys: Vec::new(),
+            keys: Vec::new(),
             ..self.sub_mut(account, sub)?.clone()
         };
         let address = candidates(&open, &program)

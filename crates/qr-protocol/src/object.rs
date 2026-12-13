@@ -238,12 +238,20 @@ pub enum KeyRole {
     /// a smart account, and `vault` the number of the vault it spends from.
     #[wincode(tag = 3)]
     Squads { program: u8, vault: u8 },
+    /// A public key of the scheme whose signatures `verifier` checks, with
+    /// no wallet of it: a key of one number of an account, which only
+    /// travels in a [`SeedKeys`]. The key is not an address.
+    #[wincode(tag = 4)]
+    Key { verifier: [u8; PUBKEY_BYTES] },
 }
 
 impl KeyRole {
     /// The key is an address, 32 bytes long.
     pub fn is_address(&self) -> bool {
-        !matches!(self, KeyRole::Vector { .. })
+        match self {
+            KeyRole::Address | KeyRole::Programmatic | KeyRole::Squads { .. } => true,
+            KeyRole::Vector { .. } | KeyRole::Key { .. } => false,
+        }
     }
 }
 
@@ -272,7 +280,17 @@ impl QrObject {
             QrObject::Signature(_) => Ok(()),
             QrObject::Context(context) => context.check(),
             QrObject::PublicKey { key, .. } => bytes(key, false),
-            QrObject::WalletKeys(keys) => check_wallet_keys(keys),
+            QrObject::WalletKeys(keys) => {
+                // A key with no wallet is of an account, and travels only
+                // with the account's other keys.
+                if keys
+                    .iter()
+                    .any(|key| matches!(key.role, KeyRole::Key { .. }))
+                {
+                    return Err(ProtocolError::BadObject);
+                }
+                check_wallet_keys(keys)
+            }
             QrObject::KeyRotation(rotation) => {
                 bytes(&rotation.next_key, false)?;
                 if rotation.signed.is_empty() {
