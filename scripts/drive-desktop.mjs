@@ -47,7 +47,7 @@
 // phone's width, the wallet picker opened, and a connect request sent through
 // `bridge-host`: first with every wallet offered (`offered-*-before.png`),
 // then with Offer in the wallet picker and to sites turned off for Spare
-// (`offered-*-after.png`), then for Main too, the wallet acting
+// (`offered-*-after.png`, and Wallets with its row's note), then for Main too, the wallet acting
 // (`offered-*-none.png`). Each request is rejected, and both wallets are
 // offered again after.
 //
@@ -2270,7 +2270,7 @@ const offeredScreen = async () => {
       const m = await until(() => document.querySelector(t.request));
       if (!m) return null;
       await w(800);
-      return [...m.querySelectorAll('.request-body label.check')].map((l) => l.innerText.trim().replace(/\s+/g, ' ') + (l.querySelector('input')?.checked ? ' [ticked]' : '')).join(' | ') + ' // ' + [...m.querySelectorAll('.request-body .warn, .request-body .hint')].map((p) => p.innerText.trim()).join(' / ');
+      return [...m.querySelectorAll('.request-body label.check')].map((l) => l.innerText.trim().replace(/\\s+/g, ' ') + (l.querySelector('input')?.checked ? ' [ticked]' : '')).join(' | ') + ' // ' + [...m.querySelectorAll('.request-body .warn, .request-body .hint')].map((p) => p.innerText.trim()).join(' / ');
     `);
     if (listed === null) {
       console.error(`offered: no request modal for ${file}`);
@@ -2293,6 +2293,9 @@ const offeredScreen = async () => {
   };
   await shootAll("before");
   console.log(`offered: turn Spare off: ${await settings(OFFERED.spare, false)}`);
+  // Its row on Wallets, with its note.
+  await run(`window.scrollTo(0, 0); await w(300); return 1;`);
+  await shotPage(join(out, "offered-wallets-after.png"));
   await shootAll("after");
   console.log(`offered: turn Main off: ${await settings(OFFERED.main, false)}`);
   await shootPicker("offered-picker-none.png");
@@ -2300,7 +2303,7 @@ const offeredScreen = async () => {
   // Both offered again, for what runs after.
   await settings(OFFERED.main, true);
   await settings(OFFERED.spare, true);
-  console.log("offered: offered-settings-before.png, offered-picker-before.png, offered-request-before.png, offered-settings-after.png, offered-picker-after.png, offered-request-after.png, offered-picker-none.png, offered-request-none.png");
+  console.log("offered: offered-wallets-after.png, offered-settings-before.png, offered-picker-before.png, offered-request-before.png, offered-settings-after.png, offered-picker-after.png, offered-request-after.png, offered-picker-none.png, offered-request-none.png");
 };
 
 if (!signing.length) {
@@ -2354,6 +2357,8 @@ if ((await replyTo("status-1"))?.result?.role !== "desktop") {
 if (chosen.includes("offered")) {
   await offeredScreen();
   if (!signing.length) stop(0);
+  // It took long enough for the blockhash taken at the start to expire.
+  blockhash = await latestBlockhash("devnet");
 }
 
 // ---- connect ----
