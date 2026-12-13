@@ -1008,7 +1008,7 @@ const walletsScreen = async () => {
   }
   await shotPage(join(out, "wallets-add.png"));
   await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
-  console.log("wallets: wallets.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png");
+  console.log("wallets: wallets.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png, wallets-vector-details.png");
 };
 
 // ---- add-wallet: each form of Add wallet, at desktop and at phone width ----
