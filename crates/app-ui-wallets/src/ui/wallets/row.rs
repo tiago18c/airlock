@@ -1,5 +1,6 @@
 //! One hot, offline or hardware wallet on the Wallets pane.
 
+use super::seeds::LineChip;
 use super::*;
 
 /// One hot, offline or hardware wallet on the Wallets pane.
@@ -14,16 +15,13 @@ pub(in crate::ui) fn WalletRow(
     /// It is the default wallet of its account or sub-account.
     #[props(default)]
     is_default: bool,
-    /// On an account's card: the kind's chip, and the row is compact.
+    /// On an account's card: the chips its line leads with, and the row is
+    /// one line ([`WalletLine`]).
     #[props(default)]
-    compact: Option<String>,
+    compact: Option<Vec<LineChip>>,
     /// Inside the card, under its head: the wallets its key controls.
     #[props(default)]
     nested: Option<Element>,
-    /// On an account's card: a step under the line of the key that
-    /// controls it.
-    #[props(default)]
-    under_key: bool,
 ) -> Element {
     let session = use_context::<Session>();
     let id = wallet.id;
@@ -87,14 +85,13 @@ pub(in crate::ui) fn WalletRow(
     } else {
         "wallet-row"
     };
-    if let Some(kind) = compact {
+    if let Some(chips) = compact {
         return rsx! {
-            CompactHead {
-                chip: kind,
+            WalletLine {
+                chips,
                 label: label.clone(),
                 pubkey,
                 is_default,
-                under_key,
                 lamports,
                 show_balance: can_send,
                 buttons: rsx! {
@@ -174,18 +171,18 @@ pub(in crate::ui) fn WalletRow(
     }
 }
 
-/// A wallet's row on an account's or a sub-account's card: its kind's chip
-/// in place of its name, which is the chip's tip and the row's name for a
-/// screen reader; its address with copy; its balance; then its buttons.
+/// A wallet's line on an account's or a sub-account's card, the one
+/// component every such line is drawn with: the chips it leads with in
+/// place of its name, which is the line's name for a screen reader; its
+/// notes; its address with copy; its balance; then its buttons. The item
+/// around it is its row's ([`super::seeds::key_row::KeyRowItem`]) or its
+/// own ([`super::seeds::CompactEntry`]).
 #[component]
-pub(in crate::ui) fn CompactHead(
-    chip: String,
+pub(in crate::ui) fn WalletLine(
+    chips: Vec<LineChip>,
     label: String,
     pubkey: Option<Pubkey>,
     is_default: bool,
-    /// A step under the line of the key that controls it.
-    #[props(default)]
-    under_key: bool,
     lamports: Option<u64>,
     /// The online build, where balances are.
     show_balance: bool,
@@ -200,13 +197,13 @@ pub(in crate::ui) fn CompactHead(
 ) -> Element {
     let phone = app_ui_kit::ui::use_phone_layout();
     rsx! {
-        li {
-            class: if under_key { "wallet-row wallet-compact under-key" } else { "wallet-row wallet-compact" },
-            aria_label: "{label}",
+        div { class: "compact-wallet", role: "group", aria_label: "{label}",
             div { class: "compact-line",
                 div { class: "compact-id",
                     div { class: "compact-tags",
-                        span { class: "chip kind", title: "{label}", "{chip}" }
+                        for chip in chips {
+                            span { class: "chip kind", key: "{chip.word}", title: "{chip.title}", "{chip.word}" }
+                        }
                         if is_default {
                             crate::ui::wallets::seeds::DefaultChip {}
                         }

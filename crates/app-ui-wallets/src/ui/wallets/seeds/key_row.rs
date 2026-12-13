@@ -1,7 +1,8 @@
-//! A post-quantum key of a number, and the dialog that asks whether to add
-//! its Vector wallet once it is added.
+//! A key of a number as one row of its card, with the wallets of that key
+//! inside it (D27), and the dialog that asks whether to add a post-quantum
+//! key's Vector wallet once it is added.
 //!
-//! A key is not a wallet: the chain has no address for it yet, so it has no
+//! A post-quantum key is not a wallet: the chain has no address for it yet, so it has no
 //! balance and no Send, and is never a default wallet. It is shown by the
 //! SHA-256 of its public key, in hex and in full ([`SchemeId::show_key`]):
 //! base58 would read as an address, and SOL sent to one would be lost.
@@ -35,28 +36,110 @@ fn KeyHash(scheme: SchemeId, public: Vec<u8>, #[props(default)] full: bool) -> E
     rsx! {
         div { class: "addr-full key-hash",
             span { class: "key-hash-label", title: "{what}. It is no address: nothing can be sent to it.", "SHA-256" }
-            code { class: "mono", title: "{what}: {hash}", "{shown}" }
+            // In full it is already all there; shortened, the tip has it.
+            code { class: "mono", title: (shown != hash).then(|| format!("{what}: {hash}")), "{shown}" }
             CopyButton { text: hash.clone(), label: "Copy the SHA-256 of its public key" }
         }
     }
 }
 
-/// A post-quantum key added at a number: its scheme as its chip, the
-/// SHA-256 of its public key, and where Vector wallets are offered and its
-/// Vector wallet is not here, a button that adds it.
+/// One key of a number, as one item of its card: its header line, led by
+/// the key's scheme, shows the wallet that stands for the key (or for a
+/// post-quantum key with no wallet, the SHA-256 of its public key), and
+/// under it, the key's other wallets, each a line led by its own chip. A
+/// folded card keeps only the header.
 #[component]
-pub(in crate::ui) fn KeyRow(
+pub(in crate::ui) fn KeyRowItem(
+    seed: SeedId,
+    account_label: String,
+    index: u32,
+    row: KeyRowView,
+    /// Its Vector wallet was closed from here, and is not added again.
+    closed: bool,
+    /// This device holds the account's seed.
+    held: bool,
+    /// Only the header line.
+    folded: bool,
+) -> Element {
+    let name = format!(
+        "{} key of {}",
+        row.scheme.label(),
+        number_name(&account_label, index)
+    );
+    let head = row.head().map(|(_, wallet)| wallet.clone());
+    let inside = if folded { Vec::new() } else { row.inside() };
+    let vector = row
+        .wallets
+        .iter()
+        .any(|(kind, _)| matches!(kind, SeedKind::Vector { .. }));
+    let line = |chips: Vec<LineChip>, offer_add: bool| {
+        row.public.clone().map(|public| {
+            rsx! {
+                KeyLine {
+                    seed,
+                    account_label: account_label.clone(),
+                    index,
+                    scheme: row.scheme,
+                    public,
+                    chips,
+                    name: name.clone(),
+                    vector,
+                    closed,
+                    held,
+                    offer_add,
+                }
+            }
+        })
+    };
+    rsx! {
+        li { class: "wallet-row wallet-compact key-row", aria_label: "{name}",
+            if let Some(wallet) = head {
+                CompactLine { wallet, chips: row.head_chips(), is_default: row.number_default }
+            } else {
+                {line(row.head_chips(), true)}
+            }
+            if !inside.is_empty() {
+                div { class: "key-row-inside",
+                    for line_of in inside {
+                        match line_of {
+                            RowLine::Wallet { wallet, chips } => rsx! {
+                                CompactLine { key: "{wallet.id}", wallet: *wallet, chips }
+                            },
+                            RowLine::Key => rsx! {
+                                {line(vec![LineChip {
+                                    word: "Key".into(),
+                                    title: format!("{name}: the SHA-256 of its public key. It is no address."),
+                                }], false)}
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A post-quantum key's own line: its chips, the SHA-256 of its public key,
+/// and where Vector wallets are offered and its Vector wallet is not here,
+/// a button that adds it; then its menu (Copy public key, Remove key).
+#[component]
+fn KeyLine(
     seed: SeedId,
     account_label: String,
     index: u32,
     scheme: SchemeId,
     public: Vec<u8>,
+    chips: Vec<LineChip>,
+    /// "Falcon-512 key of Treasury".
+    name: String,
     /// Its Vector wallet is here.
     vector: bool,
     /// Its Vector wallet was closed from here, and is not added again.
     closed: bool,
     /// This device holds the account's seed.
     held: bool,
+    /// Offer "Add Vector wallet" where it can be added.
+    offer_add: bool,
 ) -> Element {
     let session = use_context::<Session>();
     let work = use_context::<SeedWork>();
@@ -65,13 +148,8 @@ pub(in crate::ui) fn KeyRow(
     let kind = SeedKind::Vector { scheme };
     let offered = kinds_offered(session.vector_offered()).contains(&kind);
     let busy = (work.adding)().contains_key(&(seed, index));
-    let name = format!(
-        "{} key of {}",
-        scheme.label(),
-        number_name(&account_label, index)
-    );
     let hex_key = hex::encode(&public);
-    let can_add = offered && !vector && !closed && held && !locked;
+    let can_add = offer_add && offered && !vector && !closed && held && !locked;
     let label = account_label.clone();
     let add_vector = move |_| {
         add_wallet(session, work, network, seed, label.clone(), index, kind);
@@ -112,11 +190,13 @@ pub(in crate::ui) fn KeyRow(
         }
     };
     rsx! {
-        li { class: "wallet-row wallet-compact key-row", aria_label: "{name}",
+        div { class: "compact-wallet key-line", role: "group", aria_label: "{name}",
             div { class: "compact-line",
                 div { class: "compact-id",
                     div { class: "compact-tags",
-                        span { class: "chip kind", title: "{name}", "{scheme.label()}" }
+                        for chip in chips {
+                            span { class: "chip kind", key: "{chip.word}", title: "{chip.title}", "{chip.word}" }
+                        }
                     }
                     KeyHash { scheme, public: public.clone() }
                 }

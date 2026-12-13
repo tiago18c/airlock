@@ -47,6 +47,7 @@ const LAYERS: &[&[&str]] = &[
         "seed_ops",
         "seed_paths",
         "seed_subs",
+        "seed_rows",
         "route",
         "proposals",
         "relay",

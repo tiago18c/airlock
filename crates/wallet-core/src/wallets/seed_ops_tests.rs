@@ -270,13 +270,16 @@ fn a_key_is_removed_only_while_no_wallet_here_is_of_it() {
 #[test]
 fn the_key_kind_is_named_by_its_scheme() {
     assert_eq!(SeedKind::Key.label(), "Ed25519");
+    assert_eq!(SeedKind::Signer.label(), "Programmatic signer");
+    assert_eq!(SeedKind::Signer.chip(), "EPS");
+    assert_eq!(SeedKind::Key.chip(), "Ed25519");
     assert_eq!(
         default_label("Treasury", 0, SeedKind::Key),
         "Treasury · Ed25519"
     );
     assert_eq!(
         default_label("Treasury", 2, SeedKind::Signer),
-        "Treasury 2 · Signer"
+        "Treasury 2 · Programmatic signer"
     );
     assert_eq!(vector_kind(SchemeId::MlDsa44).label(), "Vector · ML-DSA-44");
 }
@@ -613,7 +616,7 @@ fn a_wallet_that_holds_its_own_key_is_paid_for_by_the_accounts_key() {
 }
 
 #[test]
-fn the_default_wallet_is_the_chosen_kind_or_the_key() {
+fn the_default_wallet_is_the_chosen_kind_or_its_keys_default() {
     let mut data = VaultData::default();
     let id = data.add_seed("Treasury", &seed(), true).unwrap();
     assert_eq!(data.default_wallet(id, 0), None);
@@ -625,10 +628,13 @@ fn the_default_wallet_is_the_chosen_kind_or_the_key() {
     assert_eq!(data.seeds[0].subs[0].default, Some(SeedKind::Signer));
     assert_eq!(data.default_wallet(id, 0), Some(signer));
 
-    // A kind not added stands for the Key.
+    // A kind not added: the Ed25519 key's default stands, which the
+    // Signer chosen above became (D27).
     data.set_default(id, 0, Some(vector_kind(SchemeId::Falcon512)));
-    assert_eq!(data.default_wallet(id, 0), Some(key));
+    assert_eq!(data.default_wallet(id, 0), Some(signer));
     data.set_default(id, 0, None);
+    assert_eq!(data.default_wallet(id, 0), Some(signer));
+    data.set_default(id, 0, Some(SeedKind::Key));
     assert_eq!(data.default_wallet(id, 0), Some(key));
     assert_eq!(data.default_wallet(id, 1), None);
 }

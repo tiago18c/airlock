@@ -132,6 +132,7 @@ impl SubAccount {
             opened: Vec::new(),
             closed: Vec::new(),
             default: None,
+            key_defaults: Vec::new(),
         })
     }
 
@@ -146,6 +147,7 @@ impl SubAccount {
             opened: Vec::new(),
             closed: Vec::new(),
             default: None,
+            key_defaults: Vec::new(),
         }
     }
 
@@ -185,14 +187,33 @@ impl SubAccount {
 }
 
 impl SeedKind {
-    /// The kind's name in a few words: "Ed25519", "Signer", "Vector ·
-    /// XMSS". The Key's wallet is named by its key's scheme, as every key
-    /// of a number is.
+    /// The kind's name, as a sentence or a wallet's name says it:
+    /// "Ed25519", "Programmatic signer", "Vector · XMSS". The Key's wallet
+    /// is named by its key's scheme, as every key of a number is.
     pub fn label(&self) -> String {
         match self {
             SeedKind::Key => SchemeId::Ed25519.label().into(),
-            SeedKind::Signer => "Signer".into(),
+            SeedKind::Signer => "Programmatic signer".into(),
             SeedKind::Vector { scheme } => format!("Vector · {}", scheme.label()),
+        }
+    }
+
+    /// The kind's name where a few words name it, as a chip or a menu's
+    /// item: as [`SeedKind::label`], but "EPS" for the Ed25519 programmatic
+    /// signer (D28).
+    pub fn chip(&self) -> String {
+        match self {
+            SeedKind::Signer => "EPS".into(),
+            SeedKind::Key | SeedKind::Vector { .. } => self.label(),
+        }
+    }
+
+    /// The scheme of the key whose wallet this is: Ed25519 for the Key's own
+    /// wallet, its programmatic signer and its Vector wallet.
+    pub fn key_scheme(&self) -> SchemeId {
+        match self {
+            SeedKind::Key | SeedKind::Signer => SchemeId::Ed25519,
+            SeedKind::Vector { scheme } => *scheme,
         }
     }
 }
@@ -228,9 +249,17 @@ pub struct SubAccount {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<SeedKind>,
     /// The kind that acts, and whose address is given, when this number is
-    /// chosen. `None`, or a kind not added, is the Key.
+    /// chosen. `None`, or a kind not added, is the default of its Ed25519
+    /// key's wallets: see `seed_rows`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<SeedKind>,
+    /// For a key with more than one wallet, the one chosen to stand for it,
+    /// at most one per key ([`SeedKind::key_scheme`]). Today only the
+    /// Ed25519 key has more than one: its own, its programmatic signer and
+    /// its Vector wallet. A key with none chosen, or whose choice is not
+    /// added, is stood for by its own wallet: see `seed_rows`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_defaults: Vec<SeedKind>,
 }
 
 /// A public key of one scheme.
@@ -330,6 +359,7 @@ mod tests {
                         scheme: SchemeId::MlDsa44,
                     }],
                     default: Some(SeedKind::Signer),
+                    key_defaults: vec![SeedKind::Signer],
                 },
                 SubAccount {
                     index: 1,
@@ -339,6 +369,7 @@ mod tests {
                     opened: Vec::new(),
                     closed: Vec::new(),
                     default: None,
+                    key_defaults: Vec::new(),
                 },
             ],
         }
@@ -369,7 +400,8 @@ mod tests {
                             { "type": "vector", "scheme": "xmss" }
                         ],
                         "closed": [{ "type": "vector", "scheme": "mlDsa44" }],
-                        "default": { "type": "signer" }
+                        "default": { "type": "signer" },
+                        "keyDefaults": [{ "type": "signer" }]
                     },
                     { "index": 1, "label": "Payroll", "ed25519": ed25519_1 }
                 ]

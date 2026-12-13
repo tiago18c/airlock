@@ -15,7 +15,7 @@ use wallet_core::shared_keys::{
     arriving, exportable, lone_key_of, seed_kind_of, Arrival, KeyToAdd,
 };
 use wallet_core::vector::SchemeId;
-use wallet_core::{default_label, SeedId, SeedKind, SeedMark, SeedRecord};
+use wallet_core::{default_label, key_kinds, SeedId, SeedKind, SeedMark, SeedRecord};
 
 /// The keys of `keys` as one or more wallet keys objects, each a QR
 /// carousel and text. More than one when they do not fit in one transfer.
@@ -127,10 +127,8 @@ pub(in crate::ui) fn WalletRowMenu(
     });
     let view = (session.wallets)();
     let make_default = may_make_default(&wallet, &view.summaries, &view.seeds);
-    let default_title = make_default.as_ref().map(|(_, _, _, name)| {
-        format!("Make this the wallet that acts, and whose address is given, when {name} is chosen")
-    });
-    let target = make_default.map(|(seed, sub, kind, _)| (seed, sub, kind));
+    let default_title = make_default.as_ref().map(|choice| choice.title.clone());
+    let target = make_default.map(|choice| (choice.seed, choice.sub, choice.kind));
     let choose_default = move |_| {
         let Some((seed, sub, kind)) = target else {
             return;
@@ -140,7 +138,7 @@ pub(in crate::ui) fn WalletRowMenu(
             move || {
                 // Only a locked vault refuses it, and a save that failed is
                 // shown by the session.
-                let _ = session.set_default(seed, sub, kind);
+                let _ = session.set_key_default(seed, sub, kind);
             },
         );
     };
@@ -319,46 +317,72 @@ pub fn ExportKeysModal(on_close: EventHandler<()>) -> Element {
     }
 }
 
-/// Where `wallet` may be made the default of its number: the account, the
-/// number, the kind as [`Session::set_default`] takes it (`None` for the
-/// Key) and the number's name. `None` for a wallet of no account, at a path
-/// of its own, or already its number's default.
+/// A wallet of an account that may be made the default of its key: the
+/// wallet its key's row shows first (D27).
+#[derive(Clone, Debug, PartialEq)]
+struct KeyDefaultChoice {
+    seed: SeedId,
+    sub: u32,
+    kind: SeedKind,
+    /// What "Make default" says of it, for a pointer resting on it.
+    title: String,
+}
+
+/// Where `wallet` may be made the default of its key: a wallet of a number
+/// of an account, whose key has another wallet here, and that is not its
+/// key's default already. `None` otherwise: a wallet of no account, at a
+/// path of its own, or alone in its row.
 fn may_make_default(
     wallet: &WalletSummary,
     wallets: &[WalletSummary],
     seeds: &[SeedRecord],
-) -> Option<(SeedId, u32, Option<SeedKind>, String)> {
+) -> Option<KeyDefaultChoice> {
     let kind = wallet.seed_kind?;
     let source = wallet.source.as_ref()?;
     let account = seeds.iter().find(|seed| seed.id == source.seed)?;
-    let number = account.sub(source.sub)?;
-    let at_number = |kind: SeedKind| {
-        wallets.iter().any(|other| {
-            other.seed_kind == Some(kind)
-                && other
-                    .source
-                    .as_ref()
-                    .is_some_and(|other| other.seed == source.seed && other.sub == source.sub)
+    let sub = source.number()?;
+    let number = account.sub(sub)?;
+    let here: Vec<SeedKind> = wallets
+        .iter()
+        .filter(|other| {
+            other
+                .source
+                .as_ref()
+                .is_some_and(|other| other.is_at(source.seed, sub))
         })
-    };
-    // The kind chosen while it is here, and the Key otherwise.
-    let default = number
-        .default
-        .filter(|chosen| at_number(*chosen))
-        .unwrap_or(SeedKind::Key);
-    if kind == default {
+        .filter_map(|other| other.seed_kind)
+        .collect();
+    let scheme = kind.key_scheme();
+    let in_row = key_kinds(scheme)
+        .into_iter()
+        .filter(|kind| here.contains(kind))
+        .count();
+    if in_row < 2 || number.key_default(scheme, &here) == Some(kind) {
         return None;
     }
-    let chosen = match kind {
-        SeedKind::Key => None,
-        SeedKind::Signer | SeedKind::Vector { .. } => Some(kind),
-    };
-    let name = match (source.sub, number.label.as_deref()) {
-        (0, _) => account.label.clone(),
-        (sub, Some(label)) => format!("{} · {sub} · {label}", account.label),
-        (sub, None) => format!("sub-account {sub} of {}", account.label),
-    };
-    Some((source.seed, source.sub, chosen, name))
+    let mut title = format!(
+        "Make this the default of its {} key: the wallet its row shows first",
+        scheme.label()
+    );
+    if number
+        .number_default(&here)
+        .is_some_and(|now| now.key_scheme() == scheme)
+    {
+        let name = match (sub, number.label.as_deref()) {
+            (0, _) => account.label.clone(),
+            (sub, Some(label)) => format!("{} · {sub} · {label}", account.label),
+            (sub, None) => format!("sub-account {sub} of {}", account.label),
+        };
+        title.push_str(&format!(
+            ", and so the default wallet of {name}: the one that acts, and whose address is given, when it is chosen"
+        ));
+    }
+    Some(KeyDefaultChoice {
+        seed: source.seed,
+        sub,
+        kind,
+        title,
+    })
 }
 
 /// One key of an account's, as a dialog lists it: its kind, where its

@@ -551,25 +551,25 @@ impl VaultData {
         }
     }
 
-    /// Choose the kind that stands for number `sub` of the account. `None`
-    /// is the Key.
+    /// Choose the kind that stands for number `sub` of the account, which
+    /// becomes its key's default too. `None` leaves it to the Ed25519 key's
+    /// default. See `seed_rows`.
     pub fn set_default(&mut self, seed: SeedId, sub: u32, kind: Option<SeedKind>) {
         if let Some(open) = self
             .seed_record_mut(seed)
             .ok()
             .and_then(|record| record.sub_mut(sub))
         {
-            open.default = kind;
+            open.choose_default(kind);
         }
     }
 
-    /// The wallet that stands for number `sub` of the account: its default
-    /// kind's, or its Key's when that kind is not here.
+    /// The wallet that stands for number `sub` of the account: see
+    /// `SubAccount::number_default`.
     pub fn default_wallet(&self, seed: SeedId, sub: u32) -> Option<WalletId> {
         let open = self.seed_record(seed).ok()?.sub(sub)?;
-        open.default
-            .and_then(|kind| self.seed_wallet(seed, sub, kind))
-            .or_else(|| self.seed_wallet(seed, sub, SeedKind::Key))
+        let kind = open.number_default(&self.kinds_here(seed, sub))?;
+        self.seed_wallet(seed, sub, kind)
     }
 }
 

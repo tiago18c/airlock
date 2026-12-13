@@ -77,8 +77,10 @@ pub(in crate::ui) fn NameModal(
     }
 }
 
-/// Choose which of a number's wallets is its default: the one that acts, and
-/// whose address is given, when the account or sub-account is chosen.
+/// Choose which of a number's keys stands for it: the wallet that key's
+/// row shows first becomes the number's default wallet, the one that acts,
+/// and whose address is given, when the account or sub-account is chosen.
+/// Which of a key's wallets stands for the key is chosen from its row.
 #[component]
 pub(in crate::ui) fn DefaultModal(
     open: Signal<bool>,
@@ -89,7 +91,15 @@ pub(in crate::ui) fn DefaultModal(
 ) -> Element {
     let session = use_context::<Session>();
     let mut open = open;
-    let now = number.default_kind();
+    let rows: Vec<KeyRowView> = number
+        .rows()
+        .into_iter()
+        .filter(|row| row.default.is_some())
+        .collect();
+    let now = rows
+        .iter()
+        .find(|row| row.number_default)
+        .map(|row| row.scheme);
     let mut chosen = use_signal(|| now);
     let mut error = use_signal(|| None::<String>);
     use_effect(use_reactive!(|(now)| {
@@ -102,12 +112,17 @@ pub(in crate::ui) fn DefaultModal(
         return rsx! {};
     }
     let index = number.index;
+    let kinds: Vec<(SchemeId, Option<SeedKind>)> =
+        rows.iter().map(|row| (row.scheme, row.default)).collect();
     let save = move |_| {
-        let kind = match chosen() {
-            SeedKind::Key => None,
-            kind @ (SeedKind::Signer | SeedKind::Vector { .. }) => Some(kind),
+        let Some(kind) = kinds
+            .iter()
+            .find(|(scheme, _)| Some(*scheme) == chosen())
+            .and_then(|(_, kind)| *kind)
+        else {
+            return;
         };
-        match session.set_default(seed, index, kind) {
+        match session.set_default(seed, index, Some(kind)) {
             Ok(()) => open.set(false),
             Err(err) => error.set(Some(err.to_string())),
         }
@@ -117,18 +132,26 @@ pub(in crate::ui) fn DefaultModal(
             div { class: "modal", onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Default wallet of {name}" }
-                    p { class: "lede", "The default wallet is the one that acts, and whose address is given, when this is chosen. It is the wallet of its Ed25519 key until another is chosen." }
+                    p { class: "lede", "The default wallet is the one that acts, and whose address is given, when this is chosen. Choose a key: the wallet its row shows first becomes the default. Which of a key's wallets its row shows first is chosen from that wallet's menu." }
                     div { class: "seed-default-list", role: "radiogroup", aria_label: "Default wallet",
-                        for (kind, wallet) in number.kinds.clone() {
-                            label { class: "check", key: "{wallet.id}",
-                                input {
-                                    r#type: "radio",
-                                    name: "seed-default",
-                                    checked: chosen() == kind,
-                                    onchange: move |_| chosen.set(kind),
+                        for row in rows {
+                            if let Some((kind, wallet)) = row.head() {
+                                label { class: "check", key: "{row.scheme.label()}",
+                                    input {
+                                        r#type: "radio",
+                                        name: "seed-default",
+                                        checked: chosen() == Some(row.scheme),
+                                        onchange: {
+                                            let scheme = row.scheme;
+                                            move |_| chosen.set(Some(scheme))
+                                        },
+                                    }
+                                    span { class: "chip kind", "{row.scheme.label()}" }
+                                    if kind != SeedKind::Key {
+                                        span { class: "chip kind", "{row_chip(kind, &wallet.label).word}" }
+                                    }
+                                    span { class: "muted", "{wallet.label}" }
                                 }
-                                span { "{wallet.label}" }
-                                span { class: "muted", "{kind.label()}" }
                             }
                         }
                     }

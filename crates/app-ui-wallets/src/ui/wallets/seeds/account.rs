@@ -43,7 +43,7 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
     let adding_sub = (work.adding)().get(&(seed, 0)) == Some(&Adding::Sub);
     let asked = (work.asked)().filter(|ask| ask.seed == seed);
     let error = (work.errors)().get(&(seed, u32::MAX)).cloned();
-    let choose_default = own.as_ref().is_some_and(|own| own.kinds.len() > 1);
+    let choose_default = own.as_ref().is_some_and(|own| own.default_choices() > 1);
 
     // The dialog names the number it adds, and adds it with its name.
     let add_sub = move |_| {
@@ -208,7 +208,7 @@ fn SubAccountItem(
     let remove_open = use_signal(|| false);
     let removable = session.sub_removable(seed, index);
     let keys = number.sub.as_ref().map_or(0, |sub| sub.keys.len());
-    let choose_default = number.kinds.len() > 1;
+    let choose_default = number.default_choices() > 1;
     let title = match &name {
         Some(name) => format!("{index} · {name}"),
         None => format!("{index} · Sub-account"),

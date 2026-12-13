@@ -120,9 +120,12 @@ fn a_new_accounts_keys_are_listed_under_its_label_with_their_kinds() {
     let read = read_account(&shared(0), &[], &[], &[]);
     assert_eq!(read.here, None);
     let kinds: Vec<&str> = read.keys.iter().map(|row| row.kind.as_str()).collect();
-    assert_eq!(kinds, ["Ed25519", "Signer"]);
+    assert_eq!(kinds, ["Ed25519", "Programmatic signer"]);
     let labels: Vec<&str> = read.keys.iter().map(|row| row.label.as_str()).collect();
-    assert_eq!(labels, ["Treasury · Ed25519", "Treasury · Signer"]);
+    assert_eq!(
+        labels,
+        ["Treasury · Ed25519", "Treasury · Programmatic signer"]
+    );
     assert_eq!(read.keys[0].address, Some(pk(9)));
     assert_eq!(
         read.keys[1].address,
@@ -142,7 +145,7 @@ fn an_account_already_here_is_found_by_its_mark_and_names_its_keys() {
     let key = of(wallet("Ops · Key", pk(9)), here.id, SeedKind::Key);
     let read = read_account(&shared(0), &[key], std::slice::from_ref(&here), &[here.id]);
     assert_eq!(read.here, Some(("Ops".to_string(), true)));
-    assert_eq!(read.keys[1].label, "Ops · Signer");
+    assert_eq!(read.keys[1].label, "Ops · Programmatic signer");
     assert_eq!(
         read.keys[0].arrival,
         Arrival::AlreadyHere {
@@ -171,26 +174,41 @@ fn a_multisig_among_an_accounts_keys_is_refused() {
 }
 
 #[test]
-fn make_default_is_offered_for_a_wallet_that_is_not_its_numbers_default() {
+fn make_default_is_offered_for_a_wallet_that_is_not_its_keys_default() {
     let mut here = account("Treasury", None);
     let key = of(wallet("Key", pk(9)), here.id, SeedKind::Key);
     let signer = of(wallet("Signer", pk(8)), here.id, SeedKind::Signer);
-    let wallets = vec![key.clone(), signer.clone()];
+    let falcon = SeedKind::Vector {
+        scheme: wallet_core::vector::SchemeId::Falcon512,
+    };
+    let vector = of(wallet("Vector", pk(6)), here.id, falcon);
+    let wallets = vec![key.clone(), signer.clone(), vector.clone()];
     let seeds = vec![here.clone()];
     assert_eq!(may_make_default(&key, &wallets, &seeds), None);
+    let choice = may_make_default(&signer, &wallets, &seeds).unwrap();
     assert_eq!(
-        may_make_default(&signer, &wallets, &seeds),
-        Some((here.id, 0, Some(SeedKind::Signer), "Treasury".into()))
+        (choice.seed, choice.sub, choice.kind),
+        (here.id, 0, SeedKind::Signer)
     );
+    assert!(choice
+        .title
+        .starts_with("Make this the default of its Ed25519 key"));
+    // The Ed25519 key stands for the account, so its default is the
+    // account's too.
+    assert!(choice.title.contains("the default wallet of Treasury"));
+    // A Vector wallet alone in its key's row has nothing to be chosen over.
+    assert_eq!(may_make_default(&vector, &wallets, &seeds), None);
 
-    here.subs[0].default = Some(SeedKind::Signer);
+    here.subs[0].key_defaults = vec![SeedKind::Signer];
+    here.subs[0].default = Some(falcon);
     let seeds = vec![here.clone()];
     assert_eq!(may_make_default(&signer, &wallets, &seeds), None);
-    assert_eq!(
-        may_make_default(&key, &wallets, &seeds),
-        Some((here.id, 0, None, "Treasury".into()))
-    );
-    // A default whose wallet is gone stands for the Key.
+    let choice = may_make_default(&key, &wallets, &seeds).unwrap();
+    assert_eq!(choice.kind, SeedKind::Key);
+    // The account is stood for by its Falcon-512 key: only the key's.
+    assert!(!choice.title.contains("default wallet of"));
+
+    // A key's own wallet alone in its row.
     let only_key = vec![key.clone()];
     assert_eq!(may_make_default(&key, &only_key, &seeds), None);
 

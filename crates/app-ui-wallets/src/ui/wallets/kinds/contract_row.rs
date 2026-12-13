@@ -20,13 +20,10 @@ pub fn ContractWalletRow(
     /// It is the default wallet of its account or sub-account.
     #[props(default)]
     is_default: bool,
-    /// On an account's card: the kind's chip, and the row is compact.
+    /// On an account's card: the chips its line leads with, and the row is
+    /// one line ([`crate::ui::wallets::WalletLine`]).
     #[props(default)]
-    compact: Option<String>,
-    /// On an account's card: a step under the line of the key that
-    /// controls it.
-    #[props(default)]
-    under_key: bool,
+    compact: Option<Vec<crate::ui::wallets::seeds::LineChip>>,
 ) -> Element {
     let session = use_context::<Session>();
     let wallets = (session.wallets)().summaries.clone();
@@ -165,14 +162,13 @@ pub fn ContractWalletRow(
             on_confirm: move |_| session.remove_wallet(id).is_ok(),
         }
     };
-    if let Some(chip) = compact {
+    if let Some(chips) = compact {
         return rsx! {
-            crate::ui::wallets::CompactHead {
-                chip,
+            crate::ui::wallets::WalletLine {
+                chips,
                 label: wallet.label.clone(),
                 pubkey: wallet.address,
                 is_default,
-                under_key,
                 lamports,
                 show_balance: can_send,
                 notes,

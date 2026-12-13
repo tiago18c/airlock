@@ -167,7 +167,7 @@ fn a_sub_account_that_notes_a_closed_wallet_is_not_removed() {
     let before = same(&data);
     assert_eq!(
         data.remove_sub(seed, 1),
-        Err(RosterError::SubClosed("Signer".into()))
+        Err(RosterError::SubClosed("Programmatic signer".into()))
     );
     assert_eq!(same(&data), before);
 }
