@@ -959,16 +959,43 @@ impl Session {
         })
     }
 
-    /// Make sure number `sub` of the account is open. With `vector`, its
-    /// post-quantum public keys are made too, away from the window, and
-    /// kept so nothing makes them again.
-    pub async fn open_sub(&self, seed: SeedId, sub: u32, vector: bool) -> Result<(), EnrollError> {
+    /// Make sure number `sub` of the account is open, with its Ed25519 key.
+    /// No post-quantum key is made: see [`Self::add_key`].
+    pub async fn open_sub(&self, seed: SeedId, sub: u32) -> Result<(), EnrollError> {
         let prepared = self
-            .prepare_off_window(move |data| data.open_sub(seed, sub, vector))
+            .prepare_off_window(move |data| data.open_sub(seed, sub))
             .await?;
         self.change_seeds("open_sub", |data| {
-            prepared.apply(data, |data| data.open_sub(seed, sub, vector))
+            prepared.apply(data, |data| data.open_sub(seed, sub))
         })
+    }
+
+    /// Add the key of `scheme` at number `sub` of the account: a key, not a
+    /// wallet, so nothing is made on chain and the address book is not
+    /// touched. Made away from the window: an XMSS key takes seconds.
+    pub async fn add_key(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        scheme: wallet_core::vector::SchemeId,
+    ) -> Result<(), EnrollError> {
+        let prepared = self
+            .prepare_off_window(move |data| data.add_key(seed, sub, scheme))
+            .await?;
+        self.change_seeds("add_key", |data| {
+            prepared.apply(data, |data| data.add_key(seed, sub, scheme))
+        })
+    }
+
+    /// Remove the key of `scheme` at number `sub` of the account. Refused
+    /// while its Vector wallet is here.
+    pub fn remove_key(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        scheme: wallet_core::vector::SchemeId,
+    ) -> Result<(), EnrollError> {
+        self.change_seeds("remove_key", |data| data.remove_key(seed, sub, scheme))
     }
 
     /// Add the wallet of `kind` at number `sub` of the account, labelled

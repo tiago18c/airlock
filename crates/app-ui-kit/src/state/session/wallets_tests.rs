@@ -42,7 +42,7 @@ fn view(window: &Window) -> Arc<WalletsView> {
 #[tokio::test]
 async fn an_account_and_its_wallets_stay_grouped_while_locked() {
     let (mut window, seed) = with_account();
-    let key = open_kind(&mut window, seed, 0, SeedKind::Key, "Treasury · Key")
+    let key = open_kind(&mut window, seed, 0, SeedKind::Key, "Treasury · Ed25519")
         .await
         .unwrap();
     assert_eq!(key.len(), 1);
@@ -75,7 +75,7 @@ async fn an_account_and_its_wallets_stay_grouped_while_locked() {
     // The address book names both, made from the account.
     let book = window.read(|session| (session.book)());
     let key_entry = book.get(&of(&open, key[0]).address.unwrap()).unwrap();
-    assert_eq!(key_entry.label, "Treasury · Key");
+    assert_eq!(key_entry.label, "Treasury · Ed25519");
     assert_eq!(key_entry.origin, Origin::Derived);
     assert_eq!(key_entry.wallet_id, Some(key[0]));
     let signer_entry = book.get(&of(&open, signer[0]).address.unwrap()).unwrap();
@@ -139,12 +139,12 @@ async fn sub_accounts_open_in_order_and_their_kinds_are_kept() {
     assert_eq!(window.read(|session| session.next_sub(seed)), Some(1));
     let session = window.session;
     window
-        .run(async move { session.open_sub(seed, 1, false).await })
+        .run(async move { session.open_sub(seed, 1).await })
         .await
         .unwrap();
     assert_eq!(window.read(|session| session.next_sub(seed)), Some(2));
     let one = window.read(|session| session.seed_sub(seed, 1)).unwrap();
-    assert!(one.vector_keys.is_empty());
+    assert!(one.keys.is_empty());
 
     window
         .read(|session| session.set_sub_label(seed, 1, Some("Payroll")))
@@ -161,7 +161,7 @@ async fn sub_accounts_open_in_order_and_their_kinds_are_kept() {
     assert_eq!(one.label.as_deref(), Some("Payroll"));
     assert_eq!(one.default, Some(SeedKind::Signer));
 
-    let wallets = open_kind(&mut window, seed, 1, SeedKind::Key, "Payroll · Key")
+    let wallets = open_kind(&mut window, seed, 1, SeedKind::Key, "Payroll · Ed25519")
         .await
         .unwrap();
     window
@@ -263,18 +263,51 @@ async fn a_copy_kept_before_accounts_existed_still_reads() {
 }
 
 #[tokio::test]
-async fn post_quantum_keys_are_made_away_from_the_window_and_kept() {
+async fn post_quantum_keys_are_added_one_by_one_and_listed_while_locked() {
+    use wallet_core::vector::SchemeId;
     let (mut window, seed) = with_account();
     let session = window.session;
     window
-        .run(async move { session.open_sub(seed, 0, true).await })
+        .run(async move { session.add_key(seed, 0, SchemeId::Falcon512).await })
         .await
         .unwrap();
     let zero = window.read(|session| session.seed_sub(seed, 0)).unwrap();
-    for scheme in wallet_core::SEED_SCHEMES {
-        assert!(zero.vector_key(scheme).is_some(), "{}", scheme.label());
-    }
+    assert!(zero.key(SchemeId::Falcon512).is_some());
+    assert!(zero.key(SchemeId::MlDsa44).is_none());
+    // A key is no wallet.
+    assert!(view(&window).summaries.is_empty());
 
+    // Refused where the person sees it, and nothing changes.
+    let refused = window
+        .run(async move { session.add_key(seed, 0, SchemeId::Ed25519).await })
+        .await;
+    assert!(refused.is_err());
+
+    // Removed, and added again the same.
+    let kept = zero.key(SchemeId::Falcon512).unwrap().to_vec();
+    window
+        .read(|session| session.remove_key(seed, 0, SchemeId::Falcon512))
+        .unwrap();
+    assert!(window
+        .read(|session| session.seed_sub(seed, 0))
+        .unwrap()
+        .key(SchemeId::Falcon512)
+        .is_none());
+    window
+        .run(async move { session.add_key(seed, 0, SchemeId::Falcon512).await })
+        .await
+        .unwrap();
+
+    // The copy kept outside the vault lists it while locked.
+    window.session.lock();
+    let locked = window.read(|session| session.seed_sub(seed, 0)).unwrap();
+    assert_eq!(locked.key(SchemeId::Falcon512), Some(kept.as_slice()));
+    assert!(view(&window).seeds[0].secret.is_none());
+}
+
+#[tokio::test]
+async fn a_vector_wallet_is_made_away_from_the_window_with_its_key() {
+    let (mut window, seed) = with_account();
     let xmss = SeedKind::Vector {
         scheme: wallet_core::vector::SchemeId::Xmss,
     };
@@ -282,6 +315,8 @@ async fn post_quantum_keys_are_made_away_from_the_window_and_kept() {
         .await
         .unwrap();
     assert_eq!(added.len(), 1);
+    let zero = window.read(|session| session.seed_sub(seed, 0)).unwrap();
+    assert!(zero.key(wallet_core::vector::SchemeId::Xmss).is_some());
     let summary = view(&window)
         .summaries
         .iter()
@@ -299,7 +334,7 @@ async fn post_quantum_keys_are_made_away_from_the_window_and_kept() {
 /// its Key and Signer shows them.
 async fn shared_from_another_device() -> wallet_core::protocol::SeedKeys {
     let (mut other, seed) = with_account();
-    open_kind(&mut other, seed, 0, SeedKind::Key, "Treasury · Key")
+    open_kind(&mut other, seed, 0, SeedKind::Key, "Treasury · Ed25519")
         .await
         .unwrap();
     open_kind(&mut other, seed, 0, SeedKind::Signer, "Treasury · Signer")

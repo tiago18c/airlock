@@ -119,9 +119,9 @@ fn a_new_accounts_keys_are_listed_under_its_label_with_their_kinds() {
     let read = read_account(&shared(0), &[], &[], &[]);
     assert_eq!(read.here, None);
     let kinds: Vec<&str> = read.keys.iter().map(|row| row.kind.as_str()).collect();
-    assert_eq!(kinds, ["Key", "Signer"]);
+    assert_eq!(kinds, ["Ed25519", "Signer"]);
     let labels: Vec<&str> = read.keys.iter().map(|row| row.label.as_str()).collect();
-    assert_eq!(labels, ["Treasury · Key", "Treasury · Signer"]);
+    assert_eq!(labels, ["Treasury · Ed25519", "Treasury · Signer"]);
     assert_eq!(read.keys[0].address, Some(pk(9)));
     assert_eq!(
         read.keys[1].address,
@@ -132,7 +132,7 @@ fn a_new_accounts_keys_are_listed_under_its_label_with_their_kinds() {
     assert!(read.keys.iter().all(|row| row.arrival == Arrival::New));
 
     let one = read_account(&shared(2), &[], &[], &[]);
-    assert_eq!(one.keys[0].label, "Treasury 2 · Key");
+    assert_eq!(one.keys[0].label, "Treasury 2 · Ed25519");
 }
 
 #[test]
@@ -197,5 +197,36 @@ fn make_default_is_offered_for_a_wallet_that_is_not_its_numbers_default() {
     assert_eq!(
         may_make_default(&wallet("Hot", pk(7)), &wallets, &seeds),
         None
+    );
+}
+
+#[test]
+fn a_key_with_no_wallet_is_listed_by_its_hash_and_takes_no_label() {
+    let falcon = wallet_core::vector::SchemeId::Falcon512;
+    let mut keys = shared(0);
+    keys.keys.push(WalletKey {
+        role: KeyRole::Key {
+            verifier: falcon.verifier().to_bytes(),
+        },
+        label: "Falcon-512 key".into(),
+        key: vec![5; falcon.key_len()],
+    });
+    let read = read_account(&keys, &[], &[], &[]);
+    let row = &read.keys[2];
+    assert_eq!(row.kind, "Falcon-512 key");
+    assert!(row.lone);
+    assert_eq!(row.address, None);
+    assert_eq!(row.hash, Some(falcon.show_key(&keys.keys[2].key)));
+    assert_eq!(row.arrival, Arrival::New);
+
+    // Kept here already by the account of the same mark.
+    let mut here = account("Ops", None);
+    here.subs[0].keep_key(falcon, keys.keys[2].key.clone());
+    let read = read_account(&keys, &[], &[here], &[]);
+    assert_eq!(
+        read.keys[2].arrival,
+        Arrival::AlreadyHere {
+            label: "a key of Ops".into()
+        }
     );
 }

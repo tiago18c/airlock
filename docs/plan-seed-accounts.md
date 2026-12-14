@@ -1,6 +1,6 @@
 # Plan: accounts made from one recovery phrase
 
-Status: **built** (2026-12-12), M1 to M3; M4 is [later](#later-choosing-by-account). F1, F2, P1, V1 and T0 are on `main` (#311, #312, #310, #313, #309). The rest is one stack of pull requests, each based on the one before it: C1 #315 (on `main`), C3 #314, V2 #316, X1 #317, C2 #318, U0 #319, U1 #320, U2 #321, U3 #322, U4 #323, X2 #324, then Z, which brought this file up to date and ran [the full pass](#what-the-full-pass-found). D1 to D15 were decided on 2026-12-12 ([Decisions](#decisions)). Where what was built differs from what was planned, an **As built** note says so in place. What the code does now is in [signing.md](signing.md#accounts), [vector-fork.md](vector-fork.md#decisions) and [architecture.md](architecture.md#accounts).
+Status: **built** (2026-12-12), M1 to M3; M4 is [later](#later-choosing-by-account). F1, F2, P1, V1 and T0 are on `main` (#311, #312, #310, #313, #309). The rest is one stack of pull requests, each based on the one before it: C1 #315 (on `main`), C3 #314, V2 #316, X1 #317, C2 #318, U0 #319, U1 #320, U2 #321, U3 #322, U4 #323, X2 #324, then Z, which brought this file up to date and ran [the full pass](#what-the-full-pass-found), then U5 #327 (an account is one card) and K1 ([Keys of their own](#keys-of-their-own)). D1 to D15 were decided on 2026-12-12, D16 to D22 on 2026-12-13 ([Decisions](#decisions)). Where what was built differs from what was planned, an **As built** note says so in place. What the code does now is in [signing.md](signing.md#accounts), [vector-fork.md](vector-fork.md#decisions) and [architecture.md](architecture.md#accounts).
 
 Today every wallet made from a recovery phrase keeps its own copy of the words. One phrase imported with five accounts is stored five times, a Vector wallet of each scheme needs the words typed again, and nothing in the vault says that two wallets share a phrase. This plan stores a phrase once, as an **account**, and lets every kind of wallet be made from it without typing it again.
 
@@ -11,8 +11,9 @@ Background: [signing.md](signing.md#recovery-phrases-xmss) for how keys are made
 | Word | Meaning | In code |
 | --- | --- | --- |
 | Account | One recovery phrase with its passphrase, kept once in the vault | `SeedRecord`, `SeedId` (the code says *seed*, since *account* already means an on-chain account) |
-| Sub-account | A number `n` from 1 up under an account, with one key per scheme. Number 0 is the account itself, not a sub-account | `SubAccount`, `sub: u32` (0 for the account's own keys) |
-| Kind | A wallet an account or a sub-account can have: its Ed25519 key, that key's programmatic signer, or a Vector wallet of one scheme | `SeedKind` |
+| Sub-account | A number `n` from 1 up under an account, with at most one key per scheme. Number 0 is the account itself, not a sub-account | `SubAccount`, `sub: u32` (0 for the account's own keys) |
+| Key | A number's public key of one scheme: Ed25519 from the start, ML-DSA-44, Falcon-512 and XMSS each once it is added (D16). A key is no wallet. A key that is not Ed25519 is shown as the SHA-256 of its public key (D19) | `SubAccount.ed25519`, `SubAccount.keys` |
+| Kind | A wallet an account or a sub-account can have: its Ed25519 key's own wallet (chip "Ed25519", D20), that key's programmatic signer, or the Vector wallet of one of its keys | `SeedKind` |
 | Standalone wallet | A wallet with no account, as all are today | a record with `source: None` |
 | Default wallet | The kind that acts, and whose address is given, when an account or a sub-account is chosen | `SubAccount.default` |
 
@@ -87,7 +88,7 @@ pub struct SubAccount {
     pub index: u32,
     pub label: Option<String>,
     pub ed25519: Pubkey,
-    pub vector_keys: Vec<SchemeKey>,   // { scheme, key: PublicBytes }: made once, when Vector is offered
+    pub keys: Vec<SchemeKey>,          // { scheme, key: PublicBytes }: the post-quantum keys added here (D16). Was `vector_keys`
     pub opened: Vec<SeedKind>,         // kinds ever added here on this device. Never shrinks
     pub closed: Vec<SeedKind>,         // kinds closed on chain from this device
     pub default: Option<SeedKind>,     // the default wallet. None, or a kind not added: the Key
@@ -128,12 +129,13 @@ The Wallets screen is one list. Each entry is something the user can act as, wit
 
 ```text
 Treasury            seed · a1b2c3d4        an account: one phrase, and its keys at number 0
-  Key                 7xKp…  default
-  Signer              9fQa…                a PDA of the key
-  Vector · Falcon-512 3mNz…                a PDA of the account's Falcon key
-  ML-DSA-44 · XMSS                         not added: status, Add
+  Ed25519             7xKp…  default      the Ed25519 key's own wallet (D20)
+    Signer            9fQa…                a PDA of the key, a step under it
+  Falcon-512          SHA-256 b09a…c41e    a key with no wallet of its own (D16, D19)
+    Vector · Falcon-512 3mNz…              a PDA of that key, a step under it
+  +                                        not added: the ML-DSA-44 and XMSS keys, the Vector · Ed25519 wallet
   1 · Payroll                              a sub-account: the keys at number 1
-    Key               4hTe…  default
+    Ed25519           4hTe…  default
 Ops multisig        multisig · 2 of 3      acts as Treasury
 Ledger              hardware               a standalone key
   Signer              5cWd…                a PDA of that key
@@ -166,7 +168,7 @@ F2 keeps the field, C1 sets it, U1 shows the default and changes it from a row's
 - **Removing a wallet leaves its account.** Removing an account asks about its wallets: remove them too, or keep them as standalone wallets (their records hold their keys). An account with an XMSS wallet is not removed while that wallet stays, since its next keys come from the seed.
 - **XMSS comes in fresh once.** An XMSS kind is added un-restored only when the account was made here (`made_here`) and `opened` does not list it at that sub-account. In every other case it comes in `restored`, as "A recovery phrase written down before" does today, and signs only a rotation. Leaf marks are untouched.
 - **A closed stateful kind is not offered again** at that sub-account. Use the next sub-account.
-- **Nothing derives on a publish.** Making a Falcon or XMSS key, or an ML-DSA-44 address, takes a moment. Public keys are made once and kept in `SubAccount`; addresses are computed once per session in the UI. `wallets_view_from` derives nothing.
+- **Nothing derives on a publish.** Making a Falcon or XMSS key, or an ML-DSA-44 address, takes a moment. Public keys are made once, when the person adds the key (D16), and kept in `SubAccount`; addresses are computed once per session in the UI. `wallets_view_from` derives nothing.
 - **Only the app's own close is wrapped as the account.** A site's request that names a Vector account itself as a signer stays refused.
 
 ### The vault's format
@@ -215,6 +217,18 @@ Once the account is gone the dialog offers to remove the wallet, and a wallet of
 `QrObject` kind 8, `SeedKeys { label, mark: [u8; 16], sub: u32, keys: Vec<WalletKey> }`, with its JSON form. No `VERSION` bump, as for the roles #260 added: an earlier build refuses the unknown kind. The receiving device finds or makes the account by its mark with `secret: None`, and adds the keys as it does today, each with a `source`.
 
 **As built:** on a device that holds the account's seed, a key that arrives is made from the seed (`open_kind`) in place of an offline wallet, so it signs there; an XMSS wallet made so comes in restored. A wallet already at a key's address is taken into the account. The sub-account's own label is not carried.
+
+**As built, K1:** a key with no wallet travels too, as `KeyRole::Key { verifier }` (wincode tag 4, JSON role `"key"`), in kind 8 only: kind 5 refuses it. `exportable_sub` adds one for each added key that no Vector entry already carries, and one for the Ed25519 key when no other entry names it. It arrives as an added key at its number. An earlier build refuses a kind 8 that carries one; an export with no such entry reads as before.
+
+### Keys of their own
+
+Added on 2026-12-13 (D16 to D22), on what the person asked: "Creating the pqc keys should be independent of vector. When creating those we should prompt the user about creating the respective vector. Why? Because the chain itself will end up supporting some of these schemes directly. We should also display these complex addresses as a 32 byte hash. Additionally, the key chip should be the scheme."
+
+- **A key is an entry of its number, not a wallet.** `SubAccount.keys` lists the post-quantum keys added (`key`, `keep_key`, `drop_key`; it reads the earlier `vectorKeys`, so the format stays 4). `VaultData::add_key(seed, sub, scheme)` makes one from the seed and makes nothing on chain; `remove_key` drops it while no Vector wallet here is of it (`KeyInUse`). Ed25519 is neither added nor removed (`KeyAlwaysThere`). `open_sub` makes no post-quantum key. A key is not a `WalletRecord`, so it is in no picker, has no balance, sends nothing and is never a default.
+- **A Vector wallet is of a key.** `open_kind` with a Vector kind adds its key first when it is not there, so the forms and the + need nothing more. The wallet keeps its own copy (D7).
+- **Shown by its hash.** `SchemeId::key_hash` is the SHA-256 of the public key; `show_key` gives it as 64 hex digits for every scheme but Ed25519, whose key is its address. Where it is shown it is called "SHA-256 of its public key", never an address.
+- **On Wallets** a number lists its Ed25519 key's wallet with the wallets of that key a step under it, then each added post-quantum key in `SEED_SCHEMES` order, as a row with its scheme chip, its hash and a copy button, its menu (Copy public key, Remove key) and **Add Vector wallet** while Vector is on, with its Vector wallet a step under it; then wallets at a path of their own and those the number controls. The + lists the keys not added first, then the wallets not added whose key is here. Adding a key while Vector is on asks, in a dialog, whether to add its Vector wallet too, with what the chain has at its address.
+- **A vault written before K1 with Vector on** has every post-quantum key of each opened number, since `open_sub` made them all: they show as added keys.
 
 ## Work packages
 
@@ -448,6 +462,13 @@ Files more than one package touches, and who goes first:
 | D13 | Number 0 is the account itself, shown with no sub-account row. Sub-accounts are numbers 1 and up | 2026-12-12 |
 | D14 | Multisigs are entries of the same list as accounts, told apart by a chip | 2026-12-12 |
 | D15 | Standalone wallets are entries of that list too, so the class groups go. The chips are `seed`, `multisig`, `key`, `offline`, `hardware`, `vector`, not `seed` and `pda` | 2026-12-12 |
+| D16 | A number's keys are entries of their own, one per scheme. Ed25519 is there from the start; ML-DSA-44, Falcon-512 and XMSS are each made only when the person adds that key, which makes nothing on chain and no wallet. A post-quantum key is no `WalletRecord`: not in pickers or the connect list, no balance, no Send, never a default | 2026-12-13 |
+| D17 | Adding a post-quantum key asks whether to add its Vector wallet too, only where Vector wallets are on. "Not now" leaves the key alone; the wallet is added later from the + or the key's row | 2026-12-13 |
+| D18 | A Vector wallet is of a key. Adding the Vector wallet of a scheme whose key is not added adds the key too. The wallet keeps its own copy of the key (D7), and its fee payer is set as before | 2026-12-13 |
+| D19 | A key that is not Ed25519 is shown as the SHA-256 of its public key, 32 bytes in hex, in full: on its row, in a Vector wallet's Details and wherever `show_key` is used. Hex, not base58, which reads as an address. It is called "SHA-256 of its public key", never an address | 2026-12-13 |
+| D20 | A key's chip is its scheme: "Ed25519", "ML-DSA-44", "Falcon-512", "XMSS". The Key kind is called "Ed25519" (`SeedKind::Key.label()`, `default_label`, "Acting as its Ed25519 key"); the variant keeps its name. Wallet chips are unchanged | 2026-12-13 |
+| D21 | Post-quantum keys are offered whether or not Vector is on, and nothing makes them ahead of time: `open_sub` has no `vector` flag | 2026-12-13 |
+| D22 | A key can be removed while no wallet here is of it, and added again from the same phrase it is the same key. A key whose Vector wallet is here is not removed until that wallet is | 2026-12-13 |
 
 ## Risks
 

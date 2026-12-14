@@ -11,7 +11,10 @@ use wallet_core::protocol::{
     decode_object, decode_payload, encode_seed_keys, encode_wallet_keys, parse_payload_text,
     QrObject, SeedKeys, WalletKey,
 };
-use wallet_core::shared_keys::{arriving, exportable, seed_kind_of, Arrival, KeyToAdd};
+use wallet_core::shared_keys::{
+    arriving, exportable, lone_key_of, seed_kind_of, Arrival, KeyToAdd,
+};
+use wallet_core::vector::SchemeId;
 use wallet_core::{default_label, SeedId, SeedKind, SeedMark, SeedRecord};
 
 /// The keys of `keys` as one or more wallet keys objects, each a QR
@@ -365,9 +368,15 @@ fn may_make_default(
 /// funds are, and what adding it here would do.
 #[derive(Clone, Debug, PartialEq)]
 struct AccountKeyRow {
-    /// "Key", "Signer", "Vector · Falcon-512".
+    /// "Ed25519", "Signer", "Vector · Falcon-512", or for a key with no
+    /// wallet "Falcon-512 key".
     kind: String,
     address: Option<Pubkey>,
+    /// A post-quantum key with no wallet, shown by the SHA-256 of its
+    /// public key. It makes no wallet, so it takes no label.
+    hash: Option<String>,
+    /// A key with no wallet.
+    lone: bool,
     arrival: Arrival,
     /// The label it is offered under.
     label: String,
@@ -400,24 +409,77 @@ fn read_account(
         .as_ref()
         .map(|(label, _)| label.clone())
         .unwrap_or_else(|| keys.label.clone());
+    let open_here = seeds
+        .iter()
+        .find(|seed| seed.mark == SeedMark(keys.mark))
+        .and_then(|seed| seed.sub(keys.sub));
     let read = arriving(wallets, &keys.keys);
     let rows = keys
         .keys
         .iter()
         .zip(read)
-        .map(|(key, read)| match seed_kind_of(key) {
-            Ok(kind) => AccountKeyRow {
-                kind: kind.label(),
-                address: read.address,
-                arrival: read.arrival,
-                label: default_label(&account_label, keys.sub, kind),
-            },
-            Err(err) => AccountKeyRow {
-                kind: read.becomes,
-                address: read.address,
-                arrival: Arrival::Refused(err.to_string()),
-                label: key.label.clone(),
-            },
+        .map(|(key, read)| {
+            if let Some(scheme) = lone_key_of(key) {
+                return match scheme {
+                    Ok(scheme) => {
+                        let here = match scheme {
+                            SchemeId::Ed25519 => open_here.is_some(),
+                            SchemeId::MlDsa44
+                            | SchemeId::Falcon512
+                            | SchemeId::Xmss
+                            | SchemeId::Winternitz => {
+                                open_here.and_then(|open| open.key(scheme)).is_some()
+                            }
+                        };
+                        AccountKeyRow {
+                            kind: format!("{} key", scheme.label()),
+                            address: match scheme {
+                                SchemeId::Ed25519 => Pubkey::try_from(key.key.as_slice()).ok(),
+                                SchemeId::MlDsa44
+                                | SchemeId::Falcon512
+                                | SchemeId::Xmss
+                                | SchemeId::Winternitz => None,
+                            },
+                            hash: (scheme != SchemeId::Ed25519).then(|| scheme.show_key(&key.key)),
+                            lone: true,
+                            arrival: if here {
+                                Arrival::AlreadyHere {
+                                    label: format!("a key of {account_label}"),
+                                }
+                            } else {
+                                Arrival::New
+                            },
+                            label: key.label.clone(),
+                        }
+                    }
+                    Err(err) => AccountKeyRow {
+                        kind: read.becomes,
+                        address: None,
+                        hash: None,
+                        lone: true,
+                        arrival: Arrival::Refused(err.to_string()),
+                        label: key.label.clone(),
+                    },
+                };
+            }
+            match seed_kind_of(key) {
+                Ok(kind) => AccountKeyRow {
+                    kind: kind.label(),
+                    address: read.address,
+                    hash: None,
+                    lone: false,
+                    arrival: read.arrival,
+                    label: default_label(&account_label, keys.sub, kind),
+                },
+                Err(err) => AccountKeyRow {
+                    kind: read.becomes,
+                    address: read.address,
+                    hash: None,
+                    lone: false,
+                    arrival: Arrival::Refused(err.to_string()),
+                    label: key.label.clone(),
+                },
+            }
         })
         .collect();
     AccountArrival { here, keys: rows }
@@ -452,7 +514,16 @@ pub(in crate::ui) fn SeedKeysExportModal(
                 let kind = seed_kind_of(key)
                     .map(|kind| kind.label())
                     .unwrap_or(read.becomes);
-                (kind, read.address)
+                let hash = match lone_key_of(key) {
+                    Some(Ok(scheme)) if scheme != SchemeId::Ed25519 => {
+                        Some(scheme.show_key(&key.key))
+                    }
+                    Some(Ok(_)) => Pubkey::try_from(key.key.as_slice())
+                        .ok()
+                        .map(|key| key.to_string()),
+                    Some(Err(_)) | None => None,
+                };
+                (kind, read.address, hash)
             })
             .collect::<Vec<_>>()
     });
@@ -472,12 +543,15 @@ pub(in crate::ui) fn SeedKeysExportModal(
                             "Only public keys are in it. The recovery phrase and every secret key stay on this device."
                         }
                         ul { class: "derive-list",
-                            for (at, (kind, address)) in listed.into_iter().enumerate() {
+                            for (at, (kind, address, hash)) in listed.into_iter().enumerate() {
                                 li { class: "derive-row", key: "{at}",
                                     div { class: "stack",
                                         p { "{kind}" }
                                         if let Some(address) = address {
                                             AddressRow { pubkey: address }
+                                        }
+                                        if let Some(hash) = hash {
+                                            code { class: "mono key-hash-text muted", "{hash}" }
                                         }
                                     }
                                 }
@@ -876,6 +950,16 @@ fn AccountKeysList(
                 for (at, row) in read.keys.iter().cloned().enumerate() {
                     li { class: "derive-row", key: "{at}",
                         div { class: "stack",
+                            if row.lone {
+                                p { "{row.kind}" }
+                                p { class: "muted", "A key of the account, with no wallet. Nothing is made on chain." }
+                                if let Some(hash) = row.hash.clone() {
+                                    div { class: "addr-full key-hash",
+                                        span { class: "key-hash-label", title: "SHA-256 of its public key", "SHA-256" }
+                                        code { class: "mono key-hash-text", "{hash}" }
+                                    }
+                                }
+                            } else {
                             input {
                                 r#type: "text",
                                 "aria-label": "Label of {row.kind}",
@@ -890,6 +974,7 @@ fn AccountKeysList(
                                 },
                             }
                             p { class: "muted", "{row.kind}" }
+                            }
                             if let Some(address) = row.address {
                                 AddressRow { pubkey: address }
                             }

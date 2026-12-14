@@ -5,9 +5,12 @@
 //! what was made from it. The words are not kept. The code says *seed* where
 //! the app says *account*, since *account* already means an account on chain.
 //!
-//! An account has numbered keys: under number `n`, one key per scheme. Number
-//! 0 is the account itself, and sub-accounts are numbers 1 and up, made from
-//! the same seed. Each has a [`SubAccount`], `subs[0]` being the account's own.
+//! An account has numbered keys: under number `n`, an Ed25519 key, there
+//! from the start, and a key of each post-quantum scheme the person added.
+//! A key is not a wallet: the chain has no address for a post-quantum key
+//! yet, and a Vector wallet is an account that key controls. Number 0 is the
+//! account itself, and sub-accounts are numbers 1 and up, made from the same
+//! seed. Each has a [`SubAccount`], `subs[0]` being the account's own.
 //!
 //! A wallet made from an account is an ordinary [`WalletRecord`] that keeps
 //! the key it signs with, as any wallet does, and names where it came from in
@@ -125,7 +128,7 @@ impl SubAccount {
             index,
             label: None,
             ed25519,
-            vector_keys: Vec::new(),
+            keys: Vec::new(),
             opened: Vec::new(),
             closed: Vec::new(),
             default: None,
@@ -139,34 +142,38 @@ impl SubAccount {
             index,
             label: None,
             ed25519,
-            vector_keys: Vec::new(),
+            keys: Vec::new(),
             opened: Vec::new(),
             closed: Vec::new(),
             default: None,
         }
     }
 
-    /// The public key of `scheme` kept here, when it was made.
-    pub fn vector_key(&self, scheme: SchemeId) -> Option<&[u8]> {
-        self.vector_keys
+    /// The public key of `scheme` added at this number, when it is. The
+    /// Ed25519 key is [`SubAccount::ed25519`], and is not read here.
+    pub fn key(&self, scheme: SchemeId) -> Option<&[u8]> {
+        self.keys
             .iter()
             .find(|known| known.scheme == scheme)
             .map(|known| known.key.0.as_slice())
     }
 
     /// Keep `key` as the public key of `scheme`, replacing one kept before.
-    pub fn keep_vector_key(&mut self, scheme: SchemeId, key: Vec<u8>) {
-        match self
-            .vector_keys
-            .iter_mut()
-            .find(|known| known.scheme == scheme)
-        {
+    pub fn keep_key(&mut self, scheme: SchemeId, key: Vec<u8>) {
+        match self.keys.iter_mut().find(|known| known.scheme == scheme) {
             Some(known) => known.key = PublicBytes(key),
-            None => self.vector_keys.push(SchemeKey {
+            None => self.keys.push(SchemeKey {
                 scheme,
                 key: PublicBytes(key),
             }),
         }
+    }
+
+    /// Forget the public key of `scheme`. Answers whether one was kept.
+    pub fn drop_key(&mut self, scheme: SchemeId) -> bool {
+        let before = self.keys.len();
+        self.keys.retain(|known| known.scheme != scheme);
+        self.keys.len() != before
     }
 
     /// Note that `kind` was added here. `opened` never shrinks.
@@ -178,10 +185,12 @@ impl SubAccount {
 }
 
 impl SeedKind {
-    /// The kind's name in a few words: "Key", "Signer", "Vector · XMSS".
+    /// The kind's name in a few words: "Ed25519", "Signer", "Vector ·
+    /// XMSS". The Key's wallet is named by its key's scheme, as every key
+    /// of a number is.
     pub fn label(&self) -> String {
         match self {
-            SeedKind::Key => "Key".into(),
+            SeedKind::Key => SchemeId::Ed25519.label().into(),
             SeedKind::Signer => "Signer".into(),
             SeedKind::Vector { scheme } => format!("Vector · {}", scheme.label()),
         }
@@ -204,10 +213,14 @@ pub struct SubAccount {
     pub label: Option<String>,
     /// The Ed25519 key at `m/44'/501'/index'/0'`.
     pub ed25519: Pubkey,
-    /// The public key of each post-quantum scheme, made once, when Vector is
-    /// offered, so nothing has to derive them again to list them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub vector_keys: Vec<SchemeKey>,
+    /// The post-quantum keys added at this number, each by its public key:
+    /// made once, when the key was added (or its Vector wallet was, or it
+    /// arrived from another device), so nothing derives them again to list
+    /// them. A key is not a wallet: it has no address the chain knows yet.
+    /// Read under its earlier name too, from a vault this work wrote before
+    /// keys were added one by one.
+    #[serde(default, alias = "vectorKeys", skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<SchemeKey>,
     /// The kinds ever added here on this device. It never shrinks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened: Vec<SeedKind>,
@@ -272,7 +285,7 @@ mod tests {
                     index: 0,
                     label: None,
                     ed25519: Pubkey::new_from_array([3; 32]),
-                    vector_keys: vec![SchemeKey {
+                    keys: vec![SchemeKey {
                         scheme: SchemeId::Falcon512,
                         key: PublicBytes(vec![1, 2, 3]),
                     }],
@@ -292,7 +305,7 @@ mod tests {
                     index: 1,
                     label: Some("Payroll".into()),
                     ed25519: Pubkey::new_from_array([4; 32]),
-                    vector_keys: Vec::new(),
+                    keys: Vec::new(),
                     opened: Vec::new(),
                     closed: Vec::new(),
                     default: None,
@@ -319,7 +332,7 @@ mod tests {
                     {
                         "index": 0,
                         "ed25519": ed25519,
-                        "vectorKeys": [{ "scheme": "falcon512", "key": "AQID" }],
+                        "keys": [{ "scheme": "falcon512", "key": "AQID" }],
                         "opened": [
                             { "type": "key" },
                             { "type": "signer" },
@@ -334,6 +347,30 @@ mod tests {
         );
         let back: SeedRecord = serde_json::from_value(saved).unwrap();
         assert_eq!(back, seed);
+    }
+
+    #[test]
+    fn keys_kept_under_their_earlier_name_still_read() {
+        let mut saved = serde_json::to_value(record()).unwrap();
+        let sub = &mut saved["subs"][0];
+        let keys = sub["keys"].take();
+        sub.as_object_mut().unwrap().remove("keys");
+        sub["vectorKeys"] = keys;
+        let back: SeedRecord = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, record());
+    }
+
+    #[test]
+    fn a_key_is_kept_replaced_and_dropped() {
+        let mut sub = record().subs[1].clone();
+        assert_eq!(sub.key(SchemeId::MlDsa44), None);
+        sub.keep_key(SchemeId::MlDsa44, vec![1]);
+        sub.keep_key(SchemeId::MlDsa44, vec![2]);
+        assert_eq!(sub.key(SchemeId::MlDsa44), Some(&[2u8][..]));
+        assert_eq!(sub.keys.len(), 1);
+        assert!(sub.drop_key(SchemeId::MlDsa44));
+        assert!(!sub.drop_key(SchemeId::MlDsa44));
+        assert_eq!(sub.key(SchemeId::MlDsa44), None);
     }
 
     #[test]

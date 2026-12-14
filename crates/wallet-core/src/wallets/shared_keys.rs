@@ -107,9 +107,10 @@ pub enum ShareError {
 }
 
 /// What a device shows for number `sub` of the account `seed`: the
-/// account's label and mark, the number, and the key of each wallet of the
+/// account's label and mark, the number, the key of each wallet of the
 /// account at that number that is in this vault, as [`exportable`] gives
-/// it. Public keys only.
+/// it, and each key added at the number that no wallet among them carries,
+/// as a key with no wallet ([`KeyRole::Key`]). Public keys only.
 pub fn exportable_sub(vault: &VaultData, seed: SeedId, sub: u32) -> Result<SeedKeys, ShareError> {
     let account = vault
         .seeds
@@ -122,7 +123,7 @@ pub fn exportable_sub(vault: &VaultData, seed: SeedId, sub: u32) -> Result<SeedK
             sub,
         });
     }
-    let keys: Vec<WalletKey> = vault
+    let mut keys: Vec<WalletKey> = vault
         .summaries()
         .iter()
         .filter(|wallet| {
@@ -135,6 +136,46 @@ pub fn exportable_sub(vault: &VaultData, seed: SeedId, sub: u32) -> Result<SeedK
         .filter_map(exportable_one)
         .map(|one| one.key)
         .collect();
+    // Each key added at the number goes too, whether or not a wallet of it
+    // is here: a key whose Vector wallet went above goes in that wallet's
+    // entry, and any other as a key with no wallet. The Ed25519 key goes
+    // as one too when no wallet above names it, so the other device can
+    // open the number.
+    let open = account.sub(sub).expect("checked above");
+    let carried = |scheme: SchemeId, keys: &[WalletKey]| {
+        keys.iter().any(|key| match key.role {
+            KeyRole::Vector { verifier } | KeyRole::Key { verifier } => {
+                SchemeId::from_verifier(&Pubkey::new_from_array(verifier)) == Some(scheme)
+            }
+            KeyRole::Address | KeyRole::Programmatic | KeyRole::Squads { .. } => false,
+        })
+    };
+    let lone: Vec<WalletKey> = open
+        .keys
+        .iter()
+        .filter(|kept| scheme_offered(kept.scheme) && !carried(kept.scheme, &keys))
+        .map(|kept| WalletKey {
+            role: KeyRole::Key {
+                verifier: kept.scheme.verifier().to_bytes(),
+            },
+            label: format!("{} key", kept.scheme.label()),
+            key: kept.key.0.clone(),
+        })
+        .collect();
+    let names_ed25519 = keys.iter().any(|key| {
+        matches!(key.role, KeyRole::Address | KeyRole::Programmatic)
+            || carried(SchemeId::Ed25519, std::slice::from_ref(key))
+    });
+    if !lone.is_empty() && !names_ed25519 {
+        keys.push(WalletKey {
+            role: KeyRole::Key {
+                verifier: SchemeId::Ed25519.verifier().to_bytes(),
+            },
+            label: "Ed25519 key".into(),
+            key: open.ed25519.to_bytes().to_vec(),
+        });
+    }
+    keys.extend(lone);
     if keys.is_empty() {
         return Err(ShareError::NothingToShare(sub_name(&account.label, sub)));
     }
@@ -282,6 +323,16 @@ fn read_key(key: &WalletKey) -> Result<(Pubkey, String), (String, String)> {
             let (squad, vault, becomes) = squad_of(key)?;
             Ok((squad.vault(vault), becomes))
         }
+        KeyRole::Key { verifier } => {
+            let becomes = match SchemeId::from_verifier(&Pubkey::new_from_array(verifier)) {
+                Some(scheme) => format!("{} key", scheme.label()),
+                None => "Key".into(),
+            };
+            Err((
+                becomes,
+                "A key with no wallet arrives only with the other keys of its account.".into(),
+            ))
+        }
         KeyRole::Vector { verifier } => {
             let verifier = Pubkey::new_from_array(verifier);
             let Some(scheme) = SchemeId::from_verifier(&verifier) else {
@@ -379,6 +430,12 @@ impl VaultData {
                     self.add_contract_wallet(wallet)?;
                     id
                 }
+                KeyRole::Key { .. } => {
+                    return Err(RosterError::BadKey(
+                        "A key with no wallet arrives only with the other keys of its account."
+                            .into(),
+                    ))
+                }
                 KeyRole::Squads { .. } => {
                     let (squad, vault, _) =
                         squad_of(&entry.key).map_err(|(_, why)| RosterError::BadKey(why))?;
@@ -410,7 +467,8 @@ impl VaultData {
     /// The account is the one here with the same mark, or a new one with
     /// the label that arrived and no seed. The number is opened from the
     /// Ed25519 key among what arrived (the Key's address, the Signer's
-    /// authority or a Vector · Ed25519 wallet's key); a number not open here
+    /// authority, a Vector · Ed25519 wallet's key, or the Ed25519 key with
+    /// no wallet); a number not open here
     /// with none of those among its keys is refused. Each key is then:
     ///
     /// - the wallet of its kind already here at that number, answered as it
@@ -423,8 +481,13 @@ impl VaultData {
     /// - otherwise, a wallet added as [`VaultData::add_wallet_keys`] adds
     ///   one, with its key elsewhere.
     ///
-    /// Each is checked to be at the address that arrived. One that cannot be
-    /// added refuses them all, and nothing changes.
+    /// Each is checked to be at the address that arrived. A key that arrived
+    /// with no wallet ([`KeyRole::Key`]), and the key of each Vector wallet,
+    /// is added as a key of the number: made from the seed where this
+    /// device holds it, and kept as it arrived otherwise, checked against
+    /// one kept already. A key with no wallet makes no wallet, so nothing is
+    /// answered for it, and its label is not read. One that cannot be added
+    /// refuses them all, and nothing changes.
     pub fn add_seed_keys(
         &mut self,
         keys: &SeedKeys,
@@ -437,7 +500,24 @@ impl VaultData {
             ));
         }
         let mut arrived = Vec::with_capacity(keys.keys.len());
+        let mut lone: Vec<(SchemeId, Vec<u8>)> = Vec::new();
+        let mut ed25519 = None;
         for (at, (key, label)) in keys.keys.iter().zip(labels).enumerate() {
+            if let Some(scheme) = lone_key_of(key) {
+                let scheme = scheme?;
+                if lone.iter().any(|(known, _)| *known == scheme) {
+                    return Err(RosterError::BadKey(format!(
+                        "The {} key arrived twice for one sub-account.",
+                        scheme.label()
+                    )));
+                }
+                if scheme == SchemeId::Ed25519 {
+                    ed25519 = Pubkey::try_from(key.key.as_slice()).ok();
+                } else {
+                    lone.push((scheme, key.key.clone()));
+                }
+                continue;
+            }
             let one = read_seed_key(at, key, label)?;
             if arrived.iter().any(|known: &SeedKey| known.kind == one.kind) {
                 return Err(RosterError::BadKey(format!(
@@ -447,14 +527,13 @@ impl VaultData {
             }
             arrived.push(one);
         }
-        if arrived.is_empty() {
+        if arrived.is_empty() && lone.is_empty() {
             return Err(RosterError::BadKey(
                 "No key arrived for this account.".into(),
             ));
         }
         // The Key first, so what it controls signs as its wallet.
         arrived.sort_by_key(|one| one.kind != SeedKind::Key);
-        let mut ed25519 = None;
         for one in &arrived {
             match (ed25519, one.ed25519) {
                 (Some(known), Some(key)) if known != key => {
@@ -469,7 +548,7 @@ impl VaultData {
 
         // Worked on a copy, so that a refusal half way leaves nothing behind.
         let mut next = self.clone();
-        let added = next.add_seed_keys_in(keys, &arrived, ed25519, fee_payer)?;
+        let added = next.add_seed_keys_in(keys, &arrived, &lone, ed25519, fee_payer)?;
         *self = next;
         Ok(added)
     }
@@ -478,6 +557,7 @@ impl VaultData {
         &mut self,
         keys: &SeedKeys,
         arrived: &[SeedKey],
+        lone: &[(SchemeId, Vec<u8>)],
         ed25519: Option<Pubkey>,
         fee_payer: Option<WalletId>,
     ) -> Result<Vec<WalletId>, RosterError> {
@@ -487,7 +567,7 @@ impl VaultData {
         let account_label = account.label.clone();
         let holds_seed = account.secret.is_some();
         if holds_seed {
-            self.open_sub(seed, sub, false)?;
+            self.open_sub(seed, sub)?;
         }
         match (self.account(seed).sub(sub), ed25519) {
             (Some(open), Some(key)) if open.ed25519 != key => {
@@ -507,23 +587,32 @@ impl VaultData {
                 )))
             }
         }
-        if !holds_seed {
-            for one in arrived {
-                if let SeedKind::Vector { scheme } = one.kind {
-                    let open = self.account_mut(seed).sub_mut(sub).expect("opened above");
-                    match open.vector_key(scheme) {
-                        Some(kept) if kept != one.key.key.as_slice() => {
-                            return Err(RosterError::BadKey(format!(
-                                "The {} key that arrived is not the one {} has here.",
-                                scheme.label(),
-                                sub_name(&account_label, sub)
-                            )))
-                        }
-                        Some(_) => {}
-                        None if scheme == SchemeId::Ed25519 => {}
-                        None => open.keep_vector_key(scheme, one.key.key.clone()),
-                    }
+        // The keys that arrived: each a key of the number here, whether or
+        // not a wallet of it came too.
+        let schemes = arrived
+            .iter()
+            .filter_map(|one| match one.kind {
+                SeedKind::Vector { scheme } => Some((scheme, one.key.key.clone())),
+                SeedKind::Key | SeedKind::Signer => None,
+            })
+            .chain(lone.iter().cloned())
+            .filter(|(scheme, _)| *scheme != SchemeId::Ed25519);
+        for (scheme, key) in schemes.collect::<Vec<_>>() {
+            if holds_seed {
+                // Made from the seed here, and checked to be the same.
+                self.add_key(seed, sub, scheme)?;
+            }
+            let open = self.account_mut(seed).sub_mut(sub).expect("opened above");
+            match open.key(scheme) {
+                Some(kept) if kept != key.as_slice() => {
+                    return Err(RosterError::BadKey(format!(
+                        "The {} key that arrived is not the one {} has here.",
+                        scheme.label(),
+                        sub_name(&account_label, sub)
+                    )))
                 }
+                Some(_) => {}
+                None => open.keep_key(scheme, key),
             }
         }
 
@@ -711,7 +800,39 @@ pub fn seed_kind_of(key: &WalletKey) -> Result<SeedKind, RosterError> {
         KeyRole::Squads { .. } => Err(RosterError::BadKey(
             "A multisig is not a wallet of an account.".into(),
         )),
+        KeyRole::Key { .. } => Err(RosterError::BadKey(
+            "A key with no wallet is not a wallet of an account.".into(),
+        )),
     }
+}
+
+/// The scheme of a key of an account with no wallet ([`KeyRole::Key`]),
+/// checked: `None` for a key of any other role, which is a wallet.
+pub fn lone_key_of(key: &WalletKey) -> Option<Result<SchemeId, RosterError>> {
+    let KeyRole::Key { verifier } = key.role else {
+        return None;
+    };
+    let verifier = Pubkey::new_from_array(verifier);
+    let Some(scheme) = SchemeId::from_verifier(&verifier) else {
+        return Some(Err(RosterError::BadKey(format!(
+            "Its scheme's verifier program, {verifier}, is not one this build knows."
+        ))));
+    };
+    Some(match scheme {
+        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
+            if key.key.len() == scheme.key_len() {
+                Ok(scheme)
+            } else {
+                Err(RosterError::BadKey(format!(
+                    "A {} key is {} bytes, and this one is {}.",
+                    scheme.label(),
+                    scheme.key_len(),
+                    key.key.len()
+                )))
+            }
+        }
+        SchemeId::Winternitz => Err(RosterError::NotInAccount(scheme.label())),
+    })
 }
 
 /// Read one key of an account's number, refusing what the single-key path

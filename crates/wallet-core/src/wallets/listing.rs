@@ -125,7 +125,7 @@ mod tests {
                 index: 0,
                 label: None,
                 ed25519: Pubkey::new_from_array([3; 32]),
-                vector_keys: vec![SchemeKey {
+                keys: vec![SchemeKey {
                     scheme: SchemeId::Falcon512,
                     key: PublicBytes(vec![0x42; 897]),
                 }],

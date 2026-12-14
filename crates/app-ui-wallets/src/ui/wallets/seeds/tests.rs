@@ -555,31 +555,92 @@ fn a_collapsed_card_shows_its_default_wallet_even_when_it_is_not_the_key() {
 }
 
 #[test]
-fn the_plus_offers_the_kinds_not_added_and_is_gone_when_none_can_be() {
+fn the_plus_offers_keys_first_then_the_wallets_of_keys_here() {
     let (account, _) = treasury_with_signer(None);
     let own = account.own().unwrap();
-    let offered = own.to_add(false);
-    assert!(
-        offered.is_empty(),
-        "Key and Signer are both added: {offered:?}"
-    );
-    assert!(!offers_add(&offered, true, false));
+    // Key and Signer are added, and no post-quantum key: the keys only.
+    let keys: Vec<(Addable, bool)> = SEED_SCHEMES
+        .into_iter()
+        .map(|scheme| (Addable::Key(scheme), false))
+        .collect();
+    assert_eq!(own.to_add(false), keys);
+    assert!(offers_add(&own.to_add(false), true, false));
 
+    // With Vector wallets on, Vector · Ed25519 is the one wallet whose key
+    // is here; a post-quantum scheme's waits for its key.
+    let mut on = keys.clone();
+    on.push((
+        Addable::Wallet(SeedKind::Vector {
+            scheme: SchemeId::Ed25519,
+        }),
+        false,
+    ));
+    assert_eq!(own.to_add(true), on);
+
+    // Number 1 has its Key only: the keys, then the Signer.
     let one = &account.numbers[1];
-    assert_eq!(one.to_add(false), [(SeedKind::Signer, false)]);
-    assert!(offers_add(&one.to_add(false), true, false));
+    let mut expected = keys.clone();
+    expected.push((Addable::Wallet(SeedKind::Signer), false));
+    assert_eq!(one.to_add(false), expected);
     // Locked, or the phrase on another device: no +.
     assert!(!offers_add(&one.to_add(false), true, true));
     assert!(!offers_add(&one.to_add(false), false, false));
+}
 
-    // A closed kind is listed, but alone it leaves nothing to add.
+#[test]
+fn an_added_key_leaves_the_plus_and_offers_its_vector_wallet_while_vector_is_on() {
+    let mut zero = sub(0);
+    zero.keep_key(SchemeId::Falcon512, vec![7; 897]);
+    let number = NumberView {
+        index: 0,
+        sub: Some(zero),
+        kinds: Vec::new(),
+        paths: Vec::new(),
+        controlled: Vec::new(),
+    };
+    let falcon = SeedKind::Vector {
+        scheme: SchemeId::Falcon512,
+    };
+    // No Ed25519 key's wallet here: "Ed25519" is offered first, among the
+    // keys.
+    let off = number.to_add(false);
+    assert_eq!(
+        off,
+        [
+            (Addable::Wallet(SeedKind::Key), false),
+            (Addable::Key(SchemeId::MlDsa44), false),
+            (Addable::Key(SchemeId::Xmss), false),
+            (Addable::Wallet(SeedKind::Signer), false),
+        ]
+    );
+    assert_eq!(Addable::Wallet(SeedKind::Key).label(), "Ed25519");
+    assert_eq!(Addable::Key(SchemeId::Xmss).label(), "XMSS");
+    let on = number.to_add(true);
+    assert!(on.contains(&(Addable::Wallet(falcon), false)));
+    assert!(!on.contains(&(
+        Addable::Wallet(SeedKind::Vector {
+            scheme: SchemeId::MlDsa44
+        }),
+        false
+    )));
+    assert!(
+        on.iter()
+            .position(|(what, _)| *what == Addable::Key(SchemeId::Xmss))
+            < on.iter()
+                .position(|(what, _)| *what == Addable::Wallet(falcon))
+    );
+}
+
+#[test]
+fn a_closed_vector_wallet_is_listed_but_its_key_can_still_be_added() {
     let xmss = SeedKind::Vector {
         scheme: SchemeId::Xmss,
     };
-    let closed = [(xmss, true)];
+    let closed = [(Addable::Wallet(xmss), true)];
     assert!(!offers_add(&closed, true, false));
     let mut zero = sub(0);
     zero.closed = vec![xmss];
+    zero.keep_key(SchemeId::Xmss, vec![1; 41]);
     let number = NumberView {
         index: 0,
         sub: Some(zero),
@@ -588,8 +649,132 @@ fn the_plus_offers_the_kinds_not_added_and_is_gone_when_none_can_be() {
         controlled: Vec::new(),
     };
     let offered = number.to_add(true);
-    assert!(offered.contains(&(SeedKind::Key, false)));
-    if offered.iter().any(|(kind, _)| *kind == xmss) {
-        assert!(offered.contains(&(xmss, true)));
+    if kinds_offered(true).contains(&xmss) {
+        assert!(offered.contains(&(Addable::Wallet(xmss), true)));
     }
+}
+
+#[test]
+fn a_number_lists_its_ed25519_key_then_each_added_key_with_its_vector_wallet_under_it() {
+    let mut zero = sub(0);
+    zero.keep_key(SchemeId::Xmss, vec![1; 41]);
+    zero.keep_key(SchemeId::MlDsa44, vec![2; 1312]);
+    let treasury = seed("Treasury", vec![zero]);
+    let id = treasury.id;
+    let vector = |n: u8, scheme: SchemeId| {
+        of(
+            wallet(n, WalletClass::SmartContract, Some(signer_kind(n))),
+            id,
+            0,
+            Some(SeedKind::Vector { scheme }),
+        )
+    };
+    let xmss = vector(10, SchemeId::Xmss);
+    let falcon = vector(11, SchemeId::Falcon512);
+    let ed_vector = vector(12, SchemeId::Ed25519);
+    let signer = of(
+        wallet(6, WalletClass::SmartContract, Some(signer_kind(2))),
+        id,
+        0,
+        Some(SeedKind::Signer),
+    );
+    let key = of(
+        wallet(2, WalletClass::Hot, None),
+        id,
+        0,
+        Some(SeedKind::Key),
+    );
+    let custom = of(wallet(7, WalletClass::Hot, None), id, 0, None);
+    let wallets = vec![
+        xmss.clone(),
+        falcon.clone(),
+        ed_vector.clone(),
+        custom.clone(),
+        signer.clone(),
+        key.clone(),
+    ];
+    let list = entries(&wallets, std::slice::from_ref(&treasury));
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    let lines = account.own().unwrap().lines();
+    let names: Vec<String> = lines
+        .iter()
+        .map(|line| match line {
+            Line::Wallet { wallet, under_key } => {
+                format!("{}{}", if *under_key { "  " } else { "" }, wallet.label)
+            }
+            Line::Key { scheme, vector, .. } => {
+                format!(
+                    "{} key{}",
+                    scheme.label(),
+                    if *vector { " +vector" } else { "" }
+                )
+            }
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            key.label.clone(),
+            format!("  {}", signer.label),
+            format!("  {}", ed_vector.label),
+            "ML-DSA-44 key".to_string(),
+            // Falcon-512's key was never added here: its wallet stands
+            // alone, at its scheme's place.
+            falcon.label.clone(),
+            "XMSS key +vector".to_string(),
+            format!("  {}", xmss.label),
+            custom.label.clone(),
+        ]
+    );
+    // A key is no wallet: it is never the default nor the collapsed line.
+    let own = account.own().unwrap();
+    assert_eq!(own.default_wallet().map(|w| w.id), Some(key.id));
+    assert_eq!(own.collapsed_wallet().map(|w| w.id), Some(key.id));
+    assert_eq!(own.shown().count(), 6);
+}
+
+#[test]
+fn a_key_with_its_vector_wallet_here_says_so_and_cannot_be_removed() {
+    let mut zero = sub(0);
+    zero.keep_key(SchemeId::MlDsa44, vec![2; 1312]);
+    let treasury = seed("Treasury", vec![zero]);
+    let ml = of(
+        wallet(10, WalletClass::SmartContract, Some(signer_kind(10))),
+        treasury.id,
+        0,
+        Some(SeedKind::Vector {
+            scheme: SchemeId::MlDsa44,
+        }),
+    );
+    let list = entries(&[ml], std::slice::from_ref(&treasury));
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    let key_line = account
+        .own()
+        .unwrap()
+        .lines()
+        .into_iter()
+        .find(|line| matches!(line, Line::Key { .. }))
+        .unwrap();
+    // The row disables Remove key on `vector`; the vault refuses it too.
+    assert!(matches!(key_line, Line::Key { vector: true, .. }));
+}
+
+#[test]
+fn a_key_is_shown_by_its_hash_and_shortened_in_the_middle_on_a_phone() {
+    let hash = SchemeId::MlDsa44.show_key(&[2; 1312]);
+    assert_eq!(hash.len(), 64);
+    let short = key_row::short_hash(&hash);
+    assert_eq!(short, format!("{}…{}", &hash[..8], &hash[56..]));
+    assert_eq!(
+        compact_chip(&{
+            let mut key = wallet(2, WalletClass::Hot, None);
+            key.seed_kind = Some(SeedKind::Key);
+            key
+        }),
+        "Ed25519"
+    );
 }

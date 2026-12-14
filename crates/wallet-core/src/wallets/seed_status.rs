@@ -25,8 +25,9 @@ pub struct Candidate {
 ///
 /// The order is fixed: the Key, its Signer, then a Vector kind per scheme in
 /// [`SchemeId::ALL`]'s order. Vector · Ed25519 is the Key's own key, so it is
-/// always there. Every other scheme is listed only when `sub` keeps its key
-/// and [`scheme_offered`] offers it. An Ed25519 entry in `vector_keys` is not
+/// always there. Every other scheme is listed only when its key is added at
+/// `sub` and [`scheme_offered`] offers it: a Vector wallet is of a key, and a
+/// key not added has none to offer. An Ed25519 entry in `keys` is not
 /// read: the Key is.
 ///
 /// This expands each key into its account's address, and an ML-DSA-44 key
@@ -52,7 +53,7 @@ pub fn candidates(sub: &SubAccount, program: &Pubkey) -> Result<Vec<Candidate>, 
         let key = match scheme {
             SchemeId::Ed25519 => Some(sub.ed25519.as_ref()),
             SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Winternitz | SchemeId::Xmss => sub
-                .vector_keys
+                .keys
                 .iter()
                 .find(|kept| kept.scheme == scheme)
                 .map(|kept| kept.key.0.as_slice()),
@@ -107,7 +108,7 @@ mod tests {
             }
         }
         // Kept out of order, to show the order is not theirs.
-        let vector_keys = keys
+        let kept = keys
             .iter()
             .rev()
             .filter(|(scheme, _)| *scheme != SchemeId::Ed25519)
@@ -120,7 +121,7 @@ mod tests {
             index: n,
             label: None,
             ed25519,
-            vector_keys,
+            keys: kept,
             opened: Vec::new(),
             closed: Vec::new(),
             default: None,
@@ -200,7 +201,7 @@ mod tests {
     #[test]
     fn a_scheme_with_no_key_kept_is_left_out() {
         let (mut sub, _) = sub(1);
-        sub.vector_keys
+        sub.keys
             .retain(|kept| kept.scheme != SchemeId::MlDsa44 && kept.scheme != SchemeId::Winternitz);
         let kinds: Vec<SeedKind> = candidates(&sub, &PROGRAM_ID)
             .unwrap()
@@ -224,14 +225,14 @@ mod tests {
             ]
         );
 
-        sub.vector_keys.clear();
+        sub.keys.clear();
         assert_eq!(candidates(&sub, &PROGRAM_ID).unwrap().len(), 3);
     }
 
     #[test]
     fn a_kept_key_that_is_no_key_is_an_error() {
         let (mut sub, _) = sub(0);
-        sub.vector_keys[0].key = PublicBytes(vec![1, 2, 3]);
+        sub.keys[0].key = PublicBytes(vec![1, 2, 3]);
         assert!(candidates(&sub, &PROGRAM_ID).is_err());
     }
 }

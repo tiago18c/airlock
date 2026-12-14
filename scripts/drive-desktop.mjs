@@ -653,7 +653,7 @@ const WALLETS = {
   accountHead: ".seed-head",
   sub: ".seed-sub",
   subHead: ".seed-sub-head",
-  plus: "[aria-label^='Add a wallet to']", // a header's +, by its accessible name
+  plus: "[aria-label^='Add a wallet to'], [aria-label^='Add a key or a wallet to']", // a header's +, by its accessible name
   kind: ".add-kind", // one kind not added, in the +'s menu
   kindName: ".add-kind-name",
   row: ".wallet-compact", // a wallet on an account's card
@@ -683,6 +683,14 @@ const WALLETS = {
   addAccount: "Add to this device",
   close: "Close",
   seedChip: "seed", // the header's filter, accounts only
+  // A post-quantum key, added from the +: its row, and the dialog that asks
+  // whether to add its Vector wallet.
+  keyRow: ".key-row",
+  ask: ".modal.vector-ask",
+  notNow: "Not now",
+  addVector: "Add Vector wallet",
+  keyAlone: "ML-DSA-44", // answered Not now
+  keyWithVector: "Falcon-512", // answered Add Vector wallet
 };
 // The public test phrase. Never fund what it makes.
 const PHRASE = "abandon ".repeat(23) + "art";
@@ -786,6 +794,71 @@ const walletsScreen = async () => {
     return 'ok';
   `);
   console.log(`wallets: accounts: ${accounts}`);
+  // A post-quantum key of the account's number 0, added from the +, and the
+  // dialog that asks for its Vector wallet: answered Not now for one key
+  // and Add Vector wallet for another.
+  const addKey = (scheme) => run(`
+    const t = ${t};
+    const account = () => document.querySelector(t.account);
+    const plus = account()?.querySelector(t.accountHead + ' ' + t.plus);
+    if (!plus) return 'no + on the account';
+    plus.scrollIntoView({ block: 'center' });
+    plus.click();
+    const item = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === ${JSON.stringify(scheme)}));
+    if (!item) { document.querySelector('.pane-menu-backdrop')?.click(); return 'no key ' + ${JSON.stringify(scheme)} + ' in the +'; }
+    item.click();
+    const ask = await until(() => document.querySelector(t.ask), 60000);
+    if (!ask) return 'no dialog: ' + (account().querySelector('.error')?.innerText ?? buttons());
+    // What the chain has there, once read.
+    await until(() => !ask.innerText.includes('Reading what the chain'), 60000);
+    await w(500);
+    return 'ok';
+  `);
+  const answerKey = (answer) => run(`
+    const t = ${t};
+    const ask = document.querySelector(t.ask);
+    if (!ask) return 'no dialog';
+    const rows = () => document.querySelectorAll(t.account + ' ' + t.row).length;
+    const had = rows();
+    button(${JSON.stringify(answer === "add")} ? t.addVector : t.notNow, ask).click();
+    if (!await until(() => !document.querySelector(t.ask))) return 'dialog stayed open';
+    if (${JSON.stringify(answer === "add")} && !await until(() => rows() > had, 60000)) return 'no Vector wallet added: ' + (document.querySelector(t.account).querySelector('.error')?.innerText ?? '');
+    await w(800);
+    return 'ok';
+  `);
+  /** Scroll the account's first row that names `text` to the middle. */
+  const showRow = (text) => evaluate(`(() => { const t = ${t}; const r = [...document.querySelectorAll(t.account + ' ' + t.row)].find((r) => r.innerText.includes(${JSON.stringify(text)}) || r.getAttribute('aria-label')?.includes(${JSON.stringify(text)})); r?.scrollIntoView({ block: 'center' }); return !!r; })()`);
+  const alone = await addKey(WALLETS.keyAlone);
+  console.log(`wallets: key ${WALLETS.keyAlone}: ${alone}`);
+  if (alone === "ok") {
+    await shotPage(join(out, "wallets-key-ask.png"));
+    console.log(`wallets: not now: ${await answerKey("not now")}`);
+    await showRow(WALLETS.keyAlone + " key");
+    await sleep(300);
+    await shotPage(join(out, "wallets-key-alone.png"));
+  }
+  const withVector = await addKey(WALLETS.keyWithVector);
+  console.log(`wallets: key ${WALLETS.keyWithVector}: ${withVector}`);
+  if (withVector === "ok") {
+    console.log(`wallets: add Vector wallet: ${await answerKey("add")}`);
+    await showRow(WALLETS.keyWithVector + " key");
+    await sleep(300);
+    await shotPage(join(out, "wallets-key-vector.png"));
+    // Its Vector wallet's Details, where its key is shown by its hash.
+    const details = await run(`
+      const b = [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Details of ') && b.getAttribute('aria-label').endsWith('Vector · ' + ${JSON.stringify(WALLETS.keyWithVector)}) && visible(b));
+      if (!b) return 'no Details button';
+      b.click();
+      if (!await until(() => modal())) return 'no dialog';
+      await w(800);
+      return 'ok';
+    `);
+    console.log(`wallets: vector details: ${details}`);
+    if (details === "ok") {
+      await shotPage(join(out, "wallets-vector-details.png"));
+      await run(`const m = modal(); button('Close', m)?.click(); await until(() => !modal()); return 1;`);
+    }
+  }
   // A signer of a standalone key, from the fixture's vault only: a new
   // vault has no standalone key.
   if (fromFixture) {
@@ -935,7 +1008,7 @@ const walletsScreen = async () => {
   }
   await shotPage(join(out, "wallets-add.png"));
   await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
-  console.log("wallets: wallets.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-end.png, wallets-add.png");
+  console.log("wallets: wallets.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png, wallets-vector-details.png");
 };
 
 // ---- add-wallet: each form of Add wallet, at desktop and at phone width ----
@@ -1385,7 +1458,10 @@ const vectorCloseScreen = async () => {
   }
   // The account's Key pays for its Vector wallets.
   await airdrop(keyAddress, 5);
-  /** Add kind `name` of the account from the + on its card's header. */
+  /** Add kind `name` of the account from the + on its card's header. A
+   * post-quantum Vector wallet is of a key: where the + offers no such
+   * wallet, its key is added from the + first, and the wallet from the
+   * dialog that asks for it. */
   const addKind = (name, of = ACCOUNT) => run(`
     const t = ${JSON.stringify(WALLETS)};
     const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify(of)}));
@@ -1393,14 +1469,32 @@ const vectorCloseScreen = async () => {
     // The account's rows of that kind: one more once it is added.
     const rows = () => [...account().querySelectorAll(t.row)].filter((r) => r.querySelector(t.rowKind)?.innerText.trim() === ${JSON.stringify(name)}).length;
     const had = rows();
-    const plus = account().querySelector(t.accountHead + ' ' + t.plus);
-    if (!plus) return 'no + on ${of}';
-    plus.click();
-    const kind = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === ${JSON.stringify(name)}));
-    if (!kind || kind.disabled) {
-      document.querySelector('.pane-menu-backdrop')?.click();
-      return 'no ${name} to add';
+    const item = async (text) => {
+      const plus = account().querySelector(t.accountHead + ' ' + t.plus);
+      if (!plus) return null;
+      plus.click();
+      const found = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === text));
+      if (!found || found.disabled) {
+        document.querySelector('.pane-menu-backdrop')?.click();
+        await w(200);
+        return null;
+      }
+      return found;
+    };
+    let kind = await item(${JSON.stringify(name)});
+    const scheme = ${JSON.stringify(name)}.startsWith('Vector · ') ? ${JSON.stringify(name)}.slice('Vector · '.length) : null;
+    if (!kind && scheme) {
+      const key = await item(scheme);
+      if (!key) return 'no ${name} and no key of it to add';
+      key.click();
+      const ask = await until(() => document.querySelector(t.ask), 60000);
+      if (!ask) return 'no dialog after the key: ' + (account().querySelector('.error')?.innerText ?? '');
+      button(t.addVector, ask).click();
+      if (!await until(() => rows() > had, 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+      await w(1000);
+      return 'ok';
     }
+    if (!kind) return 'no ${name} to add';
     kind.click();
     if (!await until(() => rows() > had, 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
     await w(1000);

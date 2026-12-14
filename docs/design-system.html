@@ -262,27 +262,41 @@
                 <button class="ghost icon-btn sm seed-fold" aria-label="Wallets of Treasury" aria-expanded="true"><svg class="icon" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></svg></button>
                 <div class="seed-title"><h3 class="seed-name">Treasury</h3><span class="chip kind">seed</span><code class="seed-mark">a1b2c3d4</code><span class="chip selected" title="Acting as its Signer"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>current</span></div>
                 <div class="btn-row wallet-side">
-                  <div class="pane-menu seed-add-menu"><button class="icon-btn sm seed-add" aria-label="Add a wallet to Treasury" aria-expanded="true"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14" /><path d="M5 12h14" /></svg></button>
+                  <div class="pane-menu seed-add-menu"><button class="icon-btn sm seed-add" aria-label="Add a key or a wallet to Treasury" aria-expanded="true"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14" /><path d="M5 12h14" /></svg></button>
                     <div class="pane-menu-list" role="menu" style="position: absolute">
-                      <button class="pane-menu-item add-kind" role="menuitem"><span class="add-kind-name">Vector · Ed25519</span><span class="add-kind-status">nothing on chain</span></button>
-                      <button class="pane-menu-item add-kind" role="menuitem"><span class="add-kind-name">Vector · XMSS</span><span class="add-kind-status">on chain · 812 leaves left</span></button>
-                      <button class="pane-menu-item add-kind" role="menuitem" disabled><span class="add-kind-name">Vector · ML-DSA-44</span><span class="chip">closed</span></button>
+                      <p class="add-kind-group" aria-hidden="true">Keys</p>
+                      <button class="pane-menu-item add-kind" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14" /><path d="M5 12h14" /></svg><span class="add-kind-name">ML-DSA-44</span></button>
+                      <button class="pane-menu-item add-kind" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14" /><path d="M5 12h14" /></svg><span class="add-kind-name">XMSS</span></button>
+                      <p class="add-kind-group" aria-hidden="true">Wallets</p>
+                      <button class="pane-menu-item add-kind" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14" /><path d="M5 12h14" /></svg><span class="add-kind-name">Vector · Ed25519</span><span class="add-kind-status">nothing on chain</span></button>
                     </div>
                   </div>
                   <button class="icon-btn sm" aria-label="More actions">⋯</button>
                 </div>
               </div>
               <ul class="tree seed-body">
-                <li class="wallet-row wallet-compact" aria-label="Treasury · Key">
+                <li class="wallet-row wallet-compact" aria-label="Treasury · Ed25519">
                   <div class="compact-line">
-                    <div class="compact-id"><div class="compact-tags"><span class="chip kind" title="Treasury · Key">Key</span><span class="chip">default</span></div><div class="addr-full"><code class="mono">7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU</code></div></div>
+                    <div class="compact-id"><div class="compact-tags"><span class="chip kind" title="Treasury · Ed25519">Ed25519</span><span class="chip">default</span></div><div class="addr-full"><code class="mono">7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU</code></div></div>
                     <div class="compact-end"><span class="balance">12.5 SOL</span><div class="btn-row wallet-side"><button class="sm">Send</button></div></div>
                   </div>
                 </li>
-                <li class="wallet-row wallet-compact" aria-label="Treasury · Signer">
+                <li class="wallet-row wallet-compact under-key" aria-label="Treasury · Signer">
                   <div class="compact-line">
                     <div class="compact-id"><div class="compact-tags"><span class="chip kind" title="Treasury · Signer">Signer</span><button class="help tip note-tip info" aria-label="No nonce account yet" data-tip="This signer has no nonce account yet. Create it in this wallet's settings."><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><path d="M12 8h.01" /></svg></button><button class="help tip note-tip warn" aria-label="Nothing pays its fees" data-tip="Nothing on this device can pay fees for this wallet. Pick a hot wallet in its settings."><svg class="icon" viewBox="0 0 24 24"><path d="M12 4l9 16H3z" /><path d="M12 10v4" /><path d="M12 17h.01" /></svg></button></div><div class="addr-full"><code class="mono">DJAmqNbV5XLq5hCGYg7SdP7e3gKmmX83br5tXh81a5q5</code></div></div>
                     <div class="compact-end"><span class="balance">0 SOL</span><div class="btn-row wallet-side"><button class="sm">Send</button></div></div>
+                  </div>
+                </li>
+                <li class="wallet-row wallet-compact key-row" aria-label="Falcon-512 key of Treasury">
+                  <div class="compact-line">
+                    <div class="compact-id"><div class="compact-tags"><span class="chip kind" title="Falcon-512 key of Treasury">Falcon-512</span></div><div class="addr-full key-hash"><span class="key-hash-label" title="SHA-256 of its public key. It is no address: nothing can be sent to it.">SHA-256</span><code class="mono">b09ac3e41f7d2a6c58e0b1f9d4a37c62e85b1d0f9a4c7e23b6d18f05c9a2e41e</code><button class="ghost sm icon-btn tip tip-end copy-btn" data-tip="Copy the SHA-256 of its public key" aria-label="Copy the SHA-256 of its public key"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg></button></div></div>
+                    <div class="compact-end"><div class="btn-row wallet-side"><button class="icon-btn sm" aria-label="More actions">⋯</button></div></div>
+                  </div>
+                </li>
+                <li class="wallet-row wallet-compact under-key" aria-label="Treasury · Vector · Falcon-512">
+                  <div class="compact-line">
+                    <div class="compact-id"><div class="compact-tags"><span class="chip kind" title="Treasury · Vector · Falcon-512">Vector · Falcon-512</span></div><div class="addr-full"><code class="mono">3mNzQe7bK2RtV8sLw3YcD6fGhJ5uE2oPiTaQm1c9aB2</code></div></div>
+                    <div class="compact-end"><span class="balance">0.4 SOL</span><div class="btn-row wallet-side"><button class="sm">Send</button></div></div>
                   </div>
                 </li>
                 <li class="seed-sub seed-card collapsed">
@@ -291,9 +305,9 @@
                     <div class="seed-title"><span class="seed-sub-name"><span class="seed-num">1</span> · Payroll</span></div>
                   </div>
                   <ul class="tree seed-body">
-                    <li class="wallet-row wallet-compact" aria-label="Treasury 1 · Key">
+                    <li class="wallet-row wallet-compact" aria-label="Treasury 1 · Ed25519">
                       <div class="compact-line">
-                        <div class="compact-id"><div class="compact-tags"><span class="chip kind">Key</span><span class="chip">default</span></div><div class="addr-full"><code class="mono">4hTeQm1c9aB2nQ7mK1pXz4RtV8sLw3YcD6fGhJ5uE2o</code></div></div>
+                        <div class="compact-id"><div class="compact-tags"><span class="chip kind">Ed25519</span><span class="chip">default</span></div><div class="addr-full"><code class="mono">4hTeQm1c9aB2nQ7mK1pXz4RtV8sLw3YcD6fGhJ5uE2o</code></div></div>
                         <div class="compact-end"><span class="balance">0 SOL</span></div>
                       </div>
                     </li>
@@ -364,6 +378,21 @@
               <p class="lede">This deletes the signer key from this device. The app does not keep a copy, so the key cannot be recovered after removal.</p>
               <label>Type Treasury to confirm<input type="text" /></label>
               <div class="btn-row"><button class="ghost">Cancel</button><button class="danger solid">Remove wallet</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-backdrop ds-static">
+          <div class="modal vector-ask" role="dialog" aria-modal="true" aria-labelledby="ds-vector-ask">
+            <div class="stack">
+              <h3 id="ds-vector-ask">ML-DSA-44 key added</h3>
+              <p class="lede">The ML-DSA-44 key of Treasury is added. Adding it made nothing on chain.</p>
+              <div class="vector-ask-key">
+                <div class="vector-ask-key-head"><span class="chip kind">ML-DSA-44</span><span class="key-hash-label">SHA-256 of its public key</span><span><button class="ghost sm icon-btn tip tip-end copy-btn" data-tip="Copy the SHA-256 of its public key" aria-label="Copy the SHA-256 of its public key"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg></button></span></div>
+                <code class="mono vector-ask-hash"><span>5f1c0a9e7b3d2c84e6a1f0b9d7c35e2a</span><span>81f4c6d0e9b2a7358c1d4f6e0a9b3c72</span></code>
+              </div>
+              <p>The chain cannot check ML-DSA-44 signatures by itself yet. A Vector wallet is an account on chain that this key controls: it holds funds, and this key signs for it.</p>
+              <p class="muted" role="status">The chain has nothing at that Vector wallet's address yet.</p>
+              <div class="btn-row"><button class="ghost">Not now</button><button class="primary">Add Vector wallet</button></div>
             </div>
           </div>
         </div>

@@ -146,7 +146,8 @@ struct NonceSignature {
 }
 
 /// A wallet key: an address in base58, a Vector account's key in base64
-/// under its scheme's verifier in base58, a programmatic signer's authority in base58, or a
+/// under its scheme's verifier in base58, an account's key with no wallet
+/// in base64 under its scheme's verifier, a programmatic signer's authority in base58, or a
 /// Squads multisig account in base58 under its program and vault.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "camelCase", deny_unknown_fields)]
@@ -179,6 +180,16 @@ enum Key {
         vault: u8,
         #[serde(with = "b58")]
         key: [u8; PUBKEY_BYTES],
+    },
+    /// A key with no wallet, `"role": "key"`.
+    #[serde(rename = "key")]
+    Lone {
+        #[serde(default)]
+        label: String,
+        #[serde(with = "b58")]
+        verifier: [u8; PUBKEY_BYTES],
+        #[serde(with = "b64")]
+        key: Vec<u8>,
     },
 }
 
@@ -396,6 +407,11 @@ impl From<WalletKey> for Key {
                 vault,
                 key: key.key.try_into().unwrap_or_default(),
             },
+            KeyRole::Key { verifier } => Key::Lone {
+                label: key.label,
+                verifier,
+                key: key.key,
+            },
         }
     }
 }
@@ -431,6 +447,15 @@ impl From<Key> for WalletKey {
                 role: KeyRole::Squads { program, vault },
                 label,
                 key: key.to_vec(),
+            },
+            Key::Lone {
+                label,
+                verifier,
+                key,
+            } => WalletKey {
+                role: KeyRole::Key { verifier },
+                label,
+                key,
             },
         }
     }

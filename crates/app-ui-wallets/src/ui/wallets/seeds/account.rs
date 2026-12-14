@@ -2,6 +2,7 @@
 //! number 0, and each sub-account as a card of its own inside it.
 
 use super::dialogs::{DefaultModal, NameModal, RemoveSeedModal};
+use super::key_row::VectorAskModal;
 use super::number::{AddMenu, NumberItems, NumberWork};
 use super::*;
 use crate::ui::wallets::kinds::SeedKeysExportModal;
@@ -36,7 +37,8 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
         .iter()
         .map(|number| number.kinds.len() + number.paths.len())
         .sum::<usize>();
-    let adding_sub = (work.adding)().get(&(seed, 0)) == Some(&None);
+    let adding_sub = (work.adding)().get(&(seed, 0)) == Some(&Adding::Sub);
+    let asked = (work.asked)().filter(|ask| ask.seed == seed);
     let error = (work.errors)().get(&(seed, u32::MAX)).cloned();
     let choose_default = own.as_ref().is_some_and(|own| own.kinds.len() > 1);
 
@@ -46,9 +48,9 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
         };
         let at = (seed, u32::MAX);
         work.set_error(at, None);
-        work.set_adding((seed, 0), Some(None));
+        work.set_adding((seed, 0), Some(Adding::Sub));
         crate::actions::spawn_app_task(async move {
-            let opened = session.open_sub(seed, next, session.vector_offered()).await;
+            let opened = session.open_sub(seed, next).await;
             work.set_adding((seed, 0), None);
             if let Err(err) = opened {
                 work.set_error(at, Some(crate::actions::sentence(err)));
@@ -155,7 +157,7 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
             NumberWork { seed, index: 0 }
             ul { class: "tree seed-body",
                 if let Some(own) = own.clone() {
-                    NumberItems { number: own, collapsed }
+                    NumberItems { seed, account_label: label.clone(), number: own, collapsed, held }
                 }
                 if !collapsed {
                     for number in subs {
@@ -178,6 +180,9 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
             on_save: rename,
         }
         RemoveSeedModal { open: remove_open, seed, label: label.clone(), wallets }
+        if let Some(ask) = asked {
+            VectorAskModal { ask }
+        }
         if export_open() {
             SeedKeysExportModal {
                 seed,
@@ -283,7 +288,7 @@ fn SubAccountItem(
             }
             NumberWork { seed, index }
             ul { class: "tree seed-body",
-                NumberItems { number: number.clone(), collapsed }
+                NumberItems { seed, account_label: account_label.clone(), number: number.clone(), collapsed, held }
             }
         }
         NameModal {

@@ -133,13 +133,14 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             .map(|pubkey| pubkey.to_bytes().to_vec()),
         AuthoritySource::Elsewhere => parse_public_key(scheme(), &pasted()).ok(),
         AuthoritySource::NewKey | AuthoritySource::Phrase => phrase_key_preview(),
-        // The keys the number keeps: none is made here.
+        // The keys added at the number: none is made here. A key not added
+        // yet is added with its wallet, and shown then.
         AuthoritySource::Account => {
             pick.as_ref()
                 .and_then(|pick| pick.open.as_ref())
                 .and_then(|open| match scheme() {
                     SchemeId::Ed25519 => Some(open.ed25519.to_bytes().to_vec()),
-                    other => open.vector_key(other).map(<[u8]>::to_vec),
+                    other => open.key(other).map(<[u8]>::to_vec),
                 })
         }
     };
@@ -488,7 +489,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     }
                     if !key_known {
                         p { class: "hint",
-                            "The key is made when you add the wallet, and its address shown then. That takes a moment."
+                            "Its {scheme().label()} key is not added to this number yet: it is added with the wallet, and the wallet's address shown then. Making it takes a moment."
                         }
                     }
                 }

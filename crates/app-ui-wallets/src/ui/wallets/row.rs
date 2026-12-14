@@ -20,6 +20,10 @@ pub(in crate::ui) fn WalletRow(
     /// Inside the card, under its head: the wallets its key controls.
     #[props(default)]
     nested: Option<Element>,
+    /// On an account's card: a step under the line of the key that
+    /// controls it.
+    #[props(default)]
+    under_key: bool,
 ) -> Element {
     let session = use_context::<Session>();
     let id = wallet.id;
@@ -90,6 +94,7 @@ pub(in crate::ui) fn WalletRow(
                 label: label.clone(),
                 pubkey,
                 is_default,
+                under_key,
                 lamports,
                 show_balance: can_send,
                 buttons: rsx! {
@@ -178,6 +183,9 @@ pub(in crate::ui) fn CompactHead(
     label: String,
     pubkey: Option<Pubkey>,
     is_default: bool,
+    /// A step under the line of the key that controls it.
+    #[props(default)]
+    under_key: bool,
     lamports: Option<u64>,
     /// The online build, where balances are.
     show_balance: bool,
@@ -192,7 +200,9 @@ pub(in crate::ui) fn CompactHead(
 ) -> Element {
     let phone = app_ui_kit::ui::use_phone_layout();
     rsx! {
-        li { class: "wallet-row wallet-compact", aria_label: "{label}",
+        li {
+            class: if under_key { "wallet-row wallet-compact under-key" } else { "wallet-row wallet-compact" },
+            aria_label: "{label}",
             div { class: "compact-line",
                 div { class: "compact-id",
                     div { class: "compact-tags",

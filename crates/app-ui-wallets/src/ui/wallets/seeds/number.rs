@@ -1,16 +1,24 @@
-//! One number of an account: its wallets as compact rows, the + that adds
-//! the kinds not added yet with what the chain has where each would be, and
-//! what an Add under way or refused says.
+//! One number of an account: its keys and wallets as compact rows, the +
+//! that adds the keys and wallets not added yet with what the chain has
+//! where each wallet would be, and what an Add under way or refused says.
 
+use super::key_row::KeyRow;
 use super::*;
 use wallet_core::default_label;
 
-/// The rows of one number, as items of its card's list: its kinds' wallets,
-/// its wallets at a path of their own, then the signers and Vector wallets
-/// of no account its keys control. Collapsed, only the line of its default
-/// wallet.
+/// The rows of one number, as items of its card's list, in the order of
+/// [`NumberView::lines`]. Collapsed, only the line of its default wallet:
+/// a key is never that line.
 #[component]
-pub(in crate::ui) fn NumberItems(number: NumberView, collapsed: bool) -> Element {
+pub(in crate::ui) fn NumberItems(
+    seed: SeedId,
+    account_label: String,
+    number: NumberView,
+    collapsed: bool,
+    /// This device holds the account's seed, so keys and wallets can be
+    /// added and removed here.
+    held: bool,
+) -> Element {
     let default = number.default_wallet().map(|wallet| wallet.id);
     if collapsed {
         return match number.collapsed_wallet().cloned() {
@@ -20,17 +28,118 @@ pub(in crate::ui) fn NumberItems(number: NumberView, collapsed: bool) -> Element
             None => rsx! {},
         };
     }
+    let index = number.index;
     rsx! {
-        for wallet in number.shown().cloned().collect::<Vec<_>>() {
-            CompactEntry { key: "{wallet.id}", is_default: Some(wallet.id) == default, wallet }
+        for line in number.lines() {
+            match line {
+                Line::Wallet { wallet, under_key } => rsx! {
+                    CompactEntry {
+                        key: "{wallet.id}",
+                        is_default: Some(wallet.id) == default,
+                        under_key,
+                        wallet: *wallet,
+                    }
+                },
+                Line::Key { scheme, key, vector } => rsx! {
+                    KeyRow {
+                        key: "{scheme.label()}",
+                        seed,
+                        account_label: account_label.clone(),
+                        index,
+                        scheme,
+                        closed: number.closed(SeedKind::Vector { scheme }),
+                        public: key,
+                        vector,
+                        held,
+                    }
+                },
+            }
         }
     }
 }
 
-/// The + on an account's or a sub-account's header: a menu of the kinds its
-/// number does not have yet, each with what the chain has where it would
-/// be, that adds the one picked. None where nothing is left to add, or
-/// nothing can be added here.
+/// The name of number `index` of the account `account_label` in a
+/// sentence: the account's own name for 0.
+pub(in crate::ui) fn number_name(account_label: &str, index: u32) -> String {
+    match index {
+        0 => account_label.to_string(),
+        n => format!("sub-account {n} of {account_label}"),
+    }
+}
+
+/// Add the wallet of `kind` at number `index`, under [`default_label`], and
+/// read the number's status again once it is added. What is under way and
+/// a refusal show under the number's header ([`NumberWork`]).
+pub(in crate::ui) fn add_wallet(
+    session: Session,
+    work: SeedWork,
+    network: Option<crate::state::online::Network>,
+    seed: SeedId,
+    account_label: String,
+    index: u32,
+    kind: SeedKind,
+) {
+    let label = default_label(&account_label, index, kind);
+    let at = (seed, index);
+    let key: NumberKey = (session.network_key(), seed, index);
+    work.set_error(at, None);
+    work.set_adding(at, Some(Adding::Kind(kind)));
+    crate::actions::spawn_app_task(async move {
+        let added = session.open_kind(seed, index, kind, &label).await;
+        work.set_adding(at, None);
+        match added {
+            Ok(_) => {
+                if let Some(network) = network {
+                    work.read(network, key);
+                }
+            }
+            Err(err) => work.set_error(at, Some(crate::actions::sentence(err))),
+        }
+    });
+}
+
+/// Add the key of `scheme` at number `index`. Once it is added, and while
+/// Vector wallets are offered, ask whether to add its Vector wallet too.
+pub(in crate::ui) fn add_key(
+    session: Session,
+    work: SeedWork,
+    network: Option<crate::state::online::Network>,
+    seed: SeedId,
+    account_label: String,
+    index: u32,
+    scheme: SchemeId,
+) {
+    let at = (seed, index);
+    let key: NumberKey = (session.network_key(), seed, index);
+    work.set_error(at, None);
+    work.set_adding(at, Some(Adding::Key(scheme)));
+    crate::actions::spawn_app_task(async move {
+        let added = session.add_key(seed, index, scheme).await;
+        work.set_adding(at, None);
+        match added {
+            Ok(()) => {
+                let kind = SeedKind::Vector { scheme };
+                if kinds_offered(session.vector_offered()).contains(&kind) {
+                    if let Some(network) = network {
+                        work.read(network, key);
+                    }
+                    work.ask(Some(KeyAsk {
+                        seed,
+                        account_label,
+                        index,
+                        scheme,
+                    }));
+                }
+            }
+            Err(err) => work.set_error(at, Some(crate::actions::sentence(err))),
+        }
+    });
+}
+
+/// The + on an account's or a sub-account's header: a menu of the keys its
+/// number does not have yet, then the wallets of its keys not added, each
+/// wallet with what the chain has where it would be. Picking one adds it.
+/// None where nothing is left to add, or nothing can be added here.
 #[component]
 pub(in crate::ui) fn AddMenu(
     seed: SeedId,
@@ -67,72 +176,87 @@ pub(in crate::ui) fn AddMenu(
     }
     let read = (work.statuses)().get(&key).cloned();
     let reading = (work.reading)().contains(&key);
-    let adding = (work.adding)().get(&(seed, index)).copied();
-    let busy = adding.is_some();
+    let busy = (work.adding)().contains_key(&(seed, index));
     let name = if index == 0 {
         account_label.clone()
     } else {
         format!("sub-account {index}")
     };
-    let label = format!("Add a wallet to {name}");
+    let label = format!("Add a key or a wallet to {name}");
 
-    let add = Callback::new(move |kind: SeedKind| {
-        let label = default_label(&account_label, index, kind);
-        let at = (seed, index);
-        work.set_error(at, None);
-        work.set_adding(at, Some(Some(kind)));
-        let key = key.clone();
-        crate::actions::spawn_app_task(async move {
-            let added = session.open_kind(seed, index, kind, &label).await;
-            work.set_adding(at, None);
-            match added {
-                Ok(_) => {
-                    if let Some(network) = network {
-                        work.read(network, key);
-                    }
-                }
-                Err(err) => work.set_error(at, Some(crate::actions::sentence(err))),
-            }
-        });
+    let pick = Callback::new(move |what: Addable| match what {
+        Addable::Key(scheme) => add_key(
+            session,
+            work,
+            network,
+            seed,
+            account_label.clone(),
+            index,
+            scheme,
+        ),
+        Addable::Wallet(kind) => add_wallet(
+            session,
+            work,
+            network,
+            seed,
+            account_label.clone(),
+            index,
+            kind,
+        ),
     });
 
     let items = move |(class, role): (&'static str, Option<&'static str>)| {
+        let keys: Vec<(Addable, bool)> = to_add
+            .iter()
+            .copied()
+            .filter(|(what, _)| is_key_offer(*what))
+            .collect();
+        let wallets: Vec<(Addable, bool)> = to_add
+            .iter()
+            .copied()
+            .filter(|(what, _)| !is_key_offer(*what))
+            .collect();
         rsx! {
-            for (kind, closed) in to_add.clone() {
+            if !keys.is_empty() {
+                p { class: "add-kind-group", aria_hidden: "true", "Keys" }
+            }
+            for (what, _) in keys {
                 button { class: "{class} add-kind",
-                    key: "{kind.label()}",
+                    key: "key-{what.label()}",
+                    role,
+                    disabled: busy,
+                    title: match what {
+                        Addable::Key(_) => "Add this key, made from the account's recovery phrase. It makes nothing on chain.",
+                        Addable::Wallet(_) => "Add the wallet of the Ed25519 key, made from the account's recovery phrase",
+                    },
+                    onclick: move |_| pick.call(what),
+                    Icon { glyph: Glyph::Plus }
+                    span { class: "add-kind-name", "{what.label()}" }
+                    if matches!(what, Addable::Wallet(_)) {
+                        {status_chip(read.as_ref(), reading, SeedKind::Key)}
+                    }
+                }
+            }
+            if !wallets.is_empty() {
+                p { class: "add-kind-group", aria_hidden: "true", "Wallets" }
+            }
+            for (what, closed) in wallets {
+                button { class: "{class} add-kind",
+                    key: "wallet-{what.label()}",
                     role,
                     disabled: closed || busy,
                     title: if closed {
                         "Closed on chain from this device. Its key is not used again: add one at another sub-account."
                     } else {
-                        "Add this wallet, made from the account's recovery phrase"
+                        "Add this wallet of a key of the account"
                     },
-                    onclick: move |_| add.call(kind),
+                    onclick: move |_| pick.call(what),
                     Icon { glyph: Glyph::Plus }
-                    span { class: "add-kind-name", "{kind.label()}" }
+                    span { class: "add-kind-name", "{what.label()}" }
                     if closed {
                         span { class: "chip", "closed" }
-                    } else {
-                        match read.as_ref() {
-                            Some(StatusRead::Read(found)) => match status_words(found, kind) {
-                                Some((words, care, why)) => rsx! {
-                                    span {
-                                        class: if care { "chip warn" } else { "add-kind-status" },
-                                        title: why,
-                                        "{words}"
-                                    }
-                                },
-                                None => rsx! {},
-                            },
-                            Some(StatusRead::Failed(why)) => rsx! {
-                                span { class: "add-kind-status", title: "{why}", "not read" }
-                            },
-                            None if reading => rsx! {
-                                span { class: "add-kind-status", "reading…" }
-                            },
-                            None => rsx! {},
-                        }
+                    } else if let Addable::Wallet(kind) = what {
+                        {status_chip(read.as_ref(), reading, kind)}
                     }
                 }
             }
@@ -188,18 +312,70 @@ pub(in crate::ui) fn AddMenu(
     }
 }
 
+/// Whether the + lists it among the keys: a post-quantum key, or the
+/// Ed25519 key's wallet, which is named by its scheme.
+fn is_key_offer(what: Addable) -> bool {
+    match what {
+        Addable::Key(_) | Addable::Wallet(SeedKind::Key) => true,
+        Addable::Wallet(SeedKind::Signer | SeedKind::Vector { .. }) => false,
+    }
+}
+
+/// What the chain has where the wallet of `kind` would be, as a + item's
+/// end says it.
+fn status_chip(read: Option<&StatusRead>, reading: bool, kind: SeedKind) -> Element {
+    match read {
+        Some(StatusRead::Read(found)) => match status_words(found, kind) {
+            Some((words, care, why)) => rsx! {
+                span {
+                    class: if care { "chip warn" } else { "add-kind-status" },
+                    title: why,
+                    "{words}"
+                }
+            },
+            None => rsx! {},
+        },
+        Some(StatusRead::Failed(why)) => rsx! {
+            span { class: "add-kind-status", title: "{why}", "not read" }
+        },
+        None if reading => rsx! {
+            span { class: "add-kind-status", "reading…" }
+        },
+        None => rsx! {},
+    }
+}
+
 /// Under a card's header: the Add under way at its number, and why the last
 /// one was refused. Shown collapsed or not, since the person just asked.
 #[component]
 pub(in crate::ui) fn NumberWork(seed: SeedId, index: u32) -> Element {
     let work = use_context::<SeedWork>();
-    let adding = (work.adding)().get(&(seed, index)).copied().flatten();
+    let adding = (work.adding)().get(&(seed, index)).copied();
     let error = (work.errors)().get(&(seed, index)).cloned();
+    let (what, slow) = match adding {
+        Some(Adding::Kind(SeedKind::Key)) => (
+            Some("Adding the wallet of its Ed25519 key…".to_string()),
+            false,
+        ),
+        Some(Adding::Kind(kind @ SeedKind::Signer)) => {
+            (Some(format!("Adding the {}…", kind.label())), false)
+        }
+        Some(Adding::Kind(kind @ SeedKind::Vector { scheme })) => (
+            Some(format!("Adding the {} wallet…", kind.label())),
+            scheme.is_stateful(),
+        ),
+        Some(Adding::Key(scheme)) => (
+            Some(format!("Adding the {} key…", scheme.label())),
+            scheme.is_stateful(),
+        ),
+        // A sub-account says so on its account's card.
+        Some(Adding::Sub) | None => (None, false),
+    };
     rsx! {
-        if let Some(kind) = adding {
+        if let Some(what) = what {
             p { class: "muted seed-note", role: "status",
-                "Adding the {kind.label()}…"
-                if matches!(kind, SeedKind::Vector { scheme } if scheme.is_stateful()) {
+                "{what}"
+                if slow {
                     " Making its keys. This takes a few seconds."
                 }
             }
