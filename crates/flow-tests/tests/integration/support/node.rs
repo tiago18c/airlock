@@ -7,17 +7,41 @@ use solana_pubkey::Pubkey;
 use solana_signature::Signature;
 use std::sync::Mutex;
 use wallet_core::simulate::{SimulationReply, SimulationRequest};
+use wallet_core::spl::{Mint, TokenAccount};
 use wallet_core::stake::{EpochInfo, StakeReward};
-use wallet_core::{DiscoveredTokenAccount, RawAccount, RpcError, SignatureStatus, SolanaRpc};
+use wallet_core::{
+    DiscoveredTokenAccount, RawAccount, RpcError, SignatureStatus, SolanaRpc,
+    TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
+};
 
 /// It answers what a node reads from accounts, and simulates as a node does,
-/// without checking signatures. It refuses what a node keeps an index for,
-/// and makes up the history of an address from whether it has an account.
+/// without checking signatures. What a node keeps an index for, token
+/// accounts by owner and a program's accounts, it answers by going through
+/// every account it has; the transactions it has seen it does not keep, and
+/// makes up the history of an address from whether it has an account.
 pub struct Node(pub Mutex<Chain>);
 
 impl Node {
     pub fn chain(&self) -> std::sync::MutexGuard<'_, Chain> {
         self.0.lock().unwrap()
+    }
+
+    /// Every account the chain holds that `keep` keeps.
+    fn scan(&self, keep: impl Fn(&RawAccount) -> bool) -> Vec<(Pubkey, RawAccount)> {
+        let chain = self.chain();
+        let mut found: Vec<(Pubkey, RawAccount)> = chain
+            .svm
+            .accounts_db()
+            .inner
+            .iter()
+            .map(|(address, account)| {
+                let account: solana_account::Account = account.clone().into();
+                (*address, RawAccount::from(account))
+            })
+            .filter(|(_, account)| account.lamports > 0 && keep(account))
+            .collect();
+        found.sort_by_key(|(address, _)| *address);
+        found
     }
 }
 
@@ -58,21 +82,47 @@ impl SolanaRpc for Node {
         Ok(self.chain().account(pubkey))
     }
 
+    /// The token accounts of either token program that `owner` owns.
     async fn get_token_accounts_by_owner(
         &self,
-        _owner: &Pubkey,
+        owner: &Pubkey,
     ) -> Result<Vec<DiscoveredTokenAccount>, RpcError> {
-        not_served("token accounts by owner")
+        let found = self.scan(|raw| {
+            [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].contains(&raw.owner)
+                && TokenAccount::parse(raw).is_some_and(|account| account.owner == *owner)
+        });
+        let chain = self.chain();
+        Ok(found
+            .into_iter()
+            .filter_map(|(pubkey, raw)| {
+                let account = TokenAccount::parse(&raw)?;
+                let decimals = chain
+                    .account(&account.mint)
+                    .and_then(|mint| Mint::parse(&mint))
+                    .map_or(0, |mint| mint.decimals);
+                Some(DiscoveredTokenAccount {
+                    pubkey,
+                    owner: account.owner,
+                    mint: account.mint,
+                    amount: account.amount,
+                    decimals,
+                })
+            })
+            .collect())
     }
 
     async fn get_program_accounts(
         &self,
-        _program: &Pubkey,
-        _data_size: u64,
-        _offset: usize,
-        _address: &Pubkey,
+        program: &Pubkey,
+        data_size: u64,
+        offset: usize,
+        address: &Pubkey,
     ) -> Result<Vec<(Pubkey, RawAccount)>, RpcError> {
-        not_served("program accounts")
+        Ok(self.scan(|raw| {
+            raw.owner == *program
+                && raw.data.len() as u64 == data_size
+                && raw.data.get(offset..offset + 32) == Some(address.as_ref())
+        }))
     }
 
     async fn get_latest_blockhash(&self) -> Result<Hash, RpcError> {
@@ -171,8 +221,20 @@ impl SolanaRpc for Node {
         })
     }
 
+    /// The epoch the Clock sysvar says it is.
     async fn get_epoch_info(&self) -> Result<EpochInfo, RpcError> {
-        not_served("the epoch")
+        // The Clock's epoch is its third eight bytes.
+        let clock = Pubkey::from_str_const("SysvarC1ock11111111111111111111111111111111");
+        let epoch = self
+            .chain()
+            .account(&clock)
+            .and_then(|raw| Some(u64::from_le_bytes(raw.data.get(16..24)?.try_into().ok()?)))
+            .unwrap_or(0);
+        Ok(EpochInfo {
+            epoch,
+            slot_index: 0,
+            slots_in_epoch: 432_000,
+        })
     }
 
     async fn get_rent_exemption(&self, data_len: usize) -> Result<u64, RpcError> {

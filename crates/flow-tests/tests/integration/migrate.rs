@@ -5,7 +5,9 @@
 //! account and a nonce account. Each step is built, rebuilt around the wallet
 //! when Sign would, signed and landed, then the wallet is read again and
 //! the next step built, until nothing is left. A hot wallet that pays for
-//! itself must end with no account at all: the sweep's amount is exact.
+//! itself must end with no account at all: the sweep's amount is exact. So
+//! must a Vector wallet's address, which a fee payer pays for: closing its
+//! account afterwards leaves nothing stuck there.
 
 use crate::support::vector::{run, Desk};
 use crate::support::{sign_through, Chain, SOL};
@@ -79,8 +81,8 @@ fn give(chain: &mut Chain, owner: &Pubkey) -> Holdings {
     }
 }
 
-/// What `migrate::read` would find. The local node lists neither token
-/// accounts by owner nor program accounts, so they are read one by one.
+/// What `migrate::read` would find of what the test gave, read one by one,
+/// so each test says exactly what is there.
 fn snapshot(desk: &Desk, id: WalletId, to: Pubkey, holdings: &Holdings) -> migrate::Snapshot {
     let route = signing_route(&desk.wallets, id).unwrap();
     let tokens: Vec<Held> = {
@@ -198,6 +200,43 @@ fn a_hot_wallet_moves_everything_and_is_left_with_no_account() {
     // It got the SOL, the unwrapped SOL and the nonce's rent, less the fees
     // and the receiving account's rent the wallet paid.
     assert!(desk.chain().balance(&to) > 10 * SOL - SOL / 100 + nonce_rent - SOL / 50);
+}
+
+#[test]
+fn a_vector_wallet_moves_everything_and_its_address_is_left_empty() {
+    let mut desk = Desk::new();
+    let vector = desk.add_vector("Quantum", true);
+    let to = KeypairSigner::new_random().pubkey();
+    let holdings = give(&mut desk.chain(), &vector.address);
+    let route = signing_route(&desk.wallets, vector.wallet).unwrap();
+
+    // Each step is rebuilt for the account on Sign, and signed here by its
+    // key and the fee payer.
+    let mut done = 0;
+    loop {
+        let snap = snapshot(&desk, vector.wallet, to, &holdings);
+        let choices = migrate::default_choices(&route, &snap, &BTreeSet::new());
+        let plan = migrate::plan(&route, &snap, &choices).unwrap();
+        let Some((prepared, _)) =
+            run(migrate::prepare(&desk.node, &route, &snap, &plan, done)).unwrap()
+        else {
+            break;
+        };
+        assert!(done < 20, "the move does not finish");
+        let adapted = desk.rebuild_wire(&prepared.wire);
+        let signed = desk
+            .sign(&adapted.wire, &adapted.context)
+            .unwrap_or_else(|err| panic!("step {}: {err}", done + 1));
+        desk.land(&signed.wire);
+        done += 1;
+    }
+    assert!(done >= 2, "the tokens, then everything else: {done}");
+    assert_moved(&desk, to, &holdings);
+    // Nothing is left at the wallet's address: not a lamport.
+    assert!(desk.chain().account(&vector.address).is_none());
+    // The account itself, which keeps the key, is untouched.
+    assert!(desk.chain().account(&vector.account).is_some());
+    assert!(desk.chain().balance(&to) > SOL);
 }
 
 fn squad_of(desk: &mut Desk, program: SquadsProgram) -> (Squad, WalletId) {

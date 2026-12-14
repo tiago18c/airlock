@@ -3,10 +3,11 @@
 //! signing path signs it with the account's key into a signature the
 //! verifier's own check accepts. That it lands is proven in `flow-tests`.
 
+use super::vector_wrap::CLOSE_CU;
 use super::*;
 use crate::fixtures::{blockhash, pk, transfer};
 use crate::keys::signer::KeypairSigner;
-use crate::tx::builder::{compile_message, compile_v1, DEFAULT_CU_PER_INSTRUCTION};
+use crate::tx::builder::{compile_message, compile_v1};
 use crate::tx::decode::TxBudget;
 use crate::wallets::vector::{
     address, advance_message, identity, new_held_key, new_winternitz_authority, parse_passthrough,
@@ -112,7 +113,7 @@ fn built_by_vector_core(holder: &Holder, receiver: &Pubkey, payer: &Pubkey) -> V
         instructions
     };
     let message = advance_message(&build(&PENDING_MESSAGE), payer, &[NONCE]).unwrap();
-    let limit = DEFAULT_CU_PER_INSTRUCTION + holder.scheme.advance_cu() + PASSTHROUGH_CU;
+    let limit = CLOSE_CU + holder.scheme.advance_cu() + PASSTHROUGH_CU;
     compile_message(
         payer,
         &build(&message),
@@ -189,7 +190,7 @@ fn a_close_is_what_the_client_crate_builds_signing_as_the_account() {
         );
         assert_eq!(
             tx.budget.compute_unit_limit,
-            Some(DEFAULT_CU_PER_INSTRUCTION + scheme.advance_cu() + PASSTHROUGH_CU)
+            Some(CLOSE_CU + scheme.advance_cu() + PASSTHROUGH_CU)
         );
     }
 }
