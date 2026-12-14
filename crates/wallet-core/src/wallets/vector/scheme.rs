@@ -245,10 +245,29 @@ impl SchemeId {
         1 + self.next_key_len() + self.signature_len()
     }
 
+    /// Compute units one signer of this scheme was measured to cost an
+    /// advance (its `Verify` and its part of the `Advance`), with no margin:
+    /// what decides whether signers fit in one transaction at all
+    /// (`MAX_CU_LIMIT`, 1,400,000). From the deployed
+    /// programs on LiteSVM; the hashing grows a little with the transaction.
+    pub const fn signature_cu(self) -> u32 {
+        match self {
+            Self::Ed25519 => 13_600,
+            // 180K, varying a little with the key and the signature.
+            Self::Falcon512 => 182_000,
+            Self::MlDsa44 => 262_000,
+            Self::Xmss => 38_000,
+            // 425K to 435K for one signer and a transfer; three signers and
+            // a transfer took 1,299,330 together.
+            Self::Mayo2 => 433_000,
+        }
+    }
+
     /// Compute units one signer of this scheme costs an advance (its
     /// `Verify` and its part of the `Advance`), with a fifth more for
-    /// margin. From the fork's measurements on local SBPF; the hashing
-    /// grows with the transaction.
+    /// margin: what a transaction asks for ([`Self::signature_cu`] is
+    /// what it takes). From the fork's measurements on local SBPF; the
+    /// hashing grows with the transaction.
     pub const fn advance_cu(self) -> u32 {
         match self {
             // 13.6K measured.

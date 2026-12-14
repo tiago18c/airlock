@@ -82,6 +82,16 @@ pub async fn rebuild(
     rebuild_or(rpc, tx, plan, FlowError::refused).await
 }
 
+/// [`rebuild`] of a site's request: what is refused is said as the site's
+/// ([`AdaptError::for_site`]), for a transaction the person cannot split.
+pub async fn rebuild_for_site(
+    rpc: &dyn SolanaRpc,
+    tx: &DecodedTx,
+    plan: &AdaptPlan,
+) -> Result<(Adapted, u64), FlowError> {
+    rebuild_or(rpc, tx, plan, |err| FlowError::Refused(err.for_site())).await
+}
+
 /// What [`rebuild_for_leaf`] made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForLeaf {

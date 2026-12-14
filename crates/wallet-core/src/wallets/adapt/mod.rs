@@ -145,6 +145,14 @@ fn site_instructions(tx: &DecodedTx, vault: Pubkey) -> Vec<Instruction> {
 }
 
 impl AdaptError {
+    /// What to tell of this for a site's request ([`WrapError::for_site`]).
+    pub fn for_site(&self) -> String {
+        match self {
+            Self::Wrap(wrap) => wrap.for_site(),
+            other => other.to_string(),
+        }
+    }
+
     /// Whether the rebuild failed only because the transaction was too large.
     pub fn is_too_large(&self) -> bool {
         matches!(

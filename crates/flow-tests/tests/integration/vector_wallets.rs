@@ -594,6 +594,41 @@ fn a_mayo2_and_a_falcon_and_an_ed25519_account_sign_one_advance_together() {
     }
 }
 
+/// Three MAYO-2 accounts sign one advance, which lands under the cluster's
+/// maximum: the app does not refuse them, though their margined budgets
+/// (3 × 515,000) pass it. What they take is what `signature_cu` counts.
+#[test]
+fn three_mayo2_accounts_sign_one_advance_that_lands() {
+    let mut desk = Desk::new();
+    let held = [
+        desk.add_mayo2("MAYO 1"),
+        desk.add_mayo2("MAYO 2"),
+        desk.add_mayo2("MAYO 3"),
+    ];
+    let receiver = KeypairSigner::new_random().pubkey();
+
+    let adapted = desk.rebuild(
+        desk.payer.pubkey(),
+        held.iter()
+            .map(|one| transfer(&one.address, &receiver, SOL / 8))
+            .collect(),
+    );
+    let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
+    assert_eq!(signed.authorizations, 3);
+    let landed = desk.land(&signed.wire);
+    println!(
+        "3 × MAYO-2 Advance: {} CU, {} bytes",
+        landed.compute_units, landed.size
+    );
+    let counted = 3 * SchemeId::Mayo2.signature_cu() + PASSTHROUGH_CU;
+    assert!(
+        landed.compute_units < u64::from(counted),
+        "{landed:?} over the {counted} counted"
+    );
+    assert!(3 * SchemeId::Mayo2.advance_cu() > 1_400_000);
+    assert_eq!(desk.chain().balance(&receiver), 3 * SOL / 8);
+}
+
 #[test]
 fn a_falcon512_vector_wallet_signs_a_transfer_that_lands() {
     let mut desk = Desk::new();
