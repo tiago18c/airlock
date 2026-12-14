@@ -399,11 +399,8 @@ fn may_make_default(
         .number_default(&here)
         .is_some_and(|now| now.key_scheme() == scheme)
     {
-        let name = match (sub, number.label.as_deref()) {
-            (0, _) => account.label.clone(),
-            (sub, Some(label)) => format!("{} · {sub} · {label}", account.label),
-            (sub, None) => format!("sub-account {sub} of {}", account.label),
-        };
+        let name =
+            crate::ui::wallets::seeds::number_name(&account.label, sub, number.label.as_deref());
         title.push_str(&format!(
             ", and so the default wallet of {name}: the one that acts, and whose address is given, when it is chosen"
         ));

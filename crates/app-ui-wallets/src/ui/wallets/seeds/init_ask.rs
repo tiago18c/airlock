@@ -5,7 +5,7 @@
 //! where that goes: Review and Sign. Nothing is signed or sent from here.
 //! **Not now** leaves the wallet with its note and its button.
 
-use super::number::number_name;
+use super::number::{number_name, sub_label_of};
 use super::*;
 use crate::ui::wallets::kinds::VectorReads;
 use crate::ui::wallets::CHANGE_WALLET;
@@ -187,7 +187,12 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
         return rsx! {};
     }
 
-    let name = format!("{} of {}", kind.chip(), number_name(&account_label, index));
+    let sub_label = sub_label_of(&listed.seeds, seed, index);
+    let name = format!(
+        "{} of {}",
+        kind.chip(),
+        number_name(&account_label, index, sub_label.as_deref())
+    );
     let (title, lede, cost, action) = match kind {
         SeedKind::Signer => (
             format!("Create the nonce account of {name}?"),

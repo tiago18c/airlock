@@ -49,6 +49,7 @@ mod tests;
 mod init_ask_tests;
 
 pub(in crate::ui) use init_ask::InitAsk;
+pub(in crate::ui) use number::number_name;
 
 /// What holds an entry of the list, as its chip names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -448,8 +449,8 @@ pub(in crate::ui) enum RowLine {
     Key,
 }
 
-/// A chip at the start of a wallet's line: its word, and what it says in
-/// full for a pointer resting on it.
+/// The chip at the start of a wallet's line: its word, and what it says in
+/// full for a pointer resting on it. A line has one (D32).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineChip {
     pub word: String,
@@ -466,22 +467,13 @@ impl KeyRowView {
             .map(|(kind, wallet)| (*kind, wallet))
     }
 
-    /// The chips its header leads with: the key's scheme (D20), then where
-    /// the header shows another wallet than the key's own, that wallet's.
+    /// The chip its header leads with (D32): that of the wallet it shows
+    /// ([`row_chip`]), which names the key's scheme, or with no wallet the
+    /// scheme alone.
     pub(in crate::ui) fn head_chips(&self) -> Vec<LineChip> {
         let scheme = self.scheme.label();
         match self.head() {
-            Some((SeedKind::Key, wallet)) => vec![LineChip {
-                word: scheme.into(),
-                title: format!("{scheme} key, and its own wallet: {}", wallet.label),
-            }],
-            Some((kind, wallet)) => vec![
-                LineChip {
-                    word: scheme.into(),
-                    title: format!("{scheme} key"),
-                },
-                row_chip(kind, &wallet.label),
-            ],
+            Some((kind, wallet)) => vec![row_chip(kind, &wallet.label)],
             None => vec![LineChip {
                 word: scheme.into(),
                 title: format!("{scheme} key. It is no wallet."),
@@ -516,23 +508,19 @@ impl KeyRowView {
     }
 }
 
-/// The chip of a key's wallet inside its row, where the row's chip already
-/// names the scheme: "Key" for the key's own wallet, whose address is the
-/// key; "EPS"; "Vector".
+/// The one chip of an account's wallet on its line (D32), which says what
+/// it is and the scheme of its key: "Ed25519" for the key's own wallet,
+/// whose address is the key; "EPS · Ed25519" for its programmatic signer;
+/// "Vector · Falcon-512" for a Vector wallet ([`SeedKind::chip`]).
 pub(in crate::ui) fn row_chip(kind: SeedKind, label: &str) -> LineChip {
-    let (word, what) = match kind {
-        SeedKind::Key => (
-            "Key".to_string(),
-            "The Ed25519 key's own wallet: its address is the key".to_string(),
-        ),
-        SeedKind::Signer => (kind.chip(), "Ed25519 programmatic signer".to_string()),
-        SeedKind::Vector { scheme } => (
-            "Vector".to_string(),
-            format!("Vector wallet of its {} key", scheme.label()),
-        ),
+    let scheme = kind.key_scheme().label();
+    let what = match kind {
+        SeedKind::Key => format!("The {scheme} key's own wallet: its address is the key"),
+        SeedKind::Signer => format!("{scheme} programmatic signer"),
+        SeedKind::Vector { .. } => format!("Vector wallet of its {scheme} key"),
     };
     LineChip {
-        word,
+        word: kind.chip(),
         title: format!("{what}: {label}"),
     }
 }
@@ -560,7 +548,7 @@ pub(in crate::ui) enum Addable {
 }
 
 impl Addable {
-    /// Its name in the + menu: "ML-DSA-44", "Ed25519", "EPS", "Vector ·
+    /// Its name in the + menu: "ML-DSA-44", "Ed25519", "EPS · Ed25519", "Vector ·
     /// XMSS". A key and the Ed25519 key's wallet are named by their scheme.
     pub(in crate::ui) fn label(self) -> String {
         match self {
@@ -647,7 +635,11 @@ impl AccountView {
                 } else {
                     acting_as(wallet)
                 };
-                Some(format!("Acting as sub-account {}: {what}", number.index))
+                let name = number::sub_phrase(
+                    number.index,
+                    number.sub.as_ref().and_then(|sub| sub.label.as_deref()),
+                );
+                Some(format!("Acting as {name}: {what}"))
             })
     }
 }

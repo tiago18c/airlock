@@ -703,11 +703,11 @@ const WALLETS = {
   // A wallet's line on an account's card: a key's row's header, a line
   // inside it, or a line of its own. Before D27 each was an item of its own.
   row: ".compact-wallet, li.wallet-compact:not(:has(.compact-wallet))",
-  rowKind: ".chip.kind", // its chips: the key's scheme, then its own
+  rowKind: ".chip.kind", // its chip: what it is and its key's scheme (D32); before, the key's scheme, then its own
   keyInside: ".key-row-inside", // the lines of a key's row under its header
   fold: ".seed-fold", // a card's chevron, which collapses it
   noteTip: ".note-tip", // a note on a wallet, as an icon
-  signer: ["EPS", "Signer"], // the kind added by the scenario, by its chip
+  signer: ["EPS · Ed25519", "EPS", "Signer"], // the kind added by the scenario, by its chip: the newest name first
   makeDefault: "Make default", // in a wallet's menu: its key's default
   menu: "More actions", // a row's three dots, by its accessible name
   addSub: "Add sub-account", // in an account's menu
@@ -2169,7 +2169,8 @@ const subAccountsScreen = async () => {
     const t = ${t};
     const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
     const account = () => document.querySelector(t.account);
-    const sub = (n) => account()?.querySelector('[aria-label="Sub-account ' + n + '"]');
+    // A sub-account by its number, or once it is named (D31), by its name.
+    const sub = (n, name) => account()?.querySelector('[aria-label="Sub-account ' + n + '"]') ?? (name ? account()?.querySelector('[aria-label="Sub-account ' + name + '"]') : null);
     const numbers = () => [...account().querySelectorAll(t.sub)].map((s) => s.getAttribute('aria-label').replace('Sub-account ', '')).join(',');
     const menu = (head) => head.querySelector('[aria-label="' + t.menu + '"]');
     const item = (text) => [...document.querySelectorAll('.pane-menu-list button, .more-item')].find((b) => b.innerText.trim() === text && visible(b));
@@ -2291,7 +2292,7 @@ const subAccountsScreen = async () => {
   await step("named added", `
     modal().querySelector('form').requestSubmit();
     if (!await until(() => !modal(), 30000)) return 'dialog stayed open: ' + (modal()?.querySelector('.error')?.innerText ?? '');
-    if (!await until(() => sub(2)?.querySelector(t.subHead).innerText.includes(t.name), 10000)) return 'no sub-account 2 named ' + t.name;
+    if (!await until(() => sub(2, t.name)?.querySelector(t.subHead).innerText.includes(t.name), 10000)) return 'no sub-account 2 named ' + t.name;
     return 'ok: numbers ' + numbers();
   `);
   // With its name left empty.
@@ -2309,8 +2310,8 @@ const subAccountsScreen = async () => {
   `);
   // Sub-account 2's menu, with Remove last.
   await step("menu", `
-    sub(2).scrollIntoView({ block: 'center' });
-    menu(sub(2).querySelector(t.subHead)).click();
+    sub(2, t.name).scrollIntoView({ block: 'center' });
+    menu(sub(2, t.name).querySelector(t.subHead)).click();
     await w(400);
     const remove = item(t.remove);
     if (!remove) return 'no ' + t.remove + ': ' + buttons();
@@ -2326,7 +2327,7 @@ const subAccountsScreen = async () => {
   await shotPage(join(out, "sub-accounts-remove.png"));
   await step("removed", `
     button(t.confirm, modal()).click();
-    if (!await until(() => !modal() && !sub(2), 5000)) return 'not removed: ' + (modal()?.querySelector('.error')?.innerText ?? '');
+    if (!await until(() => !modal() && !sub(2, t.name), 5000)) return 'not removed: ' + (modal()?.querySelector('.error')?.innerText ?? '');
     await w(300);
     return 'ok: numbers ' + numbers();
   `);
@@ -2768,8 +2769,8 @@ const initAskScreen = async () => {
     if (!plus) return 'no + on the account';
     plus.scrollIntoView({ block: 'center' });
     plus.click();
-    const item = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === ${JSON.stringify(name)}));
-    if (!item || item.disabled) { document.querySelector('.pane-menu-backdrop')?.click(); return 'no ' + ${JSON.stringify(name)} + ' in the +'; }
+    const item = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => ${JSON.stringify([].concat(name))}.includes(k.querySelector(t.kindName)?.innerText.trim())));
+    if (!item || item.disabled) { document.querySelector('.pane-menu-backdrop')?.click(); return 'no ' + ${JSON.stringify([].concat(name)[0])} + ' in the +'; }
     item.click();
     return await until(() => document.querySelector(${JSON.stringify(wait)}), 60000) ? 'asked' : 'not asked: ' + (account().querySelector('.error')?.innerText ?? '');
   `);
@@ -2804,7 +2805,7 @@ const initAskScreen = async () => {
     return 'Not now on: ' + said;
   `);
   // 1. Its EPS, from the +: asked, then Not now.
-  const eps = await pick(INIT.signer[0], INIT.initAsk);
+  const eps = await pick(INIT.signer, INIT.initAsk);
   console.log(`init-ask: EPS: ${eps}`);
   await shoot("init-ask-eps", INIT.signer[0]);
   console.log(`init-ask: ${await notNow()}`);

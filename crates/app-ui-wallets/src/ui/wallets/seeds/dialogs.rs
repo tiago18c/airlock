@@ -85,7 +85,7 @@ pub(in crate::ui) fn NameModal(
 pub(in crate::ui) fn DefaultModal(
     open: Signal<bool>,
     seed: SeedId,
-    /// "Treasury", or "Treasury · 1 · Payroll".
+    /// "Treasury", or a sub-account in a sentence: "Payroll", "sub-account 2".
     name: String,
     number: NumberView,
 ) -> Element {
@@ -146,10 +146,7 @@ pub(in crate::ui) fn DefaultModal(
                                             move |_| chosen.set(Some(scheme))
                                         },
                                     }
-                                    span { class: "chip kind", "{row.scheme.label()}" }
-                                    if kind != SeedKind::Key {
-                                        span { class: "chip kind", "{row_chip(kind, &wallet.label).word}" }
-                                    }
+                                    span { class: "chip kind", "{kind.chip()}" }
                                     span { class: "muted", "{wallet.label}" }
                                 }
                             }

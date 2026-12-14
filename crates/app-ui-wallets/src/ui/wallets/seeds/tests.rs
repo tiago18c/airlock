@@ -554,7 +554,7 @@ fn a_folded_card_shows_the_header_of_the_row_that_holds_its_default() {
     };
     assert!(row.number_default);
     let words: Vec<String> = row.head_chips().into_iter().map(|chip| chip.word).collect();
-    assert_eq!(words, ["Ed25519", "EPS"]);
+    assert_eq!(words, ["EPS · Ed25519"]);
 
     // A number with only a wallet at a path of its own shows that one.
     let treasury = seed("Treasury", vec![sub(0)]);
@@ -701,7 +701,7 @@ fn layout(number: &NumberView) -> Vec<String> {
                     let chips: Vec<String> = chips.into_iter().map(|chip| chip.word).collect();
                     format!("  [{}] {}", chips.join(" "), wallet.label)
                 }
-                RowLine::Key => "  [Key] SHA-256".into(),
+                RowLine::Key => format!("  [{}] SHA-256", row.scheme.label()),
             });
         }
     }
@@ -767,16 +767,16 @@ fn a_number_has_one_row_per_key_with_that_keys_wallets_inside() {
         layout(&own),
         [
             "[Ed25519] Key default",
-            "  [EPS] Signer",
-            "  [Vector] Vector Ed25519",
+            "  [EPS · Ed25519] Signer",
+            "  [Vector · Ed25519] Vector Ed25519",
             // No Vector wallet: the header is the key's hash.
             "[ML-DSA-44] SHA-256",
             // Falcon-512's key was never added here: its Vector wallet
             // heads its row, with no key line inside.
-            "[Falcon-512 Vector] Vector Falcon-512",
+            "[Vector · Falcon-512] Vector Falcon-512",
             // Its Vector wallet heads the row; the key's line is inside.
-            "[XMSS Vector] Vector XMSS",
-            "  [Key] SHA-256",
+            "[Vector · XMSS] Vector XMSS",
+            "  [XMSS] SHA-256",
             "m/44'/501'/0' Custom",
         ]
     );
@@ -792,9 +792,9 @@ fn the_ed25519_row_shows_the_wallet_chosen_for_it_and_the_numbers_default_moves_
     assert_eq!(
         layout(&own)[..3],
         [
-            "[Ed25519 EPS] Signer default",
-            "  [Key] Key",
-            "  [Vector] Vector Ed25519",
+            "[EPS · Ed25519] Signer default",
+            "  [Ed25519] Key",
+            "  [Vector · Ed25519] Vector Ed25519",
         ]
     );
     let signer = wallets.iter().find(|w| w.label == "Signer").unwrap();
@@ -809,8 +809,8 @@ fn the_ed25519_row_shows_the_wallet_chosen_for_it_and_the_numbers_default_moves_
     }));
     let (own, _) = every_kind(zero);
     let rows = layout(&own);
-    assert_eq!(rows[0], "[Ed25519 EPS] Signer");
-    assert_eq!(rows[5], "[XMSS Vector] Vector XMSS default");
+    assert_eq!(rows[0], "[EPS · Ed25519] Signer");
+    assert_eq!(rows[5], "[Vector · XMSS] Vector XMSS default");
 }
 
 #[test]
@@ -820,7 +820,7 @@ fn a_row_whose_chosen_default_was_removed_falls_back_to_the_keys_own_wallet() {
         scheme: SchemeId::Ed25519,
     }));
     let (own, _) = every_kind(zero.clone());
-    assert_eq!(layout(&own)[0], "[Ed25519 Vector] Vector Ed25519 default");
+    assert_eq!(layout(&own)[0], "[Vector · Ed25519] Vector Ed25519 default");
 
     let treasury = seed("Treasury", vec![zero]);
     let key = of(
@@ -847,7 +847,7 @@ fn a_row_whose_chosen_default_was_removed_falls_back_to_the_keys_own_wallet() {
         layout(own),
         [
             format!("[Ed25519] {} default", key.label),
-            format!("  [EPS] {}", signer.label),
+            format!("  [EPS · Ed25519] {}", signer.label),
         ]
     );
 
@@ -861,7 +861,7 @@ fn a_row_whose_chosen_default_was_removed_falls_back_to_the_keys_own_wallet() {
     };
     assert_eq!(
         layout(account.own().unwrap()),
-        [format!("[Ed25519 EPS] {} default", signer.label)]
+        [format!("[EPS · Ed25519] {} default", signer.label)]
     );
 }
 
@@ -959,14 +959,45 @@ fn a_key_is_shown_by_its_hash_and_shortened_in_the_middle_on_a_phone() {
         }),
         "Ed25519"
     );
-    // D28: the signer is EPS where a few words name it.
+    // D28, D32: the signer is EPS and its key's scheme where a few words
+    // name it.
     assert_eq!(
         compact_chip(&{
             let mut signer = wallet(6, WalletClass::SmartContract, Some(signer_kind(2)));
             signer.seed_kind = Some(SeedKind::Signer);
             signer
         }),
-        "EPS"
+        "EPS · Ed25519"
     );
-    assert_eq!(Addable::Wallet(SeedKind::Signer).label(), "EPS");
+    assert_eq!(Addable::Wallet(SeedKind::Signer).label(), "EPS · Ed25519");
+}
+
+#[test]
+fn a_sub_account_is_named_by_its_name_alone_and_by_its_number_only_without_one() {
+    use super::number::{number_name, sub_label_of, sub_phrase, sub_title};
+    // D31: its number is not shown beside a name.
+    assert_eq!(sub_title(2, Some("Payroll")), "Payroll");
+    assert_eq!(sub_title(2, None), "Sub-account 2");
+    assert_eq!(sub_phrase(2, Some("Payroll")), "Payroll");
+    assert_eq!(sub_phrase(2, None), "sub-account 2");
+    assert_eq!(number_name("Treasury", 0, Some("ignored")), "Treasury");
+    assert_eq!(
+        number_name("Treasury", 2, Some("Payroll")),
+        "Payroll of Treasury"
+    );
+    assert_eq!(
+        number_name("Treasury", 2, None),
+        "sub-account 2 of Treasury"
+    );
+
+    let mut payroll = sub(1);
+    payroll.label = Some("Payroll".into());
+    let treasury = seed("Treasury", vec![sub(0), payroll, sub(2)]);
+    let seeds = std::slice::from_ref(&treasury);
+    assert_eq!(
+        sub_label_of(seeds, treasury.id, 1).as_deref(),
+        Some("Payroll")
+    );
+    assert_eq!(sub_label_of(seeds, treasury.id, 2), None);
+    assert_eq!(sub_label_of(seeds, treasury.id, 9), None);
 }

@@ -199,11 +199,13 @@ impl SeedKind {
     }
 
     /// The kind's name where a few words name it, as a chip or a menu's
-    /// item: as [`SeedKind::label`], but "EPS" for the Ed25519 programmatic
-    /// signer (D28).
+    /// item (D32): the scheme of its key, after what it is where it is not
+    /// the key's own wallet. "Ed25519", "EPS · Ed25519" for the programmatic
+    /// signer (D28), which may one day answer to a key of another scheme,
+    /// "Vector · XMSS".
     pub fn chip(&self) -> String {
         match self {
-            SeedKind::Signer => "EPS".into(),
+            SeedKind::Signer => format!("EPS · {}", self.key_scheme().label()),
             SeedKind::Key | SeedKind::Vector { .. } => self.label(),
         }
     }
