@@ -96,7 +96,7 @@ pub(in crate::ui) fn KeyRowItem(
     rsx! {
         li { class: "wallet-row wallet-compact key-row", aria_label: "{name}",
             if let Some(wallet) = head {
-                CompactLine { wallet, chips: row.head_chips(), is_default: row.number_default }
+                CompactLine { wallet, chips: row.head_chips() }
             } else {
                 {line(row.head_chips(), true)}
             }

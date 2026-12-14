@@ -955,7 +955,6 @@ pub(in crate::ui) fn WalletEntry(
     wallet: WalletSummary,
     current: bool,
     #[props(default)] chip: Option<String>,
-    #[props(default)] is_default: bool,
     /// On an account's or a sub-account's card: the chips its line leads
     /// with, in place of the wallet's name. See [`WalletLine`].
     #[props(default)]
@@ -966,10 +965,10 @@ pub(in crate::ui) fn WalletEntry(
 ) -> Element {
     match wallet.class {
         WalletClass::SmartContract => rsx! {
-            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact }
+            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, compact }
         },
         WalletClass::Hot | WalletClass::Offline | WalletClass::Hardware => rsx! {
-            WalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact, nested }
+            WalletRow { key: "{wallet.id}", wallet, current, chip, compact, nested }
         },
     }
 }
@@ -977,41 +976,23 @@ pub(in crate::ui) fn WalletEntry(
 /// A wallet's line led by `chips`, as an account's card draws it: a key's
 /// row's header, a line inside it, or a line of its own.
 #[component]
-pub(in crate::ui) fn CompactLine(
-    wallet: WalletSummary,
-    chips: Vec<LineChip>,
-    #[props(default)] is_default: bool,
-) -> Element {
+pub(in crate::ui) fn CompactLine(wallet: WalletSummary, chips: Vec<LineChip>) -> Element {
     rsx! {
-        WalletEntry { wallet, current: false, is_default, compact: Some(chips) }
+        WalletEntry { wallet, current: false, compact: Some(chips) }
     }
 }
 
 /// A wallet of an account's card that is in no key's row, as an item of
 /// its own: a wallet at a path of its own, or one its number controls.
 #[component]
-pub(in crate::ui) fn CompactEntry(
-    wallet: WalletSummary,
-    #[props(default)] is_default: bool,
-) -> Element {
+pub(in crate::ui) fn CompactEntry(wallet: WalletSummary) -> Element {
     let chips = vec![LineChip {
         word: compact_chip(&wallet),
         title: wallet.label.clone(),
     }];
     rsx! {
         li { class: "wallet-row wallet-compact",
-            CompactLine { wallet, chips, is_default }
-        }
-    }
-}
-
-/// Marks the default wallet of an account or a sub-account.
-#[component]
-pub(in crate::ui) fn DefaultChip() -> Element {
-    rsx! {
-        span { class: "chip",
-            title: "The default wallet: the one that acts, and whose address is given, when this account or sub-account is chosen",
-            "default"
+            CompactLine { wallet, chips }
         }
     }
 }

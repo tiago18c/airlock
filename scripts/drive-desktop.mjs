@@ -707,6 +707,9 @@ const WALLETS = {
   keyInside: ".key-row-inside", // the lines of a key's row under its header
   fold: ".seed-fold", // a card's chevron, which collapses it
   noteTip: ".note-tip", // a note on a wallet, as an icon
+  notSetUp: ["Not initialized on this cluster", "No nonce account yet"], // the notes of a wallet that cannot act yet, by name: the Vector wallet's first
+  initialize: "Initialize", // a Vector wallet's step, in its Settings only
+  createNonce: "Create nonce account", // a signer's step, in its Settings only
   signer: ["EPS · Ed25519", "EPS", "Signer"], // the kind added by the scenario, by its chip: the newest name first
   makeDefault: "Make default", // in a wallet's menu: its key's default
   menu: "More actions", // a row's three dots, by its accessible name
@@ -1163,6 +1166,44 @@ const walletsScreen = async () => {
   console.log(`wallets: note: ${note}`);
   if (!String(note).startsWith("no ")) await shotPage(join(out, "wallets-note.png"));
   await run(`document.activeElement?.blur(); await w(200); return 1;`);
+  // A wallet that cannot act yet, a signer with no nonce account or a Vector
+  // wallet not initialized, says so one way (D34): its note, no balance, Send
+  // disabled with the reason, and no step of its own on the list. The Vector
+  // wallets say it once the chain was read.
+  const unset = await run(`
+    const t = ${t};
+    const lines = () => [...document.querySelectorAll('.compact-wallet, .wallet-row:not(.wallet-compact) > .wallet-head')]
+      .map((line) => [line, [...line.querySelectorAll(t.noteTip)].find((tip) => t.notSetUp.includes(tip.getAttribute('aria-label')))])
+      .filter(([, tip]) => tip);
+    await until(() => lines().some(([, tip]) => tip.getAttribute('aria-label') === t.notSetUp[0]), 20000);
+    const found = lines();
+    if (!found.length) return 'no wallet with a ' + t.notSetUp.join(' or ') + ' note';
+    const wrong = [];
+    for (const [line, tip] of found) {
+      const name = line.getAttribute('aria-label') ?? line.querySelector('h3')?.innerText;
+      const send = line.querySelector('.wallet-send');
+      if (line.querySelector('.balance')) wrong.push(name + ': shows a balance');
+      if (send && !send.disabled) wrong.push(name + ': Send is enabled');
+      if (send && !/settings\.$/.test(send.title)) wrong.push(name + ': Send says "' + send.title + '"');
+      if (!/settings\.$/.test(tip.getAttribute('data-tip') ?? '')) wrong.push(name + ': its note does not send to Settings');
+      if (button(t.initialize, line.closest('li')) || button(t.createNonce, line.closest('li'))) wrong.push(name + ': a step of its own');
+    }
+    if (wrong.length) return wrong.join('; ');
+    const vector = found.find(([, tip]) => tip.getAttribute('aria-label') === t.notSetUp[0]);
+    if (!vector) return 'ok, no Vector wallet read yet: ' + found.length;
+    vector[1].scrollIntoView({ block: 'center' });
+    vector[1].focus();
+    vector[1].click();
+    await w(500);
+    return 'ok: ' + found.length;
+  `);
+  console.log(`wallets: not set up: ${unset}`);
+  if (!String(unset).startsWith("ok")) {
+    console.error(`wallets: not set up: ${unset}`);
+    stop(1);
+  }
+  if (String(unset).startsWith("ok:")) await shotPage(join(out, "wallets-note-vector.png"));
+  await run(`document.activeElement?.blur(); await w(200); return 1;`);
   // The account collapsed: its header and its default wallet's line.
   const folded = await run(`
     const t = ${t};
@@ -1203,7 +1244,7 @@ const walletsScreen = async () => {
   }
   await shotPage(join(out, "wallets-add.png"));
   await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
-  console.log("wallets: wallets.png, wallets-rows.png, wallets-make-default.png, wallets-eps-default.png, wallets-rows-phone.png, wallets-rows-phone-360.png, wallets-rows-phone-longest-360.png, wallets-sub-phone.png, wallets-sub-phone-360.png, wallets-key-alone-phone-360.png, wallets-collapsed-account.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-collapsed-phone-360.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png, wallets-vector-details.png");
+  console.log("wallets: wallets.png, wallets-rows.png, wallets-make-default.png, wallets-eps-default.png, wallets-rows-phone.png, wallets-rows-phone-360.png, wallets-rows-phone-longest-360.png, wallets-sub-phone.png, wallets-sub-phone-360.png, wallets-key-alone-phone-360.png, wallets-collapsed-account.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-note-vector.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-collapsed-phone-360.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png, wallets-vector-details.png");
 };
 
 // ---- add-wallet: each form of Add wallet, at desktop and at phone width ----

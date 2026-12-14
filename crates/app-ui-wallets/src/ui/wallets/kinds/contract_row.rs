@@ -17,9 +17,6 @@ pub fn ContractWalletRow(
     /// under its account, which keeps its protocol's chip.
     #[props(default)]
     chip: Option<String>,
-    /// It is the default wallet of its account or sub-account.
-    #[props(default)]
-    is_default: bool,
     /// On an account's card: the chips its line leads with, and the row is
     /// one line ([`crate::ui::wallets::WalletLine`]).
     #[props(default)]
@@ -78,14 +75,18 @@ pub fn ContractWalletRow(
     // name's line: see [`WalletFoot`](crate::ui::wallets::WalletFoot).
     let phone = app_ui_kit::ui::use_phone_layout();
     let can_send = show_balances && wallet.address.is_some();
-    // A Vector wallet the chain has no account for yet cannot send, as its
-    // card says. Send stays where it is, disabled, and says why.
+    // A Vector wallet the chain has no account for yet, and a signer with
+    // no nonce account, cannot act. Both say so the same way: a note beside
+    // the chips that sends to Settings, where the step is, no balance, and
+    // Send where it is, disabled, saying why.
     let reads = try_use_context::<super::vector_row::VectorReads>();
-    let cannot_send = (is_vector
+    let uninitialized = is_vector
         && vector_account
             .zip(reads)
-            .is_some_and(|(account, reads)| reads.uninitialized(&account)))
-    .then_some("This Vector wallet cannot send until its account is initialized on this cluster. Initialize it first.");
+            .is_some_and(|(account, reads)| reads.uninitialized(&account));
+    let not_set_up = NotSetUp::of(uninitialized, wants_nonce);
+    let cannot_send = not_set_up.map(NotSetUp::cannot_send);
+    let lamports = lamports.filter(|_| not_set_up.is_none());
     let send_title = "Send SOL or a token from this wallet. Sign rebuilds the transfer around it.";
     let send = move |_| {
         session.open_send(SendOpen {
@@ -125,11 +126,8 @@ pub fn ContractWalletRow(
         Err(_) => "It cannot act",
     };
     let notes = rsx! {
-        if wants_nonce {
-            NoteTip {
-                label: "No nonce account yet",
-                text: "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings.",
-            }
+        if let Some(not_set_up) = not_set_up {
+            NoteTip { label: not_set_up.label(), text: not_set_up.note() }
         }
         if let Some(text) = fee_warning {
             NoteTip { label: fee_label, text, tone: NoteTone::Warn }
@@ -168,7 +166,6 @@ pub fn ContractWalletRow(
                 chips,
                 label: wallet.label.clone(),
                 pubkey: wallet.address,
-                is_default,
                 lamports,
                 show_balance: can_send,
                 notes,
@@ -195,9 +192,6 @@ pub fn ContractWalletRow(
                     title_after: rsx! {
                         if let Some(kind) = kind {
                             span { class: "chip kind", "{kind}" }
-                        }
-                        if is_default {
-                            crate::ui::wallets::seeds::DefaultChip {}
                         }
                         if current {
                             CurrentChip {}
@@ -234,6 +228,64 @@ pub fn ContractWalletRow(
     }
 }
 
+/// What a wallet still needs on chain before it can act. Its row says it in
+/// one way for both: [`Self::note`] as an icon beside its chips, no
+/// balance, and Send disabled with [`Self::cannot_send`]. The step itself
+/// is in the wallet's Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum NotSetUp {
+    /// A Vector wallet whose account is not initialized on this cluster.
+    VectorAccount,
+    /// A programmatic signer with no nonce account.
+    SignerNonce,
+}
+
+impl NotSetUp {
+    /// `uninitialized`: the chain was read, and has no account for a Vector
+    /// wallet. `wants_nonce`: a signer has no nonce account.
+    pub(in crate::ui) fn of(uninitialized: bool, wants_nonce: bool) -> Option<Self> {
+        if uninitialized {
+            Some(Self::VectorAccount)
+        } else if wants_nonce {
+            Some(Self::SignerNonce)
+        } else {
+            None
+        }
+    }
+
+    /// The note's name, for a screen reader.
+    pub(in crate::ui) fn label(self) -> &'static str {
+        match self {
+            Self::VectorAccount => "Not initialized on this cluster",
+            Self::SignerNonce => "No nonce account yet",
+        }
+    }
+
+    /// The note: what is missing, and where to make it.
+    pub(in crate::ui) fn note(self) -> &'static str {
+        match self {
+            Self::VectorAccount => {
+                "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then. Initialize it in this wallet's settings."
+            }
+            Self::SignerNonce => {
+                "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings."
+            }
+        }
+    }
+
+    /// Why Send is disabled.
+    pub(in crate::ui) fn cannot_send(self) -> &'static str {
+        match self {
+            Self::VectorAccount => {
+                "This Vector wallet cannot send until its account is initialized on this cluster. Initialize it in this wallet's settings."
+            }
+            Self::SignerNonce => {
+                "This signer cannot send until it has a nonce account. Create it in this wallet's settings."
+            }
+        }
+    }
+}
+
 /// What a smart contract wallet is, beside its name: the protocol, and a
 /// multisig's threshold. A Vector wallet's scheme is listed with its key.
 pub(super) fn kind_chip(kind: &WalletKind) -> Option<String> {
@@ -259,5 +311,25 @@ pub(super) fn kind_chip(kind: &WalletKind) -> Option<String> {
         }
         WalletKind::Programmatic { .. } => Some("Programmatic signer".into()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NotSetUp;
+
+    #[test]
+    fn a_wallet_with_no_account_on_chain_yet_says_so_and_sends_to_its_settings() {
+        assert_eq!(NotSetUp::of(false, false), None);
+        assert_eq!(NotSetUp::of(true, false), Some(NotSetUp::VectorAccount));
+        assert_eq!(NotSetUp::of(false, true), Some(NotSetUp::SignerNonce));
+        for missing in [NotSetUp::VectorAccount, NotSetUp::SignerNonce] {
+            // The row has no step of its own: both sentences name Settings.
+            assert!(missing.note().ends_with("in this wallet's settings."));
+            assert!(missing
+                .cannot_send()
+                .ends_with("in this wallet's settings."));
+            assert!(missing.cannot_send().contains("cannot send until"));
+        }
     }
 }
