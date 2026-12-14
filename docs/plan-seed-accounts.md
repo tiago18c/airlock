@@ -1,6 +1,6 @@
 # Plan: accounts made from one recovery phrase
 
-Status: **proposed** (2026-12-12). D1 to D15 were decided on 2026-12-12 ([Decisions](#decisions)). Wave 1 started on 2026-12-12.
+Status: **built** (2026-12-12), M1 to M3; M4 is [later](#later-choosing-by-account). F1, F2, P1, V1 and T0 are on `main` (#311, #312, #310, #313, #309). The rest is one stack of pull requests, each based on the one before it: C1 #315 (on `main`), C3 #314, V2 #316, X1 #317, C2 #318, U0 #319, U1 #320, U2 #321, U3 #322, U4 #323, X2 #324, then Z, which brought this file up to date and ran [the full pass](#what-the-full-pass-found). D1 to D15 were decided on 2026-12-12 ([Decisions](#decisions)). Where what was built differs from what was planned, an **As built** note says so in place. What the code does now is in [signing.md](signing.md#accounts), [vector-fork.md](vector-fork.md#decisions) and [architecture.md](architecture.md#accounts).
 
 Today every wallet made from a recovery phrase keeps its own copy of the words. One phrase imported with five accounts is stored five times, a Vector wallet of each scheme needs the words typed again, and nothing in the vault says that two wallets share a phrase. This plan stores a phrase once, as an **account**, and lets every kind of wallet be made from it without typing it again.
 
@@ -51,7 +51,10 @@ The 64-byte seed is the one value every scheme starts from, so it is the interme
 
 A stricter form keeps one node per tree (the Ed25519 node at `m/44'/501'` and the three post-quantum masters) and not the seed. A stolen vault then gives no key of another chain made from the same words. It costs typing the words again for every scheme added later. The seed can be narrowed to those nodes at any time without the words, so it is left for later ([Open](#open)).
 
-## Where things stand
+## Where things stood
+
+Before this work, on 2026-12-12:
+
 
 - **Derivation exists.** `wallet_core::vector::phrase_key` makes Ed25519, ML-DSA-44, Falcon-512 and XMSS keys from a phrase, with `WALLET = 0` and no passphrase. `keys::derive` makes Ed25519 keys at any path with a passphrase. #295, which added the first three schemes, is not released.
 - **Each record holds its own words.** `WalletKind::Seed { mnemonic, passphrase, path }` once per derived account (`NewSigner::from_seed_accounts`), `KeyPhrase { words, index, restored }` in a Vector record. `signer()` runs PBKDF2 each time it builds a seed wallet's key.
@@ -114,6 +117,8 @@ A standalone wallet is a record with `source: None`. `WalletKind::Seed` and a `K
 
 With `secret: None` an account is a grouping only. Its wallets are what "From another device" makes today (an offline wallet, a Vector wallet or signer with its key elsewhere), each with a `source`.
 
+**As built:** such an account may have no number 0, when only a sub-account's keys were sent to this device. A wallet at a path of its own (`SeedSource.path`, from the upgrade) is of its account and number but none of its kinds: `seed_kind()` is `None` for it, and the Key of a number is always the key at `m/44'/501'/n'/0'`, which can be added beside it.
+
 ### The hierarchy
 
 The Wallets screen is one list. Each entry is something the user can act as, with a chip that says what holds it. Two rules place everything:
@@ -136,7 +141,7 @@ Hot key             key
 ```
 
 - **Number 0 is the account.** Its kinds sit right under the account's row. Sub-accounts are numbers 1 and up, each nested once more. An account with no sub-account is two levels: itself and its wallets. In the records number 0 is `subs[0]` and `sub: 0`, and nothing treats it differently but the screens and the words.
-- **The chip says what holds the entry**, not how its address is derived: `seed`, `multisig`, `key`, `offline`, `hardware`, `vector` (a Vector wallet whose key is in its own record or elsewhere). `pda` would not tell entries apart, since a Vector wallet inside a seed account is a PDA too.
+- **The chip says what holds the entry**, not how its address is derived: `seed`, `multisig`, `key`, `offline`, `hardware`, `vector` (a Vector wallet whose key is in its own record or elsewhere). `pda` would not tell entries apart, since a Vector wallet inside a seed account is a PDA too. As built there is a `signer` chip as well, for a programmatic signer that is an entry of its own, and the filter narrows by the entry's chip, so a signer or Vector wallet listed under its key shows with that key.
 - **A PDA wallet one key controls is that key's.** A programmatic signer and a Vector wallet sit under the account or sub-account whose key they come from. They are kinds, not entries.
 - **A multisig is an entry**, since several keys control it and no phrase makes it. Its row names the entry that acts as its member.
 - **Entries are in the order they were added**, of whatever sort. The class groups (Hot, Offline, Hardware, Smart contract) go.
@@ -147,6 +152,8 @@ Hot key             key
 An account at number 0, and each sub-account, is one identity with several addresses. Its **default wallet** is the kind that acts when it is chosen and the address given when one is asked for. It is the Key until another is chosen (`SubAccount.default`). Choosing an account chooses its number 0.
 
 This is `default_path` made general. Today an offline or hardware key can hand over to its programmatic signer when chosen, and `roster::acting_wallet` resolves it. The same function resolves an account and a sub-account.
+
+**As built:** `roster::acting_wallet` was not changed. C1 keeps the default (`set_default`, `default_wallet`, `default_label`) and U1 shows and changes it, but choosing a wallet still acts as that wallet. Resolving an account or a sub-account to its default wallet belongs to M4, where something first chooses by account.
 
 The default is for acting and receiving. A choice with a condition filters within the identity: a fee payer picker offers its Key, which is the only kind that pays.
 
@@ -180,6 +187,12 @@ fn upgrade(&mut self, _from: u32) {}      // typed, called by open() when READS 
 3. A Vector record with a `KeyPhrase`: the seed of its words with no passphrase, checked by `tree_key(seed, scheme, 0, 0)` against the record's `key`. Then `source` is set, the words are emptied (XMSS) or `phrase` dropped (the others).
 4. Wallet ids do not change, so fee payers, members, authorities, the selection and the address book hold.
 
+**As built:**
+
+- Step 2 takes in a path that `sub_account_of` reads, the three presets `m/44'/501'`, `m/44'/501'/n'` and `m/44'/501'/n'/0'`. Only the last makes the record its number's Key, and the first record at a Key wins. A record at either of the other two keeps its `path`, and is of its number but none of its kinds. A path outside the presets is left standalone, with its words.
+- Step 3 checks a Vector record at the key number it is at (`phrase.index`), with `tree_key(seed, scheme, 0, index)` against the key it holds, and also checks the key the account was created with at 0. Ed25519 is taken only at 0. Winternitz is never taken in.
+- A step after them takes in a programmatic signer or a Vector · Ed25519 wallet whose authority is a wallet that became a Key, at the address the account gives that kind there.
+
 It runs once, on format 3 only. A standalone seed wallet added afterwards stays standalone.
 
 ### Status
@@ -195,9 +208,13 @@ Two transactions, in order:
 
 Once the account is gone the dialog offers to remove the wallet, and a wallet of an account records the kind in `closed`. This reverses "The app builds no `Close`" in vector-fork.md, which the docs package records as a decision.
 
+**As built:** `close(rpc, route, &CloseKeys, receiver)` also takes what the device knows of the wallet that the chain does not say (`CloseKeys`: the key the account was made with, its next key, and this device's XMSS floor), so the `Verify` names the right next key and leaf, and it refuses an account not created with that key. A System nonce account the address is the authority of blocks a close too; nonce accounts a node will not list do not. The receiver may be neither the account nor the wallet's address. The compute limit is `CLOSE_CU` (5,000) plus the signature's and the `Passthrough`'s; a whole close measured on LiteSVM used, of its limit, Ed25519 6,971 of 26,400, Winternitz 38,380 of 56,500, XMSS 39,966 of 55,600, Falcon-512 176,359 of 226,000 and ML-DSA-44 262,732 of 324,400. Only a stateful kind (XMSS) in `closed` is refused again at that number; a stateless one can be added again. A close is known to be this device's from History (`closed_from_here`), and the record is marked then.
+
 ### Sharing an account's keys
 
 `QrObject` kind 8, `SeedKeys { label, mark: [u8; 16], sub: u32, keys: Vec<WalletKey> }`, with its JSON form. No `VERSION` bump, as for the roles #260 added: an earlier build refuses the unknown kind. The receiving device finds or makes the account by its mark with `secret: None`, and adds the keys as it does today, each with a `source`.
+
+**As built:** on a device that holds the account's seed, a key that arrives is made from the seed (`open_kind`) in place of an offline wallet, so it signs there; an XMSS wallet made so comes in restored. A wallet already at a key's address is taken into the account. The sub-account's own label is not carried.
 
 ## Work packages
 
@@ -286,7 +303,7 @@ Each is one pull request by one agent in its own worktree, branched from `main`.
   }
   impl WalletRecord { pub fn seed_kind(&self) -> Option<SeedKind>; }
   ```
-  `open_kind` follows the kinds table and the XMSS rule. `add_seed` makes `subs[0]`. `roster::acting_wallet` resolves a Key chosen in an account or a sub-account to its default wallet, beside what it does for `default_path`. `WalletSummary` gains `source` and `seed_kind`, and `summary()` names the account and sub-account. `prepare_vector_next_key` and `adopt_vector_key` take the tree (`&Bip39Seed`, `sub`) from the record's words when it has them, and from its account otherwise.
+  `open_kind` follows the kinds table and the XMSS rule. `add_seed` makes `subs[0]`. `roster::acting_wallet` resolves a Key chosen in an account or a sub-account to its default wallet, beside what it does for `default_path` (as built, not done: see [The default wallet](#the-default-wallet)). `WalletSummary` gains `source` and `seed_kind`, and `summary()` names the account and sub-account. `prepare_vector_next_key` and `adopt_vector_key` take the tree (`&Bip39Seed`, `sub`) from the record's words when it has them, and from its account otherwise.
 - **Tests:** each kind's record signs for the address `candidates` gives; the same phrase twice; Signer and Vector · Ed25519 adding the Key; XMSS fresh once, then restored; removing a wallet, an account with and without its wallets, and the XMSS refusal; an XMSS wallet of an account rotating to key 1 and found again by `adopt_vector_key`.
 
 ### C2. Upgrade from format 3 (`wallet-core`, `app-core` tests)
@@ -304,7 +321,7 @@ Each is one pull request by one agent in its own worktree, branched from `main`.
 ### V2. Close flow (`wallet-flows`, `flow-tests`)
 
 - **Owns:** `crates/wallet-flows/src/vector.rs`, `crates/flow-tests/tests/integration/{vector.rs,migrate.rs,support/vector.rs}`.
-- **Contract:** `vector::close(rpc, route, receiver) -> Result<Prepared, FlowError>` with the checks under [Closing](#closing-a-vector-wallet), and `close_ready(rpc, route) -> CloseReady` saying what still has to move.
+- **Contract:** `vector::close(rpc, route, receiver) -> Result<Prepared, FlowError>` with the checks under [Closing](#closing-a-vector-wallet), and `close_ready(rpc, route) -> CloseReady` saying what still has to move. As built, `close` takes `&CloseKeys` before the receiver.
 - **Tests:** on LiteSVM, with `node scripts/fetch-programs.mjs` run first: a Vector wallet of each scheme is emptied by Migrate, closed, and its rent arrives; a close with SOL or a token account left is refused; a close in the creation slot is refused; an XMSS wallet created again signs nothing it signed before.
 
 ### U0. Core and session (`app-core`, `app-ui-kit`)
@@ -329,6 +346,7 @@ Each is one pull request by one agent in its own worktree, branched from `main`.
 
 - **Owns:** `ui/wallets/add_modal.rs`, `add_state.rs`, `seed_import.rs`, `seed_new.rs`, `kinds/vector_form.rs`, `kinds/programmatic_form.rs`, `crates/app-ui-kit/src/state/forms/wallet.rs`, a marked block of its own in `main.css`.
 - **Contract:** Seed phrase, new or typed, makes an account by default, with "Keep these words with each wallet instead" for today's records. The Vector and Programmatic forms gain a source "An account of this vault" (account, sub-account), which calls `open_kind` and asks for no words. A phrase whose account is already here says so and opens it. Every phrase field passes `secret_fields.rs`, and every signal that held words is wiped on drop and on lock.
+- **As built:** Add wallet looks nothing up on chain. The numbers it offers to tick are derived on the device, and what the chain has at each is shown on Wallets once the account is added ([Open](#open)).
 
 ### U3. Close dialog (`app-ui-wallets`, `app-ui-kit` actions)
 
@@ -349,6 +367,7 @@ Each is one pull request by one agent in its own worktree, branched from `main`.
 
 - **Owns:** `docs/signing.md` (recovery phrases, moving wallets between devices, the kinds table), `docs/vector-fork.md` (decisions: the sub-account path, Close is built), `docs/architecture.md`, `README.md`, this file's status.
 - **Does:** on a debug build, by `scripts/drive-desktop.mjs`: a format 3 vault upgraded, an account added, each kind added on devnet, a Vector wallet emptied and closed, a sub-account shared to a second instance. Lists what failed as issues.
+- **As built:** the pass ran on a local `solana-test-validator` 4.4.2, not devnet, and what failed is listed [below](#what-the-full-pass-found) and in its pull request, not as issues.
 
 ## Later: choosing by account
 
@@ -378,6 +397,14 @@ wave 4   U1   U2   U3   X2               after U0
 wave 5   U4   Z
 later    R1, then R2   R3   R4
 ```
+
+**As it ran:** wave 1 merged to `main`. From wave 2 on, nothing waited for a merge: each package was branched from the one before it and its pull request based on it, so the rest is one stack, in this order:
+
+```text
+main ← C1 #315 ← C3 #314 ← V2 #316 ← X1 #317 ← C2 #318 ← U0 #319 ← U1 #320 ← U2 #321 ← U3 #322 ← U4 #323 ← X2 #324 ← Z
+```
+
+The stack merges from the bottom. Each pull request's diff is its own package only, against the one below it.
 
 A wave starts when the packages it needs are on `main`. M1 is whole once U1 and U2 land; nothing before that changes a screen, and C2's format bump is the only thing a nightly build's user meets earlier.
 
@@ -439,4 +466,21 @@ Files more than one package touches, and who goes first:
 - Hardware wallets and the Seed Vault as accounts.
 - A Squads multisig's vaults as its sub-accounts: vault 0 the multisig's own, the others nested, as for a phrase. Today each vault is a record of its own.
 - M4: whether choosing a sub-account in the switcher may act as a kind other than its default for one transaction, or only by changing the default.
-- Finding which sub-accounts of a typed-in phrase were used before: how far to look (10, as "Derive more" does), and whether to add what is found.
+- Finding which sub-accounts of a typed-in phrase were used before: how far to look (10, as "Derive more" does), and whether to add what is found. Add wallet looks nothing up today.
+- Resolving a chosen account or sub-account to its default wallet (`roster::acting_wallet`), with M4.
+- Whether Export public keys should carry a sub-account's label. Today the receiving device names it "Sub-account".
+- The failures of the full pass, below.
+
+## What the full pass found
+
+Package Z drove a debug build on Linux with `scripts/drive-desktop.mjs` and a scratch driver over the same helpers, against a local `solana-test-validator` 4.4.2 that ran the Vector program and its verifiers, with the public test phrases only. Passed: the format 3 fixture upgraded into one account, the same list locked and unlocked; accounts from new and typed words, the same words recognised, words kept with each wallet; every kind added from the list and from the Vector and Programmatic signer forms, XMSS fresh on the device that made the words and restored elsewhere; each Vector kind initialized and sending; sub-accounts, their name and the default wallet; an account's wallets moved out and closed, for Ed25519 and XMSS; a sub-account's public keys shared to a second instance, which holds the account with no seed and no number 0; an account removed with its wallets, and with them kept, which still sign; standalone wallets and the chips; a wallet at a path of its own beside its number's Key; and Airlock Offline, which adds accounts and kinds with no status.
+
+What failed:
+
+| | What was done | Expected | What happened | Where to look |
+| --- | --- | --- | --- | --- |
+| A | Add a Vector · ML-DSA-44, Falcon-512 or XMSS wallet from an account whose Key is a hot wallet here | A fee payer set, since the account's Key is a hot wallet that can pay | It has no fee payer: Settings says "Nothing on this device can pay fees for this wallet", and Initialize waits until one is chosen by hand | `open_kind_in` in `crates/wallet-core/src/wallets/seed_ops.rs` makes it with `WalletRecord::vector` and sets none; or the session's `open_kind` |
+| B | Close a Vector wallet of an account (Ed25519, XMSS) from its Settings; the close lands | The section says the account is closed, links the close and offers Remove wallet | It reads "Not initialized" with Initialize, for minutes and after reopening, until the app is restarted; then it shows the closed section. History on disk had the entry, labelled, succeeded, with the wire `closed_from_here` matches. The `vector-close` scenario, a wallet of its own on a new vault, was recognised at once | `vector_close_state` and `closed_from_here` in `crates/app-ui-kit/src/actions/wallets.rs`, which read `session.history`; whether the history slice has the landed entry's wire and outcome before a restart |
+| C | Move everything out on a second Vector wallet, after doing it on another | Migrate wallet opens with this wallet as its source | It opens with the first wallet as source ("No SOL is left to send"), even after the dialog was closed. Choosing the source by hand works | `Session::open_migrate` and the migrate form in `app-ui-kit`, which keep the earlier form |
+
+Smaller things: a wallet at a path of its own, and a Key just added to an account, showed no SOL balance line while the pass looked at them; the line of kinds not added sits above a wallet at a path of its own at the same number; the `signer` chip leaves out a signer listed under its key (by design of the filter, above); `xdotool` finds no window titled "Airlock" in Airlock Offline, whose title is "Airlock Offline", which leaves its window at its default size; the format 3 upgrade was not driven on Airlock Offline.

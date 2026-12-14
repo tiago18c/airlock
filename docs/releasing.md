@@ -58,7 +58,7 @@ Versions follow semantic versioning. While the version is below 1.0, a change th
 
 ## Changelog and release notes
 
-`CHANGELOG.md` is written by hand, for users. A pull request that changes behavior adds a line under **Unreleased**, in one of Added, Changed, Fixed, Removed, Security. The Changelog workflow fails a pull request that does not touch the changelog unless it carries the `no-changelog` label, and checks again when the label is added or removed, which is right for refactors, tests and dependency updates.
+`CHANGELOG.md` is written by hand, for users. A pull request that changes behavior adds a line under **Unreleased**, in one of Added, Changed, Fixed, Removed, Security. What someone has to do with the version they have before they install this one (move funds out of what will not carry over, or keep a copy of what an earlier version will not open again) also goes under **Before you update**, above Added, so the release notes say it first. The Changelog workflow fails a pull request that does not touch the changelog unless it carries the `no-changelog` label, and checks again when the label is added or removed, which is right for refactors, tests and dependency updates.
 
 The release notes are [`docs/release-notes-header.md`](release-notes-header.md), with the version filled in, then that version's section of the changelog, copied as is. The header is the same for every release: the prototype warning, which file is for whom, how to load the extension, what Windows, macOS and Android say the first time, and how to check a download. Change it there, not on the draft. There is nothing else to write.
 
