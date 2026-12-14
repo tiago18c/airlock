@@ -7,14 +7,15 @@ use solana_pubkey::Pubkey;
 use wallet_core::adapt::{
     swap_fee_payer, AdaptError, AdaptPlan, Adapted, AdaptedStep, AskedWallet, HeldBack, PayerSwap,
 };
+use wallet_core::refill::Refill;
 use wallet_core::relay::{
     fit_compute_units, fit_loaded_accounts, name_xmss_leaf, with_compute_unit_limit, AuthContext,
     VectorContext,
 };
 use wallet_core::vector::{local_leaf_floor, LeafMarks, SchemeId, VectorSigner};
 use wallet_core::{
-    decode_v1_transaction, renew, DecodedTx, Phrase, SolanaRpc, VaultStore, WalletRecord,
-    MAX_TRANSACTION_SIZE,
+    decode_v1_transaction, format_sol, renew, DecodedTx, Phrase, SolanaRpc, VaultStore,
+    WalletRecord, MAX_TRANSACTION_SIZE,
 };
 
 /// Raise the XMSS leaf each of `plan`'s Vector wallets signs with to what
@@ -351,8 +352,45 @@ pub fn rebuilt_note(adapted: &Adapted) -> Phrase {
                 .t(": what each signs runs as that address, once the key of each signs the whole transaction."),
         ),
     }
+    if let Some(refill) = &adapted.refill {
+        sentence(refill_sentence(refill));
+    }
     sentence(Phrase::text("Read it again before signing."));
     note
+}
+
+/// What became of the fee payer's refill (D29), in one sentence.
+pub fn refill_sentence(refill: &Refill) -> Phrase {
+    match *refill {
+        Refill::Added { from, to, lamports } => Phrase::default()
+            .t(format!(
+                "Airlock added a transfer of {} from ",
+                format_sol(lamports)
+            ))
+            .a(from)
+            .t(" to ")
+            .a(to)
+            .t(", which pays the fee: the fee of this transaction, paid back."),
+        Refill::DoesNotFit { to, .. } => Phrase::default()
+            .t("The fee is not paid back to ")
+            .a(to)
+            .t(": the transaction would be too large with it."),
+        Refill::CannotPay {
+            from,
+            to,
+            lamports,
+            balance,
+        } => Phrase::default()
+            .t("The fee is not paid back to ")
+            .a(to)
+            .t(": ")
+            .a(from)
+            .t(format!(
+                " holds {}, too little to send {} besides what this transaction sends.",
+                format_sol(balance),
+                format_sol(lamports)
+            )),
+    }
 }
 
 /// "A, B and C", with each an address.
@@ -393,7 +431,41 @@ mod tests {
             fee_payer: pk(3),
             voided: 0,
             context: Vec::new(),
+            refill: None,
         }
+    }
+
+    #[test]
+    fn a_refill_is_told_after_the_rebuild_and_so_is_one_left_out() {
+        let short = |n: u8| wallet_core::short_pubkey(&pk(n));
+        let mut adapted = rebuilt_for(&["Alice"]);
+        adapted.refill = Some(Refill::Added {
+            from: pk(10),
+            to: pk(3),
+            lamports: 5_000,
+        });
+        assert_eq!(
+            rebuilt_note(&adapted).plain(),
+            format!("Rebuilt for {}: the instructions run through its authorization. Airlock added a transfer of 0.000005 SOL from {} to {}, which pays the fee: the fee of this transaction, paid back. Read it again before signing.", short(10), short(10), short(3))
+        );
+        adapted.refill = Some(Refill::DoesNotFit {
+            from: pk(10),
+            to: pk(3),
+        });
+        assert!(rebuilt_note(&adapted).plain().contains(&format!(
+            "The fee is not paid back to {}: the transaction would be too large with it.",
+            short(3)
+        )));
+        adapted.refill = Some(Refill::CannotPay {
+            from: pk(10),
+            to: pk(3),
+            lamports: 5_000,
+            balance: 0,
+        });
+        assert!(rebuilt_note(&adapted).plain().contains(&format!(
+            "{} holds 0 SOL, too little to send 0.000005 SOL besides what this transaction sends.",
+            short(10)
+        )));
     }
 
     #[test]

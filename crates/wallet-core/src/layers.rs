@@ -51,6 +51,7 @@ const LAYERS: &[&[&str]] = &[
         "route",
         "proposals",
         "relay",
+        "refill",
     ],
     &["vector_wallets", "adapt", "enroll", "shared_keys"],
     &["describe", "portfolio", "review", "explorer", "edit"],

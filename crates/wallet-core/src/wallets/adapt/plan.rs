@@ -115,6 +115,12 @@ pub fn plan_adaptation_with(
                 return Err(AdaptError::NoNonce(acting.label.clone()));
             }
         }
+        // A proposal's creator pays its rent, so only a wallet of this
+        // device is kept as the payer.
+        let fee_payer = match own_payer {
+            Some(payer) => payer,
+            None => payer_for(wallet)?,
+        };
         return Ok(Some(AdaptPlan {
             squads: Some(SquadsPlan {
                 label: wallet.label.clone(),
@@ -128,13 +134,11 @@ pub fn plan_adaptation_with(
             programmatic: Vec::new(),
             vector: Vec::new(),
             nonce: None,
-            // A proposal's creator pays its rent, so only a wallet of this
-            // device is kept as the payer.
-            fee_payer: match own_payer {
-                Some(payer) => payer,
-                None => payer_for(wallet)?,
-            },
+            fee_payer,
             at_once: true,
+            // The vault pays back what the fee payer pays for its proposal
+            // (D29, `squads_refill_lamports`).
+            refill: refill_for(wallets, vault, fee_payer),
         }));
     }
 
@@ -187,6 +191,7 @@ pub fn plan_adaptation_with(
         Some(payer) if !keyless(payer) => payer,
         _ => payer_for(first)?,
     };
+    let refill = refill_ask(wallets, &involved, fee_payer);
     Ok(Some(AdaptPlan {
         squads: None,
         programmatic,
@@ -194,7 +199,40 @@ pub fn plan_adaptation_with(
         nonce,
         fee_payer,
         at_once: true,
+        refill,
     }))
+}
+
+/// The refill `fee_payer` asks of the wallet the transaction acts as, when
+/// its record has `refill_fees` set (D29). One wallet acts: with several
+/// programmatic signers or Vector wallets in one transaction, none of them
+/// is the one that owes the fee, and nothing is added.
+fn refill_ask(
+    wallets: &[WalletRecord],
+    involved: &[&WalletRecord],
+    fee_payer: Pubkey,
+) -> Option<RefillAsk> {
+    let [acting] = involved else {
+        return None;
+    };
+    refill_for(wallets, acting.address()?, fee_payer)
+}
+
+/// The refill of `fee_payer` by `from`, when the wallet of this device
+/// that pays has `refill_fees` set and is not `from` itself.
+fn refill_for(wallets: &[WalletRecord], from: Pubkey, fee_payer: Pubkey) -> Option<RefillAsk> {
+    if from == fee_payer {
+        return None;
+    }
+    wallets
+        .iter()
+        .any(|wallet| {
+            wallet.refill_fees && wallet.kind.can_pay() && wallet.address() == Some(fee_payer)
+        })
+        .then_some(RefillAsk {
+            from,
+            to: fee_payer,
+        })
 }
 
 /// The acting member of `multisig` first, then its `approves_with`, as

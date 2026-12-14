@@ -570,3 +570,42 @@ async fn the_picker_lists_the_wallets_offered_and_the_one_acting_locked_or_not()
         .unwrap();
     assert_eq!(listed(&window), (vec![signer], true));
 }
+
+#[tokio::test]
+async fn the_refill_tick_of_a_fee_payer_is_saved_and_read_back() {
+    let (mut window, seed) = with_account();
+    let key = open_kind(&mut window, seed, 0, SeedKind::Key, "Treasury · Ed25519")
+        .await
+        .unwrap()[0];
+    let signer = open_kind(&mut window, seed, 0, SeedKind::Signer, "Treasury · Signer")
+        .await
+        .unwrap()[0];
+    let refills = |window: &Window, id: WalletId| {
+        view(window)
+            .summaries
+            .iter()
+            .find(|wallet| wallet.id == id)
+            .unwrap()
+            .refill_fees
+    };
+    assert!(!refills(&window, key));
+    window
+        .read(|session| session.set_refill_fees(key, true))
+        .unwrap();
+    assert!(refills(&window, key));
+    // Written to the vault, and to the list kept while it is locked: it is
+    // there while locked and once the vault is opened again.
+    window.session.lock();
+    assert!(refills(&window, key));
+    window.kit.core.unlock("pw").unwrap();
+    assert!(refills(&window, key));
+    // A programmatic signer cannot pay fees, so it takes no tick.
+    window
+        .read(|session| session.set_refill_fees(signer, true))
+        .unwrap();
+    assert!(!refills(&window, signer));
+    window
+        .read(|session| session.set_refill_fees(key, false))
+        .unwrap();
+    assert!(!refills(&window, key));
+}

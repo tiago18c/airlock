@@ -50,6 +50,7 @@ fn wallet(label: &str, address: Pubkey) -> WalletSummary {
         on_device: None,
         device: None,
         offered: true,
+        refill_fees: false,
     }
 }
 

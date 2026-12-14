@@ -27,6 +27,11 @@ pub struct WalletRecord {
     /// writes nothing.
     #[serde(default = "offered", skip_serializing_if = "is_offered")]
     pub offered: bool,
+    /// When this wallet pays the fee of another wallet's transaction, that
+    /// wallet sends the fee back in the same transaction (D29). Off unless
+    /// set; only a wallet that can pay fees offers it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refill_fees: bool,
 }
 
 /// A wallet is offered unless the person said otherwise.
@@ -360,6 +365,7 @@ impl WalletRecord {
             tags: BTreeSet::new(),
             source: None,
             offered: true,
+            refill_fees: false,
             kind: WalletKind::Offline {
                 pubkey,
                 fee_payer: None,
@@ -384,6 +390,7 @@ impl WalletRecord {
             tags: BTreeSet::new(),
             source: None,
             offered: true,
+            refill_fees: false,
             kind: WalletKind::Hardware {
                 vendor,
                 pubkey,
@@ -408,6 +415,7 @@ impl WalletRecord {
             tags: BTreeSet::new(),
             source: None,
             offered: true,
+            refill_fees: false,
             kind: WalletKind::Keypair {
                 secret_seed: SecretBytes(secret_seed.to_vec()),
                 pubkey,
@@ -436,6 +444,7 @@ impl WalletRecord {
             tags: BTreeSet::new(),
             source: None,
             offered: true,
+            refill_fees: false,
             kind: WalletKind::Seed {
                 mnemonic: SecretString(mnemonic.into()),
                 passphrase,
@@ -458,6 +467,7 @@ impl WalletRecord {
             tags: BTreeSet::new(),
             source: None,
             offered: true,
+            refill_fees: false,
             kind: WalletKind::Programmatic {
                 protocol: Protocol::Ed25519Signer {
                     authority,
@@ -483,6 +493,7 @@ impl WalletRecord {
             tags: BTreeSet::new(),
             source: None,
             offered: true,
+            refill_fees: false,
             kind: WalletKind::Programmatic {
                 protocol: Protocol::Vector {
                     scheme,
@@ -512,6 +523,7 @@ impl WalletRecord {
             tags: BTreeSet::new(),
             source: None,
             offered: true,
+            refill_fees: false,
             kind: WalletKind::Squads {
                 program: squad.program,
                 multisig: squad.address,

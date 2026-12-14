@@ -22,7 +22,7 @@ fn expiry_of(wire: &[u8]) -> Option<u64> {
 
 /// A Vector wallet whose key is on another device, paid for by the desk's
 /// hot wallet: its id, its address (the system PDA) and its account.
-fn add_vector(d: &mut Desk, key: &KeypairSigner) -> (WalletId, Pubkey, Pubkey) {
+pub(super) fn add_vector(d: &mut Desk, key: &KeypairSigner) -> (WalletId, Pubkey, Pubkey) {
     let mut wallet = WalletRecord::vector(
         "Quantum",
         SchemeId::Ed25519,
@@ -57,7 +57,7 @@ fn account_data(scheme: SchemeId, first: &[u8], current: &[u8], nonce: [u8; 32])
 
 /// The account of `key` (as its holder has it) as the program writes it,
 /// at `nonce`.
-fn vector_account(key: &[u8], scheme: SchemeId, nonce: [u8; 32]) -> RawAccount {
+pub(super) fn vector_account(key: &[u8], scheme: SchemeId, nonce: [u8; 32]) -> RawAccount {
     let identity = identity(scheme, key).unwrap();
     account_data(scheme, &identity, &identity, nonce)
 }

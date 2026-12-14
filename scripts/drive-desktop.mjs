@@ -16,7 +16,12 @@
 // folded, at desktop and phone width (`other-paths-*.png`). `sub-accounts`
 // adds the same account, then sub-accounts through the dialog that names
 // them, removes an empty one, and shows that one with a wallet is not
-// removable (`sub-accounts-*.png`). See "Driving the desktop app" in
+// removable (`sub-accounts-*.png`). `fee-refill` adds the same account's
+// Ed25519 key and its programmatic signer, ticks "Refill the fees it pays"
+// in the key's Settings and shoots them, at desktop and phone width; with
+// DRIVE_RPC (a local validator that runs the signer program) it creates the
+// signer's nonce account, sends from the signer, and shoots Review and Sign
+// with the refill (`fee-refill-*.png`). See "Driving the desktop app" in
 // AGENTS.md.
 //
 //   cargo build -p airlock -p bridge-host
@@ -391,7 +396,7 @@ const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts", "offered"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts", "offered", "fee-refill"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -2382,6 +2387,214 @@ const offeredScreen = async () => {
   console.log("offered: offered-wallets-after.png, offered-settings-before.png, offered-picker-before.png, offered-request-before.png, offered-settings-after.png, offered-picker-after.png, offered-request-after.png, offered-picker-none.png, offered-request-none.png");
 };
 
+// ---- fee-refill: a fee payer refilled by the wallet it pays for (D29) ----
+
+// What the scenario reads, beside WALLETS and VECTOR. The pull requests that
+// change them change this table.
+const REFILL = {
+  ed25519: "Ed25519", // the account's key's chip
+  tick: ".fee-refill input[type=checkbox]",
+  saveSettings: "Save",
+  createNonce: "Create nonce account", // in the signer's Settings
+  send: "Send", // a row's
+  to: "To",
+  amount: "Amount",
+  review: "Review and Sign",
+  reviewed: "Signatures", // a heading of Review and Sign, once it is built
+  refill: ".ix-refill", // the line over the refill
+};
+
+const feeRefillScreen = async () => {
+  const t = JSON.stringify({ ...VECTOR, ...WALLETS, ...REFILL, settingsOf: undefined });
+  const pre = `
+    const t = ${t};
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    const account = () => document.querySelector(t.account);
+    const own = (row) => [...(row?.querySelectorAll('button') ?? [])].filter((b) => b.closest(t.row) === row);
+    // A wallet's line by its first chip, which may go by several names.
+    const rowOf = (chip) => [...(account()?.querySelectorAll(t.row) ?? [])].find((r) => [].concat(chip).includes(r.querySelector(t.rowKind)?.innerText.trim()));
+    const addressOf = (chip) => rowOf(chip)?.querySelector('.addr-full code')?.innerText.trim();
+    const nav = (name) => [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === name);
+  `;
+  const step = async (name, body, fatal = true) => {
+    const got = await run(`${pre} ${body}`);
+    console.log(`fee-refill ${name}: ${got}`);
+    if (!String(got).startsWith("ok")) {
+      await shotPage(join(out, `fee-refill-failed-${name}.png`));
+      if (fatal) stop(1);
+    }
+    return String(got).startsWith("ok");
+  };
+  const clip = async (selector, file) => {
+    const rect = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && { x: Math.max(0, Math.floor(r.x) - 8), y: Math.max(0, Math.floor(r.y) - 8), width: Math.ceil(r.width) + 16, height: Math.ceil(r.height) + 16 }; })()`);
+    if (rect) writeFileSync(join(out, file), await capture(rect));
+    else console.error(`fee-refill: nothing at ${selector} for ${file}`);
+  };
+  await resize(VIEW);
+  // A validator on local ports, when given: the transfer then reaches Review.
+  if (rpcUrl) {
+    await step("rpc", `
+      nav(t.settingsNav)?.click();
+      const select = await until(() => [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === t.customRpc)));
+      if (!select) return 'no cluster select';
+      select.value = t.customRpc;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      const url = await until(() => field(t.rpcUrl)?.querySelector('input'));
+      if (!url) return 'no ' + t.rpcUrl + ' field';
+      type(url, ${JSON.stringify(rpcUrl ?? "")});
+      await w(300);
+      button(t.useRpc)?.click();
+      await w(2000);
+      return 'ok';
+    `);
+  }
+  // The account of the public test phrase, number 0: its Ed25519 key.
+  await step("account", `
+    nav(t.nav)?.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog';
+    button(t.existing, dialog)?.click();
+    await w(300);
+    button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+    if (!await until(() => first(t.phrase, dialog)?.querySelector('textarea'))) return 'no seed form';
+    type(first(t.label, dialog).querySelector('input'), 'Seed');
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 1 && b; });
+    if (!boxes) return 'no derived accounts';
+    if (!boxes[0].checked) boxes[0].click();
+    await w(300);
+    t.save.map((n) => button(n, dialog)).find(Boolean).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open';
+    await w(1000);
+    await until(() => !document.body.innerText.includes(t.reading), 120000);
+    return rowOf(t.ed25519) ? 'ok' : 'no ' + t.ed25519 + ' row';
+  `);
+  // Its programmatic signer, from the account's +, which its key pays for.
+  await step("signer", `
+    const plus = account().querySelector(t.accountHead + ' ' + t.plus);
+    plus?.click();
+    const kind = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => t.signer.includes(k.querySelector(t.kindName)?.innerText.trim()) && !k.disabled));
+    if (!kind) return 'no ' + t.signer[0] + ' in the + menu';
+    kind.click();
+    if (!await until(() => rowOf(t.signer), 30000)) return 'not added';
+    await w(1500);
+    return 'ok';
+  `);
+  await clip(WALLETS.account, "fee-refill-account.png");
+  // The Ed25519 wallet's Settings, with the tick off, then on, then saved.
+  const ticked = await step("settings", `
+    const gear = await until(() => own(rowOf(t.ed25519)).find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Settings of') && visible(b)), 5000);
+    if (!gear) return 'no Settings on the ' + t.ed25519 + ' row: ' + own(rowOf(t.ed25519)).map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()).join(' | ');
+    gear.click();
+    if (!await until(() => document.querySelector('.wallet-dialog'))) return 'no dialog';
+    await w(800);
+    return document.querySelector(t.tick) ? 'ok' : 'no tick: ' + document.querySelector('.wallet-dialog').innerText.replace(/\\s+/g, ' ');
+  `, false);
+  if (ticked) {
+    await shotPage(join(out, "fee-refill-settings-off.png"));
+    await step("tick", `document.querySelector(t.tick).click(); await w(500); return document.querySelector(t.tick).checked ? 'ok' : 'not ticked';`);
+    await shotPage(join(out, "fee-refill-settings.png"));
+    // The phone's copy is made from the page's HTML, which holds a box's
+    // ticking only as an attribute.
+    await evaluate(`(() => { document.querySelector(${JSON.stringify(REFILL.tick)})?.setAttribute('checked', ''); return 1; })()`);
+    await phoneShot(".modal-backdrop", "fee-refill-settings-phone.png");
+    await step("save", `
+      button(t.saveSettings, document.querySelector('.wallet-dialog')).click();
+      if (!await until(() => !document.querySelector('.wallet-dialog'))) return 'dialog stayed open: ' + (document.querySelector('.wallet-dialog .error')?.innerText ?? '');
+      await w(500);
+      const gear = own(rowOf(t.ed25519)).find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Settings of'));
+      gear.click();
+      if (!await until(() => document.querySelector(t.tick))) return 'no tick on opening again';
+      const kept = document.querySelector(t.tick).checked;
+      button(t.cancel, document.querySelector('.wallet-dialog'))?.click();
+      await w(400);
+      return kept ? 'ok: kept' : 'not kept';
+    `);
+  }
+  if (!rpcUrl) {
+    console.log("fee-refill: Review not driven (no DRIVE_RPC: the signer has no nonce account and nothing is funded)");
+    console.log("fee-refill: fee-refill-account.png, fee-refill-settings-off.png, fee-refill-settings.png, fee-refill-settings-phone.png");
+    return;
+  }
+  const addresses = await run(`${pre} return { key: addressOf(t.ed25519), signer: addressOf(t.signer) };`);
+  console.log(`fee-refill addresses: ${JSON.stringify(addresses)}`);
+  if (!addresses?.key || !addresses?.signer) stop(1);
+  if (!(await airdrop(addresses.key, 5)) || !(await airdrop(addresses.signer, 1))) {
+    console.error(`fee-refill: no airdrop from ${rpcUrl}`);
+    stop(1);
+  }
+  // The signer's nonce account, paid for by the key, signed and sent.
+  await step("nonce", `
+    nav(t.walletsNav)?.click();
+    await w(1000);
+    const gear = await until(() => own(rowOf(t.signer)).find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Settings of') && visible(b)));
+    if (!gear) return 'no Settings on the signer';
+    gear.click();
+    const create = await until(() => document.querySelector('.wallet-dialog') && button(t.createNonce, document.querySelector('.wallet-dialog')), 20000);
+    if (!create) return 'no ' + t.createNonce;
+    create.click();
+    if (!await until(() => !document.querySelector('.wallet-dialog'), 30000)) return 'dialog stayed open: ' + (document.querySelector('.wallet-dialog .error')?.innerText ?? '');
+    await w(2000);
+    return 'ok';
+  `);
+  const sent = await run(`
+    const t = ${JSON.stringify(VECTOR)};
+    const done = async () => {
+      if (!await until(() => document.body.innerText.includes(t.landed) || document.body.innerText.includes('It did not land'), 60000)) return 'no outcome';
+      if (!document.body.innerText.includes(t.landed)) return document.querySelector('.submit-progress')?.innerText ?? 'did not land';
+      await w(1000);
+      return 'ok';
+    };
+    for (let i = 0; i < 40; i++) {
+      if (document.querySelector('.submit-progress')) return await done();
+      const enabled = [...document.querySelectorAll('button')].filter((b) => visible(b) && !b.disabled && !b.closest('nav'));
+      const submit = enabled.find((b) => b.innerText.trim() === t.submit);
+      const sign = enabled.find((b) => /^Sign( transaction| authorization)?( and submit)?( \\(\\d+\\))?$/.test(b.innerText.trim()));
+      (submit ?? sign)?.click();
+      await w(1500);
+    }
+    return 'not sent: ' + buttons();
+  `);
+  console.log(`fee-refill nonce sent: ${sent}`);
+  if (sent !== "ok") {
+    await shotPage(join(out, "fee-refill-failed-nonce.png"));
+    stop(1);
+  }
+  // Send from the signer to Main: Review and Sign rebuilds it, refill and all.
+  await step("send", `
+    nav(t.walletsNav)?.click();
+    await w(1500);
+    const send = await until(() => own(rowOf(t.signer)).find((b) => b.innerText.trim() === t.send && visible(b) && !b.disabled), 20000);
+    if (!send) return 'no ' + t.send + ' on the signer: ' + own(rowOf(t.signer)).map((b) => b.innerText.trim()).join(' | ');
+    send.click();
+    const to = await until(() => modal() && field(t.to, modal())?.querySelector('input'), 20000);
+    if (!to) return 'no ' + t.to + ' field';
+    type(to, ${JSON.stringify(b58encode(payer))});
+    await w(500);
+    to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    to.blur();
+    await w(500);
+    const amount = field(t.amount, modal())?.querySelector('input');
+    type(amount, '0.01');
+    await w(500);
+    button(t.review, modal())?.click();
+    if (!await until(() => document.body.innerText.includes(t.reviewed), 60000)) return 'not on Review: ' + (modal()?.querySelector('.error')?.innerText ?? buttons());
+    await until(() => !document.body.innerText.includes('Looking for the IDLs'), 30000);
+    await w(2500);
+    return 'ok';
+  `);
+  // The nonce account's toast, out of the way.
+  await evaluate(`(() => { for (const b of document.querySelectorAll('.toast-host button[aria-label="Dismiss"]')) b.click(); const s = document.querySelector('.scroll, main, section.page'); if (s) s.scrollTop = 0; return 1; })()`);
+  await sleep(500);
+  await shotPage(join(out, "fee-refill-review.png"));
+  const shown = await run(`${pre} const r = document.querySelector(t.refill); if (!r) return 'no refill line'; r.closest('.ix-card')?.scrollIntoView({ block: 'center' }); await w(800); return 'ok: ' + r.innerText.replace(/\\s+/g, ' ');`);
+  console.log(`fee-refill refill: ${shown}`);
+  await shotPage(join(out, "fee-refill-review-refill.png"));
+  console.log("fee-refill: fee-refill-account.png, fee-refill-settings-off.png, fee-refill-settings.png, fee-refill-settings-phone.png, fee-refill-review.png, fee-refill-review-refill.png");
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) {
     await walletsScreen();
@@ -2391,6 +2604,7 @@ if (!signing.length) {
   if (chosen.includes("vector-close")) await vectorCloseScreen();
   if (chosen.includes("other-paths")) await otherPathsScreen();
   if (chosen.includes("sub-accounts")) await subAccountsScreen();
+  if (chosen.includes("fee-refill")) await feeRefillScreen();
   // `offered` sends its requests through bridge-host, started below.
   if (!chosen.includes("offered")) stop(0);
 }

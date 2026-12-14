@@ -25,6 +25,7 @@ fn wallet(n: u8, class: WalletClass, contract: Option<WalletKind>) -> WalletSumm
         on_device: None,
         device: None,
         offered: true,
+        refill_fees: false,
     }
 }
 

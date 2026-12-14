@@ -210,8 +210,24 @@ impl DecodedTx {
 
     /// The most this transaction costs its fee payer in fees: the base fee
     /// for each signature plus the priority fee.
+    ///
+    /// The signatures are the transaction's own and those its Ed25519,
+    /// secp256k1 and secp256r1 precompile instructions check, which the
+    /// chain charges for alike. Each such instruction says how many it
+    /// checks in its first byte.
     pub fn fee_lamports(&self) -> u64 {
+        let precompiled: u64 = self
+            .instructions
+            .iter()
+            .filter(|ix| {
+                ix.program_id == solana_sdk_ids::ed25519_program::ID
+                    || ix.program_id == solana_sdk_ids::secp256k1_program::ID
+                    || ix.program_id == solana_sdk_ids::secp256r1_program::ID
+            })
+            .map(|ix| u64::from(ix.data.first().copied().unwrap_or(0)))
+            .sum();
         (self.signers.len() as u64)
+            .saturating_add(precompiled)
             .saturating_mul(LAMPORTS_PER_SIGNATURE)
             .saturating_add(self.budget.priority_fee.unwrap_or(0))
     }

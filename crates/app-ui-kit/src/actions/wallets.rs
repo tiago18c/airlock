@@ -548,6 +548,7 @@ mod tests {
             on_device: None,
             device: None,
             offered: true,
+            refill_fees: false,
         }
     }
 
