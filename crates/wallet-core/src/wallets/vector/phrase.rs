@@ -79,8 +79,13 @@ use sha2::Sha512;
 use zeroize::{Zeroize, Zeroizing};
 
 /// How many keys past the one a record holds are tried when looking for
-/// the key an account holds.
-pub const PHRASE_SEARCH_AHEAD: u32 = 64;
+/// the key an account holds. The search stops at the key it finds, so a
+/// key `n` past costs `n` keys made, whatever the bound: the bound is what
+/// a key the phrase never made costs before it is refused. An XMSS key
+/// takes about 40 ms to make in a release build on a desktop (2.4 s in a
+/// debug build), so 256 is some ten seconds there, and every key an account
+/// can reach by rotating 256 times: 64,000 signatures and more.
+pub const PHRASE_SEARCH_AHEAD: u32 = 256;
 
 /// The wallet the phrase functions make a phrase's keys under: sub-account 0.
 const WALLET: u32 = 0;
