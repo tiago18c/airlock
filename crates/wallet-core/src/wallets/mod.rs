@@ -18,6 +18,7 @@ pub mod relay;
 pub(crate) mod roster;
 pub(crate) mod route;
 pub(crate) mod seed_ops;
+pub mod seed_status;
 pub(crate) mod seeds;
 pub mod shared_keys;
 pub mod squads;
