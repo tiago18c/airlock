@@ -2,6 +2,7 @@
 //! number 0, and each sub-account as a card of its own inside it.
 
 use super::dialogs::{DefaultModal, NameModal, RemoveSeedModal};
+use super::init_ask::InitAskModal;
 use super::key_row::VectorAskModal;
 use super::number::{AddMenu, NumberItems, NumberWork};
 use super::other_paths::OtherPathsItem;
@@ -42,6 +43,8 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
         + account.other.wallets.len();
     let adding_sub = (work.adding)().get(&(seed, 0)) == Some(&Adding::Sub);
     let asked = (work.asked)().filter(|ask| ask.seed == seed);
+    // One dialog at a time: a setup asked about waits for the key's dialog.
+    let init = (work.init)().filter(|ask| ask.seed == seed && asked.is_none());
     let error = (work.errors)().get(&(seed, u32::MAX)).cloned();
     let choose_default = own.as_ref().is_some_and(|own| own.default_choices() > 1);
 
@@ -173,6 +176,9 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
         AddSubModal { seed, number: add_sub_number }
         if let Some(ask) = asked {
             VectorAskModal { ask }
+        }
+        if let Some(ask) = init {
+            InitAskModal { key: "{ask.wallet}", ask }
         }
         if export_open() {
             SeedKeysExportModal {

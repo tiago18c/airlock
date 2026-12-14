@@ -68,7 +68,7 @@ impl VectorReads {
         }
     }
 
-    fn again(mut self) {
+    pub(in crate::ui) fn again(mut self) {
         self.turn += 1;
     }
 }

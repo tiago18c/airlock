@@ -32,6 +32,7 @@ use wallet_flows::seeds::{KindStatus, VectorState};
 
 mod account;
 mod dialogs;
+mod init_ask;
 pub(in crate::ui) mod key_row;
 mod number;
 mod other_paths;
@@ -43,6 +44,11 @@ pub(in crate::ui) use account::AccountEntry;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod init_ask_tests;
+
+pub(in crate::ui) use init_ask::InitAsk;
 
 /// What holds an entry of the list, as its chip names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1043,6 +1049,9 @@ pub(in crate::ui) struct SeedWork {
     /// A post-quantum key just added while Vector wallets are offered,
     /// whose Vector wallet is asked about.
     pub asked: Signal<Option<KeyAsk>>,
+    /// A signer or Vector wallet just added, whose setup on chain is asked
+    /// about (D30). A newer one takes the place of one still open.
+    pub init: Signal<Option<InitAsk>>,
 }
 
 /// What is under way at a number.
@@ -1073,12 +1082,14 @@ impl SeedWork {
         let adding = use_signal(HashMap::new);
         let errors = use_signal(HashMap::new);
         let asked = use_signal(|| None);
+        let init = use_signal(|| None);
         use_context_provider(|| SeedWork {
             statuses,
             reading,
             adding,
             errors,
             asked,
+            init,
         })
     }
 
@@ -1141,6 +1152,14 @@ impl SeedWork {
     pub(in crate::ui) fn ask(self, ask: Option<KeyAsk>) {
         let mut asked = self.asked;
         if let Ok(mut now) = asked.try_write() {
+            *now = ask;
+        };
+    }
+
+    /// Ask whether to set up a wallet just added, or stop asking.
+    pub(in crate::ui) fn ask_init(self, ask: Option<InitAsk>) {
+        let mut init = self.init;
+        if let Ok(mut now) = init.try_write() {
             *now = ask;
         };
     }
