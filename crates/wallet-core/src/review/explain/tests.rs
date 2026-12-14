@@ -3480,4 +3480,18 @@ fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() 
     // creation's first step.
     let alone = plan(None, 1).remove(0);
     assert_eq!(intents(alone), ["Create vector (step 1 of 13)"]);
+    // A transaction made by hand with more calls than create one: the
+    // first with the key, then fourteen more. No step past the thirteenth
+    // is claimed: each is counted within the transaction.
+    let mut crafted = plan(None, 2).remove(0);
+    let more = crafted[1].clone();
+    crafted.extend(std::iter::repeat_n(more, 13));
+    let said = intents(crafted);
+    assert_eq!(said.len(), 15);
+    assert_eq!(said[0], "Create vector (call 1 of 15 in this transaction)");
+    assert_eq!(
+        said[14],
+        "Create vector (call 15 of 15 in this transaction)"
+    );
+    assert!(said.iter().all(|it| !it.contains(" of 13")), "{said:?}");
 }

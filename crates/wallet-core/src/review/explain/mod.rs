@@ -487,6 +487,8 @@ fn explain_one(
 ///   length the instructions do not say: its calls are counted within this
 ///   transaction ("call 2 of 3 in this transaction"), and a lone one "goes on
 ///   with its creation". No total of the creation is claimed.
+/// - One with more calls for the account than create one, which no plan
+///   makes, is counted within the transaction too: no step past the last.
 fn number_initialize_steps(instructions: &mut [ExplainedIx]) {
     let initialize_of = |ix: &ExplainedIx| {
         (ix.program_id == PROGRAM_ID && ix.data.first() == Some(&INITIALIZE_DISCRIMINATOR))
@@ -515,12 +517,15 @@ fn number_initialize_steps(instructions: &mut [ExplainedIx]) {
         let place = mine.iter().position(|index| *index == at).unwrap_or(0) + 1;
         let starts = calls[mine[0]].is_some_and(|(_, _, key)| key);
         let whole = scheme.map(crate::wallets::vector::SchemeId::initialize_count);
+        // A transaction with more calls than create one (made by hand) is
+        // not numbered against the creation: no step past its last.
         let words = match (starts, whole) {
-            (true, Some(whole)) if whole > 1 => format!(" (step {place} of {whole})"),
-            (true, Some(_)) => continue,
+            (true, Some(whole)) if whole > 1 && count <= whole => {
+                format!(" (step {place} of {whole})")
+            }
             (_, _) if count > 1 => format!(" (call {place} of {count} in this transaction)"),
             (false, _) => " (goes on with its creation)".to_string(),
-            (true, None) => continue,
+            (true, _) => continue,
         };
         let Some(idl) = ix.idl.as_mut() else {
             continue;
