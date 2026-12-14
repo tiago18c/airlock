@@ -1,6 +1,7 @@
 //! Add-wallet form: a programmatic signer.
 
 use super::*;
+use wallet_core::{SeedId, SeedKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum AuthoritySource {
@@ -10,6 +11,9 @@ pub(in crate::ui) enum AuthoritySource {
     Wallet,
     /// A key kept on another device, by its address.
     Elsewhere,
+    /// The key of an account of this vault, at one of its numbers. Nothing
+    /// is typed: the session makes it from the account.
+    Account,
 }
 
 /// Add-wallet form: a programmatic signer. When `creating`, its authority is
@@ -34,8 +38,20 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let mut pasted = use_signal(String::new);
     let mut fee_payer = use_signal(|| None::<WalletId>);
     let mut error = use_signal(|| None::<String>);
+    let seed = use_signal(|| None::<SeedId>);
+    let sub = use_signal(|| 0u32);
+    let mut busy = use_signal(|| false);
+    let accounts_here = !session.seeds_here().is_empty();
+    let pick = (source() == AuthoritySource::Account)
+        .then(|| account_pick(session, seed(), sub()))
+        .flatten();
+    let signer_here = pick.as_ref().is_some_and(|pick| pick.has(SeedKind::Signer));
 
     let authority_preview = match source() {
+        AuthoritySource::Account => pick
+            .as_ref()
+            .and_then(|pick| pick.open.as_ref())
+            .map(|open| open.ed25519),
         AuthoritySource::NewKey => None,
         AuthoritySource::Wallet => existing()
             .and_then(|id| key_wallets.iter().find(|wallet| wallet.id == id))
@@ -47,6 +63,47 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
 
     let save = move |_| {
         error.set(None);
+        if busy() {
+            return;
+        }
+        if source() == AuthoritySource::Account {
+            let Some(pick) = account_pick(session, seed(), sub()) else {
+                error.set(Some("Choose an account.".into()));
+                return;
+            };
+            let kind = SeedKind::Signer;
+            if pick.has(kind) {
+                error.set(Some("This number already has its signer.".into()));
+                return;
+            }
+            let typed = label().trim().to_string();
+            let name = if typed.is_empty() {
+                pick.default_label(kind)
+            } else {
+                typed
+            };
+            let payer = fee_payer();
+            busy.set(true);
+            spawn(async move {
+                let added = session.open_kind(pick.seed, pick.sub, kind, &name).await;
+                busy.set(false);
+                match added {
+                    Ok(ids) => {
+                        // The signer is added last, after its Key.
+                        if let Some(id) = ids.last().copied() {
+                            if payer.is_some() {
+                                let _ = session.update_wallet(id, |kind| kind.set_fee_payer(payer));
+                            }
+                            let _ = session.select_wallet(id);
+                        }
+                        on_done.call(());
+                        crate::actions::network::start_refresh(session);
+                    }
+                    Err(err) => error.set(Some(err.to_string())),
+                }
+            });
+            return;
+        }
         let name = label().trim().to_string();
         if name.is_empty() {
             error.set(Some("Label is required.".into()));
@@ -86,6 +143,7 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     }
                 }
             }
+            AuthoritySource::Account => return,
             AuthoritySource::Elsewhere => match Pubkey::from_str(pasted().trim()) {
                 // A wallet already here for that key is the one to sign through.
                 Ok(authority) => (
@@ -118,7 +176,7 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
         label { "Label"
             input {
                 r#type: "text",
-                placeholder: "Cold signer",
+                placeholder: pick.as_ref().map(|pick| pick.default_label(SeedKind::Signer)).unwrap_or_else(|| "Cold signer".into()),
                 value: "{label}",
                 oninput: move |evt| label.set(evt.value()),
             }
@@ -129,8 +187,10 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     source.set(match evt.value().as_str() {
                         "new" => AuthoritySource::NewKey,
                         "elsewhere" => AuthoritySource::Elsewhere,
+                        "account" => AuthoritySource::Account,
                         _ => AuthoritySource::Wallet,
                     });
+                    error.set(None);
                 },
                 if creating {
                     option { value: "new", selected: source() == AuthoritySource::NewKey,
@@ -143,6 +203,34 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 if !creating {
                     option { value: "elsewhere", selected: source() == AuthoritySource::Elsewhere,
                         "A key kept on another device, by address"
+                    }
+                }
+                if accounts_here {
+                    option { value: "account", selected: source() == AuthoritySource::Account,
+                        "An account of this vault"
+                    }
+                }
+            }
+        }
+        if source() == AuthoritySource::Account {
+            AccountSource { seed, sub }
+            if let Some(pick) = pick.as_ref() {
+                if signer_here {
+                    p { class: "note",
+                        "This number already has its signer. Choose another number, or New sub-account."
+                    }
+                } else if pick.adds_key(SeedKind::Signer) {
+                    p { class: "muted",
+                        "Its key is added too, as the hot wallet {pick.default_label(SeedKind::Key)}. It is the signer's authority."
+                    }
+                } else {
+                    p { class: "muted",
+                        "The number's key, already here, is the signer's authority."
+                    }
+                }
+                if pick.open.is_none() {
+                    p { class: "hint",
+                        "The sub-account's key is made when you add the signer, and its address shown then."
                     }
                 }
             }
@@ -176,7 +264,11 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
             label: "Pays fees (optional)",
             options: payer_wallets.clone(),
             selected: fee_payer(),
-            none_label: if source() == AuthoritySource::NewKey { "The new key" } else { "The authority key, if it is on this device" },
+            none_label: match source() {
+                AuthoritySource::NewKey => "The new key",
+                AuthoritySource::Account => "The number's key",
+                AuthoritySource::Wallet | AuthoritySource::Elsewhere => "The authority key, if it is on this device",
+            },
             on_change: move |id| fee_payer.set(id),
         }
         if let Some(address) = address_preview {
@@ -192,9 +284,15 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
             p { class: "error", "{err}" }
         }
         div { class: "btn-row",
-            button { class: "ghost", onclick: move |_| on_done.call(()), "Cancel" }
-            button { class: "primary", onclick: save,
-                if creating { "Create programmatic signer" } else { "Add programmatic signer" }
+            button { class: "ghost", disabled: busy(), onclick: move |_| on_done.call(()), "Cancel" }
+            button { class: "primary", onclick: save, disabled: busy() || signer_here,
+                if busy() {
+                    "Adding…"
+                } else if creating {
+                    "Create programmatic signer"
+                } else {
+                    "Add programmatic signer"
+                }
             }
         }
     }

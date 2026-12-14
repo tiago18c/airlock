@@ -81,6 +81,9 @@ mod stores;
 mod vault;
 mod wallets;
 
+/// The session's test window, for the forms' tests.
+#[cfg(test)]
+pub(in crate::state) use vault::tests::Window;
 pub use vault::UnlockRequest;
 pub use wallet_core::WalletSummary;
 pub use wallets::AddedSeed;

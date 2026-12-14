@@ -1021,6 +1021,12 @@ impl Session {
         (1..=u32::MAX).find(|index| account.sub(*index).is_none())
     }
 
+    /// The accounts whose seed is on this device, so that wallets are made
+    /// from them here. None while the vault is locked.
+    pub fn seeds_here(&self) -> Vec<SeedId> {
+        (self.wallets)().seeds_held.clone()
+    }
+
     /// The sub-account `sub` of the account as it is kept, locked or not.
     pub fn seed_sub(&self, seed: SeedId, sub: u32) -> Option<wallet_core::SubAccount> {
         (self.wallets)()

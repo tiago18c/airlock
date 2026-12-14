@@ -6,7 +6,7 @@ use wallet_core::vector::{
     phrase_key, scheme_offered, signs_here, wallet_address, SchemeId, MLDSA44_SCRATCH_LEN,
     PROGRAM_ID,
 };
-use wallet_core::{format_sol, group_thousands, Authority, SecretBytes};
+use wallet_core::{format_sol, group_thousands, Authority, SecretBytes, SeedId, SeedKind};
 use zeroize::Zeroize;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,6 +19,9 @@ enum AuthoritySource {
     Elsewhere,
     /// A wallet made before, typed in again from its recovery phrase.
     Phrase,
+    /// The key of an account of this vault, at one of its numbers. Nothing
+    /// is typed: the session makes it from the account.
+    Account,
 }
 
 /// Whether `scheme`'s keys made here come from a recovery phrase.
@@ -72,13 +75,36 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             first_key(&typed_phrase.read(), scheme())
         }
         AuthoritySource::Phrase => None,
-        AuthoritySource::NewKey | AuthoritySource::Wallet | AuthoritySource::Elsewhere => None,
+        AuthoritySource::NewKey
+        | AuthoritySource::Wallet
+        | AuthoritySource::Elsewhere
+        | AuthoritySource::Account => None,
     });
     let mut fee_payer = use_signal(|| None::<WalletId>);
     let mut error = use_signal(|| None::<String>);
     let mut rent = use_signal(|| None::<wallet_flows::vector::InitializeCost>);
     let network = crate::state::use_network();
     let scratch_len = group_thousands(&MLDSA44_SCRATCH_LEN.to_string());
+    let seed = use_signal(|| None::<SeedId>);
+    let sub = use_signal(|| 0u32);
+    let mut busy = use_signal(|| false);
+    // An account offers what it makes, and this build keeps the key of.
+    let from_account = |scheme: SchemeId| account_makes(scheme) && signs_here(scheme);
+    let accounts_here = !session.seeds_here().is_empty();
+    let pick = (source() == AuthoritySource::Account)
+        .then(|| account_pick(session, seed(), sub()))
+        .flatten();
+    let kind = SeedKind::Vector { scheme: scheme() };
+    // What the number has of the scheme chosen, as a reason not to add it.
+    let unavailable = pick.as_ref().and_then(|pick| {
+        if pick.has(kind) {
+            Some("This number already has this wallet. Choose another scheme or number.")
+        } else if pick.closed(kind) {
+            Some("This wallet was closed at this number, and its key is not used again. Choose New sub-account for a new one.")
+        } else {
+            None
+        }
+    });
 
     // Rent for the chosen scheme, when a node can say.
     use_effect(move || {
@@ -107,10 +133,20 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             .map(|pubkey| pubkey.to_bytes().to_vec()),
         AuthoritySource::Elsewhere => parse_public_key(scheme(), &pasted()).ok(),
         AuthoritySource::NewKey | AuthoritySource::Phrase => phrase_key_preview(),
+        // The keys the number keeps: none is made here.
+        AuthoritySource::Account => {
+            pick.as_ref()
+                .and_then(|pick| pick.open.as_ref())
+                .and_then(|open| match scheme() {
+                    SchemeId::Ed25519 => Some(open.ed25519.to_bytes().to_vec()),
+                    other => open.vector_key(other).map(<[u8]>::to_vec),
+                })
+        }
     };
     // An ML-DSA-44 address takes a moment (its key is prepared first), so it
     // is made once per key rather than on every keystroke elsewhere.
     let chosen_scheme = scheme();
+    let key_known = key_preview.is_some();
     let address_preview = use_memo(use_reactive!(|(chosen_scheme, key_preview)| {
         key_preview
             .as_ref()
@@ -127,12 +163,59 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
 
     let save = move |_| {
         error.set(None);
+        if busy() {
+            return;
+        }
+        let chosen = scheme();
+        if source() == AuthoritySource::Account {
+            let Some(pick) = account_pick(session, seed(), sub()) else {
+                error.set(Some("Choose an account.".into()));
+                return;
+            };
+            let kind = SeedKind::Vector { scheme: chosen };
+            if !scheme_offered(chosen) || !from_account(chosen) {
+                error.set(Some(format!(
+                    "An account makes no {} wallet here.",
+                    chosen.label()
+                )));
+                return;
+            }
+            if pick.has(kind) || pick.closed(kind) {
+                return;
+            }
+            let typed = label().trim().to_string();
+            let name = if typed.is_empty() {
+                pick.default_label(kind)
+            } else {
+                typed
+            };
+            let payer = fee_payer();
+            busy.set(true);
+            spawn(async move {
+                let added = session.open_kind(pick.seed, pick.sub, kind, &name).await;
+                busy.set(false);
+                match added {
+                    Ok(ids) => {
+                        // The Vector wallet is added last, after its Key.
+                        if let Some(id) = ids.last().copied() {
+                            if payer.is_some() {
+                                let _ = session.update_wallet(id, |kind| kind.set_fee_payer(payer));
+                            }
+                            let _ = session.select_wallet(id);
+                        }
+                        on_done.call(());
+                        crate::actions::network::start_refresh(session);
+                    }
+                    Err(err) => error.set(Some(err.to_string())),
+                }
+            });
+            return;
+        }
         let name = label().trim().to_string();
         if name.is_empty() {
             error.set(Some("Label is required.".into()));
             return;
         }
-        let chosen = scheme();
         if !scheme_offered(chosen) {
             error.set(Some(format!("{} wallets are not offered.", chosen.label())));
             return;
@@ -171,7 +254,10 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 &typed_phrase(),
                 true,
             )),
-            AuthoritySource::NewKey | AuthoritySource::Wallet | AuthoritySource::Elsewhere => None,
+            AuthoritySource::NewKey
+            | AuthoritySource::Wallet
+            | AuthoritySource::Elsewhere
+            | AuthoritySource::Account => None,
         };
         if let Some(made) = made {
             let mut wallet = match made {
@@ -226,7 +312,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     }
                 }
             }
-            AuthoritySource::Phrase => return,
+            AuthoritySource::Phrase | AuthoritySource::Account => return,
             AuthoritySource::Elsewhere => match parse_public_key(chosen, &pasted()) {
                 Ok(key) => {
                     // An Ed25519 key that is a wallet here signs as that wallet.
@@ -268,7 +354,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         label { "Label"
             input {
                 r#type: "text",
-                placeholder: "Quantum",
+                placeholder: pick.as_ref().map(|pick| pick.default_label(kind)).unwrap_or_else(|| "Quantum".into()),
                 value: "{label}",
                 oninput: move |evt| label.set(evt.value()),
             }
@@ -278,7 +364,10 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 onchange: move |evt| {
                     if let Some(next) = SchemeId::ALL.iter().copied().find(|scheme| scheme.label() == evt.value()) {
                         scheme.set(next);
-                        if creating && signs_here(next) {
+                        error.set(None);
+                        if source() == AuthoritySource::Account && from_account(next) {
+                            // The account stays the source.
+                        } else if creating && signs_here(next) {
                             source.set(AuthoritySource::NewKey);
                         } else if next == SchemeId::Ed25519 {
                             source.set(AuthoritySource::Wallet);
@@ -287,11 +376,19 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                         }
                     }
                 },
-                for option in SchemeId::ALL.into_iter().filter(|option| scheme_offered(*option)) {
+                for option in SchemeId::ALL.into_iter().filter(|option| scheme_offered(*option)).filter(|option| source() != AuthoritySource::Account || from_account(*option)) {
                     option {
                         value: "{option.label()}",
                         selected: scheme() == option,
-                        if option == SchemeId::Falcon512 {
+                        disabled: pick.as_ref().is_some_and(|pick| {
+                            let kind = SeedKind::Vector { scheme: option };
+                            pick.has(kind) || pick.closed(kind)
+                        }),
+                        if pick.as_ref().is_some_and(|pick| pick.has(SeedKind::Vector { scheme: option })) {
+                            "{option.label()} — added at this number"
+                        } else if pick.as_ref().is_some_and(|pick| pick.closed(SeedKind::Vector { scheme: option })) {
+                            "{option.label()} — closed at this number"
+                        } else if option == SchemeId::Falcon512 {
                             "Falcon-512 (experimental)"
                         } else if option == SchemeId::Xmss {
                             "XMSS (one device only)"
@@ -330,8 +427,10 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                         "new" => AuthoritySource::NewKey,
                         "elsewhere" => AuthoritySource::Elsewhere,
                         "phrase" => AuthoritySource::Phrase,
+                        "account" => AuthoritySource::Account,
                         _ => AuthoritySource::Wallet,
                     });
+                    error.set(None);
                 },
                 if signs_here(scheme()) {
                     option {
@@ -361,6 +460,37 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     value: "elsewhere",
                     selected: source() == AuthoritySource::Elsewhere,
                     "A key kept on another device"
+                }
+                if accounts_here && from_account(scheme()) {
+                    option {
+                        value: "account",
+                        selected: source() == AuthoritySource::Account,
+                        "An account of this vault"
+                    }
+                }
+            }
+        }
+        if source() == AuthoritySource::Account {
+            AccountSource { seed, sub }
+            if let Some(pick) = pick.as_ref() {
+                if let Some(why) = unavailable {
+                    p { class: "note", "{why}" }
+                } else {
+                    if pick.adds_key(kind) {
+                        p { class: "muted",
+                            "Its key is added too, as the hot wallet {pick.default_label(SeedKind::Key)}. It signs for this account."
+                        }
+                    }
+                    if scheme() == SchemeId::Xmss && pick.xmss_restored {
+                        p { class: "note",
+                            "It comes in restored from its recovery phrase: this account's words were not made on this device, or its XMSS wallet was added here before, so a copy may have signed with its key. It signs nothing until it has moved to its next key: scan the account's state from the online device on Review and Sign, then press Rotate key."
+                        }
+                    }
+                    if !key_known {
+                        p { class: "hint",
+                            "The key is made when you add the wallet, and its address shown then. That takes a moment."
+                        }
+                    }
                 }
             }
         }
@@ -459,9 +589,16 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             p { class: "error", "{err}" }
         }
         div { class: "btn-row",
-            button { class: "ghost", onclick: move |_| on_done.call(()), "Cancel" }
+            button { class: "ghost", disabled: busy(), onclick: move |_| on_done.call(()), "Cancel" }
             button { class: "primary", onclick: save,
-                if creating { "Create Vector wallet" } else { "Add Vector wallet" }
+                disabled: busy() || (source() == AuthoritySource::Account && unavailable.is_some()),
+                if busy() {
+                    "Adding…"
+                } else if creating {
+                    "Create Vector wallet"
+                } else {
+                    "Add Vector wallet"
+                }
             }
         }
     }

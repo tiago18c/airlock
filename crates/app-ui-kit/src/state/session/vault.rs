@@ -168,7 +168,7 @@ pub(super) mod tests {
     }
 
     /// A window with a session on a core of its own, for the session's tests.
-    pub(in crate::state::session) struct Window {
+    pub(in crate::state) struct Window {
         pub kit: Kit,
         pub dom: VirtualDom,
         pub session: Session,
