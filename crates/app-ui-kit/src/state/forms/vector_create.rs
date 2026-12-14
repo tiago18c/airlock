@@ -18,13 +18,17 @@ pub struct VectorCreateRun {
     /// those that landed and those left as planned now.
     pub step: usize,
     pub of: usize,
-    /// The run began with the account part way created: it finishes the
-    /// account, and the transactions before it are not counted.
+    /// The run began with the account part way created, or the chain went
+    /// past what it sent: it finishes the account, and the transactions it
+    /// did not send are not counted.
     pub finishes: bool,
     pub flow: Option<u64>,
     /// The account's length the transaction on screen was built from, so
     /// the next is planned only once the node has it past that.
     pub from_len: Option<usize>,
+    /// The account's length once it lands: past that, a transaction the
+    /// run did not send landed too.
+    pub to_len: usize,
 }
 
 #[derive(Clone, Copy)]

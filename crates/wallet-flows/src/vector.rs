@@ -16,7 +16,7 @@ use wallet_core::token_plan::Held;
 use wallet_core::vector::{
     address, initialize_from_of, local_leaf_floor, moved, must_rotate, rotation as build_rotation,
     rotation_message, system_pda, unfinished_at, verify, xmss_next_key, LeafMarks, SchemeId,
-    VectorAccount, VectorError, VectorSigner, WalletAccount, HEAD_LEN, PROGRAM_ID,
+    VectorAccount, VectorError, VectorSigner, WalletAccount, HEADER_LEN, HEAD_LEN, PROGRAM_ID,
 };
 use wallet_core::{
     compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
@@ -336,11 +336,13 @@ pub fn transactions_left(scheme: SchemeId, len: Option<usize>) -> usize {
 }
 
 /// What a creation run sent so far ([`initialize_step`]): how many of its
-/// transactions landed, and whether it began with no account at all.
+/// transactions landed, whether it began with no account at all, and the
+/// account's length its last one left ([`InitializeStep::to_len`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SoFar {
     pub landed: usize,
     pub from_nothing: bool,
+    pub at: usize,
 }
 
 /// One transaction of the creation of a Vector account, ready for the Sign
@@ -350,18 +352,22 @@ pub struct SoFar {
 /// They are counted from where the run began: the ones it landed, and the
 /// ones left as planned now. Those that landed before it are not counted,
 /// since the account's length does not say how many there were: a run that
-/// began part way says it `finishes` the account.
+/// began part way says it `finishes` the account, and so does one the chain
+/// went past: a transaction it did not send landed too.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitializeStep {
     pub prepared: Prepared,
     pub step: usize,
     pub of: usize,
-    /// The run began with an account already part way created.
+    /// The run began with an account already part way created, or the
+    /// chain has more of it than the run sent.
     pub finishes: bool,
     pub height: u64,
     /// The account's length it was built from: `None` when there was none.
     /// Once it lands the chain has more ([`landed_past`]).
     pub from_len: Option<usize>,
+    /// The account's length once it lands.
+    pub to_len: usize,
 }
 
 /// The next transaction that creates the Vector account of `key` under
@@ -428,14 +434,26 @@ pub async fn initialize_step(
         per = 1;
         compiled = planned(per)?;
     }
+    let base = len.unwrap_or(HEADER_LEN + scheme.initial_key_len());
+    let plan = scheme.initialize_transactions_of(len, per);
+    let to_len = base
+        + scheme
+            .initialize_appends(len)
+            .iter()
+            .take(plan.first().copied().unwrap_or(0))
+            .sum::<usize>();
     let so_far = so_far.unwrap_or(SoFar {
         landed: 0,
         from_nothing: len.is_none(),
+        at: base,
     });
-    let left = scheme.initialize_transactions_of(len, per).len();
+    let left = plan.len();
     let step = so_far.landed + 1;
     let of = so_far.landed + left;
-    let finishes = !so_far.from_nothing;
+    // A transaction the run did not send landed as well (another device's,
+    // or the same step signed twice): the run counts only its own, so it
+    // finishes the account rather than create it.
+    let finishes = !so_far.from_nothing || len.is_some_and(|len| len > so_far.at);
     let verb = if finishes { "finish" } else { "create" };
     let wallet = system_pda(&account);
     let mut note = wallet_core::Phrase::default();
@@ -480,6 +498,7 @@ pub async fn initialize_step(
         finishes,
         height,
         from_len: len,
+        to_len,
     }))
 }
 
@@ -1239,9 +1258,10 @@ mod tests {
             }
             rpc.simulation = reply;
             // A run that sent the two before, from nothing.
-            let so_far = len.map(|_| SoFar {
+            let so_far = len.map(|len| SoFar {
                 landed: 2,
                 from_nothing: true,
+                at: len,
             });
             pollster::block_on(initialize_step(&rpc, payer, scheme, &key, so_far))
                 .unwrap()
@@ -1367,9 +1387,15 @@ mod tests {
                         .len();
                     calls += in_it;
                     sent += 1;
+                    assert_eq!(
+                        step.to_len,
+                        HEADER_LEN + key.len() + appends[..calls].iter().sum::<usize>(),
+                        "{case}"
+                    );
                     so_far = Some(SoFar {
                         landed: sent,
                         from_nothing: begin_after == 0,
+                        at: step.to_len,
                     });
                     let words = step.prepared.note.plain();
                     if calls == appends.len() {
@@ -1403,6 +1429,62 @@ mod tests {
                 assert_eq!(sent, expected, "{case}");
             }
         }
+    }
+
+    /// A run from nothing whose third transaction someone else lands (the
+    /// same step on another device, or signed twice): it counts its own
+    /// two and the three left, and says from then on that they finish the
+    /// account, not that five created it.
+    #[test]
+    fn a_run_the_chain_went_past_says_it_finishes_the_account() {
+        use wallet_core::vector::HEADER_LEN;
+        let (payer, scheme) = (pk(2), SchemeId::Mayo2);
+        let (key, _) = wallet_core::vector::new_held_key(scheme);
+        let account = address(&PROGRAM_ID, scheme, &key).unwrap();
+        let appends = scheme.initialize_appends(None);
+        let at = |calls: usize| HEADER_LEN + key.len() + appends[..calls].iter().sum::<usize>();
+        let step = |calls: usize, so_far: Option<SoFar>| {
+            let mut rpc = FakeRpc::default();
+            if calls > 0 {
+                rpc = rpc.with_account(account, unfinished_mayo2(&key, at(calls)));
+            }
+            pollster::block_on(initialize_step(&rpc, payer, scheme, &key, so_far))
+                .unwrap()
+                .unwrap()
+        };
+        let so_far = |landed: usize, step: &InitializeStep| {
+            Some(SoFar {
+                landed,
+                from_nothing: !step.finishes,
+                at: step.to_len,
+            })
+        };
+        let first = step(0, None);
+        assert_eq!((first.step, first.of, first.finishes), (1, 6, false));
+        let second = step(2, so_far(1, &first));
+        assert_eq!((second.step, second.of, second.finishes), (2, 6, false));
+        // Its second landed at 4 calls; another transaction took it to 6.
+        let third = step(6, so_far(2, &second));
+        assert_eq!((third.step, third.of, third.finishes), (3, 5, true));
+        let words = third.prepared.note.plain();
+        assert!(
+            words.starts_with("Transaction 3 of the 5 that finish"),
+            "{words}"
+        );
+        let mut last = third;
+        for (landed, calls) in [(3, 8), (4, 10)] {
+            last = step(calls, so_far(landed, &last));
+            assert_eq!((last.step, last.of, last.finishes), (landed + 1, 5, true));
+        }
+        let words = last.prepared.note.plain();
+        assert!(
+            words.starts_with("Transaction 5 of the 5 that finish"),
+            "{words}"
+        );
+        assert!(
+            words.contains("once it lands the wallet can sign"),
+            "{words}"
+        );
     }
 
     #[test]

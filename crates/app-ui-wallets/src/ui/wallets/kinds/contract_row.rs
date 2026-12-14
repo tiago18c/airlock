@@ -430,10 +430,10 @@ mod tests {
         );
         assert!(NotSetUp::VectorPartly { left: 4 }
             .note()
-            .contains("Part way created on this cluster: 4 more transactions finish it."));
+            .contains("Part way created on this cluster: at least 4 more transactions finish it."));
         assert!(NotSetUp::VectorPartly { left: 1 }
             .note()
-            .contains("one more transaction finishes it"));
+            .contains("at least one more transaction finishes it"));
         for state in [
             NotSetUp::VectorAccount,
             NotSetUp::VectorPartly { left: 4 },

@@ -175,12 +175,13 @@ pub fn use_vector_reads(wallets: &[WalletSummary]) {
 
 /// The transactions still to come for an account part way created, as
 /// planned now, in words true at any length: how many are left, and not of
-/// how many, which the account's length does not say.
+/// how many, which the account's length does not say. At least: should two
+/// of its steps no longer fit in one, there are more.
 pub(in crate::ui) fn still_to_come(left: usize) -> String {
     if left == 1 {
-        "one more transaction finishes it".to_string()
+        "at least one more transaction finishes it".to_string()
     } else {
-        format!("{left} more transactions finish it")
+        format!("at least {left} more transactions finish it")
     }
 }
 

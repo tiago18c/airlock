@@ -1156,7 +1156,7 @@ pub(in crate::ui) fn status_words(
             (words, false, None)
         }
         Some(VectorState::PartWay { left, .. }) => (
-            format!("part way · {left} left"),
+            format!("part way · at least {left} left"),
             true,
             Some(part_way_words(*left)),
         ),

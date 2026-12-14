@@ -1474,8 +1474,8 @@ const VECTOR = {
   clear: "Clear", // and its button that leaves the run
   lastStep: "That was the last", // what Submit says once a creation's last transaction landed
   partWay: "Part way created", // the note of an account part way created, on its row and in Settings
-  partWayLeft: "4 more transactions finish it", // what it, the key's dialog and the one after the add say two of six in
-  partWayChip: "part way · 4 left", // and the + says
+  partWayLeft: "at least 4 more transactions finish it", // what it, the key's dialog and the one after the add say two of six in
+  partWayChip: "part way · at least 4 left", // and the + says
   finishLine: "Transaction 1 of the 4 that finish", // Review and Sign's line, for a run begun part way
   creationLine: ".creation-step", // Review and Sign's line: which transaction of a creation is on screen
   menu: "More actions", // a line's three dots, by its accessible name

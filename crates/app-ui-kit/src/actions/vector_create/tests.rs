@@ -162,8 +162,8 @@ impl Screen {
     }
 
     /// The run, begun with no account, as it would be once transaction
-    /// `step` of six, built from an account `from_len` long, was on screen
-    /// and landed.
+    /// `step` of six, built from an account `from_len` long and adding
+    /// two calls' 20 KiB to it, was on screen and landed.
     fn landed(&self, step: usize, from_len: Option<usize>) {
         let id = self.vector;
         self.act(|session| {
@@ -177,6 +177,7 @@ impl Screen {
                 finishes: false,
                 flow,
                 from_len,
+                to_len: from_len.unwrap_or_default() + 20 * 1024,
             }));
         });
     }
@@ -256,6 +257,31 @@ async fn next_step_once_the_node_caught_up_puts_the_next_transaction_on_screen()
     assert!(screen
         .act(|session| session.forms.sign.wire.peek().clone())
         .is_some());
+}
+
+/// Should the chain have more than the run's own transactions made, one
+/// it did not send landed too: the run counts its own and those left, and
+/// says they finish the account.
+#[tokio::test]
+async fn next_step_past_what_the_run_sent_says_it_finishes_the_account() {
+    let mut screen = Screen::new(|key| Some(mayo2_account(key, AFTER_TWO, false))).await;
+    // Its first, from nothing, left the key and two calls; another
+    // transaction's two more are there too.
+    screen.landed(1, None);
+    screen.act(|session| {
+        let mut run = session.forms.vector_create.run;
+        let mut landed = run.peek().clone().expect("a run");
+        landed.to_len = 112 + 2928 + 17 * 1024;
+        run.set(Some(landed));
+    });
+    screen.run(next).await.unwrap();
+    let run = screen.run_state().expect("the run goes on");
+    assert_eq!((run.step, run.of, run.finishes), (2, 5, true));
+    let line = screen.act(|session| creation_line(&session)).unwrap();
+    assert!(
+        line.starts_with("Transaction 2 of the 5 that finish the account of Treasury MAYO."),
+        "{line}"
+    );
 }
 
 /// A next transaction that cannot be made ends the run and says so, with

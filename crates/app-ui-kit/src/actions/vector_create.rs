@@ -55,6 +55,7 @@ async fn go_on(
         finishes: step.finishes,
         flow: *session.forms.sign.flow.peek(),
         from_len: step.from_len,
+        to_len: step.to_len,
     }));
     Ok(())
 }
@@ -133,6 +134,7 @@ pub async fn next(session: Session) -> Result<(), NotNext> {
         Some(wallet_flows::vector::SoFar {
             landed: run.step,
             from_nothing: !run.finishes,
+            at: run.to_len,
         }),
     )
     .await;
