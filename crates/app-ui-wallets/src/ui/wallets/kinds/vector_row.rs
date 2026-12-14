@@ -246,8 +246,10 @@ pub(super) fn VectorFacts(
     let network = crate::state::use_network();
     let phone = app_ui_kit::ui::use_phone_layout();
     let mut error = use_signal(|| None::<String>);
-    let note = use_signal(|| None::<String>);
+    let mut note = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
+    // Online, Rotate key reads the account before it signs.
+    let mut rotating = use_signal(|| false);
     let reads = use_context::<VectorReads>();
     let chain = move || reads.chain(&address);
     // The last rotation signed here, shown as a QR until it is closed.
@@ -395,23 +397,28 @@ pub(super) fn VectorFacts(
     };
     let rotate = move |_| {
         error.set(None);
+        note.set(None);
         session.when_unlocked("Unlock the vault to rotate the key.", move || {
-            let made = match session.sign_rotation(id) {
-                Ok(made) => made,
-                Err(err) => {
-                    error.set(Some(err));
-                    return;
-                }
-            };
             if online {
-                // This device can send it itself.
+                // This device reads the account itself, takes the read as a
+                // scanned state where it knows no better, signs and sends.
+                rotating.set(true);
                 spawn(async move {
-                    if let Err(err) = crate::actions::wallets::send_rotation(session, made).await {
-                        error.set(Some(err));
+                    match crate::actions::wallets::rotate_online(session, id).await {
+                        Ok(Some(landed)) => {
+                            note.set(Some(landed));
+                            reads.again();
+                        }
+                        Ok(None) => {}
+                        Err(err) => error.set(Some(err)),
                     }
+                    rotating.set(false);
                 });
-            } else {
-                rotation.set(Some(QrObject::KeyRotation(made)));
+                return;
+            }
+            match session.sign_rotation(id) {
+                Ok(made) => rotation.set(Some(QrObject::KeyRotation(made))),
+                Err(err) => error.set(Some(err)),
             }
         });
     };
@@ -563,7 +570,22 @@ pub(super) fn VectorFacts(
             }
             if restored {
                 p { class: "warn",
-                    "Restored from its recovery phrase. It signs nothing until it has moved to its next key: scan the account's state from the online device on Review and Sign, then press Rotate key and send what it shows at once."
+                    "Restored from its recovery phrase. It signs nothing until it has moved to its next key: "
+                    if !online {
+                        "scan the account's state from the online device on Review and Sign, then press Rotate key and send what it shows at once."
+                    } else if matches!(chain(), VectorChain::Uninitialized { .. }) {
+                        if state_only {
+                            "its account is not on this cluster yet, so press Initialize above first, then Rotate key below."
+                        } else {
+                            "its account is not on this cluster yet, so press Initialize in this wallet's Settings first, then Rotate key there."
+                        }
+                    } else if state_only {
+                        "press Rotate key below. This device reads the account's state from the node, signs the move, and opens it on Review and Sign to send at once."
+                    } else {
+                        // A wallet's line shows its warnings and nothing
+                        // else (`.wallet-status`): no button is on it.
+                        "press Rotate key in this wallet's Settings. This device reads the account's state from the node, signs the move, and opens it on Review and Sign to send at once."
+                    }
                 }
                 p { class: "warn",
                     match recovery_left {
@@ -667,13 +689,14 @@ pub(super) fn VectorFacts(
             }
             div { class: "btn-row",
                 button { class: "sm",
+                    disabled: rotating(),
                     title: if online {
-                        "Move the account to a new XMSS key now, paid by the fee payer."
+                        "Read the account from the node, sign its move to a new XMSS key, and open it on Review and Sign, paid by the fee payer."
                     } else {
                         "Sign the move of the account to a new XMSS key, for the online device to send. Each press spends a leaf or two of the current key."
                     },
                     onclick: rotate,
-                    "Rotate key"
+                    if rotating() { "Reading the account…" } else { "Rotate key" }
                 }
             }
         }

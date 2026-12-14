@@ -339,6 +339,23 @@ impl Session {
         .map_err(|err| err.to_string())
     }
 
+    /// Rotate key on a device that has just read `id`'s account itself:
+    /// `read` is taken as a scanned state is when this device knows no
+    /// better, then the rotation is signed (see
+    /// `wallet_core::vector::sign_rotation_from_read`).
+    pub fn sign_rotation_from_read(
+        &self,
+        id: WalletId,
+        read: wallet_core::protocol::AccountState,
+    ) -> Result<wallet_core::vector::RotationFromRead, String> {
+        self.command(|core| {
+            core.with_vault_and_marks(|vault, marks| {
+                wallet_core::vector::sign_rotation_from_read(vault, marks, id, &read)
+            })
+        })
+        .map_err(|err| err.to_string())
+    }
+
     /// Take what the online device read of an account whose key is kept
     /// here: where its nonce is, its lowest leaf, and the key it holds,
     /// which for a wallet made from a recovery phrase is found among the

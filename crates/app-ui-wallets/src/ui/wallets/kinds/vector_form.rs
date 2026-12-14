@@ -447,7 +447,12 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     }
                     if scheme() == SchemeId::Xmss && pick.xmss_restored {
                         p { class: "note",
-                            "It comes in restored from its recovery phrase: this account's words were not made on this device, or its XMSS wallet was added here before, so a copy may have signed with its key. It signs nothing until it has moved to its next key: scan the account's state from the online device on Review and Sign, then press Rotate key."
+                            "It comes in restored from its recovery phrase: this account's words were not made on this device, or its XMSS wallet was added here before, so a copy may have signed with its key. It signs nothing until it has moved to its next key: "
+                            if network.is_some() {
+                                "press Rotate key in its Settings once it is added. This device reads the account's state from the node itself. An account not on this cluster yet is initialized first."
+                            } else {
+                                "scan the account's state from the online device on Review and Sign, then press Rotate key."
+                            }
                         }
                     }
                     if !key_known {
@@ -524,8 +529,10 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             p { class: "note",
                 if !scheme().is_stateful() {
                     "The words make the key the account was made with. The wallet address below is the account's when the words and the scheme are the ones it was made with."
+                } else if network.is_some() {
+                    "The wallet starts at the key the account was made with, and signs nothing but a move to the next key: Rotate key in its Settings reads the account's state from the node, finds the key the account holds now among the phrase's keys, and signs that move at the last leaf of that key, since a lost copy may have used the others."
                 } else {
-                "The wallet starts at the key the account was made with. Before it signs anything, scan the account's state from the online device: this device finds the key the account holds now among the phrase's keys. It then signs nothing but a move to the next key, at the last leaf of that key, since a lost copy may have used the others."
+                    "The wallet starts at the key the account was made with. Before it signs anything, scan the account's state from the online device: this device finds the key the account holds now among the phrase's keys. It then signs nothing but a move to the next key, at the last leaf of that key, since a lost copy may have used the others."
                 }
             }
         }

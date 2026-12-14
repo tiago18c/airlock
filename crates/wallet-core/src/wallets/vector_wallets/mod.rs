@@ -16,6 +16,8 @@ mod keys_to_sign_tests;
 #[cfg(test)]
 mod leaves_tests;
 #[cfg(test)]
+mod rotate_tests;
+#[cfg(test)]
 mod rotation_tests;
 
 pub use held::{held_vector_accounts, local_vector_keys};
@@ -24,7 +26,10 @@ pub use leaves::{
     reserve_leaf, reserve_named_leaf, reserve_recovery_leaf, FloorsFrom, LeafError, LeafFor,
     LeafMarks, Reserved, LEAVES_SKIPPED_WITHOUT_MARK,
 };
-pub use rotate::{account_state, adopt_account_state, sign_rotation, Adopted};
+pub use rotate::{
+    account_state, adopt_account_state, sign_rotation, sign_rotation_from_read, Adopted,
+    RotationFromRead,
+};
 pub use rotation::{next_key_target, RotationError};
 
 use crate::book::workspace::Workspace;

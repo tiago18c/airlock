@@ -447,6 +447,67 @@ impl Desk {
         rotation
     }
 
+    /// Rotate key on this device, online: the app reads `wallet`'s account
+    /// from the node itself (`read_account_state`), and takes that read as
+    /// a scanned state when it knows no better before it signs
+    /// (`sign_rotation_from_read`). Nothing is scanned.
+    pub fn rotate_online(
+        &mut self,
+        wallet: WalletId,
+    ) -> Result<wallet_core::vector::RotationFromRead, String> {
+        let settings = self
+            .wallets
+            .iter()
+            .find(|w| w.id == wallet)
+            .and_then(|w| w.kind.vector_settings())
+            .unwrap();
+        let (scheme, key) = (settings.scheme, settings.key.to_vec());
+        let read = run(wallet_flows::vector::read_account_state(
+            &self.node, scheme, &key,
+        ))
+        .map_err(|err| err.to_string())?;
+        let vault = self.vault.get_or_insert_with(|| {
+            let mut vault = Vault::new(MemoryStore::new());
+            vault.create("desk").unwrap();
+            vault
+        });
+        vault.data_mut().unwrap().wallets = self.wallets.clone();
+        let pressed = wallet_core::vector::sign_rotation_from_read(
+            vault,
+            &mut self.leaf_marks,
+            wallet,
+            &read,
+        )
+        .map_err(|err| err.to_string());
+        self.wallets = vault.data().unwrap().wallets.clone();
+        pressed
+    }
+
+    /// Send `rotation` as the app sends what Rotate key signed online
+    /// (`wallet_flows::vector::rotate`), paid by the desk's hot wallet.
+    pub fn send_rotation(
+        &mut self,
+        wallet: WalletId,
+        rotation: &wallet_core::protocol::KeyRotation,
+    ) -> Result<Vec<u8>, String> {
+        let settings = self
+            .wallets
+            .iter()
+            .find(|w| w.id == wallet)
+            .and_then(|w| w.kind.vector_settings())
+            .unwrap();
+        let (scheme, key) = (settings.scheme, settings.key.to_vec());
+        let prepared = run(wallet_flows::vector::rotate(
+            &self.node,
+            self.payer.pubkey(),
+            scheme,
+            &key,
+            rotation,
+        ))
+        .map_err(|err| err.to_string())?;
+        Ok(self.sign(&prepared.wire, &[])?.wire)
+    }
+
     /// How many more times `wallet`, restored from its phrase, can sign its
     /// move to the next key.
     pub fn recovery_left(&mut self, wallet: WalletId) -> Option<u32> {

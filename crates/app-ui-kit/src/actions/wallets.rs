@@ -345,6 +345,37 @@ pub async fn send_rotation(
     Ok(())
 }
 
+/// Rotate key on a device with a node: read the account of the XMSS wallet
+/// `id` from it, take that read as a state scanned from an online device is
+/// taken when this device knows no better (a wallet restored from its
+/// recovery phrase, or one that has not signed here), sign the move to the
+/// next key, and open it on Review and Sign, paid by the wallet's fee
+/// payer. Nothing is signed, and no leaf is reserved, unless the read
+/// succeeded. `Ok(Some(text))` when the read shows the rotation signed here
+/// landed: the next key is installed, and nothing was signed.
+pub async fn rotate_online(session: Session, id: WalletId) -> Result<Option<String>, String> {
+    let (scheme, key) = vector_key_of(&session, id)?;
+    let rpc = session
+        .rpc()
+        .map_err(|err| format!("The node could not be reached, so nothing was signed: {err}"))?;
+    let read = wallet_flows::vector::read_account_state(rpc.as_ref(), scheme, &key)
+        .await
+        .map_err(|err| match err {
+            wallet_flows::FlowError::Rpc(err) => {
+                format!("The account could not be read from the node, so nothing was signed: {err}")
+            }
+            other => format!("Nothing was signed. {other}"),
+        })?;
+    match session.sign_rotation_from_read(id, read)? {
+        wallet_core::vector::RotationFromRead::Landed { label } => Ok(Some(format!(
+            "The rotation landed: {label} signs with its next key now. Nothing was signed."
+        ))),
+        wallet_core::vector::RotationFromRead::Signed(rotation) => {
+            send_rotation(session, rotation).await.map(|()| None)
+        }
+    }
+}
+
 /// Where a Vector wallet stands for closing its account, as the chain and
 /// this device's history say.
 #[derive(Clone, Debug, PartialEq)]

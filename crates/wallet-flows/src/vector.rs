@@ -7,16 +7,17 @@ use crate::error::{FlowError, Prepared};
 use crate::migrate;
 use solana_pubkey::Pubkey;
 use wallet_core::migrate::NonceHeld;
-use wallet_core::protocol::KeyRotation;
+use wallet_core::protocol::{AccountState, KeyRotation};
 use wallet_core::relay::{
     vector_accounts, wrap_close, xmss_keep, xmss_rotate, CannotSign, VectorContext, VectorWrap,
 };
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
 use wallet_core::vector::{
-    address, initialize_from_of, local_leaf_floor, moved, must_rotate, rotation as build_rotation,
-    rotation_message, system_pda, unfinished_at, verify, xmss_next_key, LeafMarks, SchemeId,
-    VectorAccount, VectorError, VectorSigner, WalletAccount, HEADER_LEN, HEAD_LEN, PROGRAM_ID,
+    account_state, address, initialize_from_of, local_leaf_floor, moved, must_rotate,
+    rotation as build_rotation, rotation_message, system_pda, unfinished_at, verify, xmss_next_key,
+    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, HEADER_LEN,
+    HEAD_LEN, PROGRAM_ID,
 };
 use wallet_core::{
     compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
@@ -219,6 +220,42 @@ pub async fn read_wallet_accounts(
             )
         })
         .collect())
+}
+
+/// What the chain says of the account of the Vector wallet of `scheme` made
+/// from `key` (for XMSS, its first key), as the device that holds the key
+/// takes it: the state an online device shows that device as a QR
+/// ([`account_state`]), read here for this device's own Rotate key. The
+/// head is read, as the Wallets list reads it, and judged the same way
+/// ([`read_wallet_accounts`]).
+///
+/// Refused, saying what to do, when there is no account its key signs for:
+/// none on this cluster yet, one part way created (Initialize needs only the
+/// fee payer, so it comes first, then Rotate key), one `Migrate` moved to a
+/// key the wallet does not hold, or something else at its address.
+pub async fn read_account_state(
+    rpc: &dyn SolanaRpc,
+    scheme: SchemeId,
+    key: &[u8],
+) -> Result<AccountState, FlowError> {
+    let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
+    let read = read_wallet_accounts(rpc, &[(account, scheme, key.to_vec())])
+        .await?
+        .into_iter()
+        .next();
+    match read {
+        Some(WalletAccount::Ready(read)) => Ok(account_state(&account, &read, key)),
+        None | Some(WalletAccount::Absent) => Err(FlowError::refused(
+            "Its account is not initialized on this cluster yet, so it has no key to move from. Press Initialize in this wallet's Settings, then Rotate key.",
+        )),
+        Some(WalletAccount::Unfinished { .. }) => Err(FlowError::refused(
+            "Its account is part way created on this cluster. Press Initialize in this wallet's Settings to finish it, then Rotate key.",
+        )),
+        Some(WalletAccount::Moved { now }) => Err(FlowError::refused(moved(scheme, now))),
+        Some(WalletAccount::Unusable(why)) => Err(FlowError::refused(format!(
+            "What is at this wallet's address is not an account it can use, and Initialize cannot make it one: {why}"
+        ))),
+    }
 }
 
 /// What creating an account of a scheme costs its payer, in lamports, as the

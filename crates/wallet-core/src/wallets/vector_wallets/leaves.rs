@@ -545,10 +545,20 @@ pub enum LeafError {
     Mark(VaultError),
     #[error("The vault could not be saved after a leaf was recorded, so nothing was signed. {0}")]
     Vault(VaultError),
-    #[error("{0} has not signed a transaction on this device yet, so this device does not know its nonce. Scan its account state from the online device first, or sign one transaction for it, then rotate.")]
+    /// Said only where the device cannot read the chain: online, Rotate
+    /// key reads the account first ([`super::sign_rotation_from_read`]).
+    #[error("{0} has not signed a transaction on this device yet, so this device does not know its nonce. Scan its account state from the online device on Review and Sign first, or sign one transaction for it, then rotate.")]
     NoTrail(String),
-    #[error("{0} was restored from its recovery phrase. A lost copy may have signed with leaves of its current key that the chain has not seen, so it signs nothing until it has moved to its next key: scan its account state from the online device, then Rotate key.")]
-    RestoredMustRotate(String),
+    /// A restored wallet that has been shown no account state: it rotates
+    /// only at a nonce read from the chain. Said only where the device
+    /// cannot read the chain, as [`Self::NoTrail`] is.
+    #[error("{0} was restored from its recovery phrase, so it moves to its next key only at the nonce the chain has now. Scan its account state from the online device on Review and Sign first, then press Rotate key.")]
+    RestoredNoState(String),
+    /// `read_here`: this press read the accounts from the chain
+    /// ([`FloorsFrom::Chain`]), so this device can read the account for
+    /// Rotate key too, and has no state to scan.
+    #[error("{label} was restored from its recovery phrase. A lost copy may have signed with leaves of its current key that the chain has not seen, so it signs nothing until it has moved to its next key: {}", if *read_here { "press Rotate key in its Settings on Wallets. This device reads the account's state from the node first." } else { "scan its account state from the online device on Review and Sign, then press Rotate key in its Settings." })]
+    RestoredMustRotate { label: String, read_here: bool },
     #[error("{0} has used all but the last few leaves of its key. Those are kept for moving to its next key, so it signs nothing else: Rotate key on its row.")]
     MustRotate(String),
     #[error("{0} has signed with every leaf of its key that this device may use. The last {XMSS_RECOVERY_LEAVES} are kept for a wallet restored from its recovery phrase. If a rotation signed here is still waiting, send it again. Otherwise add the wallet again from its recovery phrase on a device that has never held it, and rotate from there.")]
@@ -954,7 +964,10 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
             .find(|wallet| wallet.vector_account() == Some(key.account))
             .ok_or(LeafError::NoWallet)?;
         if record.vector_phrase().is_some_and(|phrase| phrase.restored) {
-            return Err(LeafError::RestoredMustRotate(record.label.clone()));
+            return Err(LeafError::RestoredMustRotate {
+                label: record.label.clone(),
+                read_here: floors == FloorsFrom::Chain,
+            });
         }
         // What signing would refuse is refused before anything is recorded,
         // so no leaf is spent on it: an account moved to another scheme

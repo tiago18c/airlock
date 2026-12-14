@@ -62,6 +62,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Signatures from a hardware wallet of this device now count as local when you share them.** On Share, the Signatures tab's Local list used to leave out what a Ledger or other hardware wallet of your vault had signed, so you had to send them from All or Individual.
 - **Proposals says once that nothing can pay a multisig's fees**, at the top, and no longer under every opened proposal as well.
 - **Removing a Vector wallet that keeps its key in Airlock now says the key is deleted.** The dialog said no key was deleted, but removing such a wallet deletes its key with it.
+- **A Vector · XMSS wallet restored from its recovery phrase can now move to its next key on the device it was restored on.** Typed in on an online computer, such a wallet signs nothing until it has rotated, and **Rotate key** asked for an account state scanned from another online device, then refused with "has not signed a transaction on this device yet", so the wallet could never be used. **Rotate key** in its Settings now reads the account from the network itself, signs the move and opens it in Review and Sign. If the account is not on the network yet, it says to press **Initialize** first. An offline computer still asks for the account state from an online device, as before. The notes on the wallet say which applies.
 
 ### Removed
 

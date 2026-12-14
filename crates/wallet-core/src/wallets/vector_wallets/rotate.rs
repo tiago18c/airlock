@@ -17,6 +17,11 @@
 //! time makes the same signature rather than a second one. When the nonce
 //! moved before the rotation landed, the next state it takes gives it
 //! another attempt, with the leaf below.
+//!
+//! A device that reads the chain itself takes its own read as it would a
+//! scanned one ([`sign_rotation_from_read`]), when it has nothing better:
+//! a restored wallet, one that has not signed here, and one whose rotation
+//! the read shows landed. Taking a state signs nothing and reserves no leaf.
 
 use super::leaves::{
     install_landed_rotations, reserve_leaf, reserve_recovery_leaf, LeafError, LeafFor, LeafMarks,
@@ -24,7 +29,7 @@ use super::leaves::{
 use crate::ids::WalletId;
 use crate::transport::protocol::AccountState;
 use crate::transport::protocol::{KeyRotation, RotationSignature, MAX_ROTATION_NONCES};
-use crate::wallets::record::Authority;
+use crate::wallets::record::{Authority, WalletRecord};
 use crate::wallets::relay::VectorContext;
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
@@ -51,24 +56,16 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
         .find(|record| record.id == wallet)
         .ok_or(LeafError::NoWallet)?;
     let label = record.label.clone();
-    let account = record.vector_account().ok_or(LeafError::NoWallet)?;
-    let settings = record
-        .kind
-        .vector_settings()
-        .ok_or_else(|| LeafError::NotStateful(label.clone()))?;
-    if settings.scheme != SchemeId::Xmss || !matches!(settings.authority, Authority::Held { .. }) {
-        return Err(LeafError::NotStateful(label));
-    }
-    let created_with = settings.key.to_vec();
-    // Its own digests are where the account is once it has moved: the key
-    // that signs this cannot sign there.
-    let pending = marks.rotation_digests(&account);
-    let mut nonces = marks.possible_nonces(&account);
-    nonces.retain(|nonce| !pending.contains(nonce));
-    if nonces.is_empty() {
-        return Err(LeafError::NoTrail(label));
-    }
+    let (account, created_with) = held_xmss(record)?;
+    let mut nonces = rotation_nonces(marks, &account);
     let restored = record.vector_phrase().is_some_and(|phrase| phrase.restored);
+    if nonces.is_empty() {
+        return Err(if restored {
+            LeafError::RestoredNoState(label)
+        } else {
+            LeafError::NoTrail(label)
+        });
+    }
     if restored {
         // The state the online device read: one nonce, and one leaf.
         nonces.truncate(1);
@@ -156,6 +153,97 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
         next_key,
         signed,
     })
+}
+
+/// The account of `record`, an XMSS wallet whose key is kept here, and the
+/// key it was created with.
+fn held_xmss(record: &WalletRecord) -> Result<(Pubkey, Vec<u8>), LeafError> {
+    let label = || record.label.clone();
+    let account = record.vector_account().ok_or(LeafError::NoWallet)?;
+    let settings = record
+        .kind
+        .vector_settings()
+        .ok_or_else(|| LeafError::NotStateful(label()))?;
+    if settings.scheme != SchemeId::Xmss || !matches!(settings.authority, Authority::Held { .. }) {
+        return Err(LeafError::NotStateful(label()));
+    }
+    Ok((account, settings.key.to_vec()))
+}
+
+/// The nonces a rotation of `account` is signed at here: those its own
+/// signatures may have left it at. Its rotation's own digests are where the
+/// account is once it has moved, and the key that signs this cannot sign
+/// there. Empty when this device has not signed for it, nor been shown
+/// where it is.
+fn rotation_nonces<M: VaultStore>(marks: &LeafMarks<M>, account: &Pubkey) -> Vec<[u8; 32]> {
+    let pending = marks.rotation_digests(account);
+    let mut nonces = marks.possible_nonces(account);
+    nonces.retain(|nonce| !pending.contains(nonce));
+    nonces
+}
+
+/// What pressing Rotate key came to on a device that read the account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RotationFromRead {
+    /// The rotation to send now: signed, or the one signed before shown
+    /// again.
+    Signed(KeyRotation),
+    /// The read shows the rotation signed here landed. Its next key is
+    /// installed and signs from now on, and nothing was signed.
+    Landed { label: String },
+}
+
+/// [`sign_rotation`] on a device that has just read `wallet`'s account from
+/// the node itself. `read` is what [`account_state`] makes of that read: the
+/// state it would show the device that holds the key as a QR.
+///
+/// The read is taken as a scanned state is ([`adopt_account_state`]) when
+/// this device knows no better:
+///
+/// - a wallet restored from its recovery phrase, which signs only at the
+///   one nonce read, and needs the read again after the nonce moved;
+/// - a wallet that has not signed for its account here, whose nonce this
+///   device does not know;
+/// - a wallet whose rotation, signed here, the read shows landed: its next
+///   key is installed, and nothing more is signed.
+///
+/// Any other wallet signs at the nonces its own signatures left, as with no
+/// node, and the read is not taken. Those include the nonce of any read a
+/// node can give, and one read is a moment: a node a little behind this
+/// device's last transaction would narrow the rotation to a nonce the
+/// account is about to leave.
+///
+/// Taking the read signs nothing and reserves no leaf, so an attempt of a
+/// restored wallet is spent only by [`sign_rotation`], as there. Pressed
+/// again at the same nonce, it shows what it signed before.
+pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
+    vault: &mut Vault<V>,
+    marks: &mut LeafMarks<M>,
+    wallet: WalletId,
+    read: &AccountState,
+) -> Result<RotationFromRead, LeafError> {
+    let data = vault.data().map_err(|_| LeafError::Locked)?;
+    let record = data
+        .wallets
+        .iter()
+        .find(|record| record.id == wallet)
+        .ok_or(LeafError::NoWallet)?;
+    let label = record.label.clone();
+    let (account, _) = held_xmss(record)?;
+    if read.account != account.to_bytes() {
+        return Err(LeafError::Rotation(format!(
+            "The account read is not the account of {label}. Nothing was signed."
+        )));
+    }
+    let restored = record.vector_phrase().is_some_and(|phrase| phrase.restored);
+    let landed = marks.rotation_landed(&account, &read.nonce).is_some();
+    if restored || landed || rotation_nonces(marks, &account).is_empty() {
+        adopt_account_state(vault, marks, read)?;
+    }
+    if landed {
+        return Ok(RotationFromRead::Landed { label });
+    }
+    sign_rotation(vault, marks, wallet).map(RotationFromRead::Signed)
 }
 
 /// What the chain says of the Vector account at `address`, for a device
