@@ -574,6 +574,48 @@ pub fn stored_identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorEr
     Ok(identity)
 }
 
+/// Identities [`stored_identity_shared`] made last, newest at the end.
+static IDENTITIES: std::sync::Mutex<Vec<(SchemeId, Vec<u8>, std::sync::Arc<[u8]>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// How many identities [`stored_identity_shared`] keeps: a MAYO-2 one is
+/// about 120 KB.
+const IDENTITIES_KEPT: usize = 8;
+
+/// [`stored_identity`], made once for each key and shared after that: what
+/// checking a signature against an ML-DSA-44 or MAYO-2 account needs, which
+/// takes a moment to compute and would otherwise be made again each time a
+/// transaction's signatures are counted. Only public keys and what is
+/// computed from them are kept, the last [`IDENTITIES_KEPT`] of them, for
+/// as long as the app runs.
+pub fn stored_identity_shared(
+    scheme: SchemeId,
+    key: &[u8],
+) -> Result<std::sync::Arc<[u8]>, VectorError> {
+    let kept = |identities: &mut Vec<(SchemeId, Vec<u8>, std::sync::Arc<[u8]>)>| {
+        let at = identities
+            .iter()
+            .position(|(held, held_key, _)| *held == scheme && held_key == key)?;
+        let found = identities.remove(at);
+        let identity = found.2.clone();
+        identities.push(found);
+        Some(identity)
+    };
+    if let Some(identity) = IDENTITIES.lock().ok().as_deref_mut().and_then(kept) {
+        return Ok(identity);
+    }
+    let identity: std::sync::Arc<[u8]> = stored_identity(scheme, key)?.into();
+    if let Ok(mut identities) = IDENTITIES.lock() {
+        if kept(&mut identities).is_none() {
+            if identities.len() >= IDENTITIES_KEPT {
+                identities.remove(0);
+            }
+            identities.push((scheme, key.to_vec(), identity.clone()));
+        }
+    }
+    Ok(identity)
+}
+
 /// What an XMSS account holds once a `Verify` naming it lands: `key`, and
 /// `next_leaf`, the lowest leaf of it that may sign after. A signature with
 /// leaf `n` that keeps the key names `n + 1`; one that moves to another key

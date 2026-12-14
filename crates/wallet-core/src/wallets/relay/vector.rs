@@ -19,7 +19,7 @@ use crate::transport::handoff::SignatureObject;
 use crate::transport::protocol::ContextAuthorization;
 use crate::wallets::vector::{
     advance_accounts, advance_message, demoted_writable, must_rotate, read_advance, split_xmss,
-    stored_identity, verify, xmss_next_key, ReadAdvance, SchemeId, VectorError,
+    stored_identity_shared, verify, xmss_next_key, ReadAdvance, SchemeId, VectorError,
 };
 use solana_instruction::Instruction;
 
@@ -87,13 +87,15 @@ impl VectorContext {
     }
 
     /// What the account stores now, as its verifier reads it, when the key
-    /// is known: for XMSS the key with the leaf floor.
-    pub fn identity(&self) -> Option<Vec<u8>> {
+    /// is known: for XMSS the key with the leaf floor. An ML-DSA-44 or
+    /// MAYO-2 one is computed once for its key and shared after that
+    /// ([`stored_identity_shared`]).
+    pub fn identity(&self) -> Option<std::sync::Arc<[u8]>> {
         let key = self.key.as_deref()?;
         match self.scheme {
-            SchemeId::Xmss => xmss_next_key(key, self.leaf_floor).ok(),
+            SchemeId::Xmss => xmss_next_key(key, self.leaf_floor).ok().map(Into::into),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
-                stored_identity(self.scheme, key).ok()
+                stored_identity_shared(self.scheme, key).ok()
             }
         }
     }

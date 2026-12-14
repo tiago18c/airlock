@@ -87,7 +87,8 @@ pub use phrase::{
 };
 pub use scheme::{
     address, address_of_initial_key, initial_key, seed, split_xmss, stored_identity,
-    wallet_address, xmss_next_key, SchemeId, HEADER_LEN, HEAD_LEN, VECTOR_SEED,
+    stored_identity_shared, wallet_address, xmss_next_key, SchemeId, HEADER_LEN, HEAD_LEN,
+    VECTOR_SEED,
 };
 pub use sign::{signed_message, verifier_check, verify, VectorKey, VectorSigner};
 pub use xmss::{

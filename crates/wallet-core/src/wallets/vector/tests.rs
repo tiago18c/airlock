@@ -830,3 +830,32 @@ fn a_restored_xmss_wallets_account_reads_as_its_own_whatever_key_it_rotated_to()
     moving.data[..32].copy_from_slice(&[0; 32]);
     assert_eq!(read(&moving), WalletAccount::Moved { now: Some(xmss) });
 }
+
+/// An ML-DSA-44 or MAYO-2 identity is made once for its key and shared:
+/// the same bytes [`stored_identity`] makes, the same allocation when asked
+/// again, and only the last few kept. Other tests ask for identities at the
+/// same time, so the second ask is tried more than once before the shared
+/// one is required.
+#[test]
+fn an_identity_that_takes_a_moment_is_made_once_and_shared() {
+    for scheme in [SchemeId::MlDsa44, SchemeId::Mayo2] {
+        let (key, _) = new_held_key(scheme);
+        let first = stored_identity_shared(scheme, &key).unwrap();
+        assert_eq!(&first[..], &stored_identity(scheme, &key).unwrap()[..]);
+        let shared = (0..3).any(|_| {
+            let again = stored_identity_shared(scheme, &key).unwrap();
+            std::sync::Arc::ptr_eq(&first, &again)
+        });
+        assert!(shared, "{scheme:?} was made again");
+    }
+    // Many keys later, the first is made again, the same bytes.
+    let (key, _) = new_held_key(SchemeId::MlDsa44);
+    let first = stored_identity_shared(SchemeId::MlDsa44, &key).unwrap();
+    for _ in 0..12 {
+        let (other, _) = new_held_key(SchemeId::MlDsa44);
+        stored_identity_shared(SchemeId::MlDsa44, &other).unwrap();
+    }
+    let again = stored_identity_shared(SchemeId::MlDsa44, &key).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&first, &again));
+    assert_eq!(first, again);
+}
