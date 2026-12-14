@@ -574,9 +574,11 @@ pub fn stored_identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorEr
     Ok(identity)
 }
 
+/// An identity [`stored_identity_shared`] made: its scheme, its key, and it.
+type KeptIdentity = (SchemeId, Vec<u8>, std::sync::Arc<[u8]>);
+
 /// Identities [`stored_identity_shared`] made last, newest at the end.
-static IDENTITIES: std::sync::Mutex<Vec<(SchemeId, Vec<u8>, std::sync::Arc<[u8]>)>> =
-    std::sync::Mutex::new(Vec::new());
+static IDENTITIES: std::sync::Mutex<Vec<KeptIdentity>> = std::sync::Mutex::new(Vec::new());
 
 /// How many identities [`stored_identity_shared`] keeps: a MAYO-2 one is
 /// about 120 KB.
@@ -592,7 +594,7 @@ pub fn stored_identity_shared(
     scheme: SchemeId,
     key: &[u8],
 ) -> Result<std::sync::Arc<[u8]>, VectorError> {
-    let kept = |identities: &mut Vec<(SchemeId, Vec<u8>, std::sync::Arc<[u8]>)>| {
+    let kept = |identities: &mut Vec<KeptIdentity>| {
         let at = identities
             .iter()
             .position(|(held, held_key, _)| *held == scheme && held_key == key)?;

@@ -495,7 +495,7 @@ fn number_initialize_steps(instructions: &mut [ExplainedIx]) {
                 let scheme = ix
                     .accounts
                     .get(3)
-                    .and_then(|verifier| crate::wallets::vector::SchemeId::from_verifier(verifier));
+                    .and_then(crate::wallets::vector::SchemeId::from_verifier);
                 Some((account, scheme, ix.data.len() > 1))
             })
             .flatten()
