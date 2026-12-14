@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use solana_pubkey::Pubkey;
 use tokio::sync::watch;
-use wallet_core::{AddressBook, Cluster, Holdings, Vault, VaultData, WalletId, WalletSummary};
+use wallet_core::{
+    AddressBook, Cluster, Holdings, SeedRecord, Vault, VaultData, WalletId, WalletSummary,
+};
 
 use crate::bridge::{BridgeQueue, SitesView};
 use crate::history::History;
@@ -100,6 +102,10 @@ pub struct WalletsView {
     /// Each of those with the signatures kept of it, to show again without
     /// signing: what the device that sends it takes.
     pub kept_rotations: Vec<wallet_core::protocol::KeyRotation>,
+    /// The accounts: each recovery phrase kept once, with the public keys and
+    /// the sub-accounts made from it. Never their seed, locked or not, so
+    /// the wallets of an account stay grouped while the vault is locked.
+    pub seeds: Vec<SeedRecord>,
 }
 
 /// The cluster in use, and whether its node answered.
@@ -242,6 +248,8 @@ pub fn wallets_view_from(data: Option<&VaultData>, marks: &AppLeafMarks) -> Arc<
         local_vector_accounts: wallet_core::vector::held_vector_accounts(&data.wallets),
         pending_rotations: marks.pending_rotations(),
         kept_rotations: marks.kept_rotations(),
+        // The copy kept while locked has no seed already; the vault's has.
+        seeds: data.seeds.iter().map(SeedRecord::without_secret).collect(),
     })
 }
 

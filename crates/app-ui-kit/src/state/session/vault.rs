@@ -138,7 +138,7 @@ impl Session {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::state::submit::SubmitHandle;
     use crate::state::use_session;
@@ -167,14 +167,15 @@ mod tests {
         rsx! {}
     }
 
-    struct Window {
-        kit: Kit,
-        dom: VirtualDom,
-        session: Session,
+    /// A window with a session on a core of its own, for the session's tests.
+    pub(in crate::state::session) struct Window {
+        pub kit: Kit,
+        pub dom: VirtualDom,
+        pub session: Session,
     }
 
     impl Window {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let kit = kit();
             let session = Rc::new(Cell::new(None));
             let mut dom = VirtualDom::new_with_props(
@@ -190,9 +191,10 @@ mod tests {
         }
 
         /// Run `work` as a form does, and answer what it came to once it has.
-        async fn run<F>(&mut self, work: F) -> Result<(), VaultError>
+        pub async fn run<T, F>(&mut self, work: F) -> T
         where
-            F: std::future::Future<Output = Result<(), VaultError>> + 'static,
+            T: 'static,
+            F: std::future::Future<Output = T> + 'static,
         {
             let answer = Rc::new(RefCell::new(None));
             let told = answer.clone();
@@ -202,7 +204,9 @@ mod tests {
                     *told.borrow_mut() = Some(out);
                 });
             });
-            for _ in 0..200 {
+            // Long enough for a key made away from the window in a debug build.
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
+            while std::time::Instant::now() < deadline {
                 let _ =
                     tokio::time::timeout(Duration::from_millis(10), self.dom.wait_for_work()).await;
                 self.dom.render_immediate(&mut NoOpMutations);
@@ -213,7 +217,12 @@ mod tests {
             panic!("it never finished");
         }
 
-        fn state(&self) -> VaultState {
+        /// Run `read` in the window, as a screen reads.
+        pub fn read<T>(&self, read: impl FnOnce(Session) -> T) -> T {
+            self.dom.in_scope(ScopeId::ROOT, || read(self.session))
+        }
+
+        pub fn state(&self) -> VaultState {
             self.dom
                 .in_scope(ScopeId::ROOT, || (self.session.vault_state)())
         }

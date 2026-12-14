@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use dioxus::prelude::*;
-use wallet_core::{RpcError, SolanaRpc};
+use wallet_core::{RpcError, SeedId, SeedKind, SolanaRpc};
 
 use crate::state::session::Session;
 use crate::state::slices::NetworkStatus;
@@ -25,6 +25,41 @@ impl Network {
 
     pub fn rpc(&self) -> Result<Arc<dyn SolanaRpc>, RpcError> {
         self.session.rpc()
+    }
+
+    /// What the chain has where each kind of number `sub` of the account
+    /// would be, in one read (`wallet_flows::seeds::read_status`). Vector
+    /// kinds are listed only while Vector wallets are offered. A screen calls
+    /// it once per sub-account and keeps what it gives. The offline build
+    /// has no network, so no such call.
+    pub async fn seed_status(
+        &self,
+        seed: SeedId,
+        sub: u32,
+    ) -> Result<Vec<wallet_flows::seeds::KindStatus>, String> {
+        let open = self
+            .session
+            .seed_sub(seed, sub)
+            .ok_or("That sub-account is not open.")?;
+        let vector = self.session.vector_offered();
+        let program = wallet_core::vector::PROGRAM_ID;
+        // An ML-DSA-44 key is 20 KB to expand into its address.
+        let candidates = crate::rt::off_the_window(move || {
+            wallet_core::seed_status::candidates(&open, &program)
+        })
+        .await
+        .map_err(|err| err.to_string())?;
+        let candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|candidate| match candidate.kind {
+                SeedKind::Key | SeedKind::Signer => true,
+                SeedKind::Vector { .. } => vector,
+            })
+            .collect();
+        let rpc = self.rpc().map_err(|err| err.to_string())?;
+        wallet_flows::seeds::read_status(rpc.as_ref(), &program, &candidates)
+            .await
+            .map_err(|err| err.to_string())
     }
 }
 
