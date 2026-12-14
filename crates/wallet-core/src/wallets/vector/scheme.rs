@@ -343,8 +343,10 @@ impl SchemeId {
 
     /// How many `Initialize`s go in one transaction, under the 1.4M compute
     /// units a transaction may use: ML-DSA-44's three fit one, about 1.1M;
-    /// a MAYO-2 call that appends ten pieces is about 600K, so two.
-    const fn initializes_per_transaction(self) -> usize {
+    /// a MAYO-2 call that appends ten pieces is about 600K, so two. When
+    /// they no longer fit, [`Self::initialize_transactions_of`] plans one a
+    /// transaction.
+    pub const fn initializes_per_transaction(self) -> usize {
         match self {
             Self::Ed25519 | Self::Falcon512 | Self::Xmss => 1,
             Self::MlDsa44 => 3,
@@ -361,8 +363,14 @@ impl SchemeId {
     /// send it, and each continues the account from where it is: a creation
     /// that stopped goes on with the transactions still to come.
     pub fn initialize_transactions(self, len: Option<usize>) -> Vec<usize> {
+        self.initialize_transactions_of(len, self.initializes_per_transaction())
+    }
+
+    /// [`Self::initialize_transactions`], with at most `per` `Initialize`s
+    /// a transaction (at least one).
+    pub fn initialize_transactions_of(self, len: Option<usize>, per: usize) -> Vec<usize> {
         let appends = self.initialize_appends(len);
-        let per = self.initializes_per_transaction();
+        let per = per.max(1);
         let mut transactions: Vec<usize> = appends.chunks(per).map(<[usize]>::len).collect();
         // A last `Initialize` that appends nothing costs little: it goes with
         // the transaction before it.

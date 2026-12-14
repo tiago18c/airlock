@@ -14,7 +14,7 @@ use wallet_core::relay::{
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
 use wallet_core::vector::{
-    address, initialize_from, local_leaf_floor, moved, must_rotate, rotation as build_rotation,
+    address, initialize_from_of, local_leaf_floor, moved, must_rotate, rotation as build_rotation,
     rotation_message, system_pda, unfinished_at, verify, xmss_next_key, LeafMarks, SchemeId,
     VectorAccount, VectorError, VectorSigner, WalletAccount, HEAD_LEN, PROGRAM_ID,
 };
@@ -347,21 +347,33 @@ pub async fn initialize_step(
         WalletAccount::Moved { now } => return Err(FlowError::refused(moved(scheme, now))),
         WalletAccount::Unusable(error) => return Err(FlowError::refused(error)),
     };
-    let (left, of) = steps_left(scheme, len);
-    let step = of - left + 1;
-    let instructions = initialize_from(&payer, scheme, key, len)
-        .map_err(FlowError::refused)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| FlowError::refused("there is nothing left to create"))?;
     let budget = ComputeBudgetSpec {
         cu_limit: scheme.initialize_cu(),
         ..ComputeBudgetSpec::default()
     };
     let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
     let (blockhash, height) = rpc.get_latest_blockhash_with_height().await?;
-    let compiled = compile_v1_budget(payer, instructions, None, Some(blockhash), budget)
-        .map_err(FlowError::refused)?;
+    let planned = |per: usize| -> Result<_, FlowError> {
+        let instructions = initialize_from_of(&payer, scheme, key, len, per)
+            .map_err(FlowError::refused)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| FlowError::refused("there is nothing left to create"))?;
+        compile_v1_budget(payer, instructions, None, Some(blockhash), budget.clone())
+            .map_err(FlowError::refused)
+    };
+    let mut per = scheme.initializes_per_transaction();
+    let mut compiled = planned(per)?;
+    // Several `Initialize`s a transaction were measured to fit. Should the
+    // node say they no longer do, each goes alone: the plan goes on from the
+    // account's length either way. A node that cannot simulate changes
+    // nothing: the Sign screen simulates it again.
+    if per > 1 && runs_out_of_compute(rpc, &compiled.wire).await {
+        per = 1;
+        compiled = planned(per)?;
+    }
+    let (left, of) = steps_left_of(scheme, len, per);
+    let step = of - left + 1;
     let wallet = system_pda(&account);
     let mut note = wallet_core::Phrase::default();
     if of > 1 {
@@ -379,6 +391,11 @@ pub async fn initialize_step(
             if of > 1 { "each one's fee" } else { "the fee" },
             format_sol(rent)
         ));
+    if per < scheme.initializes_per_transaction() {
+        note = note.t(
+            " The node says two of its steps no longer fit in one transaction's compute, so each goes in a transaction of its own.",
+        );
+    }
     if of > 1 {
         note = note.t(match left {
             1 => " This is the last: once it lands the wallet can sign.".to_string(),
@@ -397,6 +414,39 @@ pub async fn initialize_step(
         of,
         height,
     }))
+}
+
+/// [`steps_left`], when each transaction holds at most `per` `Initialize`s:
+/// the transactions already landed are counted as the usual plan counts
+/// them, and those left as `per` packs them.
+fn steps_left_of(scheme: SchemeId, len: Option<usize>, per: usize) -> (usize, usize) {
+    let (left, of) = steps_left(scheme, len);
+    if per >= scheme.initializes_per_transaction() {
+        return (left, of);
+    }
+    let landed = of - left;
+    let left = scheme.initialize_transactions_of(len, per).len();
+    (left, landed + left)
+}
+
+/// The node says `wire` would stop for want of compute. Anything else,
+/// including a node that cannot simulate, is not.
+async fn runs_out_of_compute(rpc: &dyn SolanaRpc, wire: &[u8]) -> bool {
+    let request = wallet_core::simulate::SimulationRequest {
+        wire: wire.to_vec(),
+        replace_recent_blockhash: true,
+        watched: Vec::new(),
+    };
+    let Ok(reply) = rpc.simulate(&request).await else {
+        return false;
+    };
+    let said = |text: &str| {
+        text.contains("ComputationalBudgetExceeded")
+            || text.contains("exceeded CUs meter")
+            || text.contains("Computational budget exceeded")
+    };
+    reply.err.as_ref().is_some_and(|err| said(&err.to_string()))
+        || (reply.err.is_some() && reply.logs.iter().any(|line| said(line)))
 }
 
 /// The next transaction that creates the Vector account of `key` under
@@ -1033,6 +1083,75 @@ mod tests {
         let (other, _) = wallet_core::vector::new_held_key(scheme);
         let rpc = FakeRpc::default().with_account(account, unfinished_mayo2(&other, after_two));
         assert!(pollster::block_on(initialize_step(&rpc, payer, scheme, &key)).is_err());
+    }
+
+    /// Should the node say two `Initialize`s no longer fit in one
+    /// transaction's compute, the step goes alone, and how many are left is
+    /// counted again for one a transaction: what the Sign screen, the run and
+    /// Submit then say. The plan still goes on from the account's length. A
+    /// node that says nothing of compute changes nothing.
+    #[test]
+    fn a_creation_step_that_runs_out_of_compute_is_planned_one_initialize_a_transaction() {
+        use wallet_core::simulate::SimulationReply;
+        let scheme = SchemeId::Mayo2;
+        let (key, _) = wallet_core::vector::new_held_key(scheme);
+        let account = address(&PROGRAM_ID, scheme, &key).unwrap();
+        let payer = pk(2);
+        let out_of_compute = SimulationReply {
+            err: Some(serde_json::json!({
+                "InstructionError": [1, "ComputationalBudgetExceeded"]
+            })),
+            logs: vec!["Program FcSX… failed: exceeded CUs meter at BPF instruction".into()],
+            units_consumed: Some(1_400_000),
+            ..SimulationReply::default()
+        };
+        let simulated = |reply: Option<SimulationReply>, len: Option<usize>| {
+            let mut rpc = FakeRpc::default();
+            if let Some(len) = len {
+                rpc = rpc.with_account(account, unfinished_mayo2(&key, len));
+            }
+            rpc.simulation = reply;
+            pollster::block_on(initialize_step(&rpc, payer, scheme, &key))
+                .unwrap()
+                .unwrap()
+        };
+        let calls = |step: &InitializeStep| {
+            decode_v1_transaction(&step.prepared.wire)
+                .unwrap()
+                .instructions
+                .len()
+        };
+
+        // From nothing: thirteen calls, the last with the one before it.
+        let first = simulated(Some(out_of_compute.clone()), None);
+        assert_eq!(calls(&first), 1);
+        assert_eq!((first.step, first.of), (1, 12));
+        let words = first.prepared.note.plain();
+        assert!(words.starts_with("Transaction 1 of the 12"), "{words}");
+        assert!(words.contains("no longer fit"), "{words}");
+        assert!(words.contains("11 transactions after this one"), "{words}");
+
+        // After two transactions of two: two counted as landed, and the
+        // nine calls left in eight.
+        let after_two = 112 + 2928 + 7 * 1024 + 3 * 10 * 1024;
+        let third = simulated(Some(out_of_compute.clone()), Some(after_two));
+        assert_eq!(calls(&third), 1);
+        assert_eq!((third.step, third.of), (3, 10));
+
+        // A simulation that lands, fails otherwise, or cannot be had: two.
+        let landed = SimulationReply {
+            units_consumed: Some(1_202_092),
+            ..SimulationReply::default()
+        };
+        let other = SimulationReply {
+            err: Some(serde_json::json!({ "InstructionError": [0, { "Custom": 6 }] })),
+            ..SimulationReply::default()
+        };
+        for reply in [Some(landed), Some(other), None] {
+            let third = simulated(reply, Some(after_two));
+            assert_eq!(calls(&third), 2);
+            assert_eq!((third.step, third.of), (3, 6));
+        }
     }
 
     #[test]

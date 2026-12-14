@@ -67,9 +67,9 @@ pub use advance::{
 };
 pub use digest::{advance_message, demoted_writable, signed_nonce};
 pub use instructions::{
-    account_passthrough, advance, close, initialize, initialize_from, multi_passthrough,
-    passthrough, passthrough_fits, rotation, rotation_message, verify_data, withdraw, AdvanceEntry,
-    INITIALIZE_DISCRIMINATOR, MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS,
+    account_passthrough, advance, close, initialize, initialize_from, initialize_from_of,
+    multi_passthrough, passthrough, passthrough_fits, rotation, rotation_message, verify_data,
+    withdraw, AdvanceEntry, INITIALIZE_DISCRIMINATOR, MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS,
     MAX_PASSTHROUGH_SIGNERS, PENDING_MESSAGE,
 };
 pub use keys::{

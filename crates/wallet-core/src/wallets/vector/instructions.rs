@@ -70,6 +70,25 @@ pub fn initialize_from(
     key: &[u8],
     len: Option<usize>,
 ) -> Result<Vec<Vec<Instruction>>, VectorError> {
+    initialize_from_of(
+        payer,
+        scheme,
+        key,
+        len,
+        scheme.initializes_per_transaction(),
+    )
+}
+
+/// [`initialize_from`], with at most `per` `Initialize`s a transaction
+/// ([`SchemeId::initialize_transactions_of`]): one, when two no longer fit
+/// in one transaction's compute.
+pub fn initialize_from_of(
+    payer: &Pubkey,
+    scheme: SchemeId,
+    key: &[u8],
+    len: Option<usize>,
+    per: usize,
+) -> Result<Vec<Vec<Instruction>>, VectorError> {
     scheme.check_creatable(key)?;
     let initial = initial_key(scheme, key)?;
     let account = address(&PROGRAM_ID, scheme, key)?;
@@ -89,7 +108,7 @@ pub fn initialize_from(
     }
     let mut all = std::iter::once(first).chain(std::iter::repeat(continued));
     Ok(scheme
-        .initialize_transactions(len)
+        .initialize_transactions_of(len, per)
         .iter()
         .map(|&count| all.by_ref().take(count).collect())
         .collect())
