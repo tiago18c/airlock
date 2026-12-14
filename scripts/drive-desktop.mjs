@@ -2,11 +2,13 @@
 // the extension, and screenshots the request modal. The `wallets` scenario
 // screenshots the Wallets screen and the Add wallet dialog instead: named
 // alone, it opens the app-core tests' vault of the format before accounts,
-// adds a kind and a sub-account to the account it becomes, and shoots the
-// whole list at the window's width and, copied into a frame, at a phone's.
-// `add-wallet` shoots each form of the Add wallet dialog, at desktop and at
-// phone width, and `vector-close` a Vector wallet's Settings and its Close
-// this wallet section. See "Driving the desktop app" in AGENTS.md.
+// adds a kind and a sub-account to the account it becomes and a programmatic
+// signer to one of its standalone offline keys, and shoots the whole list at
+// the window's width and, copied into a frame, at a phone's (from its top,
+// and from that offline key), then the end of the list. `add-wallet` shoots
+// each form of the Add wallet dialog, at desktop and at phone width, and
+// `vector-close` a Vector wallet's Settings and its Close this wallet
+// section. See "Driving the desktop app" in AGENTS.md.
 //
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
@@ -655,6 +657,14 @@ const WALLETS = {
   subName: "Payroll",
   nameSave: "Save",
   reading: "reading…", // a status still being read
+  // A programmatic signer added with a standalone offline key of the
+  // fixture as its authority, which the list shows under that key.
+  programmatic: "Programmatic signer", // the kind, under Existing wallet
+  authority: "Wallet", // the picker of the authority wallet
+  authorityKey: "Offline 0",
+  signerField: "Label", // the signer form's label field
+  signerLabel: "Offline 0 signer",
+  saveSigner: "Add programmatic signer",
 };
 // The public test phrase. Never fund what it makes.
 const PHRASE = "abandon ".repeat(23) + "art";
@@ -750,6 +760,37 @@ const walletsScreen = async () => {
     return 'ok';
   `);
   console.log(`wallets: accounts: ${accounts}`);
+  // A signer of a standalone key, from the fixture's vault only: a new
+  // vault has no standalone key.
+  if (fromFixture) {
+    const signer = await run(`
+      const t = ${t};
+      button(t.add).click();
+      const dialog = await until(() => document.querySelector(t.dialog));
+      if (!dialog) return 'no dialog: ' + buttons();
+      button(t.existing, dialog)?.click();
+      await w(300);
+      const kind = button(t.programmatic, dialog.querySelector('.segmented') ?? dialog);
+      if (!kind) return 'no ' + t.programmatic + ' in: ' + [...dialog.querySelectorAll('.segmented button')].map((b) => b.innerText.trim()).join(' / ');
+      kind.click();
+      // Its own fields, once the form is the signer's.
+      const picker = await until(() => field(t.authority, dialog)?.querySelector('.picker-button'));
+      if (!picker) return 'no ' + t.authority + ' picker in: ' + [...dialog.querySelectorAll('label')].map((l) => l.innerText.trim().slice(0, 30)).join(' / ');
+      const label = field(t.signerField, dialog)?.querySelector('input');
+      if (!label) return 'no ' + t.signerField + ' field';
+      type(label, t.signerLabel);
+      picker.click();
+      const key = await until(() => [...dialog.querySelectorAll('.picker-menu .picker-item')].find((b) => b.innerText.includes(t.authorityKey)));
+      if (!key) return 'no ' + t.authorityKey + ' to choose';
+      key.click();
+      await w(300);
+      button(t.saveSigner, dialog).click();
+      if (!await until(() => !document.querySelector(t.dialog))) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+      await w(1000);
+      return 'ok';
+    `);
+    console.log(`wallets: signer: ${signer}`);
+  }
   const top = `(() => { window.scrollTo(0, 0); document.querySelector('section.page')?.scrollTo?.(0, 0); document.querySelector('main')?.scrollTo?.(0, 0); return 1; })()`;
   // The whole list in one shot: the page as tall as its content.
   const tall = async (width) => {
@@ -760,34 +801,52 @@ const walletsScreen = async () => {
   };
   await tall(VIEW.width);
   await shotPage(join(out, "wallets.png"));
-  // The list as it is now, in a frame as wide as a phone.
-  const frame = await run(`
-    const page = document.querySelector('section.page');
-    if (!page) return null;
-    const head = [...document.querySelectorAll('link[rel=stylesheet], style')].map((e) => e.outerHTML).join('');
-    const theme = document.documentElement.getAttribute('data-theme');
-    const f = document.createElement('iframe');
-    f.id = 'drive-phone';
-    f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE_WIDTH}px;height:3000px;border:0;z-index:99999;background:var(--bg)';
-    document.body.appendChild(f);
-    // Written into a blank frame, which shares the page's origin, so the
-    // stylesheets load as they do for the page.
-    const doc = await until(() => f.contentDocument, 5000);
-    if (!doc) return null;
-    doc.open();
-    doc.write('<!doctype html><html' + (theme ? ' data-theme="' + theme + '"' : '') + '><head><meta name="viewport" content="width=device-width">' + head + '</head><body><div class="app"><main class="main">' + page.outerHTML + '</main></div></body></html>');
-    doc.close();
-    if (!await until(() => f.contentDocument?.querySelector('section.page'), 5000)) return null;
-    await w(1200);
-    const h = Math.min(3000, f.contentDocument.querySelector('section.page').scrollHeight + 32);
-    f.style.height = h + 'px';
-    await w(300);
-    return { x: 0, y: 0, width: ${PHONE_WIDTH}, height: h };
-  `);
-  if (frame) {
-    writeFileSync(join(out, "wallets-phone.png"), await capture(frame));
+  // The list as it is now, in a frame as wide as a phone. With `from`, the
+  // frame's list starts at the entry whose text has it: the shot is no
+  // taller than the window, and a phone's list is taller than that.
+  const phoneShot = async (name, from) => {
+    const frame = await run(`
+      const page = document.querySelector('section.page');
+      if (!page) return null;
+      const head = [...document.querySelectorAll('link[rel=stylesheet], style')].map((e) => e.outerHTML).join('');
+      const theme = document.documentElement.getAttribute('data-theme');
+      const f = document.createElement('iframe');
+      f.id = 'drive-phone';
+      f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE_WIDTH}px;height:3000px;border:0;z-index:99999;background:var(--bg)';
+      document.body.appendChild(f);
+      // Written into a blank frame, which shares the page's origin, so the
+      // stylesheets load as they do for the page.
+      const doc = await until(() => f.contentDocument, 5000);
+      if (!doc) return null;
+      doc.open();
+      doc.write('<!doctype html><html' + (theme ? ' data-theme="' + theme + '"' : '') + '><head><meta name="viewport" content="width=device-width">' + head + '</head><body><div class="app"><main class="main">' + page.outerHTML + '</main></div></body></html>');
+      doc.close();
+      if (!await until(() => f.contentDocument?.querySelector('section.page'), 5000)) return null;
+      const from = ${JSON.stringify(from ?? null)};
+      if (from) {
+        const items = [...f.contentDocument.querySelectorAll('.wallet-list > li')];
+        const at = items.findIndex((li) => li.querySelector('h3, .address-title, .title')?.innerText.trim() === from || li.innerText.split('\\n')[0].trim() === from);
+        if (at < 0) return null;
+        items.forEach((li, i) => { if (i < at || i > at + 2) li.remove(); });
+      }
+      await w(1200);
+      const h = Math.min(3000, f.contentDocument.querySelector('section.page').scrollHeight + 32);
+      f.style.height = h + 'px';
+      await w(300);
+      return { x: 0, y: 0, width: ${PHONE_WIDTH}, height: h };
+    `);
+    if (frame) writeFileSync(join(out, name), await capture(frame));
+    else console.error(`wallets: no ${name}`);
     await evaluate(`(() => { document.getElementById('drive-phone')?.remove(); return 1; })()`);
-  }
+  };
+  await phoneShot("wallets-phone.png");
+  if (fromFixture) await phoneShot("wallets-phone-key.png", WALLETS.authorityKey);
+  // The end of the list, which a list taller than the shot leaves out: where
+  // an entry added last stands.
+  await resize(VIEW);
+  await evaluate(`(() => { const end = 1e7; window.scrollTo(0, end); document.querySelector('section.page')?.scrollTo?.(0, end); document.querySelector('main')?.scrollTo?.(0, end); return 1; })()`);
+  await sleep(500);
+  await shotPage(join(out, "wallets-end.png"));
   await resize(VIEW);
   await evaluate(top);
   const opened = await run(`
@@ -803,7 +862,7 @@ const walletsScreen = async () => {
   }
   await shotPage(join(out, "wallets-add.png"));
   await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
-  console.log("wallets: wallets.png, wallets-phone.png, wallets-add.png");
+  console.log("wallets: wallets.png, wallets-phone.png, wallets-phone-key.png, wallets-end.png, wallets-add.png");
 };
 
 // ---- add-wallet: each form of Add wallet, at desktop and at phone width ----
