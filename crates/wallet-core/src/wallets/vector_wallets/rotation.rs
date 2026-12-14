@@ -1,7 +1,7 @@
 //! Moving a hash-based Vector account to its next key.
 //!
-//! An XMSS key runs out of leaves and a Winternitz key signs once, so the
-//! account's `Verify` names the key that signs after it. The device
+//! An XMSS key runs out of leaves, so the account's `Verify` names the key
+//! that signs after it. The device
 //! that holds the key makes the next one and keeps its seed beside the
 //! current one. Another device that builds the transactions is given only
 //! the next public key, as a public key object.
@@ -338,14 +338,12 @@ impl WalletRecord {
     }
 
     /// Replace the key kept here by the next one, now that the account holds
-    /// `current` on chain. For Winternitz, whose every transaction rotates,
-    /// the key after it is made at once.
+    /// `current` on chain.
     pub fn install_vector_next_secret(&mut self, current: &[u8]) -> Result<(), RotationError> {
         let label = self.label.clone();
         let WalletKind::Programmatic {
             protocol:
                 Protocol::Vector {
-                    scheme,
                     next_pubkey,
                     next_secret,
                     retired_secret,
@@ -364,7 +362,6 @@ impl WalletRecord {
         if public.0 != current {
             return Err(RotationError::NotLanded(label));
         }
-        let always = scheme.always_rotates();
         let next = next_secret.take().expect("checked above");
         let before = std::mem::replace(secret, next);
         match phrase {
@@ -377,11 +374,6 @@ impl WalletRecord {
         }
         *next_pubkey = None;
         *next_leaf = 0;
-        // Only Winternitz always rotates, and no phrase makes its keys, so
-        // its next key is made at random and needs no account.
-        if always {
-            self.prepare_vector_next_key(&[])?;
-        }
         Ok(())
     }
 }

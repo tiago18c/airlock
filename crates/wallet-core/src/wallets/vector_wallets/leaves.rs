@@ -1,22 +1,17 @@
 //! What a hash-based key has signed, kept so that no part of it signs
 //! twice.
 //!
-//! An XMSS key signs once per leaf, and a Winternitz key signs once. Signing
-//! two messages with one leaf, or with one Winternitz key, gives the key
-//! away. The chain refuses an XMSS leaf below the account's `next_leaf`,
+//! An XMSS key signs once per leaf. Signing two messages with one leaf
+//! gives the key away. The chain refuses an XMSS leaf below the account's `next_leaf`,
 //! which protects what has landed, but not two signatures made off chain
 //! before either lands. So what is about to sign is recorded before it signs:
 //!
-//! - XMSS: the leaf is reserved in a mark in a small file of its own, outside
-//!   the vault, that only rises, and then in the record's `next_leaf`, in the
-//!   vault. The mark is written and synced first, the vault second, and only
-//!   then may the key sign. When a write fails nothing is signed, and the
-//!   counters in memory stay where they were moved: a leaf can be skipped,
-//!   never reused.
-//! - Winternitz: the digest it signs and the salt it signs with go in the
-//!   same file before it signs. The same digest signs again with the same
-//!   salt, which gives the same signature. Another digest is refused until
-//!   the account has moved to its next key.
+//! The leaf is reserved in a mark in a small file of its own, outside the
+//! vault, that only rises, and then in the record's `next_leaf`, in the
+//! vault. The mark is written and synced first, the vault second, and only
+//! then may the key sign. When a write fails nothing is signed, and the
+//! counters in memory stay where they were moved: a leaf can be skipped,
+//! never reused.
 //!
 //! Each mark belongs to one key of one account. A key that replaces another
 //! starts with no mark, at its own first leaf.
@@ -91,9 +86,6 @@ struct Marks {
     /// XMSS: the lowest leaf not yet reserved.
     #[serde(default)]
     leaves: BTreeMap<String, u32>,
-    /// Winternitz: what the key signed, in hex.
-    #[serde(default)]
-    one_time: BTreeMap<String, OneTimeUse>,
     /// XMSS: where each account's nonce may be, by address.
     #[serde(default)]
     trails: BTreeMap<String, Trail>,
@@ -150,13 +142,6 @@ struct Rotation {
 struct SignedAt {
     nonce: String,
     signature: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OneTimeUse {
-    digest: String,
-    salt: String,
 }
 
 /// Where the marks of `key`, the key that signs for `account` now, are kept:
@@ -307,44 +292,6 @@ impl<S: VaultStore> LeafMarks<S> {
             .keys()
             .filter_map(|account| self.kept_rotation(&account.parse().ok()?))
             .collect()
-    }
-
-    /// The salt `key` signs `digest` with: the one recorded, when it is this
-    /// digest it signed, or a new one, recorded and saved first. `None` when
-    /// the key already signed another digest.
-    fn spend_once(
-        &mut self,
-        account: &Pubkey,
-        key: &[u8],
-        digest: &[u8; 32],
-        choose: impl FnOnce() -> Result<[u8; XMSS_SALT_LEN], VaultError>,
-    ) -> Result<Option<[u8; XMSS_SALT_LEN]>, VaultError> {
-        let id = mark_id(account, key);
-        if let Some(used) = self.marks.one_time.get(&id) {
-            if used.digest != hex::encode(digest) {
-                return Ok(None);
-            }
-            let salt = hex::decode(&used.salt)
-                .ok()
-                .and_then(|salt| salt.try_into().ok())
-                .ok_or_else(|| VaultError::Serde("a recorded salt cannot be read".into()))?;
-            // An earlier save may have failed: the file has to hold the
-            // digest before the key signs it.
-            self.save()?;
-            return Ok(Some(salt));
-        }
-        let salt = choose()?;
-        // Kept in memory when the save fails: the same digest may then sign
-        // with this salt, and no other digest may.
-        self.marks.one_time.insert(
-            id,
-            OneTimeUse {
-                digest: hex::encode(digest),
-                salt: hex::encode(salt),
-            },
-        );
-        self.save()?;
-        Ok(Some(salt))
     }
 
     /// The nonces `account` may be at, the last one it was seen at first.
@@ -594,8 +541,6 @@ pub enum LeafError {
     NotStateful(String),
     #[error("Every leaf of the key of {0} is used. It cannot sign again.")]
     Exhausted(String),
-    #[error("The Winternitz key of {0} already signed another transaction, and a second signature would let anyone forge a third. Let the transaction it signed land, then install the next key.")]
-    OneTimeSpent(String),
     #[error("The leaf to sign with could not be recorded, so nothing was signed. {0}")]
     Mark(VaultError),
     #[error("The vault could not be saved after a leaf was recorded, so nothing was signed. {0}")]
@@ -624,16 +569,14 @@ pub enum LeafError {
     Rotation(String),
 }
 
-/// Record what `wallet`'s hash-based key `signer` signs `digest` with,
-/// before it signs. `chain_floor` is the account's `next_leaf` on chain,
-/// when known, and `purpose` whether the digest moves the account to its
-/// next key.
+/// Record the leaf `wallet`'s XMSS key `signer` signs with, before it signs.
+/// `chain_floor` is the account's `next_leaf` on chain, when known, and
+/// `purpose` whether what it signs moves the account to its next key.
 pub fn reserve<V: VaultStore, M: VaultStore>(
     vault: &mut Vault<V>,
     marks: &mut LeafMarks<M>,
     wallet: WalletId,
     signer: &VectorSigner,
-    digest: &[u8; 32],
     chain_floor: Option<u32>,
     purpose: LeafFor,
 ) -> Result<Reserved, LeafError> {
@@ -650,23 +593,6 @@ pub fn reserve<V: VaultStore, M: VaultStore>(
         .map(|settings| settings.scheme)
     {
         Some(SchemeId::Xmss) => reserve_leaf(vault, marks, wallet, &key, chain_floor, purpose),
-        Some(SchemeId::Winternitz) => {
-            let label = record.label.clone();
-            let account = record.vector_account().ok_or(LeafError::NoWallet)?;
-            let salt = marks
-                .spend_once(&account, &key, digest, || {
-                    signer
-                        .accepted_salt(0, digest)
-                        .map_err(|err| VaultError::Crypto(err.to_string()))
-                })
-                .map_err(LeafError::Mark)?
-                .ok_or(LeafError::OneTimeSpent(label))?;
-            Ok(Reserved {
-                leaf: 0,
-                salt: Some(salt),
-                skipped: false,
-            })
-        }
         _ => Err(LeafError::NotStateful(record.label.clone())),
     }
 }
@@ -1030,9 +956,8 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
         if record.vector_phrase().is_some_and(|phrase| phrase.restored) {
             return Err(LeafError::RestoredMustRotate(record.label.clone()));
         }
-        // What signing would refuse is refused before anything is recorded:
-        // a Winternitz digest recorded and then not signed would leave the
-        // key unable to sign any other.
+        // What signing would refuse is refused before anything is recorded,
+        // so no leaf is spent on it.
         refuse_handover(&to_sign.next_key, key, &AuthContext { vector: known })
             .map_err(|err| LeafError::Rotation(err.to_string()))?;
         // Only an XMSS `Verify` names the key that signs now, to keep it.
@@ -1050,9 +975,7 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
         // An XMSS `Verify` that keeps the key names the leaf it signs with.
         let named = match key.signer.scheme() {
             SchemeId::Xmss => xmss_leaf_named(&key.signer.key(), &to_sign.next_key),
-            SchemeId::Winternitz | SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
-                None
-            }
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
         };
         if floors == FloorsFrom::Note && key.signer.scheme() == SchemeId::Xmss && named.is_none() {
             let own = own_count(record, marks, &key.account, &key.signer.key());
@@ -1075,22 +998,12 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
                 floor,
                 floors,
             )?,
-            None => reserve(vault, marks, wallet, &key.signer, digest, floor, purpose)?,
+            None => reserve(vault, marks, wallet, &key.signer, floor, purpose)?,
         };
         if let Some(nonce) = nonce {
             marks
                 .note_signed(&key.account, &nonce, digest)
                 .map_err(LeafError::Mark)?;
-        }
-        // A Winternitz signature always moves the account to its next key,
-        // and leaves it at `digest` when it lands. A device that learns of
-        // that nonce later (an account state, a note) installs the next key.
-        if key.signer.scheme() == SchemeId::Winternitz {
-            if let Some(next_key) = &key.next_key {
-                marks
-                    .note_rotation(&key.account, next_key, &[*digest])
-                    .map_err(LeafError::Mark)?;
-            }
         }
         key.leaf = Some(reserved.leaf);
         key.salt = reserved.salt;

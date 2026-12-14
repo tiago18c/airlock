@@ -4,8 +4,7 @@
 //! A scheme is a verifier program: the account names it in its header and
 //! in its address, and its `Verify` checks the account's signatures. A key
 //! is taken here as its holder has it (an Ed25519 key, Falcon-512's 897-byte
-//! wire key, ML-DSA-44's 1,312-byte key, a Winternitz or XMSS key of 41
-//! bytes). What the account stores is its *identity*, which this module
+//! wire key, ML-DSA-44's 1,312-byte key, an XMSS key of 41 bytes). What the account stores is its *identity*, which this module
 //! derives from the key:
 //!
 //! | Scheme     | Key   | Identity                                   |
@@ -13,11 +12,10 @@
 //! | Ed25519    | 32    | the key                                    |
 //! | Falcon-512 | 897   | 1,024: the key prepared (its NTT done)     |
 //! | ML-DSA-44  | 1,312 | 20,544: the key expanded                   |
-//! | Winternitz | 41    | the key that signs next                    |
 //! | XMSS       | 41    | 45: the key, then the lowest leaf that may sign (u32 LE) |
 //!
 //! The address is made from the identity the account is created with, so
-//! for Winternitz and XMSS from the first key, at leaf 0, for good.
+//! for XMSS from the first key, at leaf 0, for good.
 
 use super::VectorError;
 use serde::{Deserialize, Serialize};
@@ -92,20 +90,12 @@ pub enum SchemeId {
     /// Desktop and airgap only (D3).
     Falcon512,
     MlDsa44,
-    /// Hash-based, one signature per key; every advance moves to a new key.
-    Winternitz,
     /// Hash-based, 256 signatures per key, and each leaf signs once.
     Xmss,
 }
 
 impl SchemeId {
-    pub const ALL: [Self; 5] = [
-        Self::Ed25519,
-        Self::Falcon512,
-        Self::MlDsa44,
-        Self::Winternitz,
-        Self::Xmss,
-    ];
+    pub const ALL: [Self; 4] = [Self::Ed25519, Self::Falcon512, Self::MlDsa44, Self::Xmss];
 
     /// The verifier program of this scheme: what an account of it names in
     /// its header and its address, and the program of its `Verify`.
@@ -114,7 +104,6 @@ impl SchemeId {
             Self::Ed25519 => vector_core::ED25519,
             Self::Falcon512 => vector_core::FALCON512,
             Self::MlDsa44 => vector_core::MLDSA44,
-            Self::Winternitz => vector_core::WINTERNITZ,
             Self::Xmss => vector_core::XMSS,
         }
     }
@@ -131,7 +120,6 @@ impl SchemeId {
             Self::Ed25519 => "Ed25519",
             Self::Falcon512 => "Falcon-512",
             Self::MlDsa44 => "ML-DSA-44",
-            Self::Winternitz => "Winternitz",
             Self::Xmss => "XMSS",
         }
     }
@@ -143,7 +131,6 @@ impl SchemeId {
             Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
             Self::Falcon512 => vector_core::FALCON512_PUBLIC_KEY_LEN,
             Self::MlDsa44 => vector_core::MLDSA44_PUBLIC_KEY_LEN,
-            Self::Winternitz => vector_winternitz::IDENTITY_LEN,
             Self::Xmss => vector_core::XMSS_PUBLIC_KEY_LEN,
         }
     }
@@ -155,7 +142,6 @@ impl SchemeId {
             Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
             Self::Falcon512 => vector_falcon512::IDENTITY_LEN,
             Self::MlDsa44 => vector_core::MLDSA44_IDENTITY_LEN,
-            Self::Winternitz => vector_winternitz::IDENTITY_LEN,
             Self::Xmss => vector_xmss::IDENTITY_LEN,
         }
     }
@@ -166,14 +152,13 @@ impl SchemeId {
             Self::Ed25519 => 64,
             Self::Falcon512 => vector_falcon512::SIGNATURE_LEN,
             Self::MlDsa44 => 2420,
-            Self::Winternitz => 849,
             Self::Xmss => 1037,
         }
     }
 
     /// Bytes of what a `Verify` names for the account to hold next: its
-    /// whole identity for Winternitz (the next key) and XMSS (a key and
-    /// the lowest leaf that may sign next), none for the others.
+    /// whole identity for XMSS (a key and the lowest leaf that may sign
+    /// next), none for the others.
     pub const fn next_key_len(self) -> usize {
         if self.is_stateful() {
             self.identity_len()
@@ -200,8 +185,6 @@ impl SchemeId {
             Self::Falcon512 => 216_000,
             // 262K measured.
             Self::MlDsa44 => 314_400,
-            // 38.7K measured, with a `Withdraw`.
-            Self::Winternitz => 46_500,
             // 38.0K measured.
             Self::Xmss => 45_600,
         }
@@ -222,14 +205,7 @@ impl SchemeId {
     /// A key of this scheme signs a limited number of times, and a device
     /// has to remember how many it has used (or rotate every time).
     pub const fn is_stateful(self) -> bool {
-        matches!(self, Self::Winternitz | Self::Xmss)
-    }
-
-    /// Every `Verify` must hand the account to a new key (Winternitz). An
-    /// XMSS `Verify` names a next identity too, but it may be the same key
-    /// at the next leaf.
-    pub const fn always_rotates(self) -> bool {
-        matches!(self, Self::Winternitz)
+        matches!(self, Self::Xmss)
     }
 
     /// The first eight hex characters of a nonce, for the Sign screen and
@@ -253,9 +229,7 @@ impl SchemeId {
     pub fn show_key(self, key: &[u8]) -> String {
         match self {
             Self::Ed25519 => bs58::encode(key).into_string(),
-            Self::Falcon512 | Self::MlDsa44 | Self::Winternitz | Self::Xmss => {
-                hex::encode(Self::key_hash(key))
-            }
+            Self::Falcon512 | Self::MlDsa44 | Self::Xmss => hex::encode(Self::key_hash(key)),
         }
     }
 
@@ -264,9 +238,7 @@ impl SchemeId {
     pub const fn shown_key_is(self) -> &'static str {
         match self {
             Self::Ed25519 => "Its address",
-            Self::Falcon512 | Self::MlDsa44 | Self::Winternitz | Self::Xmss => {
-                "SHA-256 of its public key"
-            }
+            Self::Falcon512 | Self::MlDsa44 | Self::Xmss => "SHA-256 of its public key",
         }
     }
 
@@ -300,7 +272,7 @@ impl SchemeId {
             Self::Falcon512 => {
                 identity(self, key).map_err(|_| refused)?;
             }
-            Self::MlDsa44 | Self::Winternitz | Self::Xmss => {}
+            Self::MlDsa44 | Self::Xmss => {}
         }
         Ok(())
     }
@@ -315,9 +287,9 @@ impl SchemeId {
 
     /// `next_key` is what a `Verify` can name for an account of this
     /// scheme: nothing, or an identity of the scheme. Whether the verifier
-    /// takes it after a given signature (a Winternitz key other than the
-    /// one that signs; for XMSS the same key at the leaf after the one that
-    /// signs, or another key at leaf 0) is the verifier's to check.
+    /// takes it after a given signature (for XMSS the same key at the leaf
+    /// after the one that signs, or another key at leaf 0) is the
+    /// verifier's to check.
     pub(super) fn check_next_key(self, next_key: &[u8]) -> Result<(), VectorError> {
         match (self.is_stateful(), next_key.is_empty()) {
             (false, true) => Ok(()),
@@ -349,7 +321,7 @@ impl SchemeId {
 }
 
 /// The identity an account of `scheme` is created with for `key`, as its
-/// holder has it: the key itself for Ed25519 and Winternitz, the prepared
+/// holder has it: the key itself for Ed25519, the prepared
 /// key for Falcon-512 and ML-DSA-44, and for XMSS the key at leaf 0.
 ///
 /// ML-DSA-44's is 20 KB and takes a moment to expand. Falcon-512's fails
@@ -358,7 +330,7 @@ pub fn identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
     scheme.check_key(key)?;
     let wrong = || scheme.wrong_key(key);
     Ok(match scheme {
-        SchemeId::Ed25519 | SchemeId::Winternitz => key.to_vec(),
+        SchemeId::Ed25519 => key.to_vec(),
         SchemeId::Falcon512 => {
             vector_core::falcon512_identity(key.try_into().map_err(|_| wrong())?)
                 .map_err(|_| VectorError::KeyRefused {
@@ -399,7 +371,7 @@ pub fn seed(scheme: SchemeId, identity: &[u8]) -> [u8; 32] {
 }
 
 /// The account of `key` under `scheme`, in the Vector program at `program`.
-/// `key` is as its holder has it. For XMSS and Winternitz that is the first
+/// `key` is as its holder has it. For XMSS that is the first
 /// key, also after the account has moved on to another.
 pub fn address(program: &Pubkey, scheme: SchemeId, key: &[u8]) -> Result<Pubkey, VectorError> {
     address_of_identity(program, scheme, &identity(scheme, key)?)

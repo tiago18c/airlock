@@ -376,16 +376,6 @@ source = { repo = "https://github.com/tiago18c/vector", commit = "c196ab85e29618
 reviewed = "2026-12-11"
 
 [[builds]]
-# vectorWinternitz (core). Vector's Winternitz verifier. The deployed bytes are the fork's build at this commit. Its one instruction, Verify, is told by its 891 bytes of data (the next key, then the signature). The file is, byte for byte, the IDL the program publishes.
-programId = "4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc"
-network = "devnet"
-programHash = "066bd5a3b359df98fbf5801268f9834dcd3653c04c6f205ead95c7aefe809adf"
-authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
-idlSha256 = "2623a5fe2637513d6c319b6aa23646ec6e74a45505f0d75071ceeb76418427a2"
-source = { repo = "https://github.com/tiago18c/vector", commit = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
-reviewed = "2026-12-11"
-
-[[builds]]
 # vectorXmss (core). Vector's XMSS verifier. The deployed bytes are the fork's build at this commit. Its one instruction, Verify, is told by its 1,083 bytes of data (the next key and leaf, then the signature). The file is, byte for byte, the IDL the program publishes.
 programId = "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp"
 network = "devnet"

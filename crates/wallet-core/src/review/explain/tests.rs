@@ -766,9 +766,9 @@ fn squads_closes_say_what_they_close_and_where_the_rent_goes() {
 }
 
 /// What an advance does to a hash-based key is read from the account's
-/// `Verify`, with nothing else known: a Winternitz account moves to the key
-/// it names; an XMSS account that names another key at leaf 0 moves to it,
-/// and one that names its own key at its next leaf keeps it.
+/// `Verify`, with nothing else known: an XMSS account that names another
+/// key at leaf 0 moves to it, and one that names its own key at its next
+/// leaf keeps it.
 #[test]
 fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough() {
     use crate::wallets::vector::{address, xmss_next_key, SchemeId, NEVER_EXPIRES, PROGRAM_ID};
@@ -787,63 +787,54 @@ fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough(
         }
     };
 
-    for scheme in [SchemeId::Winternitz, SchemeId::Xmss] {
-        let first = vec![5u8; scheme.key_len()];
-        let next = vec![6u8; scheme.key_len()];
-        let account = address(&PROGRAM_ID, scheme, &first).unwrap();
-        let wallet = crate::wallets::vector::system_pda(&account);
-        let wrapped = |next_key: &[u8]| {
-            vector_wrapped(
-                payer,
-                scheme,
-                &first,
-                next_key,
-                NEVER_EXPIRES,
-                &[transfer(&wallet, &pk(2), 1_000)],
+    let scheme = SchemeId::Xmss;
+    let first = vec![5u8; scheme.key_len()];
+    let next = vec![6u8; scheme.key_len()];
+    let account = address(&PROGRAM_ID, scheme, &first).unwrap();
+    let wallet = crate::wallets::vector::system_pda(&account);
+    let wrapped = |next_key: &[u8]| {
+        vector_wrapped(
+            payer,
+            scheme,
+            &first,
+            next_key,
+            NEVER_EXPIRES,
+            &[transfer(&wallet, &pk(2), 1_000)],
+        )
+    };
+    let rotates = wrapped(&xmss_next_key(&next, 0).unwrap());
+    let keeps = wrapped(&xmss_next_key(&first, 4).unwrap());
+    assert_eq!(
+        next_key_of(&explain_transaction(&store, &rotates)),
+        Some(NextKey::Replaces(next.clone())),
+        "{scheme:?}"
+    );
+    assert_eq!(next_key_of(&explain_transaction(&store, &keeps)), None);
+    // Expiring never, the sentence and the field say so, and name no
+    // slot.
+    let advance = explain_transaction(&store, &rotates).instructions[1]
+        .idl
+        .clone()
+        .unwrap();
+    assert_eq!(
+        advance.interpolated_intent.as_deref(),
+        Some(
+            format!(
+                "Vector {account} authorizes this transaction, and the authorization never expires"
             )
-        };
-        let (rotates, keeps) = match scheme {
-            SchemeId::Winternitz => (wrapped(&next), None),
-            SchemeId::Xmss => (
-                wrapped(&xmss_next_key(&next, 0).unwrap()),
-                Some(wrapped(&xmss_next_key(&first, 4).unwrap())),
-            ),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => unreachable!(),
-        };
-        assert_eq!(
-            next_key_of(&explain_transaction(&store, &rotates)),
-            Some(NextKey::Replaces(next.clone())),
-            "{scheme:?}"
-        );
-        if let Some(keeps) = keeps {
-            assert_eq!(next_key_of(&explain_transaction(&store, &keeps)), None);
-        }
-        // Expiring never, the sentence and the field say so, and name no
-        // slot.
-        let advance = explain_transaction(&store, &rotates).instructions[1]
-            .idl
-            .clone()
-            .unwrap();
-        assert_eq!(
-            advance.interpolated_intent.as_deref(),
-            Some(
-                format!(
-                    "Vector {account} authorizes this transaction, and the authorization never expires"
-                )
-                .as_str()
-            ),
-            "{scheme:?}"
-        );
-        let spans = advance.spans.as_ref().unwrap();
-        assert!(
-            !spans.iter().any(|span| match span {
-                IntentSpan::Value(value) => value.primary.contains("18,446"),
-                IntentSpan::Text(text) => text.contains("until slot"),
-            }),
-            "{spans:?}"
-        );
-        assert_eq!(field(&advance, "Valid until slot"), "Never expires");
-    }
+            .as_str()
+        ),
+        "{scheme:?}"
+    );
+    let spans = advance.spans.as_ref().unwrap();
+    assert!(
+        !spans.iter().any(|span| match span {
+            IntentSpan::Value(value) => value.primary.contains("18,446"),
+            IntentSpan::Text(text) => text.contains("until slot"),
+        }),
+        "{spans:?}"
+    );
+    assert_eq!(field(&advance, "Valid until slot"), "Never expires");
 }
 
 /// The data of a devnet `swap_v2`, with the pool's bitmap extension and two
@@ -3121,8 +3112,7 @@ fn every_recorded_instruction_of_the_pack_reads_as_recorded() {
 /// The close the app builds reads as a `Passthrough` that runs as the
 /// account itself, around the IDL's sentence for a `Close`, and is told as
 /// a warning: what the wallet's address still holds is stuck until the
-/// account is created again, and an XMSS or Winternitz key is not used
-/// again.
+/// account is created again, and an XMSS key is not used again.
 #[test]
 fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
     use crate::review::{risks_in, risks_told};
@@ -3131,12 +3121,11 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
 
     let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
     let receiver = pk(9);
-    for scheme in [SchemeId::Ed25519, SchemeId::Xmss, SchemeId::Winternitz] {
+    for scheme in [SchemeId::Ed25519, SchemeId::Xmss] {
         let (key, _) = new_held_key(scheme);
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
         let next_key = match scheme {
             SchemeId::Xmss => Some(xmss_keep(&key, 0).unwrap()),
-            SchemeId::Winternitz => Some(crate::wallets::vector::new_winternitz_authority().0),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
         };
         let wrap = VectorWrap {
@@ -3156,9 +3145,7 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
                 signers: vec![RunsAs {
                     account,
                     system: None,
-                    next_key: next_key
-                        .filter(|_| scheme == SchemeId::Winternitz)
-                        .map(NextKey::Replaces),
+                    next_key: None,
                 }],
             },
             "{scheme:?}"
@@ -3174,10 +3161,7 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
         assert_eq!(told.len(), 1, "{scheme:?}: {told:?}");
         assert!(told[0].starts_with("Closes a Vector wallet's account and sends its rent"));
         if scheme.is_stateful() {
-            assert!(
-                told[0].contains("XMSS or Winternitz key is never used again"),
-                "{told:?}"
-            );
+            assert!(told[0].contains("XMSS key is never used again"), "{told:?}");
             assert!(told[0].contains("can't be moved after this"), "{told:?}");
         } else {
             assert!(!told[0].contains("XMSS"), "{told:?}");

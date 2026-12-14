@@ -24,10 +24,6 @@ fn the_program_and_verifiers_are_our_deployment() {
             "6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh",
         ),
         (
-            SchemeId::Winternitz,
-            "4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc",
-        ),
-        (
             SchemeId::Xmss,
             "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp",
         ),
@@ -37,8 +33,10 @@ fn the_program_and_verifiers_are_our_deployment() {
         assert_eq!(scheme.verifier().to_string(), verifier, "{scheme:?}");
         assert_eq!(SchemeId::from_verifier(&scheme.verifier()), Some(scheme));
     }
-    // The verifiers of the schemes the app dropped are none of its schemes.
-    for dropped in [vector_core::SECP256K1, vector_core::EIP191, PROGRAM_ID] {
+    // The program, and the Winternitz verifier the app dropped, are none of
+    // its schemes.
+    let winternitz = Pubkey::from_str_const("4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc");
+    for dropped in [winternitz, PROGRAM_ID] {
         assert_eq!(SchemeId::from_verifier(&dropped), None);
     }
 }

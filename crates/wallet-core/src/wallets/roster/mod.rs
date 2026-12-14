@@ -93,8 +93,6 @@ pub enum RosterError {
     NoSuchSeed,
     #[error("The recovery phrase of {0} is on another device, so no wallet is made from it here.")]
     SeedElsewhere(String),
-    #[error("A {0} key is not made from a recovery phrase, so an account has none.")]
-    NotInAccount(&'static str),
     #[error("{0} was closed on chain at this number, and its key is not used again. Use another sub-account for a new one.")]
     Closed(String),
     #[error("{0} makes its next keys from this account's recovery phrase. Remove it with the account, or keep the account.")]

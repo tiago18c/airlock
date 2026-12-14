@@ -507,10 +507,6 @@ const PROGRAM_DISPLAY_NAMES: &[(Pubkey, &str)] = &[
         SchemeId::MlDsa44.verifier(),
         "Vector ML-DSA-44 Verifier Program",
     ),
-    (
-        SchemeId::Winternitz.verifier(),
-        "Vector Winternitz Verifier Program",
-    ),
     (SchemeId::Xmss.verifier(), "Vector XMSS Verifier Program"),
     // The three memo programs read the same data. The shipped files declare
     // v1 and v4 for the `Memo1…` and `Memo4…` addresses; the code calls the

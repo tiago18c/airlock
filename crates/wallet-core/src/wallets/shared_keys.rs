@@ -790,12 +790,7 @@ pub fn seed_kind_of(key: &WalletKey) -> Result<SeedKind, RosterError> {
                     "Its scheme's verifier program, {verifier}, is not one this build knows."
                 )));
             };
-            match scheme {
-                SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
-                    Ok(SeedKind::Vector { scheme })
-                }
-                SchemeId::Winternitz => Err(RosterError::NotInAccount(scheme.label())),
-            }
+            Ok(SeedKind::Vector { scheme })
         }
         KeyRole::Squads { .. } => Err(RosterError::BadKey(
             "A multisig is not a wallet of an account.".into(),
@@ -818,20 +813,15 @@ pub fn lone_key_of(key: &WalletKey) -> Option<Result<SchemeId, RosterError>> {
             "Its scheme's verifier program, {verifier}, is not one this build knows."
         ))));
     };
-    Some(match scheme {
-        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
-            if key.key.len() == scheme.key_len() {
-                Ok(scheme)
-            } else {
-                Err(RosterError::BadKey(format!(
-                    "A {} key is {} bytes, and this one is {}.",
-                    scheme.label(),
-                    scheme.key_len(),
-                    key.key.len()
-                )))
-            }
-        }
-        SchemeId::Winternitz => Err(RosterError::NotInAccount(scheme.label())),
+    Some(if key.key.len() == scheme.key_len() {
+        Ok(scheme)
+    } else {
+        Err(RosterError::BadKey(format!(
+            "A {} key is {} bytes, and this one is {}.",
+            scheme.label(),
+            scheme.key_len(),
+            key.key.len()
+        )))
     })
 }
 
@@ -850,7 +840,7 @@ fn read_seed_key(at: usize, key: &WalletKey, label: &str) -> Result<SeedKey, Ros
         SeedKind::Signer => as_address(),
         SeedKind::Vector { scheme } => match scheme {
             SchemeId::Ed25519 => as_address(),
-            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => None,
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => None,
         },
     };
     Ok(SeedKey {

@@ -8,8 +8,8 @@ use crate::fixtures::{blockhash, pk, transfer};
 use crate::keys::signer::KeypairSigner;
 use crate::tx::builder::compile_v1;
 use crate::wallets::vector::{
-    address, winternitz_from_seed, xmss_from_seed, xmss_next_key, SchemeId, VectorError, VectorKey,
-    VectorSigner, PROGRAM_ID,
+    address, xmss_from_seed, xmss_next_key, SchemeId, VectorError, VectorKey, VectorSigner,
+    PROGRAM_ID,
 };
 use solana_instruction::Instruction;
 
@@ -43,9 +43,6 @@ impl Holder {
         match scheme {
             SchemeId::Ed25519 => VectorSigner::Ed25519(KeypairSigner::from_seed(seed).unwrap()),
             SchemeId::Xmss => VectorSigner::Xmss(Box::new(xmss_from_seed(seed).unwrap())),
-            SchemeId::Winternitz => {
-                VectorSigner::Winternitz(Box::new(winternitz_from_seed(seed).unwrap()))
-            }
             other => panic!("no test signer for {other:?}"),
         }
     }
@@ -93,7 +90,7 @@ impl Holder {
 
 /// The key a hash-based account rotates into.
 fn next_key(seed: u8) -> Vec<u8> {
-    winternitz_from_seed(&[seed; 32])
+    xmss_from_seed(&[seed; 32])
         .unwrap()
         .verifying_key()
         .to_bytes()
@@ -173,60 +170,6 @@ fn only_accounts_that_sign_now_have_a_digest() {
 }
 
 #[test]
-fn a_rotation_to_a_key_this_device_did_not_make_is_not_signed() {
-    let once = Holder::of(SchemeId::Winternitz, [4; 32]);
-    let theirs = next_key(5);
-    let wire = wrapped(
-        &[once.wrap(Some(theirs.clone()))],
-        vec![transfer(
-            crate::wallets::vector::system_pda(&once.account),
-            pk(5),
-            1,
-        )],
-    );
-    let known = [once.context(1)];
-    let ctx = AuthContext { vector: &known };
-
-    let mine = next_key(6);
-    assert_eq!(
-        sign_vector_authorizations(&wire, &[once.signer(Some(mine))], &ctx).unwrap_err(),
-        SignError::from(VectorError::RotatesElsewhere(once.account))
-    );
-    assert_eq!(
-        sign_vector_authorizations(&wire, &[once.signer(None)], &ctx).unwrap_err(),
-        SignError::from(VectorError::RotatesElsewhere(once.account))
-    );
-    let signed = sign_vector_authorizations(&wire, &[once.signer(Some(theirs))], &ctx).unwrap();
-    assert_eq!(signed.signed, 1);
-    // The signature covers the next key the Advance names.
-    let after = decode_v1_transaction(&signed.wire).unwrap();
-    assert_eq!(authority_slots_in(&after, &ctx)[0].verified, Some(true));
-}
-
-#[test]
-fn a_winternitz_key_does_not_sign_an_advance_that_hands_the_account_back_to_it() {
-    let once = Holder::of(SchemeId::Winternitz, [4; 32]);
-    let wire = wrapped(
-        &[once.wrap(Some(once.key.clone()))],
-        vec![transfer(
-            crate::wallets::vector::system_pda(&once.account),
-            pk(5),
-            1,
-        )],
-    );
-    let known = [once.context(1)];
-    assert_eq!(
-        sign_vector_authorizations(
-            &wire,
-            &[once.signer(Some(next_key(6)))],
-            &AuthContext { vector: &known }
-        )
-        .unwrap_err(),
-        SignError::from(VectorError::KeyReused(once.account))
-    );
-}
-
-#[test]
 fn a_hash_based_key_signs_only_as_the_key_the_account_holds_now() {
     let xmss = Holder::of(SchemeId::Xmss, [7; 32]);
     let wire = wrapped(
@@ -270,43 +213,38 @@ fn a_hash_based_key_with_nothing_recorded_does_not_sign() {
 
 #[test]
 fn a_hash_based_key_signs_only_the_digest_it_was_recorded_for() {
-    for scheme in [SchemeId::Xmss, SchemeId::Winternitz] {
-        let holder = Holder::of(scheme, [9; 32]);
-        let next = (scheme == SchemeId::Winternitz).then(|| next_key(4));
-        let wire = wrapped(
-            &[holder.wrap(next.clone())],
-            vec![transfer(
-                crate::wallets::vector::system_pda(&holder.account),
-                pk(5),
-                1,
-            )],
-        );
-        let known = [holder.context(1)];
-        let digest = digests_to_sign(&wire, &[holder.account], &known)[&holder.account];
-        let ctx = AuthContext { vector: &known };
-
-        // Recorded for another transaction: refused.
-        let mut key = holder.signer(next.clone());
-        key.reserved_for = Some([0xee; 32]);
-        assert_eq!(
-            sign_vector_authorizations(&wire, &[key], &ctx).unwrap_err(),
-            SignError::from(VectorError::NotReserved(holder.account)),
-            "{scheme:?}"
-        );
-        // Recorded for this one: signed.
-        let mut key = holder.signer(next);
-        key.reserved_for = Some(digest);
-        if scheme == SchemeId::Winternitz {
-            key.salt = Some(key.signer.accepted_salt(0, &digest).unwrap());
-        }
-        assert_eq!(
-            sign_vector_authorizations(&wire, &[key], &ctx)
-                .unwrap()
-                .signed,
+    let scheme = SchemeId::Xmss;
+    let holder = Holder::of(scheme, [9; 32]);
+    let wire = wrapped(
+        &[holder.wrap(None)],
+        vec![transfer(
+            crate::wallets::vector::system_pda(&holder.account),
+            pk(5),
             1,
-            "{scheme:?}"
-        );
-    }
+        )],
+    );
+    let known = [holder.context(1)];
+    let digest = digests_to_sign(&wire, &[holder.account], &known)[&holder.account];
+    let ctx = AuthContext { vector: &known };
+
+    // Recorded for another transaction: refused.
+    let mut key = holder.signer(None);
+    key.reserved_for = Some([0xee; 32]);
+    assert_eq!(
+        sign_vector_authorizations(&wire, &[key], &ctx).unwrap_err(),
+        SignError::from(VectorError::NotReserved(holder.account)),
+        "{scheme:?}"
+    );
+    // Recorded for this one: signed.
+    let mut key = holder.signer(None);
+    key.reserved_for = Some(digest);
+    assert_eq!(
+        sign_vector_authorizations(&wire, &[key], &ctx)
+            .unwrap()
+            .signed,
+        1,
+        "{scheme:?}"
+    );
 }
 
 #[test]
@@ -419,7 +357,7 @@ fn a_key_of_another_scheme_than_the_verify_does_not_sign() {
         )],
     );
     let known = [plain.context(1)];
-    let mut key = Holder::of(SchemeId::Winternitz, [14; 32]).signer(Some(next_key(15)));
+    let mut key = Holder::of(SchemeId::Xmss, [14; 32]).signer(None);
     key.account = plain.account;
     assert_eq!(
         sign_vector_authorizations(&wire, &[key], &AuthContext { vector: &known }).unwrap_err(),

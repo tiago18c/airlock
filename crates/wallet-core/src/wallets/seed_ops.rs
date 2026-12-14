@@ -18,8 +18,8 @@ use crate::wallets::vector::{self, SchemeId};
 use solana_pubkey::Pubkey;
 use wallet_vault::{SecretBytes, SecretString};
 
-/// The post-quantum schemes an account makes keys of. Winternitz has no
-/// phrase derivation, and Ed25519's key is the sub-account's own.
+/// The post-quantum schemes an account makes keys of. Ed25519's key is the
+/// sub-account's own.
 pub const SEED_SCHEMES: [SchemeId; 3] = [SchemeId::MlDsa44, SchemeId::Falcon512, SchemeId::Xmss];
 
 /// What removing an account does with its wallets.
@@ -44,14 +44,6 @@ pub fn default_label(account_label: &str, sub: u32, kind: SeedKind) -> String {
 
 fn derive_err(err: impl std::fmt::Display) -> RosterError {
     RosterError::Derive(err.to_string())
-}
-
-/// Whether a scheme's key is one an account makes.
-fn made_by_account(scheme: SchemeId) -> Result<(), RosterError> {
-    match scheme {
-        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => Ok(()),
-        SchemeId::Winternitz => Err(RosterError::NotInAccount(scheme.label())),
-    }
 }
 
 /// Whether an XMSS wallet added at `open` comes in restored, signing only a
@@ -143,9 +135,7 @@ impl VaultData {
     pub fn add_key(&mut self, seed: SeedId, sub: u32, scheme: SchemeId) -> Result<(), RosterError> {
         match scheme {
             SchemeId::Ed25519 => return Err(RosterError::KeyAlwaysThere),
-            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
-                made_by_account(scheme)?
-            }
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {}
         }
         let record = self.seed_record(seed)?;
         if record.secret.is_none() {
@@ -166,7 +156,7 @@ impl VaultData {
     ) -> Result<(), RosterError> {
         match scheme {
             SchemeId::Ed25519 => return Err(RosterError::KeyAlwaysThere),
-            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {}
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {}
         }
         self.seed_record(seed)?;
         if let Some(wallet) = self.seed_wallet(seed, sub, SeedKind::Vector { scheme }) {
@@ -212,7 +202,6 @@ impl VaultData {
             None => SubAccount::new(&tree, sub).map_err(derive_err)?,
         };
         for scheme in missing {
-            made_by_account(scheme)?;
             let (public, _) = vector::tree_key(&tree, scheme, sub, 0).map_err(derive_err)?;
             open.keep_key(scheme, public);
         }
@@ -260,7 +249,6 @@ impl VaultData {
             return Err(RosterError::SeedElsewhere(record.label.clone()));
         }
         if let SeedKind::Vector { scheme } = kind {
-            made_by_account(scheme)?;
             let closed = record
                 .sub(sub)
                 .is_some_and(|open| open.closed.contains(&kind));
@@ -353,7 +341,6 @@ impl VaultData {
                     }
                     wallet
                 }
-                SchemeId::Winternitz => return Err(RosterError::NotInAccount(scheme.label())),
             }),
         };
         if let Some(mut wallet) = wallet {

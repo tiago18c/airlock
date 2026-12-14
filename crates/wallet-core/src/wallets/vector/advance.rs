@@ -61,9 +61,8 @@ pub struct ReadSigner {
     pub verifier: Pubkey,
     /// The scheme of that verifier, when this build knows it.
     pub scheme: Option<SchemeId>,
-    /// What the account holds next, as its `Verify` names it: a next key
-    /// for Winternitz, a key and a leaf for XMSS, `None` for a key that
-    /// never changes.
+    /// What the account holds next, as its `Verify` names it: a key and a
+    /// leaf for XMSS, `None` for a key that never changes.
     pub next_key: Option<Vec<u8>>,
     /// Where the signature is in the `Verify`'s data: everything after the
     /// next key. All zeros until the account has signed.

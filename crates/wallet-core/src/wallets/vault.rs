@@ -4,10 +4,11 @@
 use crate::ids::WalletId;
 use crate::wallets::record::WalletRecord;
 use crate::wallets::seeds::SeedRecord;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use zeroize::Zeroize;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "Read")]
 pub struct VaultData {
     pub wallets: Vec<WalletRecord>,
     /// The wallet the app is currently acting as.
@@ -33,6 +34,82 @@ impl VaultData {
             selected: *selected,
             seeds: seeds.iter().map(SeedRecord::without_secret).collect(),
         }
+    }
+}
+
+/// [`VaultData`] as it is read: the wallets this build keeps, and the ids of
+/// the records it no longer reads.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Read {
+    #[serde(deserialize_with = "read_wallets")]
+    wallets: (Vec<WalletRecord>, Vec<WalletId>),
+    #[serde(default)]
+    selected: Option<WalletId>,
+    #[serde(default)]
+    seeds: Vec<SeedRecord>,
+}
+
+impl From<Read> for VaultData {
+    /// A record this build no longer reads is gone, and so is every setting
+    /// of another wallet that pointed at it, as when a wallet is removed.
+    fn from(read: Read) -> Self {
+        let Read {
+            wallets: (wallets, retired),
+            selected,
+            seeds,
+        } = read;
+        let mut data = VaultData {
+            wallets,
+            selected,
+            seeds,
+        };
+        for id in retired {
+            data.remove_wallet(id);
+        }
+        data
+    }
+}
+
+/// The wallet records, without those of a kind this build no longer has,
+/// whose ids come back beside them. Any other record that cannot be read
+/// fails the whole read, as it always has.
+fn read_wallets<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(Vec<WalletRecord>, Vec<WalletId>), D::Error> {
+    use serde::de::Error;
+    let mut kept = Vec::new();
+    let mut retired = Vec::new();
+    for mut record in Vec::<serde_json::Value>::deserialize(deserializer)? {
+        if is_retired(&record) {
+            let id = WalletId::deserialize(&record["id"]).map_err(D::Error::custom);
+            wipe(&mut record);
+            retired.push(id?);
+        } else {
+            kept.push(WalletRecord::deserialize(record).map_err(D::Error::custom)?);
+        }
+    }
+    Ok((kept, retired))
+}
+
+/// A Vector wallet of the Winternitz scheme, which Airlock had until the
+/// fork it deploys dropped its verifier. Such a record is not read, and it
+/// is gone from the vault at the next save: its key could sign for nothing.
+fn is_retired(record: &serde_json::Value) -> bool {
+    let protocol = &record["kind"]["protocol"];
+    record["kind"]["type"] == "programmatic"
+        && protocol["name"] == "vector"
+        && protocol["scheme"] == "winternitz"
+}
+
+/// Zero every string of a record not read, its secrets among them, before
+/// it is dropped.
+fn wipe(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => text.zeroize(),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(wipe),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(wipe),
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
     }
 }
 
@@ -225,5 +302,87 @@ mod tests {
             ));
             assert_eq!(store.load().unwrap(), file);
         }
+    }
+
+    /// A Vector wallet of the Winternitz scheme as a build that had it wrote
+    /// it: an XMSS record under the other scheme's name.
+    fn winternitz_record(label: &str, fee_payer: Option<WalletId>) -> serde_json::Value {
+        use crate::wallets::record::Authority;
+        use crate::wallets::vector::{SchemeId, PROGRAM_ID};
+        let mut record = WalletRecord::vector(
+            label,
+            SchemeId::Xmss,
+            PROGRAM_ID,
+            vec![3; 41],
+            Authority::Held {
+                secret: wallet_vault::SecretBytes(vec![0x5a; 32]),
+                next_leaf: 0,
+            },
+        );
+        record.kind.set_fee_payer(fee_payer);
+        let mut json = serde_json::to_value(&record).unwrap();
+        json["kind"]["protocol"]["scheme"] = "winternitz".into();
+        json
+    }
+
+    #[test]
+    fn a_vault_with_a_winternitz_wallet_opens_without_it_and_keeps_the_others() {
+        use crate::wallets::record::Authority;
+        use crate::wallets::vector::{SchemeId, PROGRAM_ID};
+        let hot = WalletRecord::from_keypair_seed("Hot", [1; 32]);
+        let once = winternitz_record("Once", Some(hot.id));
+        let once_id: WalletId = serde_json::from_value(once["id"].clone()).unwrap();
+        // A wallet whose fees the Winternitz wallet paid.
+        let mut tree = WalletRecord::vector(
+            "Tree",
+            SchemeId::Xmss,
+            PROGRAM_ID,
+            vec![4; 41],
+            Authority::Outside,
+        );
+        tree.kind.set_fee_payer(Some(once_id));
+        let document = serde_json::json!({
+            "wallets": [hot, once, tree],
+            "selected": once_id,
+        });
+
+        let store = std::sync::Arc::new(MemoryStore::new());
+        let mut written: wallet_vault::Vault<_, Written<4>> =
+            wallet_vault::Vault::new(store.clone());
+        written.create("pw").unwrap();
+        written.change(|data| data.0 = document.clone()).unwrap();
+
+        // The locked list reads it too.
+        let locked: VaultData = serde_json::from_value(document).unwrap();
+        assert_eq!(locked.wallets.len(), 2);
+
+        let mut vault: Vault<_> = Vault::new(store.clone());
+        vault.unlock("pw").unwrap();
+        let data = vault.data().unwrap();
+        let labels: Vec<_> = data.wallets.iter().map(|w| w.label.as_str()).collect();
+        assert_eq!(labels, ["Hot", "Tree"]);
+        assert_eq!(data.wallets[0], hot);
+        // What pointed at it is cleared, as when a wallet is removed.
+        assert_eq!(data.selected, None);
+        assert_eq!(data.wallets[1].kind.fee_payer(), None);
+
+        // The next save leaves it out.
+        vault.save().unwrap();
+        vault.lock();
+        let mut saved: wallet_vault::Vault<_, Written<4>> = wallet_vault::Vault::new(store);
+        saved.unlock("pw").unwrap();
+        let text = saved.data().unwrap().0.to_string();
+        assert!(
+            !text.contains("winternitz") && !text.contains("Once"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_record_of_any_other_unknown_scheme_still_fails_the_read() {
+        let mut record = winternitz_record("Unknown", None);
+        record["kind"]["protocol"]["scheme"] = "secp256k1".into();
+        let document = serde_json::json!({ "wallets": [record] });
+        assert!(serde_json::from_value::<VaultData>(document).is_err());
     }
 }

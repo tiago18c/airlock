@@ -10,10 +10,9 @@ use crate::keys::signer::KeypairSigner;
 use crate::tx::builder::{compile_message, compile_v1};
 use crate::tx::decode::TxBudget;
 use crate::wallets::vector::{
-    address, advance_message, identity, new_held_key, new_winternitz_authority, parse_passthrough,
-    read_advance, system_pda, valid_until, verify, winternitz_from_seed, xmss_from_seed,
-    PassthroughSigner, SchemeId, VectorError, VectorKey, VectorSigner, AUTHORIZATION_SLOTS,
-    NEVER_EXPIRES, PENDING_MESSAGE, PROGRAM_ID,
+    address, advance_message, identity, new_held_key, parse_passthrough, read_advance, system_pda,
+    valid_until, verify, xmss_from_seed, PassthroughSigner, SchemeId, VectorError, VectorKey,
+    VectorSigner, AUTHORIZATION_SLOTS, NEVER_EXPIRES, PENDING_MESSAGE, PROGRAM_ID,
 };
 use solana_instruction::{AccountMeta, Instruction};
 
@@ -28,8 +27,8 @@ struct Holder {
     key: Vec<u8>,
     secret: Vec<u8>,
     account: Pubkey,
-    /// What its `Verify` names next: a new Winternitz key, an XMSS key at
-    /// leaf 1 (it signs with leaf 0), nothing for the others.
+    /// What its `Verify` names next: an XMSS key at leaf 1 (it signs with
+    /// leaf 0), nothing for the others.
     next_key: Option<Vec<u8>>,
 }
 
@@ -38,7 +37,6 @@ impl Holder {
         let (key, secret) = new_held_key(scheme);
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
         let next_key = match scheme {
-            SchemeId::Winternitz => Some(new_winternitz_authority().0),
             SchemeId::Xmss => Some(xmss_keep(&key, 0).unwrap()),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
         };
@@ -69,9 +67,6 @@ impl Holder {
                 falcon_rust::falcon512::SecretKey::from_bytes(&self.secret).unwrap(),
             )),
             SchemeId::Xmss => VectorSigner::Xmss(Box::new(xmss_from_seed(&seed()).unwrap())),
-            SchemeId::Winternitz => {
-                VectorSigner::Winternitz(Box::new(winternitz_from_seed(&seed()).unwrap()))
-            }
             SchemeId::MlDsa44 => panic!("no test signer for ML-DSA-44"),
         }
     }
@@ -124,12 +119,7 @@ fn built_by_vector_core(holder: &Holder, receiver: &Pubkey, payer: &Pubkey) -> V
     .wire
 }
 
-const SCHEMES: [SchemeId; 4] = [
-    SchemeId::Ed25519,
-    SchemeId::Falcon512,
-    SchemeId::Winternitz,
-    SchemeId::Xmss,
-];
+const SCHEMES: [SchemeId; 3] = [SchemeId::Ed25519, SchemeId::Falcon512, SchemeId::Xmss];
 
 #[test]
 fn a_close_is_what_the_client_crate_builds_signing_as_the_account() {
@@ -205,20 +195,14 @@ fn a_close_signed_here_verifies_with_the_accounts_key() {
 
         // The account signs it now, over this digest.
         let digest = digests_to_sign(&wire, &[holder.account], &known)[&holder.account];
-        let mut key = VectorKey {
+        let key = VectorKey {
             account: holder.account,
             signer: holder.signer(),
             leaf: scheme.is_stateful().then_some(0),
             salt: None,
             reserved_for: scheme.is_stateful().then_some(digest),
-            next_key: holder
-                .next_key
-                .clone()
-                .filter(|_| scheme == SchemeId::Winternitz),
+            next_key: None,
         };
-        if scheme == SchemeId::Winternitz {
-            key.salt = Some(key.signer.accepted_salt(0, &digest).unwrap());
-        }
         let signed = sign_vector_authorizations(&wire, &[key], &ctx).unwrap();
         assert_eq!(signed.signed, 1, "{scheme:?}");
 

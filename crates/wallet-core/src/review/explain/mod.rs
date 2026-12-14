@@ -49,10 +49,9 @@ fn is_vector_passthrough(instruction: &Instruction) -> bool {
         && instruction.data.first() == Some(&PASSTHROUGH_DISCRIMINATOR)
 }
 
-/// What the transaction's advance does to the key of each Winternitz and
-/// XMSS account it lists, as each account's `Verify` names it. A Winternitz
-/// account always moves to the key named. An XMSS account names itself at a
-/// leaf: the same key at the leaf after the one that signs, which changes
+/// What the transaction's advance does to the key of each XMSS account it
+/// lists, as each account's `Verify` names it. An XMSS account names itself
+/// at a leaf: the same key at the leaf after the one that signs, which changes
 /// nothing a person needs to see, or another key at leaf 0, which takes over
 /// (the verifier refuses any other).
 fn key_changes(tx: &DecodedTx) -> HashMap<Pubkey, NextKey> {
@@ -64,16 +63,10 @@ fn key_changes(tx: &DecodedTx) -> HashMap<Pubkey, NextKey> {
         .into_iter()
         .filter_map(|signer| {
             let next = signer.next_key?;
-            let scheme = signer.scheme?;
-            let change = if scheme.always_rotates() {
-                NextKey::Replaces(next)
-            } else {
-                match split_xmss(&next)? {
-                    (key, 0) => NextKey::Replaces(key.to_vec()),
-                    (_, _) => return None,
-                }
-            };
-            Some((signer.account, change))
+            match split_xmss(&next)? {
+                (key, 0) => Some((signer.account, NextKey::Replaces(key.to_vec()))),
+                (_, _) => None,
+            }
         })
         .collect()
 }
@@ -464,8 +457,8 @@ fn explain_one(
     Some(explanation)
 }
 
-/// A Vector `Advance` whose `valid_until` is [`NEVER_EXPIRES`]: the one a
-/// Winternitz or XMSS account signs.
+/// A Vector `Advance` whose `valid_until` is [`NEVER_EXPIRES`]: the one an
+/// XMSS account signs.
 fn is_never_expiring_advance(instruction: &Instruction) -> bool {
     instruction.program_id == PROGRAM_ID
         && advance_valid_until(&instruction.data) == Some(NEVER_EXPIRES)

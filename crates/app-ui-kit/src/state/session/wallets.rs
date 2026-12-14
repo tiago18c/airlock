@@ -487,14 +487,6 @@ impl Session {
         answer.unwrap_or(Err(RotationError::Locked))
     }
 
-    /// Make the next key of `id`'s hash-based key, kept here until the
-    /// account rotates into it.
-    pub fn prepare_rotating_next_key(&self, id: WalletId) -> Result<(), RotationError> {
-        self.change_vault("prepare_rotating_next_key", |data| {
-            data.prepare_vector_next_key(id)
-        })
-    }
-
     /// Store a next public key scanned from the device that holds a wallet's
     /// key. Answers the wallet's label.
     pub fn accept_next_public_key(
@@ -543,13 +535,6 @@ impl Session {
         self.mutate_vault("set_wallet_offered", |data| {
             data.set_offered(id, offered);
         })
-    }
-
-    /// Next Vector public key on `id`, when one was recorded.
-    pub fn vector_next_pubkey(&self, id: WalletId) -> Option<Vec<u8>> {
-        self.track_wallets();
-        self.core()
-            .with_wallets(|data| crate::state::slices::vector_next_pubkey(data?, id))
     }
 
     /// Prepared next Vector key on `id`, when the vault is unlocked.

@@ -11,12 +11,7 @@ fn airgap() -> (VaultData, Pubkey) {
     let key = KeypairSigner::new_random();
     let hot = WalletRecord::from_keypair_seed("Cold", key.seed_bytes());
     data.wallets.push(hot);
-    for scheme in [
-        SchemeId::MlDsa44,
-        SchemeId::Falcon512,
-        SchemeId::Winternitz,
-        SchemeId::Xmss,
-    ] {
+    for scheme in [SchemeId::MlDsa44, SchemeId::Falcon512, SchemeId::Xmss] {
         let (public, secret) = new_held_key(scheme);
         data.wallets.push(WalletRecord::vector(
             scheme.label(),
@@ -46,7 +41,7 @@ fn every_key_and_vector_wallet_is_exported_and_lands_at_the_same_address() {
     let (airgap, cold) = airgap();
     let summaries = airgap.summaries();
     let exported = exportable(&summaries);
-    assert_eq!(exported.len(), 5);
+    assert_eq!(exported.len(), 4);
     assert_eq!(exported[0].key.role, KeyRole::Address);
     assert_eq!(exported[0].key.key, cold.to_bytes().to_vec());
 
@@ -66,7 +61,7 @@ fn every_key_and_vector_wallet_is_exported_and_lands_at_the_same_address() {
     let seen = arriving(&online.summaries(), &carried);
     assert!(seen.iter().all(|key| key.arrival == Arrival::New));
     let added = online.add_wallet_keys(&to_add(&carried), None).unwrap();
-    assert_eq!(added.len(), 5);
+    assert_eq!(added.len(), 4);
     for (here, there) in online.summaries().iter().zip(&summaries) {
         assert_eq!(here.address, there.address, "{}", there.label);
         assert_eq!(here.label, there.label);
@@ -594,19 +589,6 @@ mod accounts {
         unknown.keys[2].role = KeyRole::Vector { verifier: [9; 32] };
         let why = refuse(&mut b, &unknown).to_string();
         assert!(why.contains("verifier program"), "{why}");
-
-        let mut winternitz = keys.clone();
-        winternitz.keys[2] = WalletKey {
-            role: KeyRole::Vector {
-                verifier: SchemeId::Winternitz.verifier().to_bytes(),
-            },
-            label: "W".into(),
-            key: new_held_key(SchemeId::Winternitz).0,
-        };
-        assert_eq!(
-            refuse(&mut b, &winternitz),
-            RosterError::NotInAccount(SchemeId::Winternitz.label())
-        );
 
         let mut multisig = keys.clone();
         multisig.keys.push(WalletKey {

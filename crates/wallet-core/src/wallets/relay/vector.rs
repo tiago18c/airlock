@@ -51,11 +51,7 @@ impl VectorContext {
             SchemeId::Ed25519 if key.len() == 32 => {
                 Some(Pubkey::new_from_array(key.as_slice().try_into().ok()?))
             }
-            SchemeId::Ed25519
-            | SchemeId::Falcon512
-            | SchemeId::MlDsa44
-            | SchemeId::Winternitz
-            | SchemeId::Xmss => None,
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => None,
         }
     }
 
@@ -65,7 +61,7 @@ impl VectorContext {
         let key = self.key.as_deref()?;
         match self.scheme {
             SchemeId::Xmss => xmss_next_key(key, self.leaf_floor).ok(),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Winternitz => {
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
                 identity(self.scheme, key).ok()
             }
         }
@@ -285,8 +281,8 @@ pub fn vector_signature_objects(tx: &DecodedTx, ctx: &AuthContext) -> Vec<Signat
 }
 
 /// What `slot`'s account holds next, as its `Verify` names it: empty for a
-/// scheme whose key never changes, the next key for Winternitz, and for
-/// XMSS a key with the lowest leaf that may sign after
+/// scheme whose key never changes, and for XMSS a key with the lowest leaf
+/// that may sign after
 /// ([`split_xmss`](crate::wallets::vector::split_xmss)).
 pub(super) fn next_key_of<'a>(tx: &'a DecodedTx, slot: &AuthoritySlot) -> &'a [u8] {
     slot.place
@@ -298,10 +294,9 @@ pub(super) fn next_key_of<'a>(tx: &'a DecodedTx, slot: &AuthoritySlot) -> &'a [u
         .unwrap_or_default()
 }
 
-/// What each Winternitz and XMSS account of the transaction's advance holds
-/// next, with its scheme, as its `Verify` names it: a Winternitz key, or an
-/// XMSS key with its next leaf (45 bytes). The scheme is the `Verify`'s
-/// verifier.
+/// What each XMSS account of the transaction's advance holds next, with its
+/// scheme, as its `Verify` names it: an XMSS key with its next leaf (45
+/// bytes). The scheme is the `Verify`'s verifier.
 pub fn advance_next_keys(tx: &DecodedTx) -> Vec<(Pubkey, SchemeId, Vec<u8>)> {
     let Ok(read) = read_advance(&tx.native_instructions()) else {
         return Vec::new();

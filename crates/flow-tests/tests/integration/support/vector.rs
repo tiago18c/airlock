@@ -244,32 +244,6 @@ impl Desk {
         adopted
     }
 
-    /// A Winternitz Vector wallet with its seed and a prepared next key.
-    pub fn add_winternitz(&mut self, label: &str) -> HeldAccount {
-        let (public, secret) = wallet_core::vector::new_winternitz_authority();
-        let (account, address) = self.init_vector(SchemeId::Winternitz, &public);
-        let id = self.push_vector(
-            label,
-            SchemeId::Winternitz,
-            public,
-            Authority::Held {
-                secret: SecretBytes(secret),
-                next_leaf: 0,
-            },
-        );
-        self.wallets
-            .iter_mut()
-            .find(|w| w.id == id)
-            .unwrap()
-            .prepare_vector_next_key(&[])
-            .unwrap();
-        HeldAccount {
-            address,
-            account,
-            wallet: id,
-        }
-    }
-
     /// Create the account of `wallet` again once it is closed, as anyone may,
     /// and fund its address with one SOL.
     pub fn create_again(&self, wallet: WalletId) {

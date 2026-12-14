@@ -5,8 +5,7 @@ use crate::ids::WalletId;
 use crate::keys::signer::KeypairSigner;
 use crate::wallets::record::{Authority, WalletRecord};
 use crate::wallets::vector::{
-    signs_here, winternitz_from_seed, xmss_from_seed, SchemeId, VectorError, VectorKey,
-    VectorSigner,
+    signs_here, xmss_from_seed, SchemeId, VectorError, VectorKey, VectorSigner,
 };
 use falcon_rust::falcon512::SecretKey as FalconSecret;
 use fips204::ml_dsa_44::{self, PrivateKey as MlDsaPrivate};
@@ -57,13 +56,6 @@ impl VectorSigner {
             (SchemeId::Falcon512, Authority::Held { secret, .. }) => {
                 let key = FalconSecret::from_bytes(&secret.0).map_err(|_| bad_held())?;
                 Self::Falcon512(Box::new(key))
-            }
-            (SchemeId::Winternitz, Authority::Held { secret, .. }) => {
-                let seed: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
-                    secret.0.as_slice().try_into().map_err(|_| bad_held())?,
-                );
-                let key = winternitz_from_seed(&seed).map_err(|_| bad_held())?;
-                Self::Winternitz(Box::new(key))
             }
             (SchemeId::Xmss, Authority::Held { secret, .. }) => {
                 let seed: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(

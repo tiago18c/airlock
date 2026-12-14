@@ -2,16 +2,16 @@
 
 use super::*;
 use wallet_core::vector::{
-    made_from_phrase, new_held_key, new_key_phrase, normalize_key_phrase, parse_public_key,
-    phrase_key, scheme_offered, signs_here, wallet_address, SchemeId, MLDSA44_SCRATCH_LEN,
-    PROGRAM_ID,
+    new_key_phrase, normalize_key_phrase, parse_public_key, phrase_key, scheme_offered, signs_here,
+    wallet_address, SchemeId, MLDSA44_SCRATCH_LEN, PROGRAM_ID,
 };
-use wallet_core::{format_sol, group_thousands, Authority, SecretBytes, SeedId, SeedKind};
+use wallet_core::{format_sol, group_thousands, Authority, SeedId, SeedKind};
 use zeroize::Zeroize;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AuthoritySource {
-    /// A new key kept in this wallet's record.
+    /// A new key made from a new recovery phrase, kept in this wallet's
+    /// record.
     NewKey,
     /// A hot or offline Ed25519 wallet of this device.
     Wallet,
@@ -22,11 +22,6 @@ enum AuthoritySource {
     /// The key of an account of this vault, at one of its numbers. Nothing
     /// is typed: the session makes it from the account.
     Account,
-}
-
-/// Whether `scheme`'s keys made here come from a recovery phrase.
-fn from_phrase(scheme: SchemeId) -> bool {
-    made_from_phrase(scheme)
 }
 
 /// The key the account is made with, from a phrase: key number 0. Making a
@@ -68,17 +63,9 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         typed_phrase.write().zeroize();
     });
     let phrase_key_preview = use_memo(move || match source() {
-        AuthoritySource::NewKey if from_phrase(scheme()) => {
-            first_key(&made_phrase.read(), scheme())
-        }
-        AuthoritySource::Phrase if from_phrase(scheme()) => {
-            first_key(&typed_phrase.read(), scheme())
-        }
-        AuthoritySource::Phrase => None,
-        AuthoritySource::NewKey
-        | AuthoritySource::Wallet
-        | AuthoritySource::Elsewhere
-        | AuthoritySource::Account => None,
+        AuthoritySource::NewKey => first_key(&made_phrase.read(), scheme()),
+        AuthoritySource::Phrase => first_key(&typed_phrase.read(), scheme()),
+        AuthoritySource::Wallet | AuthoritySource::Elsewhere | AuthoritySource::Account => None,
     });
     let mut fee_payer = use_signal(|| None::<WalletId>);
     let mut error = use_signal(|| None::<String>);
@@ -88,8 +75,9 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let seed = use_signal(|| None::<SeedId>);
     let sub = use_signal(|| 0u32);
     let mut busy = use_signal(|| false);
-    // An account offers what it makes, and this build keeps the key of.
-    let from_account = |scheme: SchemeId| account_makes(scheme) && signs_here(scheme);
+    // An account makes a key of every scheme, and offers those this build
+    // keeps the key of.
+    let from_account = signs_here;
     let accounts_here = !session.seeds_here().is_empty();
     let pick = (source() == AuthoritySource::Account)
         .then(|| account_pick(session, seed(), sub()))
@@ -158,7 +146,6 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         SchemeId::Ed25519 => "Base58 Ed25519 address",
         SchemeId::MlDsa44 => "ML-DSA-44 public key (hex)",
         SchemeId::Falcon512 => "Falcon-512 public key (hex)",
-        SchemeId::Winternitz => "Winternitz public key (hex)",
         SchemeId::Xmss => "XMSS public key (hex)",
     };
 
@@ -233,7 +220,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         // A key made from a phrase: new, once its words are written down, or
         // typed in again.
         let made = match source() {
-            AuthoritySource::NewKey if from_phrase(chosen) => {
+            AuthoritySource::NewKey => {
                 if !written() {
                     error.set(Some(
                         "Write the recovery phrase down first, then tick that you did.".into(),
@@ -255,10 +242,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 &typed_phrase(),
                 true,
             )),
-            AuthoritySource::NewKey
-            | AuthoritySource::Wallet
-            | AuthoritySource::Elsewhere
-            | AuthoritySource::Account => None,
+            AuthoritySource::Wallet | AuthoritySource::Elsewhere | AuthoritySource::Account => None,
         };
         if let Some(made) = made {
             let mut wallet = match made {
@@ -281,16 +265,6 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             return;
         }
         let (key, authority) = match source() {
-            AuthoritySource::NewKey => {
-                let (key, secret) = new_held_key(chosen);
-                (
-                    key,
-                    Authority::Held {
-                        secret: SecretBytes(secret),
-                        next_leaf: 0,
-                    },
-                )
-            }
             AuthoritySource::Wallet => {
                 let known = keys(&(session.wallets)().summaries.clone());
                 let found = existing()
@@ -313,7 +287,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     }
                 }
             }
-            AuthoritySource::Phrase | AuthoritySource::Account => return,
+            AuthoritySource::NewKey | AuthoritySource::Phrase | AuthoritySource::Account => return,
             AuthoritySource::Elsewhere => match parse_public_key(chosen, &pasted()) {
                 Ok(key) => {
                     // An Ed25519 key that is a wallet here signs as that wallet.
@@ -336,10 +310,6 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         };
         let mut wallet = WalletRecord::vector(name, chosen, PROGRAM_ID, key, authority);
         wallet.kind.set_fee_payer(fee_payer());
-        // Winternitz spends its key on every signature: make the next now.
-        if chosen.always_rotates() && source() == AuthoritySource::NewKey {
-            let _ = wallet.prepare_vector_next_key(&[]);
-        }
         let id = wallet.id;
         match session.add_contract_wallet(wallet) {
             Ok(()) => {
@@ -393,8 +363,6 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                             "Falcon-512 (experimental)"
                         } else if option == SchemeId::Xmss {
                             "XMSS (one device only)"
-                        } else if option == SchemeId::Winternitz {
-                            "Winternitz (one signature per key)"
                         } else if signs_here(option) {
                             "{option.label()}"
                         } else {
@@ -437,14 +405,10 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     option {
                         value: "new",
                         selected: source() == AuthoritySource::NewKey,
-                        if from_phrase(scheme()) {
-                            "A new key made here from a new recovery phrase"
-                        } else {
-                            "A new key made here and kept with this wallet"
-                        }
+                        "A new key made here from a new recovery phrase"
                     }
                 }
-                if signs_here(scheme()) && from_phrase(scheme()) {
+                if signs_here(scheme()) {
                     option {
                         value: "phrase",
                         selected: source() == AuthoritySource::Phrase,
@@ -520,7 +484,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 }
             }
         }
-        if source() == AuthoritySource::NewKey && from_phrase(scheme()) {
+        if source() == AuthoritySource::NewKey {
             p { class: "note",
                 if scheme().is_stateful() {
                     "Every key this account will hold is made from these 24 words, so they bring it back if this device is lost. Write them down, in order, and keep them offline. Anyone with them controls the account."
@@ -543,10 +507,6 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     onchange: move |evt| written.set(evt.checked()),
                 }
                 "I wrote the words down"
-            }
-        } else if source() == AuthoritySource::NewKey {
-            p { class: "muted",
-                "The key is stored in this wallet's record. It has no Solana address of its own and cannot pay fees."
             }
         }
         if source() == AuthoritySource::Phrase {

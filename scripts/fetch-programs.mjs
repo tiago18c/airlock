@@ -39,7 +39,8 @@ export const PROGRAMS = [
     address: "SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG",
     sha256: "456e8deeddccabde0d143cf18111fbb17bf00db03074569ade1997f46a25db2c",
   },
-  // Our deployment of the Vector program and its five verifier programs:
+  // Our deployment of the Vector program and the verifier programs of the
+  // four schemes the app signs with:
   // github.com/tiago18c/vector, branch airlock/adapter, at c196ab8. Each
   // deployed build is byte for byte the fork's target/deploy build. See
   // docs/vector-fork.md.
@@ -62,11 +63,6 @@ export const PROGRAMS = [
     file: "vector_mldsa44.so",
     address: "6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh",
     sha256: "d6a225f3400a90dfbf02149a7144aae3e1cd815c4918500ffceeb76fa242c54a",
-  },
-  {
-    file: "vector_winternitz.so",
-    address: "4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc",
-    sha256: "353e65ca16b5d3f1140525de20d72117c222a5db170166cacd93048c13d07045",
   },
   {
     file: "vector_xmss.so",

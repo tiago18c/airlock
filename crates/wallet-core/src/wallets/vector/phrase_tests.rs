@@ -13,9 +13,6 @@ fn a_phrase_makes_the_same_keys_every_time_and_pins_them() {
     let second = phrase_seed(PHRASE, SchemeId::Xmss, 1).unwrap();
     assert_ne!(first, second);
     assert_eq!(first, phrase_seed(PHRASE, SchemeId::Xmss, 0).unwrap());
-    // Winternitz spends a key on every signature, and is not made from a
-    // phrase.
-    assert!(phrase_seed(PHRASE, SchemeId::Winternitz, 0).is_err());
     // Spacing does not matter; the words do.
     let spaced = PHRASE.replace(' ', "   ");
     assert_eq!(first, phrase_seed(&spaced, SchemeId::Xmss, 0).unwrap());
@@ -57,7 +54,7 @@ fn the_key_an_account_holds_is_found_again_by_its_number() {
 }
 
 #[test]
-fn a_bad_phrase_and_a_key_that_never_moves_are_refused() {
+fn a_bad_phrase_is_refused() {
     assert_eq!(
         phrase_seed("abandon abandon", SchemeId::Xmss, 0),
         Err(VectorError::BadPhrase)
@@ -67,8 +64,6 @@ fn a_bad_phrase_and_a_key_that_never_moves_are_refused() {
         normalize_key_phrase(&bad_checksum),
         Err(VectorError::BadPhrase)
     );
-    assert!(phrase_key(PHRASE, SchemeId::Winternitz, 0).is_err());
-    assert!(!made_from_phrase(SchemeId::Winternitz));
     assert_eq!(new_key_phrase().split_whitespace().count(), 24);
 }
 
@@ -212,7 +207,6 @@ fn the_keys_that_never_move_are_pinned_and_apart() {
         (SchemeId::MlDsa44, PINNED_MLDSA44),
         (SchemeId::Falcon512, PINNED_FALCON512),
     ] {
-        assert!(made_from_phrase(scheme));
         let (public, secret) = phrase_key(PHRASE, scheme, 0).unwrap();
         assert_eq!(public.len(), scheme.key_len());
         // The same words make the same key, and the secret a record keeps.
@@ -287,7 +281,6 @@ fn the_phrase_functions_are_the_tree_at_sub_account_0_with_no_passphrase() {
         phrase_key(PHRASE, SchemeId::Xmss, 2).unwrap(),
         tree_key(&seed, SchemeId::Xmss, 0, 2).unwrap()
     );
-    assert!(tree_key(&seed, SchemeId::Winternitz, 0, 0).is_err());
 }
 
 #[test]

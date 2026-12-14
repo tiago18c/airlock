@@ -68,16 +68,6 @@ fn the_next_key_is_installed_only_once_the_account_holds_it() {
 }
 
 #[test]
-fn a_winternitz_key_makes_the_key_after_it_when_its_next_is_installed() {
-    let mut wallet = held(SchemeId::Winternitz);
-    wallet.prepare_vector_next_key(&[]).unwrap();
-    let next = wallet.vector_prepared_next_key().unwrap().to_vec();
-    wallet.install_vector_next_secret(&next).unwrap();
-    let after = wallet.vector_prepared_next_key().unwrap();
-    assert_ne!(after, next.as_slice());
-}
-
-#[test]
 fn a_scanned_next_key_goes_only_to_a_wallet_whose_key_is_elsewhere() {
     let mut here = held(SchemeId::Xmss);
     here.prepare_vector_next_key(&[]).unwrap();
@@ -105,19 +95,16 @@ fn a_scanned_next_key_goes_only_to_a_wallet_whose_key_is_elsewhere() {
 
 #[test]
 fn a_scanned_next_key_names_its_wallet_or_is_refused() {
-    let (a, b) = (
-        outside("A", SchemeId::Winternitz),
-        outside("B", SchemeId::Winternitz),
-    );
+    let (a, b) = (outside("A", SchemeId::Xmss), outside("B", SchemeId::Xmss));
     let wallets = vec![a.clone(), b.clone()];
-    let byte = &SchemeId::Winternitz.verifier().to_bytes();
+    let byte = &SchemeId::Xmss.verifier().to_bytes();
     assert_eq!(
         next_key_target(&wallets, None, byte, &[9; 41]),
-        Err(RotationError::Choose("Winternitz"))
+        Err(RotationError::Choose("XMSS"))
     );
     assert_eq!(
         next_key_target(&wallets, Some(WalletId::new()), byte, &[9; 41]),
-        Err(RotationError::Choose("Winternitz"))
+        Err(RotationError::Choose("XMSS"))
     );
     assert_eq!(
         next_key_target(&wallets, Some(b.id), byte, &[9; 41]),
@@ -126,7 +113,7 @@ fn a_scanned_next_key_names_its_wallet_or_is_refused() {
     assert_eq!(
         next_key_target(&wallets, Some(b.id), byte, &[9; 40]),
         Err(RotationError::KeyLength {
-            scheme: "Winternitz",
+            scheme: "XMSS",
             expected: 41,
             found: 40
         })
@@ -207,13 +194,4 @@ fn a_key_that_never_moves_made_from_a_phrase_is_never_restored_and_takes_no_next
             Err(RotationError::KeepsItsKey(scheme.label()))
         );
     }
-    // No phrase makes a Winternitz key.
-    assert!(WalletRecord::vector_from_phrase(
-        "Words",
-        SchemeId::Winternitz,
-        PROGRAM_ID,
-        PHRASE,
-        false
-    )
-    .is_err());
 }

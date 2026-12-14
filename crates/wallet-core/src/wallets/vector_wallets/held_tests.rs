@@ -144,44 +144,6 @@ fn an_xmss_seed_stream_is_pinned_and_signs_a_leaf() {
 }
 
 #[test]
-fn a_winternitz_seed_stream_is_pinned_and_signs_once() {
-    let seed = [9u8; 32];
-    let key = winternitz_from_seed(&seed).unwrap();
-    let public = key.verifying_key().to_bytes().to_vec();
-    assert_eq!(
-        &hex::encode(sha2::Sha256::digest(&public))[..16],
-        "f1d0be87e87cc889"
-    );
-    let kept = vector(
-        &public,
-        SchemeId::Winternitz,
-        Authority::Held {
-            secret: SecretBytes(seed.to_vec()),
-            next_leaf: 0,
-        },
-    );
-    let id = kept.id;
-    let wallets = [kept];
-    let signer = VectorSigner::from_record(&wallets, id).unwrap();
-    assert_eq!(signer.scheme(), SchemeId::Winternitz);
-    assert_eq!(signer.key(), public);
-    let digest = [21u8; 32];
-    let signature = signer.sign_leaf(0, &digest).unwrap();
-    assert_eq!(signature.len(), SchemeId::Winternitz.signature_len());
-    let next = winternitz_from_seed(&[10; 32])
-        .unwrap()
-        .verifying_key()
-        .to_bytes()
-        .to_vec();
-    verifies(SchemeId::Winternitz, &public, &digest, &next, &signature);
-    // A Winternitz key never names itself next.
-    assert_eq!(
-        verify(SchemeId::Winternitz, &public, &digest, &public, &signature),
-        Err(VectorError::NextKeyIsCurrent)
-    );
-}
-
-#[test]
 fn a_falcon512_key_in_the_record_signs_with_a_0x39_header() {
     let (public, secret) = new_falcon512_authority();
     let kept = vector(

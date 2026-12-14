@@ -154,17 +154,13 @@ fn a_key_is_added_by_itself_with_no_wallet() {
 }
 
 #[test]
-fn adding_a_key_is_refused_for_ed25519_winternitz_and_a_seed_elsewhere() {
+fn adding_a_key_is_refused_for_ed25519_and_a_seed_elsewhere() {
     let mut data = VaultData::default();
     let id = data.add_seed("Treasury", &seed(), true).unwrap();
     let before = data.clone();
     assert_eq!(
         data.add_key(id, 0, SchemeId::Ed25519),
         Err(RosterError::KeyAlwaysThere)
-    );
-    assert_eq!(
-        data.add_key(id, 0, SchemeId::Winternitz),
-        Err(RosterError::NotInAccount("Winternitz"))
     );
     assert_eq!(
         data.add_key(SeedId([9; 16]), 0, SchemeId::MlDsa44),
@@ -330,7 +326,7 @@ fn each_kind_signs_for_its_own_address() {
         let held = VectorSigner::from_record(&data.wallets, wallet_id).unwrap();
         let expected = match scheme {
             SchemeId::Ed25519 => ed25519.to_bytes().to_vec(),
-            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
                 vector::tree_key(&seed(), scheme, sub, 0).unwrap().0
             }
         };
@@ -354,7 +350,6 @@ fn each_kind_signs_for_its_own_address() {
             SchemeId::Xmss => {
                 assert_eq!(phrase_of(&data, wallet_id), Some((0, false, true)));
             }
-            SchemeId::Winternitz => unreachable!(),
         }
         // The key the number keeps is the key the wallet holds.
         if scheme != SchemeId::Ed25519 {
@@ -473,10 +468,6 @@ fn what_cannot_be_added_is_refused_and_nothing_changes() {
     assert_eq!(
         data.open_kind(id, 0, SeedKind::Key, " "),
         Err(RosterError::NoLabel)
-    );
-    assert_eq!(
-        data.open_kind(id, 0, vector_kind(SchemeId::Winternitz), "W"),
-        Err(RosterError::NotInAccount("Winternitz"))
     );
 
     let key = data.open_kind(id, 0, SeedKind::Key, "Key").unwrap()[0];

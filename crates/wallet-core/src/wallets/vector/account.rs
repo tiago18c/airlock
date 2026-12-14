@@ -88,7 +88,7 @@ impl VectorAccount {
     }
 
     /// This is the account that was created with `key`, as its holder has
-    /// it (for Winternitz and XMSS, the first key).
+    /// it (for XMSS, the first key).
     pub fn created_with(&self, key: &[u8]) -> bool {
         identity(self.scheme, key).is_ok_and(|identity| self.seed == seed(self.scheme, &identity))
     }
@@ -105,7 +105,7 @@ impl VectorAccount {
     /// key: [`Self::holds`] checks it.
     pub fn current_key(&self) -> Option<&[u8]> {
         match self.scheme {
-            SchemeId::Ed25519 | SchemeId::Winternitz => Some(&self.identity),
+            SchemeId::Ed25519 => Some(&self.identity),
             SchemeId::Xmss => split_xmss(&self.identity).map(|(key, _)| key),
             SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
         }
@@ -114,9 +114,7 @@ impl VectorAccount {
     /// The account's next signature is `key`'s, as its holder has it.
     pub fn holds(&self, key: &[u8]) -> bool {
         match self.scheme {
-            SchemeId::Ed25519 | SchemeId::Winternitz | SchemeId::Xmss => {
-                self.current_key() == Some(key)
-            }
+            SchemeId::Ed25519 | SchemeId::Xmss => self.current_key() == Some(key),
             SchemeId::Falcon512 | SchemeId::MlDsa44 => {
                 identity(self.scheme, key).is_ok_and(|identity| identity == self.identity)
             }
@@ -128,9 +126,7 @@ impl VectorAccount {
     pub fn next_leaf(&self) -> Option<u32> {
         match self.scheme {
             SchemeId::Xmss => split_xmss(&self.identity).map(|(_, leaf)| leaf),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Winternitz => {
-                None
-            }
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
         }
     }
 }

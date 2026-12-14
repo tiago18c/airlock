@@ -20,9 +20,7 @@ idl-pack.workspace = true
 # Vector ML-DSA-44 and Falcon-512 authorities (D3: falcon-rust, desktop/airgap).
 fips204 = { version = "0.4.6", default-features = false, features = ["ml-dsa-44", "default-rng"] }
 falcon-rust = "0.3.1"
-# Vector Winternitz and XMSS: the versions vector-core uses; `sign` is
-# host-only.
-solana-winternitz = { version = "0.3.0", features = ["sign"] }
+# Vector XMSS: the version vector-core uses; `sign` is host-only.
 solana-xmss = { version = "0.1.0", features = ["sign"] }
 # Stream that expands the 32-byte XMSS seed into chain starts (see sign.rs).
 chacha20 = "0.9"
@@ -65,7 +63,6 @@ vector-verifier = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e
 vector-ed25519 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
 vector-falcon512 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
 vector-mldsa44 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
-vector-winternitz = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
 vector-xmss = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
 # The error a verifier's `verify` returns, read for what it refused.
 solana-program-error = "3.0"

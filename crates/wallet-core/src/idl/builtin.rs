@@ -57,8 +57,6 @@ const VECTOR_FALCON512_VERIFIER_ID: Pubkey =
     solana_pubkey::pubkey!("BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU");
 const VECTOR_MLDSA44_VERIFIER_ID: Pubkey =
     solana_pubkey::pubkey!("6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh");
-const VECTOR_WINTERNITZ_VERIFIER_ID: Pubkey =
-    solana_pubkey::pubkey!("4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc");
 const VECTOR_XMSS_VERIFIER_ID: Pubkey =
     solana_pubkey::pubkey!("8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp");
 
@@ -183,7 +181,7 @@ const UNCHANGED: &str = "None: the file is the one the program publishes.";
 /// In this order on a tie between two files carrying the same additional
 /// program: the earlier file's entry is read. Files of the IDL pack come
 /// after these.
-pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
+pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
     BuiltinIdl {
         program_id: SYSTEM_PROGRAM_ID,
         name: "system",
@@ -332,18 +330,6 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
             "3c5489d37f504009f945ea850192e174e261f71cf6ec6e576e3b3d6ac59018a7",
-        ),
-        changes: UNCHANGED,
-    },
-    BuiltinIdl {
-        program_id: VECTOR_WINTERNITZ_VERIFIER_ID,
-        name: "vectorWinternitz",
-        json: include_str!("../../idls/vector-winternitz.json"),
-        networks: DEVNET,
-        source: on_chain(
-            IdlNetwork::Devnet,
-            IdlOrigin::ProgramMetadata,
-            "2623a5fe2637513d6c319b6aa23646ec6e74a45505f0d75071ceeb76418427a2",
         ),
         changes: UNCHANGED,
     },
@@ -502,7 +488,6 @@ mod tests {
             (VECTOR_ED25519_VERIFIER_ID, SchemeId::Ed25519),
             (VECTOR_FALCON512_VERIFIER_ID, SchemeId::Falcon512),
             (VECTOR_MLDSA44_VERIFIER_ID, SchemeId::MlDsa44),
-            (VECTOR_WINTERNITZ_VERIFIER_ID, SchemeId::Winternitz),
             (VECTOR_XMSS_VERIFIER_ID, SchemeId::Xmss),
         ] {
             assert_eq!(id, scheme.verifier());

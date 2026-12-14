@@ -58,15 +58,6 @@ impl AccountPick {
     }
 }
 
-/// Whether an account makes a Vector wallet of `scheme`. Winternitz has no
-/// phrase derivation.
-pub(in crate::ui) fn account_makes(scheme: SchemeId) -> bool {
-    match scheme {
-        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => true,
-        SchemeId::Winternitz => false,
-    }
-}
-
 /// The account `seed` chooses among the ones here, or the first.
 fn chosen_seed(here: &[SeedId], seed: Option<SeedId>) -> Option<SeedId> {
     seed.filter(|seed| here.contains(seed))
