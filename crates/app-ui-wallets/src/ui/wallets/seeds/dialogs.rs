@@ -154,6 +154,9 @@ pub(in crate::ui) fn RemoveSeedModal(
     seed: SeedId,
     label: String,
     wallets: usize,
+    /// The short mark of its recovery phrase, which tells it from another
+    /// account of the same name.
+    mark: String,
 ) -> Element {
     let session = use_context::<Session>();
     let mut open = open;
@@ -195,6 +198,12 @@ pub(in crate::ui) fn RemoveSeedModal(
                 div { class: "stack",
                     h3 { "Remove {label}" }
                     p { class: "lede", "This removes the account from this device, with what it keeps of its recovery phrase, which cannot be shown again. Nothing on chain changes." }
+                    p { class: "muted",
+                        title: "What names this account's recovery phrase. The same words typed in again show the same.",
+                        "Its recovery phrase is marked "
+                        code { class: "seed-mark", "{mark}" }
+                        "."
+                    }
                     if wallets > 0 {
                         div { class: "seed-remove-choice", role: "radiogroup", aria_label: "Its wallets",
                             label { class: "check",

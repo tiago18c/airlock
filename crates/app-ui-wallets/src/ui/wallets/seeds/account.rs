@@ -5,6 +5,7 @@ use super::dialogs::{DefaultModal, NameModal, RemoveSeedModal};
 use super::key_row::VectorAskModal;
 use super::number::{AddMenu, NumberItems, NumberWork};
 use super::other_paths::OtherPathsItem;
+use super::sub_dialogs::{AddSubModal, RemoveSubModal};
 use super::*;
 use crate::ui::wallets::kinds::SeedKeysExportModal;
 
@@ -17,11 +18,11 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
     let seed = account.seed.id;
     let label = account.seed.label.clone();
     let held = (session.wallets)().seeds_held.contains(&seed);
-    let mark = short_mark(&account.seed);
     let mut rename_open = use_signal(|| false);
     let mut remove_open = use_signal(|| false);
     let mut default_open = use_signal(|| false);
     let mut export_open = use_signal(|| false);
+    let mut add_sub_number = use_signal(|| None::<u32>);
     let own = account
         .numbers
         .iter()
@@ -44,20 +45,10 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
     let error = (work.errors)().get(&(seed, u32::MAX)).cloned();
     let choose_default = own.as_ref().is_some_and(|own| own.kinds.len() > 1);
 
+    // The dialog names the number it adds, and adds it with its name.
     let add_sub = move |_| {
-        let Some(next) = session.next_sub(seed) else {
-            return;
-        };
-        let at = (seed, u32::MAX);
-        work.set_error(at, None);
-        work.set_adding((seed, 0), Some(Adding::Sub));
-        crate::actions::spawn_app_task(async move {
-            let opened = session.open_sub(seed, next).await;
-            work.set_adding((seed, 0), None);
-            if let Err(err) = opened {
-                work.set_error(at, Some(crate::actions::sentence(err)));
-            }
-        });
+        work.set_error((seed, u32::MAX), None);
+        add_sub_number.set(session.next_sub(seed));
     };
     let rename = move |name: String| {
         session
@@ -79,6 +70,7 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
             if held {
                 button { class,
                     role,
+                    aria_haspopup: "dialog",
                     title: "Add the next sub-account: another set of keys made from the same recovery phrase",
                     disabled: adding_sub,
                     onclick: add_sub,
@@ -126,11 +118,6 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
                 FoldButton { fold, name: label.clone() }
                 div { class: "seed-title",
                     h3 { class: "seed-name", "{label}" }
-                    span { class: "chip kind", "seed" }
-                    code { class: "seed-mark",
-                        title: "What names this account's recovery phrase. The same words typed in again show the same.",
-                        "{mark}"
-                    }
                     if let Some(title) = current_title {
                         CardCurrentChip { title }
                     }
@@ -182,7 +169,8 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
             current: label.clone(),
             on_save: rename,
         }
-        RemoveSeedModal { open: remove_open, seed, label: label.clone(), wallets }
+        RemoveSeedModal { open: remove_open, seed, label: label.clone(), wallets, mark: short_mark(&account.seed) }
+        AddSubModal { seed, number: add_sub_number }
         if let Some(ask) = asked {
             VectorAskModal { ask }
         }
@@ -217,6 +205,9 @@ fn SubAccountItem(
     let mut name_open = use_signal(|| false);
     let mut default_open = use_signal(|| false);
     let mut export_open = use_signal(|| false);
+    let remove_open = use_signal(|| false);
+    let removable = session.sub_removable(seed, index);
+    let keys = number.sub.as_ref().map_or(0, |sub| sub.keys.len());
     let choose_default = number.kinds.len() > 1;
     let title = match &name {
         Some(name) => format!("{index} · {name}"),
@@ -255,6 +246,7 @@ fn SubAccountItem(
                 Icon { glyph: Glyph::Export }
                 span { "Export public keys" }
             }
+            {remove_sub_item(class, role, removable.clone(), remove_open)}
         }
     };
     let fold = fold_key(seed, Some(index));
@@ -309,6 +301,33 @@ fn SubAccountItem(
                 on_close: move |_| export_open.set(false),
             }
         }
+        RemoveSubModal { open: remove_open, seed, index, title: title.clone(), keys }
         DefaultModal { open: default_open, seed, name: title, number }
+    }
+}
+
+/// "Remove" in a sub-account's menu, last and in the danger style. Shown
+/// disabled, its title saying why, when `wallet-core` says it is not
+/// removable.
+fn remove_sub_item(
+    class: &'static str,
+    role: Option<&'static str>,
+    removable: Result<(), String>,
+    mut open: Signal<bool>,
+) -> Element {
+    let title = match &removable {
+        Ok(()) => "Remove this empty sub-account from this device".to_string(),
+        Err(why) => why.clone(),
+    };
+    rsx! {
+        button { class: "{class} danger",
+            role,
+            aria_haspopup: "dialog",
+            title: "{title}",
+            disabled: removable.is_err(),
+            onclick: move |_| open.set(true),
+            Icon { glyph: Glyph::Trash }
+            span { "Remove" }
+        }
     }
 }

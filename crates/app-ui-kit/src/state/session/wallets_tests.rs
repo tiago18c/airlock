@@ -482,3 +482,44 @@ async fn keys_that_cannot_be_added_change_nothing() {
     assert!(after.seeds.is_empty());
     assert!(after.summaries.is_empty());
 }
+
+#[tokio::test]
+async fn a_sub_account_is_added_named_and_removed_when_empty() {
+    let (mut window, seed) = with_account();
+    for (sub, name) in [(1, Some("Payroll")), (2, None), (3, Some(" "))] {
+        let session = window.session;
+        let name = name.map(str::to_string);
+        window
+            .run(async move { session.add_sub(seed, sub, name).await })
+            .await
+            .unwrap();
+    }
+    let account = view(&window).seeds[0].clone();
+    assert_eq!(account.sub(1).unwrap().label.as_deref(), Some("Payroll"));
+    assert_eq!(account.sub(2).unwrap().label, None);
+    assert_eq!(account.sub(3).unwrap().label, None);
+
+    // One with a wallet stays, and says why.
+    open_kind(&mut window, seed, 3, SeedKind::Key, "Three")
+        .await
+        .unwrap();
+    assert_eq!(
+        window.read(|session| session.sub_removable(seed, 3)),
+        Err("Remove its wallet first: only an empty sub-account is removed.".into())
+    );
+    assert!(window.read(|session| session.remove_sub(seed, 3)).is_err());
+
+    assert_eq!(
+        window.read(|session| session.sub_removable(seed, 2)),
+        Ok(())
+    );
+    window.read(|session| session.remove_sub(seed, 2)).unwrap();
+    // The lowest free number is the one added next.
+    assert_eq!(window.read(|session| session.next_sub(seed)), Some(2));
+    let numbers: Vec<u32> = view(&window).seeds[0]
+        .subs
+        .iter()
+        .map(|open| open.index)
+        .collect();
+    assert_eq!(numbers, [0, 1, 3]);
+}

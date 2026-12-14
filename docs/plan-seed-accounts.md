@@ -128,7 +128,7 @@ The Wallets screen is one list. Each entry is something the user can act as, wit
 - **A wallet one key controls is listed under that key.**
 
 ```text
-Treasury            seed · a1b2c3d4        an account: one phrase, and its keys at number 0
+Treasury                                   an account: one phrase, and its keys at number 0
   Ed25519             7xKp…  default      the Ed25519 key's own wallet (D20)
     Signer            9fQa…                a PDA of the key, a step under it
   Falcon-512          SHA-256 b09a…c41e    a key with no wallet of its own (D16, D19)
@@ -167,7 +167,8 @@ F2 keeps the field, C1 sets it, U1 shows the default and changes it from a row's
 - **The same phrase twice is one account.** Adding words whose mark is already in the vault opens that account. It does not make a second.
 - **Removing a wallet leaves its account.** Removing an account asks about its wallets: remove them too, or keep them as standalone wallets (their records hold their keys). An account with an XMSS wallet is not removed while that wallet stays, since its next keys come from the seed.
 - **XMSS comes in fresh once.** An XMSS kind is added un-restored only when the account was made here (`made_here`) and `opened` does not list it at that sub-account. In every other case it comes in `restored`, as "A recovery phrase written down before" does today, and signs only a rotation. Leaf marks are untouched.
-- **A closed stateful kind is not offered again** at that sub-account. Use the next sub-account.
+- **A closed stateful kind is not offered again** at that sub-account. Use the next sub-account. A sub-account that notes a closed kind is not removed (D25).
+- **A sub-account is removed only when empty** (D25), and the next one added is the lowest number free (D24).
 - **Nothing derives on a publish.** Making a Falcon or XMSS key, or an ML-DSA-44 address, takes a moment. Public keys are made once, when the person adds the key (D16), and kept in `SubAccount`; addresses are computed once per session in the UI. `wallets_view_from` derives nothing.
 - **Only the app's own close is wrapped as the account.** A site's request that names a Vector account itself as a signer stays refused.
 
@@ -470,6 +471,8 @@ Files more than one package touches, and who goes first:
 | D21 | Post-quantum keys are offered whether or not Vector is on, and nothing makes them ahead of time: `open_sub` has no `vector` flag | 2026-12-13 |
 | D22 | A key can be removed while no wallet here is of it, and added again from the same phrase it is the same key. A key whose Vector wallet is here is not removed until that wallet is | 2026-12-13 |
 | D23 | A wallet at a path outside the presets is of its phrase's account, and of none of its numbers. Its record keeps the key it signs with (D7), names its account and its path in `source`, and drops the words and the passphrase, so the phrase is in the vault once. On Wallets the account's card has one more card inside it, after the sub-accounts, titled "Other paths", listing these wallets with their path as the chip; it has no number, no +, no sub-account menu and no default wallet, and folds like the others. The same holds wherever a wallet is made from a phrase at a path: the upgrade, and Add wallet | 2026-12-13 |
+| D24 | A sub-account is named as it is added. "Add sub-account" opens a dialog titled for the number it adds ("Add sub-account 3"), with one field for its name, Cancel and Add; Enter adds, Escape cancels, and a name left empty shows as "Sub-account". The number is the lowest one from 1 not open, so a sub-account removed is the next added again, with the same keys. The number and its name are one change of the vault (`VaultData::add_sub`), and the name's rule (trimmed, empty is none) is `sub_label`'s, which naming it later applies too. The account's header shows its name with no `seed` chip and no mark; the mark is in the dialog that removes the account, the one place it still tells two accounts of one name apart | 2026-12-13 |
+| D25 | An empty sub-account can be removed: number 1 and up, with no wallet of the vault of its number (of its kinds or at a path of the number), and no kind noted closed on chain there, since that note keeps a closed key from being added again. Its post-quantum keys go with it and come back from the phrase. It works without the account's seed too, dropping the record. "Remove" is last in its menu, in the danger style, disabled with its reason as its title when `VaultData::sub_removable` refuses. A public-key export of the numbers left is unchanged | 2026-12-13 |
 
 ## Risks
 
