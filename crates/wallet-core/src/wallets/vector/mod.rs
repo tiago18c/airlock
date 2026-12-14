@@ -60,7 +60,7 @@ mod tests;
 mod verify_tests;
 
 pub use crate::error::VectorError;
-pub use account::VectorAccount;
+pub use account::{moved, VectorAccount, WalletAccount};
 pub use advance::{
     advance_accounts, advance_valid_until, name_message, read_advance, ReadAdvance, ReadSigner,
     VERIFY_KEEPS_KEY, VERIFY_NEXT_KEY,

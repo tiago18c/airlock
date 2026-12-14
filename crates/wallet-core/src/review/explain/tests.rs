@@ -3175,3 +3175,143 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
     let carried = explain_instructions(&store, &[close]);
     assert_eq!(crate::review::risks_told_carried(&carried).len(), 1);
 }
+
+/// A Vector signer's `Verify` lists its signature whatever the IDL hides:
+/// outside Inspect it is its length, as an ML-DSA-44 signature is 2,420
+/// numbers long. An XMSS `Verify`'s next key, longer than any 64 bytes, too.
+/// A 32-byte key and a 64-byte signature stay listed.
+#[test]
+fn a_long_byte_string_is_shown_by_its_length_outside_inspect() {
+    use crate::keys::signer::{KeypairSigner, WalletSigner};
+    use crate::wallets::vector::{new_held_key, xmss_next_key, SchemeId, PROGRAM_ID};
+
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let payment = |key: &[u8], scheme| {
+        let account = crate::wallets::vector::address(&PROGRAM_ID, scheme, key).unwrap();
+        transfer(&crate::wallets::vector::system_pda(&account), &pk(2), 1)
+    };
+
+    let (ml_key, _) = new_held_key(SchemeId::MlDsa44);
+    let tx = vector_wrapped(
+        pk(1),
+        SchemeId::MlDsa44,
+        &ml_key,
+        &[],
+        10_000,
+        &[payment(&ml_key, SchemeId::MlDsa44)],
+    );
+    let explained = explain_transaction(&store, &tx);
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    let signature = verify
+        .fields
+        .iter()
+        .find(|field| field.label == "Signature")
+        .unwrap();
+    assert_eq!(signature.bytes, Some(2_420));
+    assert_eq!(signature.shown(), "2,420 bytes");
+    // Inspect keeps it whole.
+    assert_eq!(signature.value.split(", ").count(), 2_420);
+
+    let (xmss_key, _) = new_held_key(SchemeId::Xmss);
+    let next = xmss_next_key(&xmss_key, 1).unwrap();
+    let tx = vector_wrapped(
+        pk(1),
+        SchemeId::Xmss,
+        &xmss_key,
+        &next,
+        u64::MAX,
+        &[payment(&xmss_key, SchemeId::Xmss)],
+    );
+    let explained = explain_transaction(&store, &tx);
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    let long: Vec<_> = verify
+        .fields
+        .iter()
+        .filter_map(|field| Some((field.label.as_str(), field.bytes?)))
+        .collect();
+    assert!(long.contains(&("Signature", 1_037)), "{long:?}");
+
+    // An Ed25519 signature is 64 bytes, and listed.
+    let key = KeypairSigner::new_random();
+    let ed_key = key.pubkey().to_bytes();
+    let tx = vector_wrapped(
+        pk(1),
+        SchemeId::Ed25519,
+        &ed_key,
+        &[],
+        10_000,
+        &[payment(&ed_key, SchemeId::Ed25519)],
+    );
+    let explained = explain_transaction(&store, &tx);
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    assert!(verify.fields.iter().all(|field| field.bytes.is_none()));
+    assert!(verify
+        .fields
+        .iter()
+        .all(|field| field.shown() == field.value));
+}
+
+/// An ML-DSA-44 account is created by three `Initialize`s in one
+/// transaction: the first with the key, the others continuing it. They are
+/// one account, and each says which step it is.
+#[test]
+fn the_initializes_of_one_account_read_as_its_steps() {
+    use crate::wallets::vector::{address, initialize, new_held_key, SchemeId, PROGRAM_ID};
+
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let payer = pk(1);
+    let (key, _) = new_held_key(SchemeId::MlDsa44);
+    let account = address(&PROGRAM_ID, SchemeId::MlDsa44, &key).unwrap();
+    let [instructions]: [Vec<Instruction>; 1] = initialize(&payer, SchemeId::MlDsa44, &key)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let built = compile_v1(
+        payer,
+        instructions,
+        None,
+        Some(Hash::new_from_array([2; 32])),
+    )
+    .unwrap();
+    let tx = decode_v1_transaction(&built.wire).unwrap();
+    let explained = explain_transaction(&store, &tx);
+    assert_eq!(explained.instructions.len(), 3);
+    for (at, ix) in explained.instructions.iter().enumerate() {
+        let idl = ix.idl.as_ref().unwrap();
+        let step = format!("(step {} of 3)", at + 1);
+        assert_eq!(idl.intent, format!("Create vector {step}"));
+        let sentence = idl.interpolated_intent.as_deref().unwrap();
+        assert!(sentence.starts_with("Create vector "), "{sentence}");
+        assert!(
+            sentence.contains(&account.to_string()) || sentence.contains("…"),
+            "{sentence}"
+        );
+        assert!(sentence.ends_with(&step), "{sentence}");
+    }
+    // The first carries the key, 1,312 bytes, shown by its length.
+    let first = explained.instructions[0].idl.as_ref().unwrap();
+    assert!(first
+        .fields
+        .iter()
+        .any(|field| field.bytes == Some(1_312) && field.shown() == "1,312 bytes"));
+
+    // One Initialize alone is not numbered.
+    let (ed, _) = new_held_key(SchemeId::Ed25519);
+    let [instructions]: [Vec<Instruction>; 1] = initialize(&payer, SchemeId::Ed25519, &ed)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let built = compile_v1(
+        payer,
+        instructions,
+        None,
+        Some(Hash::new_from_array([2; 32])),
+    )
+    .unwrap();
+    let tx = decode_v1_transaction(&built.wire).unwrap();
+    let explained = explain_transaction(&store, &tx);
+    assert_eq!(
+        explained.instructions[0].idl.as_ref().unwrap().intent,
+        "Create vector"
+    );
+}

@@ -16,9 +16,13 @@
 //! ```
 //!
 //! An account can be moved to another key, of its scheme or another, by the
-//! program's `Migrate`: it keeps its address and seed, and takes the new
-//! verifier, key and key length. The app makes no such move, and reads an
-//! account moved elsewhere as one it cannot sign for ([`VectorAccount::check_for`]).
+//! program's `Migrate`: it keeps its address and seed, takes the new
+//! verifier, key and key length, and has its nonce cleared until the new
+//! identity is complete, as a new account's is. The app makes no such move,
+//! and reads an account moved elsewhere, finished or not, as one it can no
+//! longer act for ([`WalletAccount::read`], [`VectorAccount::check_for`]).
+//! Only an XMSS account takes another key of its scheme otherwise, by
+//! rotating, so for the other schemes another key is a move.
 
 use super::scheme::{
     initial_key, seed, split_xmss, stored_identity, SchemeId, BUMP_OFFSET, CREATED_OFFSET,
@@ -26,7 +30,105 @@ use super::scheme::{
 };
 use super::VectorError;
 use crate::chain::RawAccount;
+use crate::ids::SYSTEM_PROGRAM_ID;
 use solana_pubkey::Pubkey;
+
+/// What is at the address of the Vector wallet of a scheme and key, as it
+/// bears on that wallet: whether `Initialize` creates or finishes its
+/// account, and whether the wallet can act for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WalletAccount {
+    /// No account the program owns: nothing, or SOL someone sent to the
+    /// address before the account was created, which the System program
+    /// holds with no data. `Initialize` creates the account either way: it
+    /// funds only what the rent still lacks.
+    Absent,
+    /// The program began to create the account for this key and scheme, and
+    /// not every `Initialize` landed. The same `Initialize`s finish it.
+    Unfinished,
+    /// The program's `Migrate` moved the account to a key the wallet does
+    /// not hold, of the scheme `now` (`None`: a verifier this build does not
+    /// know), whether or not the move has finished.
+    Moved { now: Option<SchemeId> },
+    /// The wallet's account, complete, holding the wallet's key (for XMSS,
+    /// created with it).
+    Ready(VectorAccount),
+    /// Something else, which no `Initialize` makes into the wallet's
+    /// account, and why.
+    Unusable(VectorError),
+}
+
+impl WalletAccount {
+    /// Read `account`, what the node has at the address of the Vector
+    /// wallet of `scheme` made from `key` (for XMSS, its first key), under
+    /// the Vector program at `program`.
+    pub fn read(
+        program: &Pubkey,
+        account: Option<&RawAccount>,
+        scheme: SchemeId,
+        key: &[u8],
+    ) -> Self {
+        let Some(account) = account else {
+            return Self::Absent;
+        };
+        if account.owner == SYSTEM_PROGRAM_ID && account.data.is_empty() {
+            return Self::Absent;
+        }
+        let initial = match initial_key(scheme, key) {
+            Ok(initial) => initial,
+            Err(error) => return Self::Unusable(error),
+        };
+        let header = match header(program, account) {
+            Ok(header) => header,
+            Err(error) => return Self::Unusable(error),
+        };
+        // The address is the program's PDA of this seed, so the program
+        // wrote it there, and kept it through any move.
+        if header[32..64] != seed(scheme, &initial) {
+            return Self::Unusable(VectorError::OtherAccount);
+        }
+        let verifier = Pubkey::new_from_array(
+            header[VERIFIER_OFFSET..VERIFIER_OFFSET + 32]
+                .try_into()
+                .expect("32 bytes"),
+        );
+        if verifier != scheme.verifier() {
+            return Self::Moved {
+                now: SchemeId::from_verifier(&verifier),
+            };
+        }
+        // Another key of the same verifier. An XMSS account takes one when
+        // it rotates, so only a key that never changes, or an account not
+        // finished yet, tells a move apart: `Migrate` writes the new key
+        // where the first one was.
+        let holds_first = account.data[HEADER_LEN..].starts_with(&initial);
+        let unfinished = header[..32] == [0; 32];
+        if !holds_first && (unfinished || !scheme.is_stateful()) {
+            return Self::Moved { now: Some(scheme) };
+        }
+        if unfinished {
+            return Self::Unfinished;
+        }
+        match VectorAccount::parse(program, account).and_then(|held| {
+            held.check_for(scheme, key)?;
+            Ok(held)
+        }) {
+            Ok(held) => Self::Ready(held),
+            Err(VectorError::Migrated { now, .. }) => Self::Moved {
+                now: SchemeId::ALL.into_iter().find(|it| it.label() == now),
+            },
+            Err(error) => Self::Unusable(error),
+        }
+    }
+}
+
+/// [`VectorError::Migrated`], for an account of `was` moved to `now`.
+pub fn moved(was: SchemeId, now: Option<SchemeId>) -> VectorError {
+    VectorError::Migrated {
+        was: was.label(),
+        now: now.map_or("one this build does not know", SchemeId::label),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VectorAccount {
@@ -101,22 +203,18 @@ impl VectorAccount {
     /// `key` under `scheme` and has not finished: its first `Initialize`
     /// landed and a later one did not. The same `Initialize`s finish it
     /// ([`initialize`](super::initialize)): the program checks the key
-    /// against the seed again and appends the rest. An account whose
-    /// verifier is another's (one moved to another key and not finished)
-    /// does not count: `Initialize` refuses it.
+    /// against the seed again and appends the rest. An account the
+    /// program's `Migrate` is moving to another key does not count, though
+    /// its nonce is cleared and its seed is this key's: it holds another
+    /// verifier or another key, and finishing it would finish that move
+    /// ([`WalletAccount::Moved`]).
     pub fn finishes_with(
         program: &Pubkey,
         account: &RawAccount,
         scheme: SchemeId,
         key: &[u8],
     ) -> bool {
-        let Ok(header) = header(program, account) else {
-            return false;
-        };
-        header[..32] == [0; 32]
-            && header[VERIFIER_OFFSET..VERIFIER_OFFSET + 32] == scheme.verifier().to_bytes()
-            && initial_key(scheme, key)
-                .is_ok_and(|initial| header[32..64] == seed(scheme, &initial))
+        WalletAccount::read(program, Some(account), scheme, key) == WalletAccount::Unfinished
     }
 
     /// This is the account that was created with `key`, as its holder has
@@ -132,19 +230,22 @@ impl VectorAccount {
     }
 
     /// This is the account of a wallet of `scheme` made from `key`, still of
-    /// that scheme: what has to hold before the app signs for it. One the
-    /// program's `Migrate` moved to another scheme is
-    /// [`VectorError::Migrated`]: its key is not the wallet's. Any other is
-    /// another key's account ([`VectorError::OtherAccount`]).
+    /// that scheme and, for a scheme whose key never changes, still holding
+    /// that key: what has to hold before the app builds or signs for it.
+    /// One the program's `Migrate` moved to another scheme, or to another
+    /// key of a scheme whose key never changes, is [`VectorError::Migrated`]:
+    /// its key is not the wallet's. Any other is another key's account
+    /// ([`VectorError::OtherAccount`]). An XMSS account that holds another
+    /// key rotated to it, which is the holder's to check ([`Self::holds`]).
     pub fn check_for(&self, scheme: SchemeId, key: &[u8]) -> Result<(), VectorError> {
         if !self.created_by(scheme, key) {
             return Err(VectorError::OtherAccount);
         }
         if self.scheme != scheme {
-            return Err(VectorError::Migrated {
-                was: scheme.label(),
-                now: self.scheme.label(),
-            });
+            return Err(moved(scheme, Some(self.scheme)));
+        }
+        if !scheme.is_stateful() && !self.holds(key) {
+            return Err(moved(scheme, Some(scheme)));
         }
         Ok(())
     }

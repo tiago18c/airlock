@@ -19,7 +19,7 @@
 use super::vector::{message_of, next_key_of, slots, write, AuthContext, VectorContext};
 use super::*;
 use crate::wallets::vector::{
-    read_advance, salt_of_signature, split_xmss, verify, SchemeId, VectorError, VectorKey,
+    moved, read_advance, salt_of_signature, split_xmss, verify, SchemeId, VectorError, VectorKey,
     XmssRetryCache,
 };
 use std::collections::HashMap;
@@ -188,6 +188,29 @@ pub fn refuse_handover(next: &[u8], key: &VectorKey, ctx: &AuthContext) -> Resul
     Ok(())
 }
 
+/// Refuse to sign for `key`'s account when what `ctx` says it verifies
+/// with now, as the chain has it, is not `key`: the program's `Migrate`
+/// moved it to another scheme, or to another key of a scheme whose key
+/// never changes. Nothing this key signs can land for it then, and the
+/// transaction was built for an account that is no longer there.
+fn refuse_moved(key: &VectorKey, ctx: &AuthContext) -> Result<(), VectorError> {
+    let Some(known) = ctx.of(&key.account) else {
+        return Ok(());
+    };
+    let scheme = key.signer.scheme();
+    if known.scheme != scheme {
+        return Err(moved(scheme, Some(known.scheme)));
+    }
+    let other_key = known
+        .key
+        .as_deref()
+        .is_some_and(|held| held != key.signer.key().as_slice());
+    if !scheme.is_stateful() && other_key {
+        return Err(moved(scheme, Some(scheme)));
+    }
+    Ok(())
+}
+
 /// [`sign_vector_authorizations`], remembering XMSS salts in `cache` so a
 /// retry over the same message reuses the leaf.
 pub fn sign_vector_authorizations_in(
@@ -217,6 +240,7 @@ pub fn sign_vector_authorizations_in(
         if *scheme != Some(key.signer.scheme()) || len != key.signer.scheme().signature_len() {
             return Err(VectorError::AdvanceMismatch.into());
         }
+        refuse_moved(key, ctx)?;
         let next = next_key_of(&tx, slot);
         refuse_handover(next, key, ctx)?;
         let signature = match key.signer.scheme() {

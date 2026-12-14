@@ -323,9 +323,16 @@ impl SchemeId {
         match self {
             Self::Ed25519 => {
                 let key: [u8; 32] = key.try_into().map_err(|_| self.wrong_key(key))?;
+                // Each point of small order with either sign: the list has
+                // both of a point whose x is not zero, and the other sign of
+                // one whose x is zero is negative zero, an encoding the
+                // verifier refuses.
+                let mut unsigned = key;
+                unsigned[31] &= 0x7f;
                 if !Pubkey::new_from_array(key).is_on_curve()
                     || ed25519_y_not_reduced(&key)
                     || ED25519_SMALL_ORDER.contains(&key)
+                    || ED25519_SMALL_ORDER.contains(&unsigned)
                 {
                     return Err(refused);
                 }

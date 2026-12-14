@@ -487,6 +487,20 @@ fn a_key_no_account_could_sign_for_gets_no_account() {
     order_two[0] = 0xec;
     order_two[31] = 0x7f;
     assert_eq!(initialize(&pk(1), ed, &order_two).unwrap_err(), refused(ed));
+    // Both with the sign bit set: negative zero, which the verifier refuses
+    // as an encoding before it looks at the order.
+    let mut negative_zero = identity_point;
+    negative_zero[31] = 0x80;
+    assert_eq!(
+        initialize(&pk(1), ed, &negative_zero).unwrap_err(),
+        refused(ed)
+    );
+    let mut negative_order_two = order_two;
+    negative_order_two[31] = 0xff;
+    assert_eq!(
+        initialize(&pk(1), ed, &negative_order_two).unwrap_err(),
+        refused(ed)
+    );
     // A second encoding of the identity point: y = p + 1.
     let mut unreduced = [0xff; 32];
     unreduced[0] = 0xee;

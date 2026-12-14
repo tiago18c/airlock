@@ -173,7 +173,12 @@ pub enum VectorError {
     },
     #[error("This {scheme} account says its key is {found} bytes, which is not the length of a {scheme} key.")]
     BadKeyLen { scheme: &'static str, found: usize },
-    #[error("This account was made as a {was} account and now uses another scheme, {now}: it was moved to another key, which this wallet does not hold. It cannot sign for this wallet.")]
+    /// The program's `Migrate` moved the account to a key this wallet does
+    /// not hold: of another scheme, or (`was` and `now` the same) another
+    /// key of its own, which an Ed25519, Falcon-512 or ML-DSA-44 account
+    /// never takes otherwise. Finished or not, the wallet can no longer act
+    /// for it.
+    #[error("{}", moved_words(.was, .now))]
     Migrated {
         was: &'static str,
         now: &'static str,
@@ -262,4 +267,13 @@ pub enum VectorError {
     NotPassthrough,
     #[error("This Passthrough instruction is malformed: {0}.")]
     MalformedPassthrough(&'static str),
+}
+
+/// What [`VectorError::Migrated`] says.
+fn moved_words(was: &str, now: &str) -> String {
+    if was == now {
+        format!("This {was} account was moved to another {now} key, which this wallet does not hold. This wallet can no longer act for it.")
+    } else {
+        format!("This account was made as a {was} account and now uses another scheme, {now}: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it.")
+    }
 }

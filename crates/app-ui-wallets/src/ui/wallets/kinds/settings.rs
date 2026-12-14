@@ -573,11 +573,17 @@ fn close_offer(read: &VectorClose) -> CloseOffer {
 fn account_words(state: CloseAccount) -> String {
     match state {
         CloseAccount::Missing => "Not on this cluster".into(),
-        CloseAccount::Unfinished => "Not complete, so it cannot be closed".into(),
-        CloseAccount::Migrated { now } => format!(
+        CloseAccount::Unfinished => {
+            "Still being created: Initialize finishes it, and then it can be closed".into()
+        }
+        CloseAccount::Other => "Not this wallet's account, so it cannot be closed".into(),
+        CloseAccount::Migrated { now: Some(now) } => format!(
             "Moved to a {} key this wallet does not hold, so it cannot close it",
             now.label()
         ),
+        CloseAccount::Migrated { now: None } => {
+            "Moved to a key of a scheme this build does not know, so it cannot close it".into()
+        }
         CloseAccount::CreatedNow { .. } => "Created just now: it can be closed in a moment".into(),
         CloseAccount::Open { rent } => {
             format!("Can be closed: {} of rent comes back", format_sol(rent))

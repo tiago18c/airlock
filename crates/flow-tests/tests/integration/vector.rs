@@ -8,16 +8,17 @@ use crate::support::{logs, Chain, Landed, SOL};
 use solana_instruction::AccountMeta;
 use solana_pubkey::Pubkey;
 use std::sync::Mutex;
+use wallet_core::relay::{sign_vector_authorizations, wrap_for_vector, AuthContext, VectorWrap};
 use wallet_core::vector::{
     account_passthrough, address, advance, advance_message, close, initial_key,
     initialize as build_initialize, multi_passthrough, new_held_key, stored_identity, system_pda,
     verifier_check, verify, verify_data, withdraw, xmss_next_key, AdvanceEntry, SchemeId,
-    VectorAccount, VectorError, VectorSigner, HEADER_LEN, NEVER_EXPIRES, PENDING_MESSAGE,
-    PROGRAM_ID, XMSS_LEAVES,
+    VectorAccount, VectorError, VectorKey, VectorSigner, WalletAccount, HEADER_LEN, NEVER_EXPIRES,
+    PENDING_MESSAGE, PROGRAM_ID, XMSS_LEAVES,
 };
 use wallet_core::{
     apply_local_signatures, compile_v1_budget, decode_v1_transaction, Authority, ComputeBudgetSpec,
-    Instruction, KeypairSigner, SecretBytes, WalletRecord, WalletSigner,
+    Instruction, KeypairSigner, SecretBytes, SignError, WalletRecord, WalletSigner,
 };
 use wallet_flows::vector::InitializeState;
 
@@ -351,6 +352,15 @@ fn an_ml_dsa_account_is_made_in_one_transaction_of_three_initializes_the_payer_s
 /// of the prepared key written. The app's creation finishes it.
 #[test]
 fn an_ml_dsa_account_whose_initializes_did_not_all_land_is_finished_by_the_app() {
+    // After its first `Initialize`, and after two of its three.
+    for (landed, len) in [(1, 9_616), (2, 19_856)] {
+        finished_after(landed, len);
+    }
+}
+
+/// The first `landed` `Initialize`s of an ML-DSA-44 account land, leaving
+/// it `len` bytes long, and the app's own creation finishes it.
+fn finished_after(landed: usize, len: usize) {
     let (node, payer) = node();
     let key = new_key(SchemeId::MlDsa44);
     let account = address(&PROGRAM_ID, SchemeId::MlDsa44, &key.public).unwrap();
@@ -363,7 +373,7 @@ fn an_ml_dsa_account_whose_initializes_did_not_all_land_is_finished_by_the_app()
     node.chain()
         .send_with(
             &[&payer],
-            calls[..1].to_vec(),
+            calls[..landed].to_vec(),
             ComputeBudgetSpec {
                 cu_limit: Some(MAX_CU_LIMIT),
                 ..ComputeBudgetSpec::default()
@@ -371,7 +381,7 @@ fn an_ml_dsa_account_whose_initializes_did_not_all_land_is_finished_by_the_app()
         )
         .unwrap_or_else(|failure| panic!("{}", logs(&failure)));
     let raw = node.chain().account(&account).unwrap();
-    assert_eq!(raw.data.len(), 9_616);
+    assert_eq!(raw.data.len(), len, "after {landed}");
     assert_eq!(
         VectorAccount::parse(&PROGRAM_ID, &raw).unwrap_err(),
         VectorError::Unfinished
@@ -502,6 +512,46 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&signature),
             Some("InvalidAccountData"),
         ),
+        // A signature a byte short or long.
+        (
+            SchemeId::Ed25519,
+            ed.public.clone(),
+            keeps(&signature[..63]),
+            Some("InvalidInstructionData"),
+        ),
+        (
+            SchemeId::Ed25519,
+            ed.public.clone(),
+            keeps(&[&signature[..], &[0]].concat()),
+            Some("InvalidInstructionData"),
+        ),
+        // A flag other than keep (0) or next key (1), and no data at all.
+        (
+            SchemeId::Ed25519,
+            ed.public.clone(),
+            [&[2u8][..], &signature].concat(),
+            Some("InvalidInstructionData"),
+        ),
+        (
+            SchemeId::Ed25519,
+            ed.public.clone(),
+            Vec::new(),
+            Some("InvalidInstructionData"),
+        ),
+        // A second encoding of the identity point, y = p + 1, and negative
+        // zero: no key either can sign for.
+        (
+            SchemeId::Ed25519,
+            [&[0xee][..], &[0xff; 30], &[0x7f]].concat(),
+            keeps(&forgery),
+            Some("MissingRequiredSignature"),
+        ),
+        (
+            SchemeId::Ed25519,
+            [&[1][..], &[0; 30], &[0x80]].concat(),
+            keeps(&forgery),
+            Some("MissingRequiredSignature"),
+        ),
     ]);
 
     let falcon = new_key(SchemeId::Falcon512);
@@ -534,6 +584,14 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             not_a_key,
             keeps(&signature),
             Some("InvalidAccountData"),
+        ),
+        // A Falcon-512 account keeps its key: a Verify that names a next
+        // one is refused.
+        (
+            SchemeId::Falcon512,
+            identity.clone(),
+            verify_data(&identity, &signature),
+            Some("InvalidInstructionData"),
         ),
     ]);
 
@@ -579,10 +637,19 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&signature),
             Some("InvalidAccountData"),
         ),
+        // A signature a byte short.
+        (
+            SchemeId::MlDsa44,
+            identity.clone(),
+            keeps(&signature[..signature.len() - 1]),
+            Some("InvalidInstructionData"),
+        ),
     ]);
 
     let xmss = new_key(SchemeId::Xmss);
     let at = |leaf| xmss_next_key(&xmss.public, leaf).unwrap();
+    let next = new_key(SchemeId::Xmss);
+    let rotated = |leaf| xmss_next_key(&next.public, leaf).unwrap();
     let last = XMSS_LEAVES - 1;
     cases.extend([
         (
@@ -621,6 +688,41 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             verify_data(&at(6), &xmss.sign(5, &other)),
             Some("MissingRequiredSignature"),
         ),
+        // A rotation: another key, at its leaf 0, and at any other leaf.
+        (
+            SchemeId::Xmss,
+            at(5),
+            verify_data(&rotated(0), &xmss.sign(5, &message)),
+            None,
+        ),
+        (
+            SchemeId::Xmss,
+            at(5),
+            verify_data(&rotated(3), &xmss.sign(5, &message)),
+            Some("InvalidInstructionData"),
+        ),
+        // An identity or a signature a byte short, and a next key too short
+        // to be one.
+        // A `Verify`'s next key is read at the identity's length, so with
+        // an identity a byte short the signature after it is a byte long.
+        (
+            SchemeId::Xmss,
+            at(5)[..44].to_vec(),
+            verify_data(&at(6), &xmss.sign(5, &message)),
+            Some("InvalidInstructionData"),
+        ),
+        (
+            SchemeId::Xmss,
+            at(5),
+            verify_data(&at(6), &xmss.sign(5, &message)[..1036]),
+            Some("InvalidInstructionData"),
+        ),
+        (
+            SchemeId::Xmss,
+            at(5),
+            verify_data(&at(6)[..44], &xmss.sign(5, &message)),
+            Some("InvalidInstructionData"),
+        ),
     ]);
 
     for (index, (scheme, identity, data, expected)) in cases.iter().enumerate() {
@@ -645,38 +747,8 @@ fn an_account_migrated_to_another_scheme_is_named_so_and_not_signed_for() {
     let ed = new_key(SchemeId::Ed25519);
     let (account, _) = create(&node, &payer, &ed);
     let xmss = new_key(SchemeId::Xmss);
-    let mut chain = node.chain();
-    let slot = read(&chain, &account).created + 1;
-    chain.warp(slot);
-    // `VectorSigner::migrate` of the client crate: `Initialize`'s accounts,
-    // the account a signer, and the new key's identity.
-    let migrate = Instruction {
-        program_id: PROGRAM_ID,
-        accounts: vec![
-            AccountMeta::new(payer.pubkey(), true),
-            AccountMeta::new(account, true),
-            AccountMeta::new_readonly(solana_system_interface::program::ID, false),
-            AccountMeta::new_readonly(SchemeId::Xmss.verifier(), false),
-        ],
-        data: [
-            &[7u8][..],
-            &initial_key(SchemeId::Xmss, &xmss.public).unwrap(),
-        ]
-        .concat(),
-    };
-    let part = keeping(&chain, &ed, &account);
-    let (wire, _) = authorized_as(
-        &chain,
-        &payer,
-        &[part],
-        &[migrate],
-        NEVER_EXPIRES,
-        RunsAs::Account,
-    );
-    chain
-        .send_wire(&wire)
-        .unwrap_or_else(|failure| panic!("{}", logs(&failure)));
-
+    migrate(&node, &payer, &ed, &account, &xmss);
+    let chain = node.chain();
     let held = read(&chain, &account);
     assert_eq!(held.scheme, SchemeId::Xmss);
     assert!(held.holds(&xmss.public));
@@ -736,6 +808,221 @@ fn an_account_migrated_to_another_scheme_is_named_so_and_not_signed_for() {
     let wire = compile(&chain, &payer, built);
     assert!(chain.send_wire(&wire).is_err());
     assert_eq!(chain.balance(&receiver), 0);
+}
+
+/// Send the program's `Migrate` of `account`, which `key` holds now, to
+/// `to`'s key and verifier: `VectorSigner::migrate` of the client crate,
+/// `Initialize`'s accounts with the account a signer and the new key's
+/// initial key, inside a `Passthrough` signing as the account.
+fn migrate(node: &Node, payer: &KeypairSigner, key: &Key, account: &Pubkey, to: &Key) {
+    let mut chain = node.chain();
+    let slot = read(&chain, account).created + 1;
+    chain.warp(slot);
+    let migrate = Instruction {
+        program_id: PROGRAM_ID,
+        accounts: vec![
+            AccountMeta::new(payer.pubkey(), true),
+            AccountMeta::new(*account, true),
+            AccountMeta::new_readonly(solana_system_interface::program::ID, false),
+            AccountMeta::new_readonly(to.scheme.verifier(), false),
+        ],
+        data: [&[7u8][..], &initial_key(to.scheme, &to.public).unwrap()].concat(),
+    };
+    let part = keeping(&chain, key, account);
+    let (wire, _) = authorized_as(
+        &chain,
+        payer,
+        &[part],
+        &[migrate],
+        NEVER_EXPIRES,
+        RunsAs::Account,
+    );
+    chain
+        .send_wire(&wire)
+        .unwrap_or_else(|failure| panic!("migrate: {}", logs(&failure)));
+}
+
+/// What the app reads at the address of the wallet of `key`.
+fn wallet_account(node: &Node, key: &Key) -> WalletAccount {
+    let account = address(&PROGRAM_ID, key.scheme, &key.public).unwrap();
+    let raw = node.chain().account(&account);
+    WalletAccount::read(&PROGRAM_ID, raw.as_ref(), key.scheme, &key.public)
+}
+
+fn initialize_state(node: &Node, key: &Key) -> InitializeState {
+    pollster::block_on(wallet_flows::vector::initialize_state(
+        node,
+        key.scheme,
+        &key.public,
+    ))
+    .unwrap()
+}
+
+/// SOL anyone sent to an account's address before it exists is no account:
+/// the app offers Initialize, and the program creates the account around
+/// it, funding only what the rent still lacks.
+#[test]
+fn an_address_that_holds_sol_before_its_account_exists_is_created_all_the_same() {
+    for (scheme, sent) in [
+        (SchemeId::Ed25519, SOL / 100),
+        (SchemeId::MlDsa44, SOL / 100),
+    ] {
+        let (node, payer) = node();
+        let key = new_key(scheme);
+        let account = address(&PROGRAM_ID, scheme, &key.public).unwrap();
+        node.chain().fund(&account, sent);
+        assert_eq!(
+            wallet_account(&node, &key),
+            WalletAccount::Absent,
+            "{scheme:?}"
+        );
+        assert_eq!(
+            initialize_state(&node, &key),
+            InitializeState::Absent,
+            "{scheme:?}"
+        );
+
+        create(&node, &payer, &key);
+        let chain = node.chain();
+        let rent = chain.rent(scheme.account_len());
+        assert_eq!(chain.balance(&account), rent.max(sent), "{scheme:?}");
+        assert_eq!(
+            chain.data(&account).len(),
+            scheme.account_len(),
+            "{scheme:?}"
+        );
+        drop(chain);
+        assert!(
+            matches!(wallet_account(&node, &key), WalletAccount::Ready(_)),
+            "{scheme:?}"
+        );
+        assert_eq!(
+            initialize_state(&node, &key),
+            InitializeState::Created,
+            "{scheme:?}"
+        );
+    }
+}
+
+/// The program's `Migrate`, run on chain, to another key of the same
+/// verifier and to another verifier's key that takes more than one call:
+/// what the app reads after, and what it refuses. The address and its seed
+/// stay the wallet's, so only the verifier and the key the account holds
+/// tell a moved account from the wallet's own.
+#[test]
+fn an_account_moved_on_chain_finished_or_not_is_read_as_moved_and_not_acted_for() {
+    // An Ed25519 account given another Ed25519 key: complete at once.
+    let (node, payer) = node();
+    let ed = new_key(SchemeId::Ed25519);
+    let (account, _) = create(&node, &payer, &ed);
+    let other = new_key(SchemeId::Ed25519);
+    migrate(&node, &payer, &ed, &account, &other);
+    let held = read(&node.chain(), &account);
+    assert_eq!(held.scheme, SchemeId::Ed25519);
+    assert!(held.holds(&other.public));
+    assert_eq!(
+        wallet_account(&node, &ed),
+        WalletAccount::Moved {
+            now: Some(SchemeId::Ed25519)
+        }
+    );
+    assert_eq!(
+        held.check_for(SchemeId::Ed25519, &ed.public),
+        Err(VectorError::Migrated {
+            was: "Ed25519",
+            now: "Ed25519"
+        })
+    );
+    assert!(matches!(
+        initialize_state(&node, &ed),
+        InitializeState::Unusable(why) if why.contains("moved to another Ed25519 key")
+    ));
+    // A transfer wrapped for the account as the wallet knew it: the
+    // context the app reads from the chain names the other key, and the
+    // old key signs nothing for it.
+    let receiver = KeypairSigner::new_random().pubkey();
+    let site = {
+        let chain = node.chain();
+        let compiled = compile_v1_budget(
+            payer.pubkey(),
+            vec![pay(&account, &receiver, SOL / 4)],
+            None,
+            Some(chain.latest_blockhash()),
+            ComputeBudgetSpec::default(),
+        )
+        .unwrap();
+        decode_v1_transaction(&compiled.wire).unwrap()
+    };
+    let wire = wrap_for_vector(
+        &site,
+        &[VectorWrap {
+            account,
+            scheme: SchemeId::Ed25519,
+            key: ed.public.clone(),
+            nonce: held.nonce,
+            next_key: None,
+        }],
+        payer.pubkey(),
+        node.chain().latest_blockhash(),
+        held.created + 10,
+    )
+    .unwrap();
+    let wrapped = decode_v1_transaction(&wire).unwrap();
+    let known =
+        pollster::block_on(wallet_flows::vector::read_context(&node, &wrapped, &[])).unwrap();
+    let old_key = VectorKey {
+        account,
+        signer: new_key_from(&ed),
+        leaf: None,
+        salt: None,
+        reserved_for: None,
+        next_key: None,
+    };
+    assert!(matches!(
+        sign_vector_authorizations(&wire, &[old_key], &AuthContext { vector: &known }),
+        Err(SignError::Vector(VectorError::Migrated {
+            was: "Ed25519",
+            now: "Ed25519"
+        }))
+    ));
+
+    // An Ed25519 account given an ML-DSA-44 key: `Migrate` stores the key
+    // and grows the account as far as one call can, and leaves its nonce
+    // cleared until `Initialize`s continue it.
+    let ed = new_key(SchemeId::Ed25519);
+    let (account, _) = create(&node, &payer, &ed);
+    let ml = new_key(SchemeId::MlDsa44);
+    migrate(&node, &payer, &ed, &account, &ml);
+    let raw = node.chain().account(&account).unwrap();
+    assert_eq!(&raw.data[..32], &[0; 32]);
+    assert!(raw.data.len() < SchemeId::MlDsa44.account_len());
+    assert_eq!(&raw.data[64..96], SchemeId::MlDsa44.verifier().as_ref());
+    assert_eq!(
+        wallet_account(&node, &ed),
+        WalletAccount::Moved {
+            now: Some(SchemeId::MlDsa44)
+        }
+    );
+    assert!(!VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &raw,
+        SchemeId::Ed25519,
+        &ed.public
+    ));
+    assert!(matches!(
+        initialize_state(&node, &ed),
+        InitializeState::Unusable(why) if why.contains("now uses another scheme, ML-DSA-44")
+    ));
+}
+
+/// `key`'s signer again, as a second device holding the same key would.
+fn new_key_from(key: &Key) -> VectorSigner {
+    match &key.signer {
+        VectorSigner::Ed25519(signer) => {
+            VectorSigner::Ed25519(KeypairSigner::from_seed(&signer.seed_bytes()).unwrap())
+        }
+        _ => panic!("only an Ed25519 key is signed again here"),
+    }
 }
 
 /// `Withdraw` takes SOL from the account itself, never below its rent.

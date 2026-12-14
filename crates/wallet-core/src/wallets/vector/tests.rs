@@ -16,6 +16,15 @@ fn key_of(scheme: SchemeId) -> Vec<u8> {
     vec![7; scheme.key_len()]
 }
 
+/// A key an account of `scheme` can be made for, new each time for
+/// Falcon-512, whose bytes have to prepare: `fill` for the others.
+fn any_key(scheme: SchemeId, fill: u8) -> Vec<u8> {
+    match scheme {
+        SchemeId::Falcon512 => new_falcon512_authority().0,
+        _ => vec![fill; scheme.key_len()],
+    }
+}
+
 /// A complete account of `key` under `scheme`, as the `Initialize`s leave
 /// it.
 pub(super) fn account(scheme: SchemeId, key: &[u8]) -> RawAccount {
@@ -223,6 +232,29 @@ fn an_account_that_is_not_a_complete_vector_account_is_refused_with_the_reason()
     let mut old = good.clone();
     old.data[106..108].fill(0);
     assert!(VectorAccount::parse(&PROGRAM_ID, &old).is_ok());
+    // Every scheme's account holds its initial key's length, which is
+    // read, and refused one byte more or less.
+    for scheme in SchemeId::ALL {
+        let held = account(scheme, &any_key(scheme, 7));
+        let len = u16::from_le_bytes([held.data[106], held.data[107]]);
+        assert_eq!(usize::from(len), scheme.initial_key_len(), "{scheme:?}");
+        assert!(
+            VectorAccount::parse(&PROGRAM_ID, &held).is_ok(),
+            "{scheme:?}"
+        );
+        for wrong in [len - 1, len + 1] {
+            let mut bad = held.clone();
+            bad.data[106..108].copy_from_slice(&wrong.to_le_bytes());
+            assert_eq!(
+                parse(&bad),
+                VectorError::BadKeyLen {
+                    scheme: scheme.label(),
+                    found: wrong.into()
+                },
+                "{scheme:?}"
+            );
+        }
+    }
     // An ML-DSA-44 account the program made before it kept the key in it
     // is shorter than one now, and is not read.
     let mut before = account(SchemeId::MlDsa44, &[1; 1312]);
@@ -504,13 +536,39 @@ fn an_account_moved_to_another_scheme_or_key_is_not_signed_for() {
         })
     );
     // To another key of its own scheme: the same account, and a key this
-    // wallet does not hold.
+    // wallet does not hold. An Ed25519 account takes another key only so.
     let mut rekeyed = good.clone();
     rekeyed.data[HEADER_LEN..].copy_from_slice(&[9; 32]);
     let rekeyed = read(&rekeyed);
-    assert_eq!(rekeyed.check_for(SchemeId::Ed25519, &key), Ok(()));
+    assert_eq!(
+        rekeyed.check_for(SchemeId::Ed25519, &key),
+        Err(VectorError::Migrated {
+            was: "Ed25519",
+            now: "Ed25519"
+        })
+    );
     assert!(!rekeyed.holds(&key));
     assert!(rekeyed.holds(&[9; 32]));
+    // The same for each scheme whose key never changes. An XMSS account
+    // that holds another key rotated to it, and is still the wallet's.
+    for scheme in SchemeId::ALL {
+        let first = any_key(scheme, 7);
+        let mut other = account(scheme, &any_key(scheme, 3));
+        other.data[32..64].copy_from_slice(&account(scheme, &first).data[32..64]);
+        let checked = read(&other).check_for(scheme, &first);
+        if scheme.is_stateful() {
+            assert_eq!(checked, Ok(()), "{scheme:?}");
+        } else {
+            assert_eq!(
+                checked,
+                Err(VectorError::Migrated {
+                    was: scheme.label(),
+                    now: scheme.label()
+                }),
+                "{scheme:?}"
+            );
+        }
+    }
     // Another key's account altogether.
     assert_eq!(
         read(&good).check_for(SchemeId::Ed25519, &[8; 32]),
@@ -562,5 +620,127 @@ fn an_account_whose_initialize_did_not_all_land_is_finished_by_the_same_key() {
         &foreign,
         SchemeId::MlDsa44,
         &key
+    ));
+}
+
+/// What is at a wallet's address, as the app reads it before it creates,
+/// finishes, signs for or closes the account. `Migrate` clears the nonce and
+/// keeps the seed until the new identity is complete, so an account part way
+/// through a move looks like one part way through its creation but for the
+/// verifier or the key it holds.
+#[test]
+fn what_is_at_a_wallets_address_is_read_as_absent_unfinished_moved_or_ready() {
+    let read = |raw: Option<&RawAccount>, scheme: SchemeId, key: &[u8]| {
+        WalletAccount::read(&PROGRAM_ID, raw, scheme, key)
+    };
+    let ml = SchemeId::MlDsa44;
+    let key = vec![1; ml.key_len()];
+    let other_key = vec![2; ml.key_len()];
+    let complete = account(ml, &key);
+
+    // Nothing, or SOL sent to the address first: Initialize creates it.
+    assert_eq!(read(None, ml, &key), WalletAccount::Absent);
+    let funded = RawAccount {
+        lamports: 5_000_000,
+        data: Vec::new(),
+        owner: crate::ids::SYSTEM_PROGRAM_ID,
+        executable: false,
+        rent_epoch: 0,
+    };
+    assert_eq!(read(Some(&funded), ml, &key), WalletAccount::Absent);
+    // The System program's with data, or another program's: nothing
+    // Initialize can make into the account.
+    let mut with_data = funded.clone();
+    with_data.data = vec![0; 8];
+    assert!(matches!(
+        read(Some(&with_data), ml, &key),
+        WalletAccount::Unusable(VectorError::ForeignOwner { .. })
+    ));
+
+    // Complete and the wallet's.
+    assert_eq!(
+        read(Some(&complete), ml, &key),
+        WalletAccount::Ready(VectorAccount::parse(&PROGRAM_ID, &complete).unwrap())
+    );
+
+    // Created after its first Initialize, and not finished: the same key
+    // finishes it.
+    let mut partial = complete.clone();
+    partial.data[..32].fill(0);
+    partial.data.truncate(9_616);
+    assert_eq!(read(Some(&partial), ml, &key), WalletAccount::Unfinished);
+    assert!(VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &partial,
+        ml,
+        &key
+    ));
+
+    // Part way through a move to another ML-DSA-44 key: the nonce cleared,
+    // the seed this wallet's, the verifier its own, and the new key where
+    // the first one was. Finishing it would finish someone's move.
+    let mut moving = partial.clone();
+    moving.data[HEADER_LEN..HEADER_LEN + ml.key_len()].copy_from_slice(&other_key);
+    assert_eq!(
+        read(Some(&moving), ml, &key),
+        WalletAccount::Moved { now: Some(ml) }
+    );
+    assert!(!VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &moving,
+        ml,
+        &key
+    ));
+    // Part way through a move to another scheme's key, ML-DSA-44's being
+    // the only identity too long to finish in one call.
+    let ed = SchemeId::Ed25519;
+    let ed_key = key_of(ed);
+    let mut moving_away = partial.clone();
+    moving_away.data[32..64].copy_from_slice(&account(ed, &ed_key).data[32..64]);
+    assert_eq!(
+        read(Some(&moving_away), ed, &ed_key),
+        WalletAccount::Moved { now: Some(ml) }
+    );
+    assert!(!VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &moving_away,
+        ed,
+        &ed_key
+    ));
+    // Moved and finished, to another key of the scheme or another scheme.
+    let mut moved_key = account(ml, &other_key);
+    moved_key.data[32..64].copy_from_slice(&complete.data[32..64]);
+    assert_eq!(
+        read(Some(&moved_key), ml, &key),
+        WalletAccount::Moved { now: Some(ml) }
+    );
+    let mut moved_scheme = account(SchemeId::Xmss, &key_of(SchemeId::Xmss));
+    moved_scheme.data[32..64].copy_from_slice(&account(ed, &ed_key).data[32..64]);
+    assert_eq!(
+        read(Some(&moved_scheme), ed, &ed_key),
+        WalletAccount::Moved {
+            now: Some(SchemeId::Xmss)
+        }
+    );
+    // To a verifier this build does not know.
+    let mut unknown = account(ed, &ed_key);
+    unknown.data[64..96].copy_from_slice(pk(8).as_ref());
+    assert_eq!(
+        read(Some(&unknown), ed, &ed_key),
+        WalletAccount::Moved { now: None }
+    );
+    assert_eq!(
+        moved(ed, None).to_string(),
+        "This account was made as a Ed25519 account and now uses another scheme, one this build does not know: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it."
+    );
+
+    // An XMSS account that rotated to another key is still the wallet's.
+    let xmss = SchemeId::Xmss;
+    let first = key_of(xmss);
+    let mut rotated = account(xmss, &first);
+    rotated.data[HEADER_LEN..].copy_from_slice(&xmss_next_key(&[4; 41], 0).unwrap());
+    assert!(matches!(
+        read(Some(&rotated), xmss, &first),
+        WalletAccount::Ready(_)
     ));
 }

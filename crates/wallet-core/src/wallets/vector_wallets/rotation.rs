@@ -1,10 +1,11 @@
 //! Moving a hash-based Vector account to its next key.
 //!
 //! An XMSS key runs out of leaves, so the account's `Verify` names the key
-//! that signs after it. The device
-//! that holds the key makes the next one and keeps its seed beside the
-//! current one. Another device that builds the transactions is given only
-//! the next public key, as a public key object.
+//! that signs after it. The device that holds the key makes the next one and
+//! keeps its seed beside the current one. Another device that builds the
+//! transactions is given the move itself, a key rotation (QR kind 6): the
+//! next public key, and the current key's signature of the move at each
+//! nonce the account may be at. It sends the one the account is at.
 //!
 //! The seed replaces the current one only once the chain shows the account
 //! holding the next key. Before that the current seed is the only key that

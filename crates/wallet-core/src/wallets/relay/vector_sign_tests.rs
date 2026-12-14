@@ -364,3 +364,58 @@ fn a_key_of_another_scheme_than_the_verify_does_not_sign() {
         SignError::from(VectorError::AdvanceMismatch)
     );
 }
+
+/// An account the chain says the program's `Migrate` moved, to another
+/// scheme or to another Ed25519 key, is not signed for: the wrap was built
+/// for the account as it was, and nothing this key signs can land for it.
+#[test]
+fn an_account_the_chain_says_was_moved_is_not_signed_for() {
+    let plain = Holder::ed25519();
+    let wire = wrapped(
+        &[plain.wrap(None)],
+        vec![transfer(
+            crate::wallets::vector::system_pda(&plain.account),
+            pk(5),
+            1,
+        )],
+    );
+    let signs = |known: VectorContext| {
+        let known = [known];
+        sign_vector_authorizations(
+            &wire,
+            &[plain.signer(None)],
+            &AuthContext { vector: &known },
+        )
+    };
+    assert_eq!(signs(plain.context(1)).unwrap().signed, 1);
+
+    // Now XMSS, at the same nonce.
+    let mut now_xmss = plain.context(1);
+    now_xmss.scheme = SchemeId::Xmss;
+    now_xmss.key = Some(next_key(9));
+    assert!(matches!(
+        signs(now_xmss),
+        Err(SignError::Vector(VectorError::Migrated {
+            was: "Ed25519",
+            now: "XMSS"
+        }))
+    ));
+
+    // Another Ed25519 key, which an Ed25519 account never takes but by a
+    // move.
+    let mut other_key = plain.context(1);
+    other_key.key = Some(Holder::ed25519().key);
+    assert!(matches!(
+        signs(other_key),
+        Err(SignError::Vector(VectorError::Migrated {
+            was: "Ed25519",
+            now: "Ed25519"
+        }))
+    ));
+
+    // A context with no key, as one rebuilt from a note: only its scheme
+    // is checked.
+    let mut no_key = plain.context(1);
+    no_key.key = None;
+    assert_eq!(signs(no_key).unwrap().signed, 1);
+}
