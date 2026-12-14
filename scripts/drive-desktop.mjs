@@ -5,7 +5,9 @@
 // adds a kind and a sub-account to the account it becomes and a programmatic
 // signer to one of its standalone offline keys, and shoots the whole list at
 // the window's width and, copied into a frame, at a phone's (from its top,
-// and from that offline key), then the end of the list. `add-wallet` shoots
+// and from that offline key), then the end of the list. Then it opens an
+// account's menu, its Export public keys, and reads another device's account
+// on Add wallet, From another device (`share-*.png`). `add-wallet` shoots
 // each form of the Add wallet dialog, at desktop and at phone width, and
 // `vector-close` a Vector wallet's Settings and its Close this wallet
 // section. See "Driving the desktop app" in AGENTS.md.
@@ -665,6 +667,14 @@ const WALLETS = {
   signerField: "Label", // the signer form's label field
   signerLabel: "Offline 0 signer",
   saveSigner: "Add programmatic signer",
+  // Moving an account's keys to another device.
+  exportKeys: "Export public keys", // in an account's and a sub-account's menu
+  fromDevice: "From another device", // the kind under Existing wallet
+  pasted: "Exported keys", // field, a textarea
+  read: "Read",
+  addAccount: "Add to this device",
+  close: "Close",
+  seedChip: "seed", // the header's filter, accounts only
 };
 // The public test phrase. Never fund what it makes.
 const PHRASE = "abandon ".repeat(23) + "art";
@@ -1272,8 +1282,156 @@ const vectorCloseScreen = async () => {
   console.log("vector-close: vector-settings-new, vector-close-holds, vector-close-empty, vector-close-confirm, vector-close-closed");
 };
 
+
+// An account another device shows by its public keys: a Key and its Signer,
+// of a throwaway key, under a mark no phrase here has. Never fund it.
+const sharedKey = crypto
+  .createPublicKey(crypto.createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 7)]), format: "der", type: "pkcs8" }))
+  .export({ format: "der", type: "spki" })
+  .subarray(-32);
+const SHARED_ACCOUNT = JSON.stringify({
+  type: "seedKeys",
+  label: "Savings",
+  mark: "5a".repeat(16),
+  sub: 0,
+  keys: [
+    { role: "address", label: "Savings · Key", key: b58encode(sharedKey) },
+    { role: "programmatic", label: "Savings · Signer", key: b58encode(sharedKey) },
+  ],
+});
+
+/**
+ * Copy what `selector` matches into a frame as wide as a phone, with the
+ * page's stylesheets, and shoot it into `file`. The desktop window is never
+ * narrower than 720px, so this is where the phone's rules apply.
+ */
+const phoneShot = async (selector, file) => {
+  const frame = await run(`
+    const source = document.querySelector(${JSON.stringify(selector)});
+    if (!source) return null;
+    const copy = source.cloneNode(true);
+    // What was typed is in the fields' values, not their attributes.
+    const typed = [...source.querySelectorAll('input, textarea')];
+    [...copy.querySelectorAll('input, textarea')].forEach((el, i) => {
+      if (el instanceof HTMLTextAreaElement) el.textContent = typed[i].value;
+      else el.setAttribute('value', typed[i].value);
+    });
+    const head = [...document.querySelectorAll('link[rel=stylesheet], style')].map((e) => e.outerHTML).join('');
+    const theme = document.documentElement.getAttribute('data-theme');
+    const f = document.createElement('iframe');
+    f.id = 'drive-phone';
+    f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE_WIDTH}px;height:2000px;border:0;z-index:99999;background:var(--bg)';
+    document.body.appendChild(f);
+    const doc = await until(() => f.contentDocument, 5000);
+    if (!doc) return null;
+    doc.open();
+    doc.write('<!doctype html><html' + (theme ? ' data-theme="' + theme + '"' : '') + '><head><meta name="viewport" content="width=device-width">' + head + '<style>.modal-backdrop{position:static!important;min-height:0!important}.modal{max-height:none!important;height:auto!important;overflow:visible!important}.add-wallet-body{overflow:visible!important}</style></head><body><div class="app"><main class="main">' + copy.outerHTML + '</main></div></body></html>');
+    doc.close();
+    await w(1200);
+    const inner = f.contentDocument.querySelector('.modal') ?? f.contentDocument.body;
+    const h = Math.min(2000, Math.max(700, inner.scrollHeight + 48));
+    f.style.height = h + 'px';
+    await w(300);
+    return { x: 0, y: 0, width: ${PHONE_WIDTH}, height: h };
+  `);
+  if (frame) {
+    // Only what is in the window is shot: make it as tall as the frame.
+    await resize({ width: VIEW.width, height: Math.max(VIEW.height, frame.height) });
+    await sleep(500);
+    writeFileSync(join(out, file), await capture(frame));
+  }
+  await evaluate(`(() => { document.getElementById('drive-phone')?.remove(); return 1; })()`);
+  await resize(VIEW);
+  return !!frame;
+};
+
+// The account's menu, its public keys, and an account another device
+// exported, read on Add wallet, From another device, and added.
+const shareDialogs = async () => {
+  const t = JSON.stringify(WALLETS);
+  await resize(VIEW);
+  const opened = await run(`
+    const t = ${t};
+    window.scrollTo(0, 0);
+    const account = document.querySelector(t.account);
+    if (!account) return 'no account on the list';
+    account.querySelector(t.accountHead + ' [aria-label="' + t.menu + '"]').click();
+    if (!await until(() => document.querySelector('.pane-menu-list button'), 3000)) return 'no menu';
+    await w(400);
+    return 'ok';
+  `);
+  if (opened !== "ok") {
+    console.error(`share: ${opened}`);
+    return;
+  }
+  await shotPage(join(out, "share-menu.png"));
+  const exported = await run(`
+    const t = ${t};
+    const item = [...document.querySelectorAll('.pane-menu-list button')].find((b) => b.innerText.trim() === t.exportKeys && visible(b));
+    if (!item) { document.body.click(); return 'no ' + t.exportKeys + ' in the menu'; }
+    item.click();
+    if (!await until(() => modal()?.querySelector('.qr-svg, .error'), 10000)) return 'no export dialog';
+    await w(800);
+    return modal().querySelector('.error')?.innerText ?? 'ok';
+  `);
+  console.log(`share: export: ${exported}`);
+  if (exported !== "ok") return;
+  await shotPage(join(out, "share-export.png"));
+  await phoneShot(".modal-backdrop", "share-export-phone.png");
+  const read = await run(`
+    const t = ${t};
+    button(t.close, modal())?.click();
+    await until(() => !modal());
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog';
+    button(t.existing, dialog)?.click();
+    await w(300);
+    button(t.fromDevice, dialog.querySelector('.segmented') ?? dialog)?.click();
+    const text = await until(() => field(t.pasted, dialog)?.querySelector('textarea'));
+    if (!text) return 'no ' + t.pasted + ' field: ' + buttons();
+    type(text, ${JSON.stringify(SHARED_ACCOUNT)});
+    await w(200);
+    button(t.read, dialog).click();
+    if (!await until(() => button(t.addAccount, dialog), 5000)) return 'not read: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+    await w(600);
+    // The keys it lists, with Add to this device under them.
+    button(t.addAccount, dialog).scrollIntoView({ block: 'end' });
+    await w(400);
+    return 'ok';
+  `);
+  console.log(`share: import: ${read}`);
+  if (read !== "ok") return;
+  await shotPage(join(out, "share-import.png"));
+  await phoneShot(WALLETS.dialog, "share-import-phone.png");
+  const added = await run(`
+    const t = ${t};
+    const dialog = document.querySelector(t.dialog);
+    button(t.addAccount, dialog).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+    await w(1500);
+    if (![...document.querySelectorAll(t.account)].some((a) => a.innerText.includes('Savings'))) return 'no Savings on the list';
+    // Accounts only, so the new one is in the shot.
+    button(t.seedChip)?.click();
+    await w(600);
+    return 'ok';
+  `);
+  console.log(`share: added: ${added}`);
+  if (added !== "ok") return;
+  const height = await evaluate(`Math.min(3000, Math.max(900, document.querySelector('section.page')?.scrollHeight + 120 || 0))`);
+  await resize({ width: VIEW.width, height });
+  await evaluate(`(() => { window.scrollTo(0, 0); return 1; })()`);
+  await sleep(500);
+  await shotPage(join(out, "share-added.png"));
+  await resize(VIEW);
+  console.log("share: share-menu.png, share-export.png, share-export-phone.png, share-import.png, share-import-phone.png, share-added.png");
+};
+
 if (!signing.length) {
-  if (chosen.includes("wallets")) await walletsScreen();
+  if (chosen.includes("wallets")) {
+    await walletsScreen();
+    await shareDialogs();
+  }
   if (chosen.includes("add-wallet")) await addWalletScreen();
   if (chosen.includes("vector-close")) await vectorCloseScreen();
   stop(0);
@@ -1406,7 +1564,10 @@ for (const name of signing) {
   const reply = await replyTo(id, 5000);
   if (reply?.error?.code !== "rejected") console.log(`${name}: reply ${JSON.stringify(reply)}`);
 }
-if (chosen.includes("wallets")) await walletsScreen();
+if (chosen.includes("wallets")) {
+  await walletsScreen();
+  await shareDialogs();
+}
 if (chosen.includes("add-wallet")) await addWalletScreen();
 if (chosen.includes("vector-close")) await vectorCloseScreen();
 stop(0);

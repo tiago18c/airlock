@@ -4,6 +4,7 @@
 use super::dialogs::{DefaultModal, NameModal, RemoveSeedModal};
 use super::number::NumberItems;
 use super::*;
+use crate::ui::wallets::kinds::SeedKeysExportModal;
 
 /// One account and everything made from it.
 #[component]
@@ -18,6 +19,7 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
     let mut rename_open = use_signal(|| false);
     let mut remove_open = use_signal(|| false);
     let mut default_open = use_signal(|| false);
+    let mut export_open = use_signal(|| false);
     let own = account
         .numbers
         .iter()
@@ -60,8 +62,7 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
     };
 
     // Nothing in the menu works without the vault, so it is not offered
-    // while the vault is locked. "Export public keys" of a sub-account goes
-    // between Make default and Remove.
+    // while the vault is locked.
     let items = move |(class, role): (&'static str, Option<&'static str>)| {
         rsx! {
             button { class,
@@ -90,6 +91,14 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
                     Icon { glyph: Glyph::Check }
                     span { "Make default" }
                 }
+            }
+            button { class,
+                role,
+                aria_haspopup: "dialog",
+                title: "Show this account's public keys, for another device to add its wallets under the same account",
+                onclick: move |_| export_open.set(true),
+                Icon { glyph: Glyph::Export }
+                span { "Export public keys" }
             }
             button { class: "{class} danger",
                 role,
@@ -151,6 +160,14 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
             on_save: rename,
         }
         RemoveSeedModal { open: remove_open, seed, label: label.clone(), wallets }
+        if export_open() {
+            SeedKeysExportModal {
+                seed,
+                sub: 0,
+                name: label.clone(),
+                on_close: move |_| export_open.set(false),
+            }
+        }
         if let Some(own) = own {
             DefaultModal { open: default_open, seed, name: label.clone(), number: own }
         }
@@ -172,6 +189,7 @@ fn SubAccountItem(
     let name = number.sub.as_ref().and_then(|sub| sub.label.clone());
     let mut name_open = use_signal(|| false);
     let mut default_open = use_signal(|| false);
+    let mut export_open = use_signal(|| false);
     let choose_default = number.kinds.len() > 1;
     let title = match &name {
         Some(name) => format!("{index} · {name}"),
@@ -202,6 +220,14 @@ fn SubAccountItem(
                     span { "Make default" }
                 }
             }
+            button { class,
+                role,
+                aria_haspopup: "dialog",
+                title: "Show this sub-account's public keys, for another device to add its wallets under the same sub-account",
+                onclick: move |_| export_open.set(true),
+                Icon { glyph: Glyph::Export }
+                span { "Export public keys" }
+            }
         }
     };
     rsx! {
@@ -224,7 +250,7 @@ fn SubAccountItem(
                 }
             }
             ul { class: "tree seed-nest",
-                NumberItems { seed, account_label, number: number.clone(), held, current }
+                NumberItems { seed, account_label: account_label.clone(), number: number.clone(), held, current }
             }
         }
         NameModal {
@@ -233,6 +259,14 @@ fn SubAccountItem(
             current: name.unwrap_or_default(),
             may_clear: true,
             on_save: set_name,
+        }
+        if export_open() {
+            SeedKeysExportModal {
+                seed,
+                sub: index,
+                name: format!("{account_label} · {title}"),
+                on_close: move |_| export_open.set(false),
+            }
         }
         DefaultModal { open: default_open, seed, name: title, number }
     }
