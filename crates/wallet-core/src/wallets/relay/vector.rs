@@ -78,7 +78,11 @@ impl VectorContext {
             SchemeId::Ed25519 if key.len() == 32 => {
                 Some(Pubkey::new_from_array(key.as_slice().try_into().ok()?))
             }
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => None,
+            SchemeId::Ed25519
+            | SchemeId::Falcon512
+            | SchemeId::MlDsa44
+            | SchemeId::Xmss
+            | SchemeId::Mayo2 => None,
         }
     }
 
@@ -88,7 +92,7 @@ impl VectorContext {
         let key = self.key.as_deref()?;
         match self.scheme {
             SchemeId::Xmss => xmss_next_key(key, self.leaf_floor).ok(),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
                 stored_identity(self.scheme, key).ok()
             }
         }

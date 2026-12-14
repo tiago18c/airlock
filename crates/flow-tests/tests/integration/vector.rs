@@ -58,7 +58,7 @@ impl Key {
     fn sign(&self, leaf: u32, message: &[u8; 32]) -> Vec<u8> {
         match self.scheme {
             SchemeId::Xmss => self.signer.sign_leaf(leaf, message),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
                 self.signer.sign(message)
             }
         }
@@ -76,23 +76,53 @@ fn node() -> (Node, KeypairSigner) {
 
 /// Create the account of `key` through the app's flow, paid by `payer`,
 /// and fund the wallet's address, the account's system PDA, with one SOL.
-/// Returns the account and what the creation cost.
+/// Returns the account and what the last of its transactions cost.
 fn create(node: &Node, payer: &KeypairSigner, key: &Key) -> (Pubkey, Landed) {
-    let made = pollster::block_on(wallet_flows::vector::initialize(
-        node,
-        payer.pubkey(),
-        key.scheme,
-        &key.public,
-    ))
-    .unwrap_or_else(|err| panic!("{err}"));
-    let wire = apply_local_signatures(&made.wire, &[payer as &dyn WalletSigner]).unwrap();
-    let landed = node
-        .chain()
-        .send_wire(&wire)
-        .unwrap_or_else(|failure| panic!("initialize {:?}: {}", key.scheme, logs(&failure)));
-    let account = address(&PROGRAM_ID, key.scheme, &key.public).unwrap();
+    let (account, mut landed) = create_steps(node, payer, key, usize::MAX);
     node.chain().fund(&system_pda(&account), SOL);
-    (account, landed)
+    (account, landed.pop().expect("one transaction at least"))
+}
+
+/// Send up to `most` of the transactions that create the account of
+/// `key`, each as the app makes it, read from the chain as it stands after
+/// the one before: what Initialize and Submit's Next step do. Returns the
+/// account and what each transaction cost, in order.
+fn create_steps(
+    node: &Node,
+    payer: &KeypairSigner,
+    key: &Key,
+    most: usize,
+) -> (Pubkey, Vec<Landed>) {
+    let mut landed = Vec::new();
+    while landed.len() < most {
+        let Some(step) = pollster::block_on(wallet_flows::vector::initialize_step(
+            node,
+            payer.pubkey(),
+            key.scheme,
+            &key.public,
+        ))
+        .unwrap_or_else(|err| panic!("{err}")) else {
+            break;
+        };
+        let tx = decode_v1_transaction(&step.prepared.wire).unwrap();
+        assert_eq!(tx.signers.len(), 1, "only the fee payer signs");
+        assert_eq!(tx.fee_payer(), Some(payer.pubkey()));
+        let wire =
+            apply_local_signatures(&step.prepared.wire, &[payer as &dyn WalletSigner]).unwrap();
+        landed.push(node.chain().send_wire(&wire).unwrap_or_else(|failure| {
+            panic!(
+                "initialize {:?}, step {} of {}: {}",
+                key.scheme,
+                step.step,
+                step.of,
+                logs(&failure)
+            )
+        }));
+    }
+    (
+        address(&PROGRAM_ID, key.scheme, &key.public).unwrap(),
+        landed,
+    )
 }
 
 fn read(chain: &Chain, account: &Pubkey) -> VectorAccount {
@@ -239,7 +269,7 @@ fn authorized_as(
             if held.nonce == part.nonce {
                 verify(
                     part.key.scheme,
-                    held.identity(),
+                    held.identity().unwrap(),
                     &message,
                     &part.next_key,
                     signature,
@@ -293,11 +323,13 @@ fn every_scheme_is_created_through_the_flow_and_read_back() {
         assert!(read.holds(&key.public));
         assert!(!read.created_with(&new_key(scheme).public));
         let expected_key = match scheme {
-            SchemeId::Ed25519 | SchemeId::Xmss | SchemeId::MlDsa44 => Some(key.public.as_slice()),
+            SchemeId::Ed25519 | SchemeId::Xmss | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
+                Some(key.public.as_slice())
+            }
             SchemeId::Falcon512 => None,
         };
         assert_eq!(read.current_key(), expected_key);
-        assert_eq!(read.identity().len(), scheme.identity_len());
+        assert_eq!(read.identity().unwrap().len(), scheme.identity_len());
         assert_eq!(
             read.next_leaf(),
             (scheme == SchemeId::Xmss).then_some(0),
@@ -342,7 +374,7 @@ fn an_ml_dsa_account_is_made_in_one_transaction_of_three_initializes_the_payer_s
     let held = read(&chain, &account);
     assert_eq!(held.scheme, SchemeId::MlDsa44);
     assert_eq!(
-        held.identity(),
+        held.identity().unwrap(),
         stored_identity(SchemeId::MlDsa44, &key.public).unwrap()
     );
     assert_eq!(held.current_key(), Some(key.public.as_slice()));
@@ -405,7 +437,7 @@ fn finished_after(landed: usize, len: usize) {
         &key.public,
     ))
     .unwrap();
-    assert_eq!(state, InitializeState::Unfinished);
+    assert_eq!(state, InitializeState::Unfinished { left: 1, of: 1 });
 
     // The same transaction the app makes for a new account finishes it.
     create(&node, &payer, &key);
@@ -421,6 +453,119 @@ fn finished_after(landed: usize, len: usize) {
     ))
     .unwrap();
     assert_eq!(state, InitializeState::Created);
+}
+
+/// A MAYO-2 account is created by six transactions the fee payer alone
+/// signs, each read from the chain as the one before left it. Until the
+/// last lands the account is unfinished, and says how many are left.
+#[test]
+fn a_mayo2_account_is_created_by_six_transactions_the_payer_alone_signs() {
+    let scheme = SchemeId::Mayo2;
+    let (node, payer) = node();
+    let key = new_key(scheme);
+    let account = address(&PROGRAM_ID, scheme, &key.public).unwrap();
+    let before = node.chain().balance(&payer.pubkey());
+    let mut landed = Vec::new();
+    for step in 1..=6 {
+        let (_, mut one) = create_steps(&node, &payer, &key, 1);
+        let one = one.pop().unwrap_or_else(|| panic!("step {step}"));
+        println!(
+            "MAYO-2 Initialize, transaction {step} of 6: {} CU, {} bytes, account {} bytes",
+            one.compute_units,
+            one.size,
+            node.chain().data(&account).len()
+        );
+        assert!(one.compute_units < u64::from(MAX_CU_LIMIT), "step {step}");
+        landed.push(one);
+        let state = initialize_state(&node, &key);
+        if step < 6 {
+            assert_eq!(
+                state,
+                InitializeState::Unfinished {
+                    left: 6 - step,
+                    of: 6
+                },
+                "after {step}"
+            );
+            assert!(matches!(
+                wallet_account(&node, &key),
+                WalletAccount::Unfinished { .. }
+            ));
+        } else {
+            assert_eq!(state, InitializeState::Created);
+        }
+    }
+    // Nothing is left to send.
+    assert!(pollster::block_on(wallet_flows::vector::initialize_step(
+        &node,
+        payer.pubkey(),
+        scheme,
+        &key.public
+    ))
+    .unwrap()
+    .is_none());
+    let spent = before - node.chain().balance(&payer.pubkey());
+    let chain = node.chain();
+    let held = read(&chain, &account);
+    assert_eq!(held.scheme, scheme);
+    assert_ne!(held.nonce, [0; 32]);
+    assert_eq!(chain.data(&account).len(), scheme.account_len());
+    assert_eq!(
+        held.identity().unwrap(),
+        stored_identity(scheme, &key.public).unwrap()
+    );
+    assert_eq!(held.current_key(), Some(key.public.as_slice()));
+    let rent = chain.rent(scheme.account_len());
+    println!(
+        "MAYO-2 account: {} bytes, rent {rent} lamports, paid {spent} in all",
+        scheme.account_len()
+    );
+    assert!(
+        spent >= rent && spent < rent + 6 * 10_000,
+        "spent {spent}, rent {rent}"
+    );
+}
+
+/// A creation that stopped after some of its transactions, sent by this
+/// device or by anyone else for this key, is finished from where the chain
+/// has it, by the transactions still to come and no more.
+#[test]
+fn a_mayo2_creation_that_stopped_goes_on_from_the_chain() {
+    let scheme = SchemeId::Mayo2;
+    for stopped in [1, 2, 5] {
+        let (node, payer) = node();
+        let key = new_key(scheme);
+        // Someone else began it: the first transactions as the app makes
+        // them, paid by another payer.
+        let other = KeypairSigner::new_random();
+        node.chain().fund(&other.pubkey(), 10 * SOL);
+        let (account, landed) = create_steps(&node, &other, &key, stopped);
+        assert_eq!(landed.len(), stopped);
+        assert_eq!(
+            initialize_state(&node, &key),
+            InitializeState::Unfinished {
+                left: 6 - stopped,
+                of: 6
+            }
+        );
+        let first = pollster::block_on(wallet_flows::vector::initialize_step(
+            &node,
+            payer.pubkey(),
+            scheme,
+            &key.public,
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!((first.step, first.of), (stopped + 1, 6));
+        let (_, rest) = create_steps(&node, &payer, &key, usize::MAX);
+        assert_eq!(rest.len(), 6 - stopped, "after {stopped}");
+        assert_eq!(initialize_state(&node, &key), InitializeState::Created);
+        let chain = node.chain();
+        assert_eq!(
+            read(&chain, &account).identity().unwrap(),
+            stored_identity(scheme, &key.public).unwrap()
+        );
+    }
 }
 
 /// What the verifier of `scheme` answers, on chain, a `Verify` of `data`
@@ -647,6 +792,88 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
         ),
     ]);
 
+    let mayo = new_key(SchemeId::Mayo2);
+    let identity = stored_identity(SchemeId::Mayo2, &mayo.public).unwrap();
+    let signature = mayo.sign(0, &message);
+    let mut flipped = signature.clone();
+    flipped[100] ^= 1;
+    let mut salt = signature.clone();
+    salt[238] ^= 0x80;
+    // Another key's prepared key after this key: what the program computes
+    // on chain cannot be this, but the check is the program's own.
+    let swapped = [
+        &mayo.public[..],
+        &stored_identity(SchemeId::Mayo2, &new_key(SchemeId::Mayo2).public).unwrap()
+            [SchemeId::Mayo2.key_len()..],
+    ]
+    .concat();
+    cases.extend([
+        (SchemeId::Mayo2, identity.clone(), keeps(&signature), None),
+        (
+            SchemeId::Mayo2,
+            identity.clone(),
+            keeps(&mayo.sign(0, &other)),
+            Some("MissingRequiredSignature"),
+        ),
+        (
+            SchemeId::Mayo2,
+            identity.clone(),
+            keeps(&flipped),
+            Some("MissingRequiredSignature"),
+        ),
+        (
+            SchemeId::Mayo2,
+            identity.clone(),
+            keeps(&salt),
+            Some("MissingRequiredSignature"),
+        ),
+        (
+            SchemeId::Mayo2,
+            swapped,
+            keeps(&signature),
+            Some("MissingRequiredSignature"),
+        ),
+        // A MAYO-2 account keeps its key: a next key is refused.
+        (
+            SchemeId::Mayo2,
+            identity.clone(),
+            verify_data(&mayo.public, &signature),
+            Some("InvalidInstructionData"),
+        ),
+        // The identity short by a word, or the public key alone.
+        (
+            SchemeId::Mayo2,
+            identity[..identity.len() - 8].to_vec(),
+            keeps(&signature),
+            Some("InvalidAccountData"),
+        ),
+        (
+            SchemeId::Mayo2,
+            mayo.public.clone(),
+            keeps(&signature),
+            Some("InvalidAccountData"),
+        ),
+        // A signature a byte short or long, and no data at all.
+        (
+            SchemeId::Mayo2,
+            identity.clone(),
+            keeps(&signature[..signature.len() - 1]),
+            Some("InvalidInstructionData"),
+        ),
+        (
+            SchemeId::Mayo2,
+            identity.clone(),
+            keeps(&[&signature[..], &[0]].concat()),
+            Some("InvalidInstructionData"),
+        ),
+        (
+            SchemeId::Mayo2,
+            identity.clone(),
+            Vec::new(),
+            Some("InvalidInstructionData"),
+        ),
+    ]);
+
     let xmss = new_key(SchemeId::Xmss);
     let at = |leaf| xmss_next_key(&xmss.public, leaf).unwrap();
     let next = new_key(SchemeId::Xmss);
@@ -842,7 +1069,7 @@ fn migrate(node: &Node, payer: &KeypairSigner, key: &Key, account: &Pubkey, to: 
                 nonce: read(&chain, account).nonce,
             }
         }
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
             keeping(&chain, key, account)
         }
     };
@@ -883,6 +1110,9 @@ fn an_address_that_holds_sol_before_its_account_exists_is_created_all_the_same()
     for (scheme, sent) in [
         (SchemeId::Ed25519, SOL / 100),
         (SchemeId::MlDsa44, SOL / 100),
+        (SchemeId::Mayo2, SOL / 100),
+        // More than its rent: the account is made around it all the same.
+        (SchemeId::Mayo2, SOL),
     ] {
         let (node, payer) = node();
         let key = new_key(scheme);
@@ -1052,8 +1282,9 @@ fn desk_key(desk: &Desk, wallet: wallet_core::WalletId) -> Key {
 /// sends refuses too, for a device that signed with no node and could not
 /// tell, and with no build context or a note with no keys: the account's own
 /// seed says it moved. Moves to another scheme left part way, to another key
-/// of the same scheme (Ed25519, ML-DSA-44 left part way, and Falcon-512,
-/// whose account keeps only a prepared key), and from XMSS to Falcon-512.
+/// of the same scheme (Ed25519, ML-DSA-44 and MAYO-2 left part way, and
+/// Falcon-512, whose account keeps only a prepared key), from XMSS to
+/// Falcon-512, and from MAYO-2 to Ed25519.
 #[test]
 fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
     let mut desk = Desk::new();
@@ -1062,6 +1293,8 @@ fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
     let mldsa = desk.add_mldsa("ML-DSA-44");
     let falcon = desk.add_falcon("Falcon-512");
     let xmss = desk.add_xmss("XMSS");
+    let mayo2 = desk.add_mayo2("MAYO-2");
+    let mayo2_again = desk.add_mayo2("MAYO-2 again");
     let receiver = KeypairSigner::new_random().pubkey();
     let built = |desk: &Desk, address: Pubkey| {
         desk.rebuild(
@@ -1109,6 +1342,20 @@ fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
             SchemeId::Falcon512,
             "now uses another scheme, Falcon-512",
         ),
+        (
+            mayo2.wallet,
+            mayo2.account,
+            mayo2.address,
+            SchemeId::Mayo2,
+            "moved to another MAYO-2 key",
+        ),
+        (
+            mayo2_again.wallet,
+            mayo2_again.account,
+            mayo2_again.address,
+            SchemeId::Ed25519,
+            "made as a MAYO-2 account and now uses another scheme, Ed25519",
+        ),
     ];
     for (wallet, account, address, to, said) in cases {
         let key = desk_key(&desk, wallet);
@@ -1125,9 +1372,10 @@ fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
 
         let leaf_before = desk.leaf_marks.next_leaf(&account, &key.public);
         let to_key = new_key(to);
-        if key.scheme == SchemeId::MlDsa44 {
+        if key.scheme == SchemeId::MlDsa44 || to == SchemeId::Mayo2 {
             // Its signature and the new key make one transaction too large
-            // for `migrate` here: what `Migrate` leaves part way, written in.
+            // for `migrate` here (a MAYO-2 key alone is 2,928 bytes): what
+            // `Migrate` leaves part way, written in.
             let initial = initial_key(to, &to_key.public).unwrap();
             desk.chain().patch_data(&account, |data| {
                 data[..32].fill(0);
@@ -1138,7 +1386,11 @@ fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
         }
         let raw = desk.chain().account(&account).unwrap();
         let unfinished = raw.data[..32] == [0; 32];
-        assert_eq!(unfinished, to == SchemeId::MlDsa44, "{to:?}");
+        assert_eq!(
+            unfinished,
+            matches!(to, SchemeId::MlDsa44 | SchemeId::Mayo2),
+            "{to:?}"
+        );
 
         let refused = desk.sign(&adapted.wire, &adapted.context).unwrap_err();
         assert!(refused.contains(said), "{to:?}: {refused}");
@@ -1239,7 +1491,9 @@ fn an_advance_of_each_scheme_lands_and_moves_the_nonce_to_the_message() {
         // one that signs.
         let next_key = match scheme {
             SchemeId::Xmss => xmss_next_key(&key.public, 1).unwrap(),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => Vec::new(),
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
+                Vec::new()
+            }
         };
         let part = Part {
             key: &key,
@@ -1273,7 +1527,7 @@ fn an_advance_of_each_scheme_lands_and_moves_the_nonce_to_the_message() {
                 assert!(after.holds(&key.public));
                 assert_eq!(after.next_leaf(), Some(1));
             }
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
                 assert_eq!(after.identity(), before.identity());
             }
         }
@@ -1408,7 +1662,7 @@ fn an_xmss_account_keeps_its_key_across_advances_at_the_leaf_named_then_rotates(
     assert_eq!(
         verify(
             SchemeId::Xmss,
-            read(&chain, &account).identity(),
+            read(&chain, &account).identity().unwrap(),
             &message,
             &reused.next_key,
             &signature

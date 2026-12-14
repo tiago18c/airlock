@@ -124,6 +124,46 @@ impl SolanaRpc for Rpc {
         Ok(out)
     }
 
+    /// On desktop, a `dataSlice` of each account and the length the node
+    /// gives beside it. The browser's client reads whole accounts.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn get_account_heads(
+        &self,
+        pubkeys: &[Pubkey],
+        len: usize,
+    ) -> Result<Vec<Option<(RawAccount, usize)>>, RpcError> {
+        let mut out = Vec::with_capacity(pubkeys.len());
+        for batch in pubkeys.chunks(ACCOUNTS_PER_REQUEST) {
+            let heads = self.backend.account_heads(batch, len).await?;
+            // A node that does not say how long an account is: read it
+            // whole.
+            let no_length: Vec<Pubkey> = batch
+                .iter()
+                .zip(&heads)
+                .filter(|(_, head)| matches!(head, Some(None)))
+                .map(|(pubkey, _)| *pubkey)
+                .collect();
+            let mut whole = if no_length.is_empty() {
+                Vec::new()
+            } else {
+                self.backend.accounts(&no_length).await?
+            }
+            .into_iter();
+            for head in heads {
+                out.push(match head {
+                    None => None,
+                    Some(Some(head)) => Some(head),
+                    Some(None) => whole.next().flatten().map(|mut account| {
+                        let full = account.data.len();
+                        account.data.truncate(len);
+                        (account, full)
+                    }),
+                });
+            }
+        }
+        Ok(out)
+    }
+
     async fn get_lamports(&self, pubkeys: &[Pubkey]) -> Result<Vec<Option<u64>>, RpcError> {
         Ok(self.get_lamports_since(pubkeys, 0).await?.1)
     }

@@ -14,9 +14,9 @@ use wallet_core::relay::{
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
 use wallet_core::vector::{
-    address, initialize as build_initialize, local_leaf_floor, moved, must_rotate,
-    rotation as build_rotation, rotation_message, system_pda, unfinished_at, verify, xmss_next_key,
-    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, PROGRAM_ID,
+    address, initialize_from, local_leaf_floor, moved, must_rotate, rotation as build_rotation,
+    rotation_message, system_pda, unfinished_at, verify, xmss_next_key, LeafMarks, SchemeId,
+    VectorAccount, VectorError, VectorSigner, WalletAccount, HEAD_LEN, PROGRAM_ID,
 };
 use wallet_core::{
     compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
@@ -34,8 +34,11 @@ use wallet_core::{
 /// not made for (its seed is not that of the key it holds, under its
 /// verifier now); or one of a verifier this build does not know. Only a
 /// finished account of a verifier this build reads has a nonce. Its scheme
-/// is its verifier's, or else what `known` says, or else its `Verify`'s. An account the node does not have, or that the program
-/// does not own, is as `known` says, or left out.
+/// is its verifier's, or else what `known` says, or else its `Verify`'s.
+/// An account the node does not have, or that the program does not own, is
+/// as `known` says, or left out. Only each account's head is read
+/// ([`HEAD_LEN`]): its header and key say all this, and what a verifier
+/// adds to a key is not needed here.
 ///
 /// An XMSS account rotates to keys its seed does not name, so one moved to
 /// another XMSS key is not told apart here; its key refuses to sign
@@ -55,13 +58,13 @@ pub async fn read_context(
                     .collect()
             })
             .unwrap_or_default();
-    let read = rpc.get_accounts(&listed).await?;
+    let read = rpc.get_account_heads(&listed, HEAD_LEN).await?;
     Ok(listed
         .iter()
         .zip(read)
         .filter_map(|(address, raw)| {
             let before = known.iter().find(|context| context.account == *address);
-            let Some(raw) = raw.filter(|raw| raw.owner == PROGRAM_ID) else {
+            let Some((raw, len)) = raw.filter(|(raw, _)| raw.owner == PROGRAM_ID) else {
                 return before.cloned();
             };
             let earlier = before.map(|context| context.scheme).or_else(|| {
@@ -88,7 +91,7 @@ pub async fn read_context(
                 };
                 return refused(scheme, why);
             }
-            let account = match VectorAccount::parse(&PROGRAM_ID, &raw) {
+            let account = match VectorAccount::parse_head(&PROGRAM_ID, &raw, len) {
                 Ok(account) => account,
                 Err(VectorError::UnknownVerifier(_)) => {
                     return refused(None, CannotSign::Moved { now: None })
@@ -193,19 +196,28 @@ pub async fn read_account(
 
 /// What is at the address of each Vector wallet of `wallets`, given as the
 /// account's address, its scheme and the key it was made from (for XMSS,
-/// the first key), in the order asked: [`WalletAccount::read`] of what the
-/// node has there, in one request per hundred.
+/// the first key), in the order asked: [`WalletAccount::read_head`] of what
+/// the node has there, in one request per hundred. Only each account's head
+/// is read ([`HEAD_LEN`]), so a page of MAYO-2 wallets, 122 KB an account,
+/// does not read megabytes.
 pub async fn read_wallet_accounts(
     rpc: &dyn SolanaRpc,
     wallets: &[(Pubkey, SchemeId, Vec<u8>)],
 ) -> Result<Vec<WalletAccount>, RpcError> {
     let addresses: Vec<Pubkey> = wallets.iter().map(|(address, ..)| *address).collect();
     Ok(rpc
-        .get_accounts(&addresses)
+        .get_account_heads(&addresses, HEAD_LEN)
         .await?
         .into_iter()
         .zip(wallets)
-        .map(|(raw, (_, scheme, key))| WalletAccount::read(&PROGRAM_ID, raw.as_ref(), *scheme, key))
+        .map(|(raw, (_, scheme, key))| {
+            WalletAccount::read_head(
+                &PROGRAM_ID,
+                raw.as_ref().map(|(raw, len)| (raw, *len)),
+                *scheme,
+                key,
+            )
+        })
         .collect())
 }
 
@@ -213,8 +225,12 @@ pub async fn read_wallet_accounts(
 /// node prices rent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InitializeCost {
-    /// Rent for the complete account, which stays in it.
+    /// Rent for the complete account, which stays in it and comes back when
+    /// it is closed.
     pub rent: u64,
+    /// Transactions that create it, each with its fee: one for every scheme
+    /// but MAYO-2, whose account takes six.
+    pub transactions: usize,
 }
 
 /// What [`initialize`] for `scheme` costs its payer.
@@ -223,7 +239,10 @@ pub async fn initialize_cost(
     scheme: SchemeId,
 ) -> Result<InitializeCost, RpcError> {
     let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
-    Ok(InitializeCost { rent })
+    Ok(InitializeCost {
+        rent,
+        transactions: scheme.initialize_transactions(None).len(),
+    })
 }
 
 /// Where the account of a Vector wallet stands, for creating it.
@@ -234,8 +253,9 @@ pub enum InitializeState {
     /// only what the rent still lacks.
     Absent,
     /// The program began to create it for this key and scheme and not every
-    /// `Initialize` landed: [`initialize`] finishes it.
-    Unfinished,
+    /// `Initialize` landed: [`initialize`] goes on with it. `left` of the
+    /// `of` transactions that create one are still to come.
+    Unfinished { left: usize, of: usize },
     /// It is a complete account of this wallet: nothing to create.
     Created,
     /// Something else is there, and [`initialize`] would fail on it or do
@@ -257,7 +277,10 @@ pub async fn initialize_state(
     Ok(
         match WalletAccount::read(&PROGRAM_ID, raw.as_ref(), scheme, key) {
             WalletAccount::Absent => InitializeState::Absent,
-            WalletAccount::Unfinished => InitializeState::Unfinished,
+            WalletAccount::Unfinished { len } => {
+                let (left, of) = steps_left(scheme, Some(len));
+                InitializeState::Unfinished { left, of }
+            }
             WalletAccount::Ready(_) => InitializeState::Created,
             WalletAccount::Moved { now } => {
                 InitializeState::Unusable(moved(scheme, now).to_string())
@@ -267,50 +290,129 @@ pub async fn initialize_state(
     )
 }
 
-/// The transaction that creates the Vector account of `key` under `scheme`,
-/// paid by `payer`, or finishes one whose `Initialize`s did not all land.
-/// The address is derived here so the caller can check it matches the
-/// wallet.
+/// Transactions still to come for an account of `scheme` of `len` bytes
+/// (`None`: none yet), and how many create one: `(left, of)`. A creation
+/// someone else began may have more left than one of this app's, never
+/// fewer than one.
+pub fn steps_left(scheme: SchemeId, len: Option<usize>) -> (usize, usize) {
+    let left = scheme.initialize_transactions(len).len();
+    let of = scheme.initialize_transactions(None).len();
+    (left, of.max(left))
+}
+
+/// One transaction of the creation of a Vector account, ready for the Sign
+/// screen: transaction `step` of `of`, and the block height its blockhash
+/// lasts to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitializeStep {
+    pub prepared: Prepared,
+    pub step: usize,
+    pub of: usize,
+    pub height: u64,
+}
+
+/// The next transaction that creates the Vector account of `key` under
+/// `scheme`, paid by `payer`, as the chain has the account now: the first
+/// of the transactions still to come ([`SchemeId::initialize_transactions`]).
+/// `None` when the account is complete. Refused when something else is
+/// there ([`InitializeState::Unusable`]).
 ///
-/// Only `payer` signs. An ML-DSA-44 account is one transaction of three
-/// `Initialize`s: the verifier expands the key as the program asks, and it
-/// takes about 1.1M CU. Every scheme Airlock offers is one transaction; a
-/// scheme of several ([`SchemeId::initialize_transactions`]) is refused
-/// here until the app can send them in turn.
+/// It is planned from the chain every time, and nothing is kept between
+/// two: an account whose `Initialize`s did not all land, sent from here or
+/// begun by anyone else for this key, goes on from its length. Only `payer`
+/// signs, and no key does: every `Initialize` after the first carries no
+/// key, and a continued account takes none.
+///
+/// An ML-DSA-44 account is one transaction of three `Initialize`s, about
+/// 1.1M CU; a MAYO-2 account six, of two `Initialize`s each and the last of
+/// three, up to about 1.21M CU each.
+pub async fn initialize_step(
+    rpc: &dyn SolanaRpc,
+    payer: Pubkey,
+    scheme: SchemeId,
+    key: &[u8],
+) -> Result<Option<InitializeStep>, FlowError> {
+    let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
+    let raw = rpc.get_account_heads(&[account], HEAD_LEN).await?;
+    let raw = raw.into_iter().next().flatten();
+    let len = match WalletAccount::read_head(
+        &PROGRAM_ID,
+        raw.as_ref().map(|(raw, len)| (raw, *len)),
+        scheme,
+        key,
+    ) {
+        WalletAccount::Absent => None,
+        WalletAccount::Unfinished { len } => Some(len),
+        WalletAccount::Ready(_) => return Ok(None),
+        WalletAccount::Moved { now } => return Err(FlowError::refused(moved(scheme, now))),
+        WalletAccount::Unusable(error) => return Err(FlowError::refused(error)),
+    };
+    let (left, of) = steps_left(scheme, len);
+    let step = of - left + 1;
+    let instructions = initialize_from(&payer, scheme, key, len)
+        .map_err(FlowError::refused)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| FlowError::refused("there is nothing left to create"))?;
+    let budget = ComputeBudgetSpec {
+        cu_limit: scheme.initialize_cu(),
+        ..ComputeBudgetSpec::default()
+    };
+    let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
+    let (blockhash, height) = rpc.get_latest_blockhash_with_height().await?;
+    let compiled = compile_v1_budget(payer, instructions, None, Some(blockhash), budget)
+        .map_err(FlowError::refused)?;
+    let wallet = system_pda(&account);
+    let mut note = wallet_core::Phrase::default();
+    if of > 1 {
+        note = note.t(format!("Transaction {step} of the {of} that create"));
+    } else {
+        note = note.t("This creates");
+    }
+    note = note
+        .t(" the Vector account ")
+        .a(account)
+        .t(", which keeps the key and nonce of the wallet at ")
+        .a(wallet)
+        .t(format!(
+            ". The fee payer pays {} and the account's rent, {} for the whole account, which stays in it and comes back when the wallet is closed. What the wallet already holds stays where it is.",
+            if of > 1 { "each one's fee" } else { "the fee" },
+            format_sol(rent)
+        ));
+    if of > 1 {
+        note = note.t(match left {
+            1 => " This is the last: once it lands the wallet can sign.".to_string(),
+            _ => format!(
+                " Until the last lands the wallet cannot sign. Each goes on from what the chain has, so if one stops, Initialize in the wallet's Settings goes on from there. {} after this one.",
+                counted(left - 1, "transaction")
+            ),
+        });
+    }
+    Ok(Some(InitializeStep {
+        prepared: Prepared {
+            wire: compiled.wire,
+            note,
+        },
+        step,
+        of,
+        height,
+    }))
+}
+
+/// The next transaction that creates the Vector account of `key` under
+/// `scheme`, paid by `payer` ([`initialize_step`]): the only one for every
+/// scheme but MAYO-2. Refused when the account is complete. The address is
+/// derived here so the caller can check it matches the wallet.
 pub async fn initialize(
     rpc: &dyn SolanaRpc,
     payer: Pubkey,
     scheme: SchemeId,
     key: &[u8],
 ) -> Result<Prepared, FlowError> {
-    let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
-    let [instructions]: [Vec<_>; 1] = build_initialize(&payer, scheme, key)
-        .map_err(FlowError::refused)?
-        .try_into()
-        .map_err(|_| {
-            FlowError::refused(format!(
-                "a {} account takes several transactions to create, which this app cannot send yet",
-                scheme.label()
-            ))
-        })?;
-    let budget = ComputeBudgetSpec {
-        cu_limit: scheme.initialize_cu(),
-        ..ComputeBudgetSpec::default()
-    };
-    let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
-    let compiled = compile_v1_budget(payer, instructions, None, Some(blockhash), budget)
-        .map_err(FlowError::refused)?;
-    let wallet = system_pda(&account);
-    let note = wallet_core::Phrase::default()
-        .t("This creates the Vector account ")
-        .a(account)
-        .t(", which keeps the key and nonce of the wallet at ")
-        .a(wallet)
-        .t(". The fee payer pays its rent. What the wallet already holds stays where it is.");
-    Ok(Prepared {
-        wire: compiled.wire,
-        note,
-    })
+    initialize_step(rpc, payer, scheme, key)
+        .await?
+        .map(|step| step.prepared)
+        .ok_or_else(|| FlowError::refused("this Vector account is already initialized"))
 }
 
 /// The transaction that moves the Vector account made from `key` under
@@ -351,15 +453,17 @@ pub async fn rotate(
     // What the `Verify` names: an XMSS key at its first leaf.
     let named = match scheme {
         SchemeId::Xmss => xmss_next_key(&rotation.next_key, 0).map_err(FlowError::refused)?,
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
             return Err(FlowError::refused(
                 "a key of this scheme never changes, so its account has no next key to move to",
             ))
         }
     };
     let message = rotation_message(scheme, key, &named, &held.nonce).map_err(FlowError::refused)?;
-    verify(scheme, held.identity(), &message, &named, &signed.signature)
-        .map_err(FlowError::refused)?;
+    let identity = held
+        .identity()
+        .ok_or_else(|| FlowError::refused("the account was not read whole"))?;
+    verify(scheme, identity, &message, &named, &signed.signature).map_err(FlowError::refused)?;
     let instructions = build_rotation(scheme, key, &named, &message, &signed.signature)
         .map_err(FlowError::refused)?;
     let budget = ComputeBudgetSpec {
@@ -572,7 +676,7 @@ impl CloseKeys {
                     let signer = VectorSigner::from_record(wallets, wallet).ok()?;
                     Some((signer.key(), floor))
                 }),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         Ok(Self {
             key: settings.key.to_vec(),
@@ -640,7 +744,7 @@ async fn read_for_close(
     // account to close.
     let (state, held) = match WalletAccount::read(&PROGRAM_ID, raw.as_ref(), scheme, key) {
         WalletAccount::Absent => (CloseAccount::Missing, None),
-        WalletAccount::Unfinished => (CloseAccount::Unfinished, None),
+        WalletAccount::Unfinished { .. } => (CloseAccount::Unfinished, None),
         WalletAccount::Moved { now } => (CloseAccount::Migrated { was: scheme, now }, None),
         WalletAccount::Unusable(_) => (CloseAccount::Other, None),
         WalletAccount::Ready(held) if held.created >= slot => {
@@ -784,7 +888,7 @@ fn close_next_key(
                     .map_err(FlowError::refused)
             }
         }
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => Ok(None),
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => Ok(None),
     }
 }
 
@@ -837,12 +941,114 @@ mod tests {
         }
     }
 
+    /// A MAYO-2 account of `key` as far as `len` bytes, its nonce not
+    /// written: what the chain holds part way through its creation.
+    fn unfinished_mayo2(key: &[u8], len: usize) -> RawAccount {
+        use wallet_core::vector::{seed, HEADER_LEN};
+        let mut data = vec![0u8; len];
+        data[32..64].copy_from_slice(&seed(SchemeId::Mayo2, key));
+        data[64..96].copy_from_slice(SchemeId::Mayo2.verifier().as_ref());
+        data[106..108].copy_from_slice(&2928u16.to_le_bytes());
+        data[HEADER_LEN..HEADER_LEN + key.len()].copy_from_slice(key);
+        RawAccount {
+            lamports: 1,
+            data,
+            owner: PROGRAM_ID,
+            executable: false,
+            rent_epoch: 0,
+        }
+    }
+
+    #[test]
+    fn a_mayo2_account_is_created_a_transaction_at_a_time_from_where_the_chain_has_it() {
+        let scheme = SchemeId::Mayo2;
+        let (key, _) = wallet_core::vector::new_held_key(scheme);
+        let account = address(&PROGRAM_ID, scheme, &key).unwrap();
+        let payer = pk(2);
+        let step =
+            |rpc: &FakeRpc| pollster::block_on(initialize_step(rpc, payer, scheme, &key)).unwrap();
+
+        // Nothing there, or only SOL someone sent: the first of six, with
+        // the key, paid and signed by the payer alone.
+        let funded = RawAccount {
+            lamports: 5_000_000,
+            data: Vec::new(),
+            owner: wallet_core::SYSTEM_PROGRAM_ID,
+            executable: false,
+            rent_epoch: 0,
+        };
+        for rpc in [
+            FakeRpc::default(),
+            FakeRpc::default().with_account(account, funded),
+        ] {
+            let first = step(&rpc).unwrap();
+            assert_eq!((first.step, first.of), (1, 6));
+            let tx = decode_v1_transaction(&first.prepared.wire).unwrap();
+            assert_eq!(tx.fee_payer(), Some(payer));
+            assert_eq!(tx.signers.len(), 1);
+            assert_eq!(tx.instructions.len(), 2);
+            assert_eq!(tx.instructions[0].data.len(), 1 + 2928);
+            assert_eq!(tx.instructions[1].data.len(), 1);
+            assert_eq!(tx.budget.compute_unit_limit, Some(1_400_000));
+            let words = first.prepared.note.plain();
+            assert!(words.starts_with("Transaction 1 of the 6"), "{words}");
+            assert!(
+                words.contains("comes back when the wallet is closed"),
+                "{words}"
+            );
+            assert!(words.contains("5 transactions after this one"), "{words}");
+        }
+
+        // Stopped after its second transaction: the third of six, with no
+        // key, and as the state says.
+        let after_two = 112 + 2928 + 7 * 1024 + 3 * 10 * 1024;
+        let rpc = FakeRpc::default().with_account(account, unfinished_mayo2(&key, after_two));
+        let third = step(&rpc).unwrap();
+        assert_eq!((third.step, third.of), (3, 6));
+        let tx = decode_v1_transaction(&third.prepared.wire).unwrap();
+        assert_eq!(tx.instructions.len(), 2);
+        assert!(tx.instructions.iter().all(|ix| ix.data.len() == 1));
+        assert_eq!(
+            pollster::block_on(initialize_state(&rpc, scheme, &key)).unwrap(),
+            InitializeState::Unfinished { left: 4, of: 6 }
+        );
+
+        // Whole but for its nonce: the last, which only writes it.
+        let rpc =
+            FakeRpc::default().with_account(account, unfinished_mayo2(&key, scheme.account_len()));
+        let last = step(&rpc).unwrap();
+        assert_eq!((last.step, last.of), (6, 6));
+        let tx = decode_v1_transaction(&last.prepared.wire).unwrap();
+        assert_eq!(tx.instructions.len(), 1);
+        assert!(last.prepared.note.plain().contains("This is the last"));
+
+        // Complete: nothing to send.
+        let mut complete = unfinished_mayo2(&key, scheme.account_len());
+        complete.data[..32].fill(4);
+        let rpc = FakeRpc::default().with_account(account, complete);
+        assert_eq!(step(&rpc), None);
+        assert!(pollster::block_on(initialize(&rpc, payer, scheme, &key)).is_err());
+
+        // Another key's account at the address is not finished for it.
+        let (other, _) = wallet_core::vector::new_held_key(scheme);
+        let rpc = FakeRpc::default().with_account(account, unfinished_mayo2(&other, after_two));
+        assert!(pollster::block_on(initialize_step(&rpc, payer, scheme, &key)).is_err());
+    }
+
     #[test]
     fn creating_an_account_costs_its_rent_alone() {
         let rpc = FakeRpc::default();
         for scheme in SchemeId::ALL {
             let cost = pollster::block_on(initialize_cost(&rpc, scheme)).unwrap();
-            assert_eq!(cost, InitializeCost { rent: 2_282_880 }, "{scheme:?}");
+            let transactions = if scheme == SchemeId::Mayo2 { 6 } else { 1 };
+            assert_eq!(
+                cost,
+                InitializeCost {
+                    rent: 2_282_880,
+                    transactions
+                },
+                "{scheme:?}"
+            );
         }
     }
 
@@ -865,7 +1071,10 @@ mod tests {
         // Its first `Initialize` landed and its nonce is not written yet.
         let mut unfinished = ed25519_account(&key, 3, 900);
         unfinished.data[..32].fill(0);
-        assert_eq!(state(Some(unfinished.clone())), InitializeState::Unfinished);
+        assert_eq!(
+            state(Some(unfinished.clone())),
+            InitializeState::Unfinished { left: 1, of: 1 }
+        );
         // SOL sent to the address before the account exists: the System
         // program's, with no data. The program creates the account all the
         // same, funding only what the rent lacks.
@@ -972,13 +1181,18 @@ mod tests {
     /// A transfer out of the wallet of the Ed25519 `key`, wrapped for its
     /// account at nonce `[4; 32]`, as `ed25519_account` holds it.
     fn wrapped_for(key: &[u8]) -> DecodedTx {
-        let account = address(&PROGRAM_ID, SchemeId::Ed25519, key).unwrap();
+        wrapped_as(SchemeId::Ed25519, key)
+    }
+
+    /// [`wrapped_for`], for the wallet of `key` under `scheme`.
+    fn wrapped_as(scheme: SchemeId, key: &[u8]) -> DecodedTx {
+        let account = address(&PROGRAM_ID, scheme, key).unwrap();
         let site = crate::testing::transfer(system_pda(&account), pk(5));
         let wire = wallet_core::relay::wrap_for_vector(
             &site,
             &[wallet_core::relay::VectorWrap {
                 account,
-                scheme: SchemeId::Ed25519,
+                scheme,
                 key: key.to_vec(),
                 nonce: [4; 32],
                 next_key: None,
@@ -1066,6 +1280,107 @@ mod tests {
                 .is_err_and(|why| why.contains("still being created")),
             "{refused:?}"
         );
+    }
+
+    /// The same of a MAYO-2 account, read by its head alone (header and
+    /// key, [`HEAD_LEN`]) though the account is 122,752 bytes: its own
+    /// creation reads as still being created after each of the six
+    /// transactions that may have landed, never as moved; another MAYO-2
+    /// key written over it, finished or part way, reads as moved.
+    #[test]
+    fn a_mayo2_account_part_way_through_its_own_creation_is_unfinished_not_moved() {
+        use wallet_core::vector::{seed, HEADER_LEN};
+        let mayo2 = SchemeId::Mayo2;
+        let key: Vec<u8> = (0..mayo2.key_len()).map(|at| (at % 251) as u8).collect();
+        let other: Vec<u8> = key.iter().map(|byte| byte ^ 0x5a).collect();
+        let account = address(&PROGRAM_ID, mayo2, &key).unwrap();
+        let tx = wrapped_as(mayo2, &key);
+        // The account `key`'s creation leaves `len` bytes long, holding
+        // `written` as its key, with `nonce` (zeros: not finished).
+        let raw = |len: usize, written: &[u8], nonce: [u8; 32]| {
+            let mut data = vec![0u8; len];
+            data[..32].copy_from_slice(&nonce);
+            data[32..64].copy_from_slice(&seed(mayo2, &key));
+            data[64..96].copy_from_slice(mayo2.verifier().as_ref());
+            data[96..104].copy_from_slice(&3u64.to_le_bytes());
+            data[HEADER_LEN..HEADER_LEN + written.len()].copy_from_slice(written);
+            RawAccount {
+                lamports: 1,
+                data,
+                owner: PROGRAM_ID,
+                executable: false,
+                rent_epoch: 0,
+            }
+        };
+        let read = |raw: RawAccount, before: &[VectorContext]| {
+            let rpc = FakeRpc::default().with_account(account, raw);
+            let now = pollster::block_on(read_context(&rpc, &tx, before)).unwrap();
+            let refused = pollster::block_on(refuse_moved_signers(&rpc, &tx, before));
+            (now, refused)
+        };
+        let built = [VectorContext {
+            account,
+            scheme: mayo2,
+            nonce: Some([4; 32]),
+            key: Some(key.clone()),
+            leaf_floor: 0,
+            cannot_sign: None,
+        }];
+        assert_eq!(HEAD_LEN, HEADER_LEN + mayo2.key_len());
+
+        // After each transaction but the last, as the plan packs its calls.
+        let plan = mayo2.initialize_transactions(None);
+        let appends = mayo2.initialize_appends(None);
+        assert_eq!(plan.len(), 6);
+        let mut calls = 0;
+        for (landed, in_it) in plan.iter().enumerate().take(plan.len() - 1) {
+            calls += in_it;
+            // The first call writes the key, and each appends to it.
+            let len = HEADER_LEN + key.len() + appends[..calls].iter().sum::<usize>();
+            assert_eq!(steps_left(mayo2, Some(len)), (5 - landed, 6));
+            for before in [&[][..], &built[..]] {
+                let (now, refused) = read(raw(len, &key, [0; 32]), before);
+                assert_eq!(
+                    now[0].cannot_sign,
+                    Some(CannotSign::Unfinished),
+                    "after {} of 6",
+                    landed + 1
+                );
+                assert_eq!(now[0].scheme, mayo2);
+                assert_eq!(now[0].nonce, None);
+                assert!(
+                    refused
+                        .as_ref()
+                        .is_err_and(|why| why.contains("still being created")),
+                    "{refused:?}"
+                );
+            }
+        }
+        // Finished, its own.
+        let whole = mayo2.account_len();
+        let (now, refused) = read(raw(whole, &key, [4; 32]), &built);
+        assert_eq!(now[0].cannot_sign, None);
+        assert_eq!(now[0].nonce, Some([4; 32]));
+        assert_eq!(now[0].key.as_deref(), Some(&key[..]));
+        assert_eq!(refused, Ok(()));
+
+        // Moved to another MAYO-2 key, part way and finished.
+        for (len, nonce) in [(HEAD_LEN + 4_096, [0; 32]), (whole, [4; 32])] {
+            for before in [&[][..], &built[..]] {
+                let (now, refused) = read(raw(len, &other, nonce), before);
+                assert_eq!(
+                    now[0].cannot_sign,
+                    Some(CannotSign::Moved { now: Some(mayo2) }),
+                    "{len}"
+                );
+                assert!(
+                    refused
+                        .as_ref()
+                        .is_err_and(|why| why.contains("moved to another MAYO-2 key")),
+                    "{refused:?}"
+                );
+            }
+        }
     }
 
     #[test]

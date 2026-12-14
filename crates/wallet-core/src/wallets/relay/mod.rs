@@ -313,6 +313,8 @@ pub enum WrapError {
     VectorInsideSubmit { instruction: usize, account: Pubkey },
     #[error("A Vector account cannot close to {0}: it is the account, or the wallet's own address. Choose another address to receive its rent.")]
     CloseToItself(Pubkey),
+    #[error("The signatures of {schemes} Vector wallets take about {} compute units together, more than the {} one transaction can use. Sign it with fewer of them, in more than one transaction.", crate::units::group_thousands(&units.to_string()), crate::units::group_thousands(&MAX_CU_LIMIT.to_string()))]
+    TooMuchCompute { schemes: String, units: u32 },
     #[error(transparent)]
     Vector(#[from] crate::wallets::vector::VectorError),
     #[error(transparent)]

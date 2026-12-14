@@ -52,7 +52,7 @@ pub fn candidates(sub: &SubAccount, program: &Pubkey) -> Result<Vec<Candidate>, 
         }
         let key = match scheme {
             SchemeId::Ed25519 => Some(sub.ed25519.as_ref()),
-            SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => sub
+            SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => sub
                 .keys
                 .iter()
                 .find(|kept| kept.scheme == scheme)
@@ -93,7 +93,7 @@ mod tests {
         for scheme in SchemeId::ALL {
             match scheme {
                 SchemeId::Ed25519 => {}
-                SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => {
+                SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => {
                     keys.push((scheme, tree_key(&seed, scheme, n, 0).unwrap().0))
                 }
             }
@@ -179,6 +179,9 @@ mod tests {
                 SeedKind::Vector {
                     scheme: SchemeId::Xmss
                 },
+                SeedKind::Vector {
+                    scheme: SchemeId::Mayo2
+                },
             ]
         );
     }
@@ -205,6 +208,9 @@ mod tests {
                 },
                 SeedKind::Vector {
                     scheme: SchemeId::Xmss
+                },
+                SeedKind::Vector {
+                    scheme: SchemeId::Mayo2
                 },
             ]
         );

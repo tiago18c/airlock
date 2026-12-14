@@ -146,6 +146,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         SchemeId::MlDsa44 => "ML-DSA-44 public key (hex)",
         SchemeId::Falcon512 => "Falcon-512 public key (hex)",
         SchemeId::Xmss => "XMSS public key (hex)",
+        SchemeId::Mayo2 => "MAYO-2 public key (hex)",
     };
 
     let save = move |_| {
@@ -360,6 +361,8 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                             "{option.label()} — closed at this number"
                         } else if option == SchemeId::Falcon512 {
                             "Falcon-512 (experimental)"
+                        } else if option == SchemeId::Mayo2 {
+                            "MAYO-2 (experimental)"
                         } else if option == SchemeId::Xmss {
                             "XMSS (one device only)"
                         } else if signs_here(option) {
@@ -378,6 +381,11 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             p { class: "wallet-fact",
                 span { class: "muted", "Rent to initialize" }
                 span { "at most {format_sol(cost.rent)}" }
+            }
+            if cost.transactions > 1 {
+                p { class: "note",
+                    "Its account is created by {cost.transactions} transactions, one after another, each paid by the fee payer. The rent stays in the account, and comes back when the wallet is closed."
+                }
             }
         }
         label { "Authority key"

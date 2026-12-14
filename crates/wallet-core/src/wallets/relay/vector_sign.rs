@@ -179,7 +179,9 @@ pub fn refuse_handover(next: &[u8], key: &VectorKey, ctx: &AuthContext) -> Resul
                 return Err(VectorError::RotatesElsewhere(key.account));
             }
         }
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => return Ok(()),
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
+            return Ok(())
+        }
     }
     let held = ctx.of(&key.account).and_then(|known| known.key.as_deref());
     if held.is_some_and(|held| held != current) {
@@ -298,7 +300,7 @@ pub fn sign_vector_authorizations_in(
                 }
                 signature
             }
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
                 key.signer.sign(&message)?
             }
         };

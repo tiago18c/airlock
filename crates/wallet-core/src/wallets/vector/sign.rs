@@ -60,6 +60,9 @@ pub enum VectorSigner {
     MlDsa44(Box<MlDsaPrivate>),
     Falcon512(Box<FalconSecret>),
     Xmss(Box<XmssSecret>),
+    /// The 24-byte compact secret key, and the public key made from it once:
+    /// making it again is the whole key generation.
+    Mayo2(Box<(mayo2::SecretKey, mayo2::PublicKey)>),
 }
 
 impl VectorSigner {
@@ -69,6 +72,7 @@ impl VectorSigner {
             Self::MlDsa44(_) => SchemeId::MlDsa44,
             Self::Falcon512(_) => SchemeId::Falcon512,
             Self::Xmss(_) => SchemeId::Xmss,
+            Self::Mayo2(_) => SchemeId::Mayo2,
         }
     }
 
@@ -81,6 +85,7 @@ impl VectorSigner {
             Self::MlDsa44(key) => key.get_public_key().into_bytes().to_vec(),
             Self::Falcon512(key) => falcon512::PublicKey::from_secret_key(key).to_bytes(),
             Self::Xmss(key) => key.verifying_key().to_bytes().to_vec(),
+            Self::Mayo2(key) => key.1.as_bytes().to_vec(),
         }
     }
 
@@ -112,6 +117,13 @@ impl VectorSigner {
                 signature[0] = 0x39;
                 Ok(signature)
             }
+            // The salt's randomizer from the OS, as the specification
+            // recommends: a stateless key needs nothing remembered.
+            Self::Mayo2(key) => Ok(
+                mayo2::sign(&key.0, &signed_message(digest), rand::rngs::OsRng)
+                    .as_ref()
+                    .to_vec(),
+            ),
             Self::Xmss(_) => Err(VectorError::CannotSign {
                 scheme: self.scheme().label(),
             }),
@@ -130,7 +142,9 @@ impl VectorSigner {
                     .map_err(|_| failed())?;
                 Ok(signature.to_bytes().to_vec())
             }
-            Self::Ed25519(_) | Self::MlDsa44(_) | Self::Falcon512(_) => self.sign(digest),
+            Self::Ed25519(_) | Self::MlDsa44(_) | Self::Falcon512(_) | Self::Mayo2(_) => {
+                self.sign(digest)
+            }
         }
     }
 
@@ -215,7 +229,9 @@ impl VectorSigner {
                     .ok_or_else(failed)?;
                 Ok(signature.to_bytes().to_vec())
             }
-            Self::Ed25519(_) | Self::MlDsa44(_) | Self::Falcon512(_) => self.sign(digest),
+            Self::Ed25519(_) | Self::MlDsa44(_) | Self::Falcon512(_) | Self::Mayo2(_) => {
+                self.sign(digest)
+            }
         }
     }
 }
@@ -292,7 +308,8 @@ pub fn verify(
 /// ([`Entry::parse`](vector_interface::Entry::parse)), and the identity as
 /// the program reads it from the account: in place, where the account's
 /// alignment puts it. Then each program's own `verify` ([`check_ed25519`],
-/// [`check_falcon512`], [`check_mldsa44`], [`check_xmss`]): the program's
+/// [`check_falcon512`], [`check_mldsa44`], [`check_xmss`],
+/// [`check_mayo2`]): the program's
 /// rules around the library it links, which is linked here at the same
 /// version. [`verify`] puts the app's own checks and words in front of it.
 pub fn verifier_check(
@@ -310,13 +327,15 @@ pub fn verifier_check(
         SchemeId::Falcon512 => check_falcon512(identity, &entry),
         SchemeId::MlDsa44 => check_mldsa44(identity, &entry),
         SchemeId::Xmss => check_xmss(identity, &entry),
+        SchemeId::Mayo2 => check_mayo2(identity, &entry),
     }
 }
 
 /// A copy of an account's identity at the alignment the program reads it
 /// at: account data starts at a multiple of 8, and the identity 112 bytes
-/// in. Falcon-512's and ML-DSA-44's keys are read in place, as 16- and
-/// 32-bit words, and refuse bytes that are not aligned for them.
+/// in. Falcon-512's, ML-DSA-44's and MAYO-2's keys are read in place, as
+/// 16-, 32- and 64-bit words, and refuse bytes that are not aligned for
+/// them.
 struct AccountBytes {
     buffer: Vec<u8>,
     start: usize,
@@ -409,6 +428,29 @@ pub fn check_mldsa44(identity: &[u8], entry: &vector_interface::Entry) -> Result
         .map_err(|_| ProgramError::MissingRequiredSignature)
 }
 
+/// The MAYO-2 verifier's `verify` (`vector-mayo2`, `program/src/lib.rs`):
+/// the identity is the 2,928-byte public key and then the 119,712-byte
+/// prepared key `solana-mayo2` reads in place, as 64-bit words, after it;
+/// the key never changes; a signature is 239 bytes over [`signed_message`].
+pub fn check_mayo2(identity: &[u8], entry: &vector_interface::Entry) -> Result<(), ProgramError> {
+    use solana_mayo2::{Mayo2PreparedPubkey, Mayo2Signature};
+    // The key never changes.
+    if entry.next_key.is_some() {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let key = identity
+        .get(vector_mayo2::PUBLIC_KEY_LEN..)
+        .and_then(|prepared| Mayo2PreparedPubkey::try_from_slice(prepared).ok())
+        .ok_or(ProgramError::InvalidAccountData)?;
+    let signature = Mayo2Signature::try_from_slice(entry.signature)
+        .map_err(|_| ProgramError::InvalidInstructionData)?;
+    if signature.verify_with_prepared(&signed_message(entry.message), key) {
+        Ok(())
+    } else {
+        Err(ProgramError::MissingRequiredSignature)
+    }
+}
+
 /// The XMSS verifier's `verify` (`vector-xmss`, `program/src/lib.rs`): the
 /// identity is the key and the lowest leaf that may sign (u32 LE). The
 /// signature's leaf is no lower; the key signed the SHA-256 of
@@ -463,7 +505,7 @@ fn refusal(scheme: SchemeId, error: ProgramError) -> VectorError {
             1 => Some(VectorError::TreeExhausted),
             _ => None,
         },
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
     };
     match error {
         ProgramError::Custom(code) => {

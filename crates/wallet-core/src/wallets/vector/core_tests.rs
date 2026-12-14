@@ -31,6 +31,10 @@ fn the_program_and_verifiers_are_our_deployment() {
             SchemeId::Xmss,
             "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp",
         ),
+        (
+            SchemeId::Mayo2,
+            "FcSXVKRrNtx9VNKjUrk8JtFxLQGwqSnTFT74KTiEUAPq",
+        ),
     ];
     assert_eq!(deployed.len(), SchemeId::ALL.len());
     for (scheme, verifier) in deployed {
@@ -135,6 +139,9 @@ fn sdk_signer(scheme: SchemeId, key: &[u8]) -> vector_signer::VectorSigner<'stat
             &vector_xmss::identity(key.try_into().unwrap(), 1),
             |_| Err("not here".into()),
         ),
+        SchemeId::Mayo2 => {
+            vector_mayo2::signer(key.try_into().unwrap(), |_| Err("not here".into()))
+        }
     }
 }
 
@@ -146,7 +153,7 @@ fn key_of(scheme: SchemeId, falcon: &[u8]) -> Vec<u8> {
             .pubkey()
             .to_bytes()
             .to_vec(),
-        SchemeId::MlDsa44 | SchemeId::Xmss => vec![7; scheme.key_len()],
+        SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => vec![7; scheme.key_len()],
     }
 }
 
@@ -180,7 +187,7 @@ fn the_initializes_are_the_sdks_in_count_and_bytes() {
         .iter()
         .map(|scheme| scheme.initialize_count())
         .collect();
-    assert_eq!(counts, [1, 1, 3, 1]);
+    assert_eq!(counts, [1, 1, 3, 1, 13]);
     for scheme in SchemeId::ALL {
         let key = key_of(scheme, &falcon);
         let ours = initialize(&payer, scheme, &key).unwrap();
@@ -188,11 +195,11 @@ fn the_initializes_are_the_sdks_in_count_and_bytes() {
         assert_eq!(theirs.len(), scheme.initialize_count(), "{scheme:?}");
         assert_eq!(
             ours.iter().map(Vec::len).collect::<Vec<_>>(),
-            scheme.initialize_transactions(),
+            scheme.initialize_transactions(None),
             "{scheme:?}"
         );
         assert_eq!(
-            scheme.initialize_transactions().iter().sum::<usize>(),
+            scheme.initialize_transactions(None).iter().sum::<usize>(),
             scheme.initialize_count()
         );
         assert_eq!(ours.concat(), theirs, "{scheme:?}");

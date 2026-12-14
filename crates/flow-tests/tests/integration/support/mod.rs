@@ -129,6 +129,10 @@ impl Chain {
                 "vector_xmss.so",
             ),
             (
+                wallet_core::vector::SchemeId::Mayo2.verifier(),
+                "vector_mayo2.so",
+            ),
+            (
                 wallet_core::squads::SQUADS_CLEAR_SIGNING_PROGRAM_ID,
                 "squads_clear_signing.so",
             ),

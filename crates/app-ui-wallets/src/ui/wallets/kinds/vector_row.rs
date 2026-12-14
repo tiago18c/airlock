@@ -16,8 +16,12 @@ use wallet_core::vector::{
 enum VectorChain {
     Loading,
     /// No account, or one that is not a complete Vector account yet:
-    /// Initialize creates or finishes it.
-    Uninitialized,
+    /// Initialize creates or finishes it. `steps`: for an account created by
+    /// several transactions of which some landed, how many are left of how
+    /// many.
+    Uninitialized {
+        steps: Option<(usize, usize)>,
+    },
     /// The program's `Migrate` moved the account, finished or not, to a key
     /// the wallet does not hold, of the scheme `now` (`None`: one this build
     /// does not know). The wallet can no longer act for it.
@@ -35,9 +39,9 @@ enum VectorChain {
     Failed(String),
 }
 
-/// What is at each Vector wallet's account, by address, or why the read
-/// failed.
-type ReadAccounts = Result<HashMap<Pubkey, WalletAccount>, String>;
+/// What is at each Vector wallet's account, by address, with the wallet's
+/// scheme, or why the read failed.
+type ReadAccounts = Result<HashMap<Pubkey, (SchemeId, WalletAccount)>, String>;
 
 /// What the chain says of every Vector wallet's account, read for all of
 /// them in one request when the Wallets pane opens, and again after one is
@@ -57,15 +61,19 @@ impl VectorReads {
             Some(Err(problem)) => VectorChain::Failed(problem.clone()),
             Some(Ok(accounts)) => match accounts.get(address) {
                 None => VectorChain::Loading,
-                Some(WalletAccount::Ready(account)) => VectorChain::Ready {
+                Some((_, WalletAccount::Ready(account))) => VectorChain::Ready {
                     nonce: SchemeId::show_nonce(&account.nonce),
                     leaves_left: leaves_left(account),
                 },
-                Some(WalletAccount::Moved { now }) => VectorChain::Moved { now: *now },
-                Some(WalletAccount::Unusable(why)) => VectorChain::Unusable(why.to_string()),
-                Some(WalletAccount::Absent | WalletAccount::Unfinished) => {
-                    VectorChain::Uninitialized
+                Some((_, WalletAccount::Moved { now })) => VectorChain::Moved { now: *now },
+                Some((_, WalletAccount::Unusable(why))) => VectorChain::Unusable(why.to_string()),
+                Some((scheme, WalletAccount::Unfinished { len })) => {
+                    let (left, of) = wallet_flows::vector::steps_left(*scheme, Some(*len));
+                    VectorChain::Uninitialized {
+                        steps: (of > 1).then_some((left, of)),
+                    }
                 }
+                Some((_, WalletAccount::Absent)) => VectorChain::Uninitialized { steps: None },
             },
         }
     }
@@ -74,7 +82,16 @@ impl VectorReads {
     /// cannot send: it has nothing to sign with on chain until it is
     /// initialized. False while reading, or when the read failed.
     pub(super) fn uninitialized(&self, address: &Pubkey) -> bool {
-        self.chain(address) == VectorChain::Uninitialized
+        matches!(self.chain(address), VectorChain::Uninitialized { .. })
+    }
+
+    /// For an account at `address` that takes several transactions to
+    /// create and is part way: how many are left of how many.
+    pub(super) fn steps_left(&self, address: &Pubkey) -> Option<(usize, usize)> {
+        match self.chain(address) {
+            VectorChain::Uninitialized { steps } => steps,
+            _ => None,
+        }
     }
 
     /// The program's `Migrate` moved the account at `address` to another
@@ -94,7 +111,7 @@ impl VectorReads {
     fn account(&self, address: &Pubkey) -> Option<VectorAccount> {
         match &*self.read.read() {
             Some(Ok(accounts)) => match accounts.get(address) {
-                Some(WalletAccount::Ready(account)) => Some(account.clone()),
+                Some((_, WalletAccount::Ready(account))) => Some(account.clone()),
                 _ => None,
             },
             _ => None,
@@ -145,8 +162,9 @@ pub fn use_vector_reads(wallets: &[WalletSummary]) {
                     .map(|read| {
                         accounts
                             .iter()
-                            .map(|(address, ..)| *address)
+                            .map(|(address, scheme, _)| (*address, *scheme))
                             .zip(read)
+                            .map(|((address, scheme), read)| (address, (scheme, read)))
                             .collect()
                     })
                     .map_err(|err| err.to_string()),
@@ -156,6 +174,26 @@ pub fn use_vector_reads(wallets: &[WalletSummary]) {
             }
         });
     }));
+}
+
+/// What an account that takes several transactions to create, of which
+/// `left` of `of` are still to come, says: how far it is, and that the same
+/// Initialize goes on.
+pub(super) fn partly_created(left: usize, of: usize) -> String {
+    format!(
+        "Part way created on this cluster: {left} of {of} steps left. It can receive now, and send once every step has landed; it keeps what it holds. Initialize goes on from where the chain has it."
+    )
+}
+
+/// For a scheme whose account takes several transactions to create, what
+/// Initialize sends.
+fn creation_note(scheme: SchemeId) -> Option<String> {
+    let of = scheme.initialize_transactions(None).len();
+    (of > 1).then(|| {
+        format!(
+            "Its account is created by {of} transactions, one after another, each paid by the fee payer. If they stop part way, Initialize goes on from where the chain has it."
+        )
+    })
 }
 
 /// The account of the Vector wallet `id`, at `address`, as the chain has it.
@@ -371,12 +409,12 @@ pub(super) fn VectorFacts(
             // On a wallet's row the notice is an icon beside its chips,
             // which sends to Settings (`NotSetUp` in `contract_row`): the
             // step is here, in Settings, alone.
-            VectorChain::Uninitialized if !state_only => rsx! {},
-            // On a phone the notice holds the button, the facts said in
-            // fewer words.
-            VectorChain::Uninitialized if phone => rsx! {
+            VectorChain::Uninitialized { .. } if !state_only => rsx! {},
+            // A creation that stopped part way: the same Initialize goes on
+            // from the chain.
+            VectorChain::Uninitialized { steps: Some((left, of)) } => rsx! {
                 div { class: "note on-card vector-init",
-                    p { "Not initialized on this cluster. It can receive now, and send once initialized; it keeps what it holds." }
+                    p { "{partly_created(left, of)}" }
                     button {
                         disabled: busy(),
                         onclick: initialize,
@@ -384,9 +422,27 @@ pub(super) fn VectorFacts(
                     }
                 }
             },
-            VectorChain::Uninitialized => rsx! {
+            // On a phone the notice holds the button, the facts said in
+            // fewer words.
+            VectorChain::Uninitialized { .. } if phone => rsx! {
+                div { class: "note on-card vector-init",
+                    p { "Not initialized on this cluster. It can receive now, and send once initialized; it keeps what it holds." }
+                    if let Some(note) = creation_note(scheme) {
+                        p { "{note}" }
+                    }
+                    button {
+                        disabled: busy(),
+                        onclick: initialize,
+                        if busy() { "Preparing…" } else { "Initialize" }
+                    }
+                }
+            },
+            VectorChain::Uninitialized { .. } => rsx! {
                 p { class: "note on-card",
                     "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then."
+                }
+                if let Some(note) = creation_note(scheme) {
+                    p { class: "note on-card", "{note}" }
                 }
                 div { class: "btn-row on-card",
                     button { disabled: busy(), onclick: initialize,
@@ -639,6 +695,8 @@ fn leaves_left(account: &VectorAccount) -> Option<u32> {
 pub(in crate::ui) fn key_fact_name(scheme: SchemeId) -> &'static str {
     match scheme {
         SchemeId::Ed25519 => "Key",
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => "Key's SHA-256",
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
+            "Key's SHA-256"
+        }
     }
 }

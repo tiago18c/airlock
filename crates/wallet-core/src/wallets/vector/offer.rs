@@ -10,7 +10,11 @@ use super::SchemeId;
 /// elsewhere. Every scheme is.
 pub fn scheme_offered(scheme: SchemeId) -> bool {
     match scheme {
-        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => true,
+        SchemeId::Ed25519
+        | SchemeId::MlDsa44
+        | SchemeId::Falcon512
+        | SchemeId::Xmss
+        | SchemeId::Mayo2 => true,
     }
 }
 
@@ -19,11 +23,13 @@ pub fn scheme_offered(scheme: SchemeId) -> bool {
 /// A key that signs once per leaf has to remember what it signed.
 /// A browser can clear its storage or sync an older copy back, so the web
 /// build keeps no such key. Falcon-512 is desktop and airgap only (D3): the
-/// crate is unaudited and uses floating point. A scheme that is not
+/// crate is unaudited and uses floating point. MAYO-2 signs where ML-DSA-44
+/// does: `mayo2` is integer-only and builds for every target, and is
+/// labelled experimental where it is offered. A scheme that is not
 /// [`scheme_offered`] signs nowhere.
 pub fn signs_here(scheme: SchemeId) -> bool {
     match scheme {
         SchemeId::Falcon512 | SchemeId::Xmss => !cfg!(target_arch = "wasm32"),
-        SchemeId::Ed25519 | SchemeId::MlDsa44 => true,
+        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Mayo2 => true,
     }
 }

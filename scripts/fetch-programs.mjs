@@ -72,6 +72,13 @@ export const PROGRAMS = [
     sha256: "ca5e2389f273a2b5a7c018482ae6386acc4e442473b993970cbd13d64c641189",
   },
   {
+    // The MAYO-2 verifier: github.com/tiago18c/vector-mayo2, branch
+    // airlock/devnet, d8ff37c, deployed on devnet at slot 532845006.
+    file: "vector_mayo2.so",
+    address: "FcSXVKRrNtx9VNKjUrk8JtFxLQGwqSnTFT74KTiEUAPq",
+    sha256: "b7f5440ee5673427cb39fa02bcf080752dd751cdc8f950515c93bc2ee4ab329f",
+  },
+  {
     // The Squads clear signing program: github.com/tiago18c/squads-cs-poc,
     // the build of 48fb039 (branch assert-program-deploy-slot), which targets
     // the signer program at Ed255nx6… and the Vector program at DbtwJU…,

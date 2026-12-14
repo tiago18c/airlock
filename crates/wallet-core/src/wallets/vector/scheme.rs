@@ -4,7 +4,8 @@
 //! A scheme is a verifier program: the account names it in its header and
 //! in its address, and its `Verify` checks the account's signatures. A key
 //! is taken here as its holder has it (an Ed25519 key, Falcon-512's 897-byte
-//! wire key, ML-DSA-44's 1,312-byte key, an XMSS key of 41 bytes). From it
+//! wire key, ML-DSA-44's 1,312-byte key, an XMSS key of 41 bytes, MAYO-2's
+//! 2,928-byte key). From it
 //! this module derives two things:
 //!
 //! - its *initial key* ([`initial_key`]): what `Initialize` is given, and
@@ -19,6 +20,7 @@
 //! | Falcon-512 | 897   | 1,024: the key prepared (its NTT done) | the same                          |
 //! | ML-DSA-44  | 1,312 | the key                          | 21,856: the key, then 20,544 of it expanded |
 //! | XMSS       | 41    | 45: the key at leaf 0            | 45: the key, then the lowest leaf that may sign (u32 LE) |
+//! | MAYO-2     | 2,928 | the key                          | 122,640: the key, then 119,712 of it prepared |
 //!
 //! The address is made from the initial key, so for XMSS from the first key,
 //! at leaf 0, for good.
@@ -44,6 +46,23 @@ pub(super) const BUMP_OFFSET: usize = 104;
 /// Where the header keeps the length of the key the account was given (u16
 /// LE): zero in an account made before the program kept it.
 pub(super) const KEY_LEN_OFFSET: usize = vector_interface::KEY_LEN;
+
+/// Bytes the app reads of a Vector account to know what it is: its header
+/// and [`SchemeId::head_identity_len`] of its identity, for the scheme
+/// that needs the most. A read of this much says where an account stands,
+/// its nonce and its key, and not what a verifier adds to the key.
+pub const HEAD_LEN: usize = {
+    let mut most = 0;
+    let mut index = 0;
+    while index < SchemeId::ALL.len() {
+        let len = SchemeId::ALL[index].head_identity_len();
+        if len > most {
+            most = len;
+        }
+        index += 1;
+    }
+    HEADER_LEN + most
+};
 
 /// The most bytes an account grows by in one instruction: what the runtime
 /// allows (`MAX_PERMITTED_DATA_INCREASE`).
@@ -100,10 +119,19 @@ pub enum SchemeId {
     MlDsa44,
     /// Hash-based, 256 signatures per key, and each leaf signs once.
     Xmss,
+    /// MAYO-2 of NIST's round 3 of additional signatures: a candidate, not a
+    /// standard. Its account takes six transactions to create.
+    Mayo2,
 }
 
 impl SchemeId {
-    pub const ALL: [Self; 4] = [Self::Ed25519, Self::Falcon512, Self::MlDsa44, Self::Xmss];
+    pub const ALL: [Self; 5] = [
+        Self::Ed25519,
+        Self::Falcon512,
+        Self::MlDsa44,
+        Self::Xmss,
+        Self::Mayo2,
+    ];
 
     /// The verifier program of this scheme: what an account of it names in
     /// its header and its address, and the program of its `Verify`.
@@ -113,6 +141,7 @@ impl SchemeId {
             Self::Falcon512 => vector_falcon512::ID,
             Self::MlDsa44 => vector_mldsa44::ID,
             Self::Xmss => vector_xmss::ID,
+            Self::Mayo2 => vector_mayo2::ID,
         }
     }
 
@@ -129,6 +158,7 @@ impl SchemeId {
             Self::Falcon512 => "Falcon-512",
             Self::MlDsa44 => "ML-DSA-44",
             Self::Xmss => "XMSS",
+            Self::Mayo2 => "MAYO-2",
         }
     }
 
@@ -137,7 +167,7 @@ impl SchemeId {
     pub const fn article(self) -> &'static str {
         match self {
             Self::Ed25519 | Self::MlDsa44 | Self::Xmss => "an",
-            Self::Falcon512 => "a",
+            Self::Falcon512 | Self::Mayo2 => "a",
         }
     }
 
@@ -159,6 +189,7 @@ impl SchemeId {
             Self::Falcon512 => vector_falcon512::PUBLIC_KEY_LEN,
             Self::MlDsa44 => vector_mldsa44::PUBLIC_KEY_LEN,
             Self::Xmss => vector_xmss::PUBLIC_KEY_LEN,
+            Self::Mayo2 => vector_mayo2::PUBLIC_KEY_LEN,
         }
     }
 
@@ -170,6 +201,7 @@ impl SchemeId {
             Self::Falcon512 => vector_falcon512::IDENTITY_LEN,
             Self::MlDsa44 => vector_mldsa44::PUBLIC_KEY_LEN,
             Self::Xmss => vector_xmss::IDENTITY_LEN,
+            Self::Mayo2 => vector_mayo2::PUBLIC_KEY_LEN,
         }
     }
 
@@ -181,6 +213,7 @@ impl SchemeId {
             Self::Falcon512 => vector_falcon512::IDENTITY_LEN,
             Self::MlDsa44 => vector_mldsa44::IDENTITY_LEN,
             Self::Xmss => vector_xmss::IDENTITY_LEN,
+            Self::Mayo2 => vector_mayo2::IDENTITY_LEN,
         }
     }
 
@@ -191,6 +224,7 @@ impl SchemeId {
             Self::Falcon512 => vector_falcon512::SIGNATURE_LEN,
             Self::MlDsa44 => vector_mldsa44::SIGNATURE_LEN,
             Self::Xmss => vector_xmss::SIGNATURE_LEN,
+            Self::Mayo2 => vector_mayo2::SIGNATURE_LEN,
         }
     }
 
@@ -225,6 +259,8 @@ impl SchemeId {
             Self::MlDsa44 => 314_400,
             // 38.0K measured.
             Self::Xmss => 45_600,
+            // 429K measured: the verifier's `Verify` alone is 426.5K.
+            Self::Mayo2 => 515_000,
         }
     }
 
@@ -233,51 +269,100 @@ impl SchemeId {
         HEADER_LEN + self.identity_len()
     }
 
-    /// How many `Initialize`s create an account of this scheme, the first
-    /// with the initial key and the rest without, as the program counts
-    /// them: each appends what the verifier's `Expand` returns, 1,024 bytes
-    /// a call, while the account can still grow by that much in the one
-    /// instruction (10,240 bytes). One for every scheme but ML-DSA-44,
-    /// whose identity grows by 20,544 bytes: three.
-    pub const fn initialize_count(self) -> usize {
+    /// Bytes of an account's identity the app reads: all of it, but for
+    /// ML-DSA-44 and MAYO-2, whose identity is the key and then the key
+    /// prepared for the verifier, only the key. What the verifier adds is
+    /// the chain's to check, and reading it would take 21 KB and 122 KB an
+    /// account.
+    pub const fn head_identity_len(self) -> usize {
+        match self {
+            Self::MlDsa44 | Self::Mayo2 => self.key_len(),
+            Self::Ed25519 | Self::Falcon512 | Self::Xmss => self.identity_len(),
+        }
+    }
+
+    /// The bytes the `Initialize`s still to come append to an account of
+    /// this scheme, one entry per `Initialize`, in order, as the program
+    /// counts them: each appends what the verifier's `Expand` returns, 1,024
+    /// bytes a call, while the account can still grow by that much in the one
+    /// instruction (10,240 bytes); the one that gets nothing back writes the
+    /// nonce. `len` is the account's length now, or `None` when there is no
+    /// account yet: then the first `Initialize` creates it with the initial
+    /// key, which this does not count. A complete account needs none, but a
+    /// length is no proof of that: its nonce is.
+    pub fn initialize_appends(self, len: Option<usize>) -> Vec<usize> {
         let whole = self.account_len();
-        let mut len = HEADER_LEN + self.initial_key_len();
-        let mut limit = GROWTH_PER_INSTRUCTION;
-        let mut count = 1;
+        let (mut len, mut limit) = match len {
+            None => (HEADER_LEN + self.initial_key_len(), GROWTH_PER_INSTRUCTION),
+            Some(len) => (len, len + GROWTH_PER_INSTRUCTION),
+        };
+        let mut calls = Vec::new();
+        let mut appended = 0;
         loop {
             while len + vector_interface::EXPAND_LEN <= limit {
-                if len == whole {
-                    return count;
+                if len >= whole {
+                    calls.push(appended);
+                    return calls;
                 }
-                len = if len + vector_interface::EXPAND_LEN < whole {
-                    len + vector_interface::EXPAND_LEN
-                } else {
-                    whole
-                };
+                let next = (len + vector_interface::EXPAND_LEN).min(whole);
+                appended += next - len;
+                len = next;
             }
+            calls.push(appended);
+            appended = 0;
             limit = len + GROWTH_PER_INSTRUCTION;
-            count += 1;
         }
     }
 
-    /// How the `Initialize`s of [`Self::initialize_count`] go into
-    /// transactions: how many in each, in order. All of them fit one for
-    /// every scheme today, ML-DSA-44's three included. A scheme whose
-    /// initial key or expansion does not fit one would list more, and every
-    /// one after the first carries no key, so anyone may send it.
-    pub const fn initialize_transactions(self) -> &'static [usize] {
+    /// How many `Initialize`s create an account of this scheme, the first
+    /// with the initial key and the rest without. One for Ed25519,
+    /// Falcon-512 and XMSS; three for ML-DSA-44, whose identity grows by
+    /// 20,544 bytes; thirteen for MAYO-2, whose grows by 119,712.
+    pub fn initialize_count(self) -> usize {
+        self.initialize_appends(None).len()
+    }
+
+    /// How many `Initialize`s go in one transaction, under the 1.4M compute
+    /// units a transaction may use: ML-DSA-44's three fit one, about 1.1M;
+    /// a MAYO-2 call that appends ten pieces is about 600K, so two.
+    const fn initializes_per_transaction(self) -> usize {
         match self {
-            Self::Ed25519 | Self::Falcon512 | Self::Xmss => &[1],
-            Self::MlDsa44 => &[3],
+            Self::Ed25519 | Self::Falcon512 | Self::Xmss => 1,
+            Self::MlDsa44 => 3,
+            Self::Mayo2 => 2,
         }
     }
 
-    /// Compute units the transaction of [`Self::initialize_transactions`]
-    /// asks for, with margin. `None` for the default, which every scheme but
-    /// ML-DSA-44 fits: its three `Initialize`s expand the key, about 1.1M.
+    /// How the `Initialize`s still to come for an account of `len` bytes
+    /// ([`Self::initialize_appends`]) go into transactions: how many in
+    /// each, in order. One transaction for every scheme but MAYO-2, whose
+    /// thirteen take six from the start: two a transaction, and the last,
+    /// which appends nothing and only writes the nonce, with the two before
+    /// it. Every `Initialize` after the first carries no key, so anyone may
+    /// send it, and each continues the account from where it is: a creation
+    /// that stopped goes on with the transactions still to come.
+    pub fn initialize_transactions(self, len: Option<usize>) -> Vec<usize> {
+        let appends = self.initialize_appends(len);
+        let per = self.initializes_per_transaction();
+        let mut transactions: Vec<usize> = appends.chunks(per).map(<[usize]>::len).collect();
+        // A last `Initialize` that appends nothing costs little: it goes with
+        // the transaction before it.
+        if transactions.len() > 1 && transactions.last() == Some(&1) && appends.last() == Some(&0) {
+            transactions.pop();
+            if let Some(last) = transactions.last_mut() {
+                *last += 1;
+            }
+        }
+        transactions
+    }
+
+    /// Compute units each transaction of [`Self::initialize_transactions`]
+    /// asks for, with margin. `None` for the default, which every scheme
+    /// but ML-DSA-44 and MAYO-2 fits: their `Initialize`s expand the key,
+    /// about 1.1M for ML-DSA-44's three and up to 1.21M for two of MAYO-2's.
     pub const fn initialize_cu(self) -> Option<u32> {
         match self {
-            Self::MlDsa44 => Some(1_400_000),
+            Self::MlDsa44 | Self::Mayo2 => Some(1_400_000),
             Self::Ed25519 | Self::Falcon512 | Self::Xmss => None,
         }
     }
@@ -309,7 +394,9 @@ impl SchemeId {
     pub fn show_key(self, key: &[u8]) -> String {
         match self {
             Self::Ed25519 => bs58::encode(key).into_string(),
-            Self::Falcon512 | Self::MlDsa44 | Self::Xmss => hex::encode(Self::key_hash(key)),
+            Self::Falcon512 | Self::MlDsa44 | Self::Xmss | Self::Mayo2 => {
+                hex::encode(Self::key_hash(key))
+            }
         }
     }
 
@@ -318,7 +405,9 @@ impl SchemeId {
     pub const fn shown_key_is(self) -> &'static str {
         match self {
             Self::Ed25519 => "Its address",
-            Self::Falcon512 | Self::MlDsa44 | Self::Xmss => "SHA-256 of its public key",
+            Self::Falcon512 | Self::MlDsa44 | Self::Xmss | Self::Mayo2 => {
+                "SHA-256 of its public key"
+            }
         }
     }
 
@@ -359,7 +448,10 @@ impl SchemeId {
             Self::Falcon512 => {
                 initial_key(self, key).map_err(|_| refused)?;
             }
-            Self::MlDsa44 | Self::Xmss => {}
+            // Any bytes of the length are a key: they unpack, and the
+            // verifier prepares them. One no one can sign for comes only
+            // from a paste.
+            Self::MlDsa44 | Self::Xmss | Self::Mayo2 => {}
         }
         Ok(())
     }
@@ -417,7 +509,7 @@ pub fn initial_key(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError>
     scheme.check_key(key)?;
     let wrong = || scheme.wrong_key(key);
     Ok(match scheme {
-        SchemeId::Ed25519 | SchemeId::MlDsa44 => key.to_vec(),
+        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Mayo2 => key.to_vec(),
         SchemeId::Falcon512 => vector_falcon512::prepare(key.try_into().map_err(|_| wrong())?)
             .map_err(|_| VectorError::KeyRefused {
                 scheme: scheme.label(),
@@ -429,11 +521,20 @@ pub fn initial_key(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError>
 
 /// What the account of `key` under `scheme` stores once `Initialize` has
 /// finished: its [`initial_key`], and what the verifier's `Expand` added to
-/// it. ML-DSA-44's adds the key prepared for verifying, 20,544 bytes, which
-/// takes a moment to compute; no other scheme adds anything. For XMSS this
-/// is the key at leaf 0, which every `Advance` moves on.
+/// it. ML-DSA-44's adds the key prepared for verifying, 20,544 bytes, and
+/// MAYO-2's 119,712, which take a moment to compute; no other scheme adds
+/// anything. For XMSS this is the key at leaf 0, which every `Advance`
+/// moves on.
 pub fn stored_identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
     let mut identity = initial_key(scheme, key)?;
+    if scheme == SchemeId::Mayo2 {
+        let key =
+            solana_mayo2::Mayo2Pubkey::try_from_slice(key).map_err(|_| scheme.wrong_key(key))?;
+        // What the verifier's `Expand` returns, 1,024 bytes at a time, is
+        // this, in this order.
+        let prepared = solana_mayo2::Mayo2PreparedPubkey::new_boxed(key);
+        identity.extend_from_slice(prepared.as_bytes());
+    }
     if scheme == SchemeId::MlDsa44 {
         let key: &[u8; vector_mldsa44::PUBLIC_KEY_LEN] =
             key.try_into().map_err(|_| scheme.wrong_key(key))?;

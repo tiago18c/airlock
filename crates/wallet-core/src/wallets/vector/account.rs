@@ -44,8 +44,10 @@ pub enum WalletAccount {
     /// funds only what the rent still lacks.
     Absent,
     /// The program began to create the account for this key and scheme, and
-    /// not every `Initialize` landed. The same `Initialize`s finish it.
-    Unfinished,
+    /// not every `Initialize` landed. It is `len` bytes long now, and the
+    /// `Initialize`s still to come for that length finish it
+    /// ([`SchemeId::initialize_transactions`]).
+    Unfinished { len: usize },
     /// The program's `Migrate` moved the account to a key the wallet does
     /// not hold, of the scheme `now` (`None`: a verifier this build does not
     /// know), whether or not the move has finished.
@@ -68,7 +70,25 @@ impl WalletAccount {
         scheme: SchemeId,
         key: &[u8],
     ) -> Self {
-        let Some(account) = account else {
+        Self::read_head(
+            program,
+            account.map(|account| (account, account.data.len())),
+            scheme,
+            key,
+        )
+    }
+
+    /// [`Self::read`] of a read of the account's first bytes, at least
+    /// [`HEAD_LEN`](super::HEAD_LEN) of them or all there are, and of `len`, how long the
+    /// account is: `(account, len)`. A complete account read so keeps only
+    /// what [`VectorAccount::identity`] says.
+    pub fn read_head(
+        program: &Pubkey,
+        account: Option<(&RawAccount, usize)>,
+        scheme: SchemeId,
+        key: &[u8],
+    ) -> Self {
+        let Some((account, len)) = account else {
             return Self::Absent;
         };
         if account.owner == SYSTEM_PROGRAM_ID && account.data.is_empty() {
@@ -107,9 +127,9 @@ impl WalletAccount {
             return Self::Moved { now: Some(scheme) };
         }
         if unfinished {
-            return Self::Unfinished;
+            return Self::Unfinished { len };
         }
-        match VectorAccount::parse(program, account).and_then(|held| {
+        match VectorAccount::parse_head(program, account, len).and_then(|held| {
             held.check_for(scheme, key)?;
             Ok(held)
         }) {
@@ -173,8 +193,11 @@ pub struct VectorAccount {
     /// Its bump, and its system PDA's.
     pub bump: u8,
     pub system_bump: u8,
-    /// What it stores after the header.
+    /// What it stores after the header, or its first bytes when only the
+    /// account's head was read.
     identity: Vec<u8>,
+    /// `identity` is all of it.
+    whole: bool,
 }
 
 impl VectorAccount {
@@ -185,6 +208,17 @@ impl VectorAccount {
     /// ([`Self::finishes_with`] tells the first apart). One whose verifier
     /// this build does not know is [`VectorError::UnknownVerifier`].
     pub fn parse(program: &Pubkey, account: &RawAccount) -> Result<Self, VectorError> {
+        Self::parse_head(program, account, account.data.len())
+    }
+
+    /// [`Self::parse`] of the first bytes of an account `len` bytes long: at
+    /// least [`HEAD_LEN`](super::HEAD_LEN) of them, or all there are. Everything but
+    /// [`Self::identity`] reads from them.
+    pub fn parse_head(
+        program: &Pubkey,
+        account: &RawAccount,
+        len: usize,
+    ) -> Result<Self, VectorError> {
         let header = header(program, account)?;
         let field = |start: usize| -> [u8; 32] {
             let mut out = [0u8; 32];
@@ -198,11 +232,15 @@ impl VectorAccount {
         }
         let scheme =
             SchemeId::from_verifier(&verifier).ok_or(VectorError::UnknownVerifier(verifier))?;
-        if account.data.len() != scheme.account_len() {
+        let whole = account.data.len() == len;
+        if len != scheme.account_len()
+            || account.data.len() > len
+            || (!whole && account.data.len() < HEADER_LEN + scheme.head_identity_len())
+        {
             return Err(VectorError::Incomplete {
                 scheme: scheme.label(),
                 expected: scheme.account_len(),
-                found: account.data.len(),
+                found: len,
             });
         }
         // The program writes the key's length from its first `Initialize`
@@ -224,6 +262,7 @@ impl VectorAccount {
             bump: header[BUMP_OFFSET],
             system_bump: header[BUMP_OFFSET + 1],
             identity: account.data[HEADER_LEN..].to_vec(),
+            whole,
         })
     }
 
@@ -242,7 +281,10 @@ impl VectorAccount {
         scheme: SchemeId,
         key: &[u8],
     ) -> bool {
-        WalletAccount::read(program, Some(account), scheme, key) == WalletAccount::Unfinished
+        matches!(
+            WalletAccount::read(program, Some(account), scheme, key),
+            WalletAccount::Unfinished { .. }
+        )
     }
 
     /// This is the account that was created with `key`, as its holder has
@@ -279,9 +321,10 @@ impl VectorAccount {
     }
 
     /// What the account stores after its header, as its verifier reads it:
-    /// what [`verify`](super::verify) takes.
-    pub fn identity(&self) -> &[u8] {
-        &self.identity
+    /// what [`verify`](super::verify) takes. `None` when only the account's
+    /// head was read ([`Self::parse_head`]) and the identity is longer.
+    pub fn identity(&self) -> Option<&[u8]> {
+        self.whole.then_some(self.identity.as_slice())
     }
 
     /// The key that verifies the account's next signature, as its holder
@@ -291,7 +334,7 @@ impl VectorAccount {
     pub fn current_key(&self) -> Option<&[u8]> {
         match self.scheme {
             SchemeId::Ed25519 => Some(&self.identity),
-            SchemeId::MlDsa44 => self.identity.get(..SchemeId::MlDsa44.key_len()),
+            SchemeId::MlDsa44 | SchemeId::Mayo2 => self.identity.get(..self.scheme.key_len()),
             SchemeId::Xmss => split_xmss(&self.identity).map(|(key, _)| key),
             SchemeId::Falcon512 => None,
         }
@@ -313,7 +356,7 @@ impl VectorAccount {
     /// The account's next signature is `key`'s, as its holder has it.
     pub fn holds(&self, key: &[u8]) -> bool {
         match self.scheme {
-            SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Xmss => {
+            SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => {
                 self.current_key() == Some(key)
             }
             SchemeId::Falcon512 => {
@@ -327,7 +370,7 @@ impl VectorAccount {
     pub fn next_leaf(&self) -> Option<u32> {
         match self.scheme {
             SchemeId::Xmss => split_xmss(&self.identity).map(|(_, leaf)| leaf),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         }
     }
 }

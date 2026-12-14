@@ -57,7 +57,11 @@
 // Review and Sign at its Verify (`vector-mldsa44-review-send.png`), and
 // closed (`vector-close-account-mldsa44.png`). It fails unless the airdrop
 // lands and the send its key signs does. The validator runs
-// `vector_mldsa44.so` for it.
+// `vector_mldsa44.so` for it. Then a Vector · MAYO-2 wallet, whose account
+// takes six transactions: two sent with Next step, its row and Settings
+// shot part way (`vector-mayo2-row-partway.png`, `vector-mayo2-partway.png`),
+// Initialize going on to the last, then a send and a close as above. The
+// validator runs `vector_mayo2.so` for it.
 //
 // `offered` adds a second wallet, Spare, and shoots Spare's Settings at a
 // phone's width, the wallet picker opened, and a connect request sent through
@@ -715,7 +719,7 @@ const WALLETS = {
   keyInside: ".key-row-inside", // the lines of a key's row under its header
   fold: ".seed-fold", // a card's chevron, which collapses it
   noteTip: ".note-tip", // a note on a wallet, as an icon
-  notSetUp: ["Not initialized on this cluster", "No nonce account yet", "Moved to another key", "Account cannot be used"], // the notes of a wallet that cannot act, by name: the Vector wallet's first
+  notSetUp: ["Not initialized on this cluster", "No nonce account yet", "Moved to another key", "Account cannot be used", "Part way created"], // the notes of a wallet that cannot act, by name: the Vector wallet's first
   noStep: ["Moved to another key", "Account cannot be used"], // those of them with no step to take: a Vector wallet whose account was moved on chain, or whose address holds what Initialize cannot make its account
   initialize: "Initialize", // a Vector wallet's step, in its Settings only
   createNonce: "Create nonce account", // a signer's step, in its Settings only
@@ -1278,6 +1282,7 @@ const ADD = {
   scheme: "Scheme",
   xmss: "XMSS",
   mldsa44: "ML-DSA-44",
+  mayo2: "MAYO-2",
   passphrase: "Passphrase",
 };
 // A phone's width, for the same forms.
@@ -1396,8 +1401,8 @@ const addWalletScreen = async () => {
       `);
       await shot(name);
     }
-    // XMSS, and ML-DSA-44, whose account is the largest a Vector wallet makes.
-    for (const [scheme, name] of [[ADD.xmss, "vector-xmss"], [ADD.mldsa44, "vector-mldsa44"]]) {
+    // XMSS, ML-DSA-44, and MAYO-2, whose account takes several transactions.
+    for (const [scheme, name] of [[ADD.xmss, "vector-xmss"], [ADD.mldsa44, "vector-mldsa44"], [ADD.mayo2, "vector-mayo2"]]) {
       await step(name, `
         const dialog = await open(t.existing, t.vectorKind);
         if (!dialog) return 'no dialog';
@@ -1455,6 +1460,10 @@ const VECTOR = {
   submit: "Submit",
   landed: "It landed.",
   cancel: "Cancel",
+  nextStep: "Next step", // Submit's button for the next transaction of a run
+  clear: "Clear", // and its button that leaves the run
+  lastStep: "That was the last", // what Submit says once a creation's last transaction landed
+  partWay: "Part way created", // the note of an account part way created, on its row and in Settings
 };
 const rpcUrl = process.env.DRIVE_RPC;
 // The account the second pass adds, of the public test phrase.
@@ -1818,18 +1827,20 @@ const vectorCloseScreen = async () => {
       return 'ok';
     `);
   };
-  const closeAccountKind = async (name, shot, of = ACCOUNT, added = false, created = null) => {
+  const closeAccountKind = async (name, shot, of = ACCOUNT, added = false, created = null, steps = null) => {
     if (!added) await must(`add ${name}`, await addKind(name, of));
     const label = await labelOf(name, of);
     if (!label) await must(name, `no settings of ${name}`);
     await must("settings", await openSettings(label));
     console.log(`vector-close: ${label}: ${await run(`return document.querySelector('.wallet-dialog')?.innerText.match(/Pays fees\\s*([^\\n]*)/)?.[0] ?? 'no Pays fees line';`)}`);
+    if (steps) await steps.before(label);
     await must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
     // The wallet created and then sending is shot on Review and Sign too:
     // its creation's rows, and its signature's.
     const review = created && created.replace("-created", "-review");
     if (review) await shotReview(`${review}-create`, VECTOR.createRow);
-    await must(`initialize ${name}`, await signAndSubmit());
+    if (steps) await steps.create(label);
+    else await must(`initialize ${name}`, await signAndSubmit());
     await sleep(2000);
     if (created) {
       // Its Settings once the account is created, before anything else.
@@ -1936,6 +1947,112 @@ const vectorCloseScreen = async () => {
   // and closes.
   await closeAccountKind("Vector · ML-DSA-44", "vector-close-account-mldsa44", ACCOUNT, false, "vector-mldsa44-created");
   console.log("vector-close: vector-close-account-ed25519, vector-close-account-xmss, vector-mldsa44-review-create, vector-mldsa44-created, vector-mldsa44-review-send, vector-close-account-mldsa44");
+
+  // A MAYO-2 wallet of the first account, whose account takes six
+  // transactions: the first two sent with Next step and left there, the
+  // row and Settings read part way, then Initialize goes on from the chain
+  // to the last. Then it sends what its address holds to Main and closes.
+  /** Sign and submit the transaction on Sign, then each one Next step puts
+   * there, until `most` landed or none follows. Leaves Submit with Clear. */
+  const createSteps = (most) => run(`
+    ${t}
+    let landed = 0;
+    for (let round = 0; round < 12; round++) {
+      let sent = false;
+      for (let i = 0; i < 40 && !sent; i++) {
+        if (document.querySelector('.submit-progress')) { sent = true; break; }
+        const enabled = [...document.querySelectorAll('button')].filter((b) => visible(b) && !b.disabled && !b.closest('nav'));
+        const submit = enabled.find((b) => b.innerText.trim() === t.submit);
+        const sign = enabled.find((b) => /^Sign( transaction| authorization)?( and submit)?( \\(\\d+\\))?$/.test(b.innerText.trim()));
+        (submit ?? sign)?.click();
+        await w(1500);
+      }
+      if (!sent) return 'step ' + (landed + 1) + ' not sent: ' + buttons();
+      if (!await until(() => document.body.innerText.includes(t.landed) || document.body.innerText.includes('It did not land') || document.body.innerText.includes('It landed, and failed'), 90000)) return 'step ' + (landed + 1) + ': no outcome';
+      const said = document.querySelector('.submit-progress')?.innerText ?? '';
+      if (!said.includes(t.landed)) return 'step ' + (landed + 1) + ': ' + said;
+      landed += 1;
+      const next = [...document.querySelectorAll('.submit-progress button')].find((b) => visible(b) && b.innerText.trim() === t.nextStep);
+      if (!next || landed >= ${most}) {
+        const last = said.includes(t.lastStep);
+        button(t.clear, document.querySelector('.submit-progress'))?.click();
+        await w(800);
+        return 'ok ' + landed + (last ? ' last' : '');
+      }
+      next.click();
+      if (!await until(() => !document.querySelector('.submit-progress'), 30000)) return 'Next step after ' + landed + ': ' + (document.querySelector('.submit-progress')?.innerText ?? '');
+      await w(1500);
+    }
+    return 'too many steps: ' + landed;
+  `);
+  /** The open Settings, or the row of wallet `label`, as text. */
+  const rowNote = (label) => run(`
+    ${t}
+    ${nav(VECTOR.walletsNav)}.click();
+    await w(1000);
+    const gear = await until(() => [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === settingsOf(${JSON.stringify(label)}) && visible(b)));
+    gear?.scrollIntoView({ block: 'center' });
+    // Its line: the row the gear is on, read again until it shows its note.
+    // A vault with XMSS keys takes seconds to render in a debug build.
+    const lineOf = () => {
+      let line = [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === settingsOf(${JSON.stringify(label)}) && visible(b));
+      while (line && !line.querySelector('.note-tip')) line = line.parentElement;
+      return line;
+    };
+    const tip = await until(() => [...(lineOf()?.querySelectorAll('.note-tip') ?? [])].find((n) => n.getAttribute('aria-label') === t.partWay), 90000);
+    const line = lineOf();
+    if (!tip) {
+      gear?.scrollIntoView({ block: 'center' });
+      return 'no ' + t.partWay + ' note on its row; its notes: ' + [...(line?.querySelectorAll('.note-tip') ?? [])].map((n) => n.getAttribute('aria-label')).join(', ') + '; the row: ' + (gear?.closest('li, .compact-wallet')?.innerText.replace(/\\s+/g, ' ') ?? 'no row');
+    }
+    const send = line.querySelector('.wallet-send');
+    if (send && !send.disabled) return 'Send is enabled part way';
+    tip.scrollIntoView({ block: 'center' });
+    tip.focus();
+    tip.click();
+    await w(500);
+    return 'ok: ' + (tip.getAttribute('data-tip') ?? '');
+  `);
+  await closeAccountKind("Vector · MAYO-2", "vector-close-account-mayo2", ACCOUNT, false, "vector-mayo2-created", {
+    // Its Settings before: how many transactions, and the rent coming back.
+    before: async () => {
+      await shotSettings("vector-mayo2-new");
+      await resize(PHONE);
+      await shotSettings("vector-mayo2-new", true);
+      await resize(VIEW);
+    },
+    create: async (label) => {
+      const first = await createSteps(2);
+      console.log(`vector-close: ${label}: ${first}`);
+      await must("create part way", first === "ok 2" ? "ok" : first);
+      // The row and Settings, two of six landed.
+      const note = await rowNote(label);
+      console.log(`vector-close: ${label} part way: ${note}`);
+      if (!String(note).includes("4 of 6 steps left")) await must("part way note", note);
+      await shotPage(join(out, "vector-mayo2-row-partway.png"));
+      await resize(PHONE);
+      await must("part way note", (await rowNote(label)).startsWith("ok") ? "ok" : "no note at a phone's width");
+      await shotPage(join(out, "vector-mayo2-row-partway-phone.png"));
+      await resize(VIEW);
+      await run(`document.activeElement?.blur(); await w(200); return 1;`);
+      await must("settings", await openSettings(label));
+      const read = await readSettings();
+      const said = await run(`return document.querySelector('.wallet-dialog')?.innerText ?? ''`);
+      console.log(`vector-close: ${label} Settings part way: ${read}`);
+      if (!said.includes("4 of 6 steps left") || !read.includes("Initialize offered")) await must("part way settings", read);
+      await shotSettings("vector-mayo2-partway");
+      await resize(PHONE);
+      await shotSettings("vector-mayo2-partway", true);
+      await resize(VIEW);
+      // The same Initialize goes on from the chain: the third of six.
+      await must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
+      await shotReview("vector-mayo2-review-continue", VECTOR.createRow);
+      const rest = await createSteps(99);
+      console.log(`vector-close: ${label}: ${rest}`);
+      await must("create the rest", rest === "ok 4 last" ? "ok" : rest);
+    },
+  });
+  console.log("vector-close: vector-mayo2-new, vector-mayo2-review-create, vector-mayo2-row-partway, vector-mayo2-partway, vector-mayo2-review-continue, vector-mayo2-created, vector-mayo2-review-send, vector-close-account-mayo2 (with -phone)");
 };
 
 

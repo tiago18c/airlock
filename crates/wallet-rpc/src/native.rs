@@ -151,6 +151,53 @@ impl Backend {
             .map_err(client_error)
     }
 
+    /// The first `len` bytes of at most 100 accounts, in the order asked,
+    /// and how long each account's data is. `None` for one that does not
+    /// exist, and `Some(None)` for one whose length the node did not give.
+    pub async fn account_heads(
+        &self,
+        pubkeys: &[Pubkey],
+        len: usize,
+    ) -> Result<Vec<Option<Option<(RawAccount, usize)>>>, RpcError> {
+        let config = RpcAccountInfoConfig {
+            encoding: Some(UiAccountEncoding::Base64),
+            data_slice: Some(UiDataSliceConfig {
+                offset: 0,
+                length: len,
+            }),
+            commitment: Some(self.client.commitment()),
+            min_context_slot: None,
+        };
+        let answer = self
+            .client
+            .get_multiple_ui_accounts_with_config(pubkeys, config)
+            .await
+            .map_err(client_error)?;
+        Ok(answer
+            .value
+            .into_iter()
+            .map(|account| {
+                let account = account?;
+                let head = (|| {
+                    let whole = usize::try_from(account.space?).ok()?;
+                    let data = account.data.decode()?;
+                    let owner = account.owner.parse().ok()?;
+                    Some((
+                        RawAccount {
+                            lamports: account.lamports,
+                            data,
+                            owner,
+                            executable: account.executable,
+                            rent_epoch: account.rent_epoch,
+                        },
+                        whole,
+                    ))
+                })();
+                Some(head)
+            })
+            .collect())
+    }
+
     /// The balance of at most 100 accounts, in the order asked, without
     /// their data, and the slot the node answered at. `None` for one that
     /// does not exist. A `min_slot` above zero is one the node must have seen.

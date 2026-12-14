@@ -218,6 +218,8 @@ pub fn wrap_for_vector(
             .position(|other| other.account == wrap.account)
     });
 
+    refuse_compute(&used)?;
+
     let mut body = Vec::new();
     let mut passthroughs = 0u32;
     for (signers, run) in runs {
@@ -331,6 +333,39 @@ fn authorize(
     let message = advance_message(&instructions, &relay_payer, &nonces)?;
     name_message(&mut instructions, &message)?;
     Ok(instructions)
+}
+
+/// Refuse an advance whose signatures alone take more than a transaction
+/// may use, naming the schemes: the chain would stop it part way, after
+/// its fee was paid.
+fn refuse_compute(used: &[&VectorWrap]) -> Result<(), WrapError> {
+    let units: u32 = used.iter().map(|wrap| wrap.scheme.advance_cu()).sum();
+    if units <= MAX_CU_LIMIT {
+        return Ok(());
+    }
+    let mut counted: Vec<(SchemeId, usize)> = Vec::new();
+    for wrap in used {
+        match counted
+            .iter_mut()
+            .find(|(scheme, _)| *scheme == wrap.scheme)
+        {
+            Some((_, count)) => *count += 1,
+            None => counted.push((wrap.scheme, 1)),
+        }
+    }
+    let schemes: Vec<String> = counted
+        .into_iter()
+        .map(|(scheme, count)| match count {
+            1 => format!("one {}", scheme.label()),
+            _ => format!("{count} {}", scheme.label()),
+        })
+        .collect();
+    let schemes = match schemes.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    Err(WrapError::TooMuchCompute { schemes, units })
 }
 
 /// `base`, what the wrapped instructions take, plus each signature's and

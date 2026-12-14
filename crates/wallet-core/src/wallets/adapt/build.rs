@@ -978,7 +978,7 @@ fn vector_wrap<'a>(
             "{} has few XMSS leaves left, so only a move to a new key can be sent. Use Rotate key on its row, on the device that holds its key, and send that first.",
             vector.label
         )),
-        SchemeId::Xmss | SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+        SchemeId::Xmss | SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
     };
     // What the account's `Verify` names for it to hold next, as the verifier
     // reads it. An XMSS key that stays names itself at the leaf after the

@@ -47,6 +47,45 @@ fn stage(session: &Session, submission: &Submission) -> Stage {
     }
 }
 
+/// What a run of several transactions the Submit screen follows is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Run {
+    Cleanup,
+    Migrate,
+    /// The creation of a Vector account, in `of` transactions.
+    VectorCreate {
+        of: usize,
+    },
+}
+
+impl Run {
+    /// Whether a transaction follows step `step`, which landed.
+    fn has_next(self, step: usize) -> bool {
+        match self {
+            Self::Cleanup | Self::Migrate => true,
+            Self::VectorCreate { of } => step < of,
+        }
+    }
+
+    /// What it means that step `step` landed.
+    fn landed(self, step: usize) -> String {
+        match self {
+            Self::Cleanup => format!(
+                "Step {step} of burning and closing token accounts. The next step reads the chain again first."
+            ),
+            Self::Migrate => {
+                format!("Step {step} of moving this wallet. The next step reads the chain again first.")
+            }
+            Self::VectorCreate { of } if step < of => format!(
+                "Transaction {step} of the {of} that create this Vector account. The next one reads the chain again first."
+            ),
+            Self::VectorCreate { of } => format!(
+                "That was the last of the {of} transactions that create this Vector account. It can sign now."
+            ),
+        }
+    }
+}
+
 #[component]
 pub(in crate::ui) fn SubmitProgress() -> Element {
     let session = use_context::<Session>();
@@ -66,13 +105,20 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
         form.clear();
         session.open_in_history(signature);
     };
-    // A step of a token cleanup or a move: the next one follows from here.
+    // A step of a token cleanup, a move or the creation of a Vector
+    // account: the next one follows from here.
     let run_step = crate::actions::cleanup::step_on_screen(&session)
-        .map(|step| (step, "burning and closing token accounts", false))
+        .map(|step| (step, Run::Cleanup))
         .or_else(|| {
-            crate::actions::migrate::step_on_screen(&session)
-                .map(|step| (step, "moving this wallet", true))
+            crate::actions::migrate::step_on_screen(&session).map(|step| (step, Run::Migrate))
+        })
+        .or_else(|| {
+            crate::actions::vector_create::step_on_screen(&session)
+                .map(|(step, of)| (step, Run::VectorCreate { of }))
         });
+    // The last transaction of a creation leaves nothing to follow.
+    let has_next = run_step.is_some_and(|(step, run)| run.has_next(step));
+    let mut next_error = use_signal(|| None::<String>);
     // A vote, an execution or a close made in a multisig's Proposals: the
     // way back there, for the next one.
     let proposals = (form.proposals)();
@@ -93,13 +139,20 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
         spawn(crate::actions::squads::refresh_after_landing(session, keys));
     }));
     let next_step = move |_| {
-        let moving = run_step.is_some_and(|(_, _, moving)| moving);
+        let Some((_, run)) = run_step else {
+            return;
+        };
         continuing.set(true);
+        next_error.set(None);
         spawn(async move {
-            if moving {
-                crate::actions::migrate::next(session).await;
-            } else {
-                crate::actions::cleanup::next(session).await;
+            match run {
+                Run::Migrate => crate::actions::migrate::next(session).await,
+                Run::Cleanup => crate::actions::cleanup::next(session).await,
+                Run::VectorCreate { .. } => {
+                    if let Err(err) = crate::actions::vector_create::next(session).await {
+                        next_error.set(Some(err));
+                    }
+                }
             }
             continuing.set(false);
         });
@@ -132,17 +185,18 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
                             span { class: "submit-mark ok", Icon { glyph: Glyph::Check } }
                             p { class: "submit-title", "It landed." }
                             code { class: "mono submit-sig", "{signature}" }
-                            if let Some((step, what, _)) = run_step {
-                                p { class: "hint",
-                                    "Step {step} of {what}. The next step reads the chain again first."
-                                }
+                            if let Some((step, run)) = run_step {
+                                p { class: "hint", "{run.landed(step)}" }
+                            }
+                            if let Some(err) = next_error() {
+                                p { class: "error", role: "alert", "{err}" }
                             }
                             div { class: "btn-row",
                                 button { class: "ghost",
                                     onclick: move |_| form.clear(),
                                     "Clear"
                                 }
-                                button { class: if run_step.is_some() || proposals.is_some() { "" } else { "primary" },
+                                button { class: if has_next || proposals.is_some() { "" } else { "primary" },
                                     onclick: move |_| view(signature),
                                     "View transaction"
                                 }
@@ -156,7 +210,7 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
                                         "Back to proposals"
                                     }
                                 }
-                                if run_step.is_some() {
+                                if has_next && next_error().is_none() {
                                     button { class: "primary",
                                         disabled: continuing(),
                                         onclick: next_step,

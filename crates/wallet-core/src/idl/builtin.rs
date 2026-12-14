@@ -59,6 +59,8 @@ const VECTOR_MLDSA44_VERIFIER_ID: Pubkey =
     solana_pubkey::pubkey!("6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh");
 const VECTOR_XMSS_VERIFIER_ID: Pubkey =
     solana_pubkey::pubkey!("8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp");
+const VECTOR_MAYO2_VERIFIER_ID: Pubkey =
+    solana_pubkey::pubkey!("FcSXVKRrNtx9VNKjUrk8JtFxLQGwqSnTFT74KTiEUAPq");
 
 /// What an embedded file was made from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,7 +183,7 @@ const UNCHANGED: &str = "None: the file is the one the program publishes.";
 /// In this order on a tie between two files carrying the same additional
 /// program: the earlier file's entry is read. Files of the IDL pack come
 /// after these.
-pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
+pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
     BuiltinIdl {
         program_id: SYSTEM_PROGRAM_ID,
         name: "system",
@@ -281,7 +283,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
                   and the instructions sysvar has its address as a default. Display nodes \
                   added by hand.",
     },
-    // Vector and its four verifiers publish their IDLs in their
+    // Vector and four of its verifiers publish their IDLs in their
     // program-metadata accounts on devnet, written for the builds deployed
     // on 2026-12-14 (github.com/tiago18c/vector at 01b3bc8 and each
     // verifier's own repository). These files are those bytes.
@@ -342,6 +344,21 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
             "adf9121682fc57115a366fc5c79f53d2816514229754eb8dbdb0b4911682457c",
+        ),
+        changes: UNCHANGED,
+    },
+    // The MAYO-2 verifier publishes its IDL the same way, for its build of
+    // github.com/tiago18c/vector-mayo2 at d8ff37c, deployed on 2026-12-14.
+    // The bytes are its repository's `idl.json`, unchanged.
+    BuiltinIdl {
+        program_id: VECTOR_MAYO2_VERIFIER_ID,
+        name: "vectorMayo2",
+        json: include_str!("../../idls/vector-mayo2.json"),
+        networks: DEVNET,
+        source: on_chain(
+            IdlNetwork::Devnet,
+            IdlOrigin::ProgramMetadata,
+            "047b719005ac10d92014d71155bef566ee6b9c94b88793eb6b73f0f1223872a2",
         ),
         changes: UNCHANGED,
     },
@@ -489,6 +506,7 @@ mod tests {
             (VECTOR_FALCON512_VERIFIER_ID, SchemeId::Falcon512),
             (VECTOR_MLDSA44_VERIFIER_ID, SchemeId::MlDsa44),
             (VECTOR_XMSS_VERIFIER_ID, SchemeId::Xmss),
+            (VECTOR_MAYO2_VERIFIER_ID, SchemeId::Mayo2),
         ] {
             assert_eq!(id, scheme.verifier());
         }

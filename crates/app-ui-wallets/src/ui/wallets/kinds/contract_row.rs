@@ -92,7 +92,13 @@ pub fn ContractWalletRow(
         && vector_account
             .zip(reads)
             .is_some_and(|(account, reads)| reads.unusable(&account));
-    let not_set_up = NotSetUp::of(uninitialized, moved, unusable, wants_nonce);
+    // An account that takes several transactions to create, part way.
+    let steps = vector_account
+        .zip(reads)
+        .and_then(|(account, reads)| reads.steps_left(&account))
+        .filter(|_| is_vector);
+    let not_set_up =
+        NotSetUp::of(uninitialized, moved, unusable, wants_nonce).map(|not| not.part_way(steps));
     let cannot_send = not_set_up.map(NotSetUp::cannot_send);
     let lamports = lamports.filter(|_| not_set_up.is_none());
     let send_title = "Send SOL or a token from this wallet. Sign rebuilds the transfer around it.";
@@ -245,6 +251,9 @@ pub fn ContractWalletRow(
 pub(in crate::ui) enum NotSetUp {
     /// A Vector wallet whose account is not initialized on this cluster.
     VectorAccount,
+    /// A Vector wallet whose account takes several transactions to create,
+    /// `left` of the `of` still to come.
+    VectorPartly { left: usize, of: usize },
     /// A Vector wallet whose account the program's `Migrate` moved to
     /// another scheme or key, which the wallet does not hold. No step of the
     /// wallet's brings it back.
@@ -280,10 +289,19 @@ impl NotSetUp {
         }
     }
 
+    /// A Vector account `steps` says is part way created, `(left, of)`.
+    pub(in crate::ui) fn part_way(self, steps: Option<(usize, usize)>) -> Self {
+        match (self, steps) {
+            (Self::VectorAccount, Some((left, of))) => Self::VectorPartly { left, of },
+            _ => self,
+        }
+    }
+
     /// The note's name, for a screen reader.
     pub(in crate::ui) fn label(self) -> &'static str {
         match self {
             Self::VectorAccount => "Not initialized on this cluster",
+            Self::VectorPartly { .. } => "Part way created",
             Self::VectorMoved => "Moved to another key",
             Self::VectorUnusable => "Account cannot be used",
             Self::SignerNonce => "No nonce account yet",
@@ -294,25 +312,28 @@ impl NotSetUp {
     #[cfg(test)]
     fn has_step(self) -> bool {
         match self {
-            Self::VectorAccount | Self::SignerNonce => true,
+            Self::VectorAccount | Self::VectorPartly { .. } | Self::SignerNonce => true,
             Self::VectorMoved | Self::VectorUnusable => false,
         }
     }
 
     /// The note: what is missing, and where to make it, or why nothing can.
-    pub(in crate::ui) fn note(self) -> &'static str {
+    pub(in crate::ui) fn note(self) -> String {
         match self {
             Self::VectorAccount => {
-                "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then. Initialize it in this wallet's settings."
+                "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then. Initialize it in this wallet's settings.".into()
             }
+            Self::VectorPartly { left, of } => format!(
+                "Part way created on this cluster: {left} of {of} steps left. It can already receive SOL and tokens, and keeps what it holds. It cannot send until every step has landed. Initialize goes on from there in this wallet's settings."
+            ),
             Self::VectorMoved => {
-                "Its account now uses another scheme or key, which this wallet does not hold: it was moved on chain. This wallet can no longer act for it, and what its address holds moves only with that key."
+                "Its account now uses another scheme or key, which this wallet does not hold: it was moved on chain. This wallet can no longer act for it, and what its address holds moves only with that key.".into()
             }
             Self::VectorUnusable => {
-                "The account at its address is not one this wallet can use, and Initialize cannot make it one. This wallet can no longer act for it on this cluster."
+                "The account at its address is not one this wallet can use, and Initialize cannot make it one. This wallet can no longer act for it on this cluster.".into()
             }
             Self::SignerNonce => {
-                "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings."
+                "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings.".into()
             }
         }
     }
@@ -322,6 +343,9 @@ impl NotSetUp {
         match self {
             Self::VectorAccount => {
                 "This Vector wallet cannot send until its account is initialized on this cluster. Initialize it in this wallet's settings."
+            }
+            Self::VectorPartly { .. } => {
+                "This Vector wallet cannot send until every step that creates its account has landed. Initialize goes on in this wallet's settings."
             }
             Self::VectorMoved => {
                 "This Vector wallet cannot send: its account now uses another scheme or key, which this wallet does not hold."
@@ -387,8 +411,27 @@ mod tests {
             NotSetUp::of(false, false, false, true),
             Some(NotSetUp::SignerNonce)
         );
+        // Part way: only an account that is not initialized is.
+        let steps = Some((4, 6));
+        assert_eq!(
+            NotSetUp::VectorAccount.part_way(steps),
+            NotSetUp::VectorPartly { left: 4, of: 6 }
+        );
+        assert_eq!(
+            NotSetUp::VectorAccount.part_way(None),
+            NotSetUp::VectorAccount
+        );
+        assert_eq!(NotSetUp::VectorMoved.part_way(steps), NotSetUp::VectorMoved);
+        assert_eq!(
+            NotSetUp::VectorUnusable.part_way(steps),
+            NotSetUp::VectorUnusable
+        );
+        assert!(NotSetUp::VectorPartly { left: 4, of: 6 }
+            .note()
+            .contains("4 of 6 steps left"));
         for state in [
             NotSetUp::VectorAccount,
+            NotSetUp::VectorPartly { left: 4, of: 6 },
             NotSetUp::VectorMoved,
             NotSetUp::VectorUnusable,
             NotSetUp::SignerNonce,

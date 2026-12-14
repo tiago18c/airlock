@@ -635,11 +635,13 @@ fn an_added_key_leaves_the_plus_and_offers_its_vector_wallet_while_vector_is_on(
             (Addable::Wallet(SeedKind::Key), false),
             (Addable::Key(SchemeId::MlDsa44), false),
             (Addable::Key(SchemeId::Xmss), false),
+            (Addable::Key(SchemeId::Mayo2), false),
             (Addable::Wallet(SeedKind::Signer), false),
         ]
     );
     assert_eq!(Addable::Wallet(SeedKind::Key).label(), "Ed25519");
     assert_eq!(Addable::Key(SchemeId::Xmss).label(), "XMSS");
+    assert_eq!(Addable::Key(SchemeId::Mayo2).label(), "MAYO-2");
     let on = number.to_add(true);
     assert!(on.contains(&(Addable::Wallet(falcon), false)));
     assert!(!on.contains(&(

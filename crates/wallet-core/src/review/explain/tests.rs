@@ -539,6 +539,38 @@ fn vector_wrapped(
     decode_v1_transaction(&built.wire).unwrap()
 }
 
+/// A MAYO-2 account's `Verify` reads as its verifier's IDL has it, as every
+/// other scheme's: "Verify", with the account, the message and the 239-byte
+/// signature as fields, and the `Advance` after it lists the account.
+#[test]
+fn a_mayo2_verify_reads_as_its_verifiers_idl() {
+    use crate::wallets::vector::{address, new_held_key, SchemeId, PROGRAM_ID};
+
+    let (key, _) = new_held_key(SchemeId::Mayo2);
+    let account = address(&PROGRAM_ID, SchemeId::Mayo2, &key).unwrap();
+    let wallet = crate::wallets::vector::system_pda(&account);
+    let tx = vector_wrapped(
+        pk(1),
+        SchemeId::Mayo2,
+        &key,
+        &[],
+        10_000,
+        &[transfer(&wallet, &pk(2), 1_000)],
+    );
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let explained = explain_transaction(&store, &tx);
+    assert_eq!(
+        explained.instructions[0].program_id,
+        SchemeId::Mayo2.verifier()
+    );
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    assert_eq!(verify.intent, "Verify");
+    assert_eq!(verify.fields.len(), 3, "{:?}", verify.fields);
+    assert_eq!(field(verify, "Vector"), account.to_string());
+    let advance = explained.instructions[1].idl.as_ref().unwrap();
+    assert_eq!(field(advance, "Signers #1"), account.to_string());
+}
+
 /// A Vector wrap opens its Passthrough from its bytes alone, pasted or
 /// scanned with no note; what it carries reads the same as explaining those
 /// instructions on their own. The account's `Verify` comes first, then the
@@ -3122,7 +3154,7 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
         let next_key = match scheme {
             SchemeId::Xmss => Some(xmss_keep(&key, 0).unwrap()),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         let wrap = VectorWrap {
             account,

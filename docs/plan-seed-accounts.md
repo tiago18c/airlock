@@ -12,7 +12,7 @@ Background: [signing.md](signing.md#recovery-phrases-xmss) for how keys are made
 | --- | --- | --- |
 | Account | One recovery phrase with its passphrase, kept once in the vault | `SeedRecord`, `SeedId` (the code says *seed*, since *account* already means an on-chain account) |
 | Sub-account | A number `n` from 1 up under an account, with at most one key per scheme. Number 0 is the account itself, not a sub-account | `SubAccount`, `sub: u32` (0 for the account's own keys) |
-| Key | A number's public key of one scheme: Ed25519 from the start, ML-DSA-44, Falcon-512 and XMSS each once it is added (D16). A key is no wallet. A key that is not Ed25519 is shown as the SHA-256 of its public key (D19) | `SubAccount.ed25519`, `SubAccount.keys` |
+| Key | A number's public key of one scheme: Ed25519 from the start, ML-DSA-44, Falcon-512, XMSS and (since 2026-12-14) MAYO-2 each once it is added (D16). A key is no wallet. A key that is not Ed25519 is shown as the SHA-256 of its public key (D19) | `SubAccount.ed25519`, `SubAccount.keys` |
 | Kind | A wallet an account or a sub-account can have: its Ed25519 key's own wallet (chip "Ed25519", D20), that key's programmatic signer, or the Vector wallet of one of its keys | `SeedKind` |
 | Standalone wallet | A wallet with no account, as all are today | a record with `source: None` |
 | Default wallet | The kind that acts, and whose address is given, when an account or a sub-account is chosen. Always the default of its key (D27) | `SubAccount.default` |
@@ -48,7 +48,8 @@ words + passphrase
             ├─ HMAC-SHA512("ed25519 seed", seed)     ─ m/44'/501'/n'/0'  → Ed25519 key of sub-account n
             ├─ HMAC-SHA512("ML-DSA-44 seed", seed)   ─ m/n'/0'/0'        → SLIP-0174 key seed → ML-DSA-44
             ├─ HMAC-SHA512("Falcon-512 seed", seed)  ─ m/n'/0'/0'        → SLIP-0174 key seed → Falcon-512
-            └─ HMAC-SHA512("Vector XMSS seed", seed) ─ m/n'/0'/k'        → SLIP-0174 key seed → XMSS key k
+            ├─ HMAC-SHA512("Vector XMSS seed", seed) ─ m/n'/0'/k'        → SLIP-0174 key seed → XMSS key k
+            └─ HMAC-SHA512("MAYO-2 seed", seed)      ─ m/n'/0'/0'        → the same step, 24 bytes → MAYO-2 (Airlock's own, 2026-12-14)
 ```
 
 The 64-byte seed is the one value every scheme starts from, so it is the intermediate hash an account can keep in place of the words and the passphrase. It is as good as the words for every key above, so it is no weaker a secret to steal. What keeping it buys: the words and the passphrase are not at rest, and a stolen vault gives nothing about the same words under another passphrase. What it costs: the words cannot be shown again, and a backup is checked only by typing it in and comparing the account's mark.
@@ -113,7 +114,7 @@ pub struct VaultData { /* wallets, selected */ pub seeds: Vec<SeedRecord> }
 | Key | Ed25519 at `m/44'/501'/n'/0'` | `Keypair { secret_seed, pubkey }` |
 | Signer | The Key's, as authority | `programmatic(label, authority, Some(key wallet))`. Adds the Key first when it is not there |
 | Vector · Ed25519 | The Key's | `vector(.., Authority::Wallet { key wallet })`. Adds the Key first |
-| Vector · ML-DSA-44, Falcon-512 | `tree_key(seed, scheme, n, 0)` | `vector(.., Authority::Held { secret, next_leaf: 0 })`, `phrase: None` |
+| Vector · ML-DSA-44, Falcon-512, MAYO-2 | `tree_key(seed, scheme, n, 0)` | `vector(.., Authority::Held { secret, next_leaf: 0 })`, `phrase: None` |
 | Vector · XMSS | `tree_key(seed, Xmss, n, k)` | `Held`, and `phrase: Some(KeyPhrase { words: empty, index: k, restored })` |
 
 Which kind a record is follows from its `WalletKind` (`WalletRecord::seed_kind`). That is the tag: no free-text tag is used, and `tags` stays the user's.

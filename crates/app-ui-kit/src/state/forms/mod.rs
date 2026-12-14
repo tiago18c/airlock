@@ -11,6 +11,7 @@ mod migrate;
 mod send;
 mod sign;
 mod stake;
+mod vector_create;
 mod wallet;
 
 pub use build::*;
@@ -20,6 +21,7 @@ pub use migrate::*;
 pub use send::*;
 pub use sign::*;
 pub use stake::*;
+pub use vector_create::*;
 pub use wallet::*;
 
 #[derive(Clone, Copy)]
@@ -85,6 +87,7 @@ pub struct Forms {
     pub send: SendForm,
     pub cleanup: CleanupForm,
     pub migrate: MigrateForm,
+    pub vector_create: VectorCreateForm,
     pub program: ProgramForm,
     pub history: HistoryForm,
 }
@@ -197,6 +200,9 @@ pub fn use_forms() -> Forms {
             run: use_signal(|| None),
             notice: use_signal(|| None),
             finished: use_signal(|| None),
+        },
+        vector_create: VectorCreateForm {
+            run: use_signal(|| None),
         },
         program: ProgramForm {
             selected: use_signal(|| None::<Pubkey>),

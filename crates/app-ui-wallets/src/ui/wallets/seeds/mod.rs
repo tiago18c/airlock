@@ -256,7 +256,7 @@ impl NumberView {
                     .collect();
                 let public = match scheme {
                     SchemeId::Ed25519 => None,
-                    SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
+                    SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
                         self.key(scheme).map(<[u8]>::to_vec)
                     }
                 };
@@ -380,7 +380,7 @@ impl NumberView {
                 SeedKind::Signer => true,
                 SeedKind::Vector { scheme } => match scheme {
                     SchemeId::Ed25519 => true,
-                    SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
+                    SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
                         self.key(scheme).is_some()
                     }
                 },
@@ -744,6 +744,7 @@ fn kind_rank(kind: SeedKind) -> u8 {
             SchemeId::MlDsa44 => 3,
             SchemeId::Falcon512 => 4,
             SchemeId::Xmss => 5,
+            SchemeId::Mayo2 => 6,
         },
     }
 }

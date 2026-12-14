@@ -264,6 +264,57 @@ fn two_mldsa44_signatures_do_not_fit_in_a_v1_transaction() {
 }
 
 #[test]
+fn signers_whose_signatures_take_more_than_a_transaction_may_are_refused_by_name() {
+    let wrap = |scheme: SchemeId| {
+        let (key, _) = crate::wallets::vector::new_held_key(scheme);
+        VectorWrap {
+            account: address(&PROGRAM_ID, scheme, &key).unwrap(),
+            scheme,
+            key,
+            nonce: NONCE,
+            next_key: None,
+        }
+    };
+    let wraps = [
+        wrap(SchemeId::Mayo2),
+        wrap(SchemeId::Falcon512),
+        wrap(SchemeId::Mayo2),
+        wrap(SchemeId::Falcon512),
+    ];
+    let site = |wraps: &[VectorWrap]| {
+        decoded(
+            pk(1),
+            wraps
+                .iter()
+                .enumerate()
+                .map(|(n, wrap)| transfer(wrap.address(), pk(5), n as u64 + 1))
+                .collect(),
+        )
+    };
+    // 2 × 515,000 + 2 × 216,000 = 1,462,000: over the limit.
+    let err = wrap_for_vector(&site(&wraps), &wraps, pk(1), blockhash(2), 1_000).unwrap_err();
+    assert_eq!(
+        err,
+        WrapError::TooMuchCompute {
+            schemes: "2 MAYO-2 and 2 Falcon-512".into(),
+            units: 1_462_000
+        }
+    );
+    let message = err.to_string();
+    assert!(
+        message.contains("1,462,000") && message.contains("1,400,000"),
+        "{message}"
+    );
+    // One fewer fits the limit, and is not refused for it.
+    let fewer = &wraps[..3];
+    let err = wrap_for_vector(&site(fewer), fewer, pk(1), blockhash(2), 1_000).err();
+    assert!(
+        !matches!(err, Some(WrapError::TooMuchCompute { .. })),
+        "{err:?}"
+    );
+}
+
+#[test]
 fn a_signature_goes_where_its_verify_says_whatever_the_context() {
     use crate::wallets::vector::{advance, xmss_next_key, AdvanceEntry};
     let ed = [7u8; 32];

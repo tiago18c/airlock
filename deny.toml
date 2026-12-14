@@ -106,7 +106,11 @@ allow-git = [
     "https://github.com/tiago18c/vector-falcon512",
     "https://github.com/tiago18c/vector-mldsa44",
     "https://github.com/tiago18c/vector-xmss",
+    "https://github.com/tiago18c/vector-mayo2",
     # solana-ml-dsa 0.2, which the ML-DSA-44 verifier links and crates.io
     # does not have yet: the root `[patch.crates-io]` takes it from here.
     "https://github.com/blueshift-gg/solana-ml-dsa",
+    # solana-mayo2 at the revision the MAYO-2 verifier links: crates.io's
+    # 0.0.1 lacks `prepare_range_into`. The root `[patch.crates-io]` again.
+    "https://github.com/blueshift-gg/solana-mayo2",
 ]

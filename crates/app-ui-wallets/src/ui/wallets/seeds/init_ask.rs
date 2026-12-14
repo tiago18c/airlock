@@ -108,7 +108,7 @@ fn spends(scheme: SchemeId) -> String {
         SchemeId::Xmss => {
             "The XMSS key signs nothing for it, so it uses none of its leaves.".into()
         }
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
             format!("The {} key signs nothing for it.", scheme.label())
         }
     }
@@ -200,10 +200,16 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
         SeedKind::Vector { scheme } => (
             format!("Initialize {name}?"),
             "This Vector wallet can receive now, but cannot send until its account is initialized on chain.".to_string(),
-            format!(
-                "Its fee payer pays the fee and the account's rent. {} You review and sign it first.",
-                spends(scheme)
-            ),
+            match scheme.initialize_transactions(None).len() {
+                1 => format!(
+                    "Its fee payer pays the fee and the account's rent. {} You review and sign it first.",
+                    spends(scheme)
+                ),
+                of => format!(
+                    "Its account is created by {of} transactions, one after another. Its fee payer pays their fees and the account's rent, which comes back when the wallet is closed. {} You review and sign each first.",
+                    spends(scheme)
+                ),
+            },
             "Initialize",
         ),
         // Never asked about: `init_answer` leaves it.

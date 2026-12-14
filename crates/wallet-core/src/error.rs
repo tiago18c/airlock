@@ -175,7 +175,7 @@ pub enum VectorError {
     BadKeyLen { scheme: &'static str, found: usize },
     /// The program's `Migrate` moved the account to a key this wallet does
     /// not hold: of another scheme, or (`was` and `now` the same) another
-    /// key of its own, which an Ed25519, Falcon-512 or ML-DSA-44 account
+    /// key of its own, which an Ed25519, Falcon-512, ML-DSA-44 or MAYO-2 account
     /// never takes otherwise. Finished or not, the wallet can no longer act
     /// for it.
     #[error("{}", moved_words(.was, .article, .now))]
