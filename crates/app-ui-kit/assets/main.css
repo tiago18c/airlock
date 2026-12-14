@@ -4166,13 +4166,34 @@ textarea.editor-input:focus { box-shadow: none; }
 }
 
 /* ---------- Wallets: one list, accounts and their sub-accounts ---------- */
-/* The Wallets screen is one list. An account is a heading line (its name,
-   the "seed" chip and its mark) over its wallets, nested on a rail; each
-   sub-account is a quieter line nested once more. The rail is the only
-   indent, and a narrow one, so a phone keeps its addresses whole. */
+/* The Wallets screen is one list of cards. An account is one card: its
+   header (a chevron that collapses it, its name, the "seed" chip, its mark,
+   its + and its menu), its wallets as compact rows, then each sub-account
+   as a card of its own inside it. A key with the wallets it controls is one
+   card the same way. A card inside a card is indented only by its padding,
+   so a phone keeps its addresses on screen. */
 .wallet-filter { margin-top: calc(-1 * var(--space-1)); }
 .wallet-list { gap: var(--space-3); }
-.seed-entry { display: grid; gap: var(--space-2); min-width: 0; }
+/* A list shorter than its pane keeps its rows at their own height. */
+.wallet-list { align-content: start; }
+/* A card and its list are columns: WebKitGTK measured a grid row of one at
+   the height its header would have a letter wide. */
+.seed-card, .seed-body { display: flex; flex-direction: column; }
+.seed-card {
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.seed-card.collapsed { padding-bottom: var(--space-3); }
+/* A sub-account's card sits on its account's, a step back. */
+.seed-card .seed-card {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  background: var(--surface-2);
+}
+.seed-card .seed-card.collapsed { padding-bottom: var(--space-2); }
 .seed-head, .seed-sub-head {
   display: flex;
   align-items: center;
@@ -4191,56 +4212,78 @@ textarea.editor-input:focus { box-shadow: none; }
   margin: 0;
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .seed-mark { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-3); }
-.seed-head > .wallet-side, .seed-sub-head > .wallet-side { margin-left: auto; flex-wrap: nowrap; }
+.seed-head > .wallet-side, .seed-sub-head > .wallet-side { margin-left: auto; flex-wrap: nowrap; align-self: flex-start; }
 .seed-note { margin: 0; }
-.seed-nest {
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border);
-  margin-left: var(--space-1);
-}
-.seed-sub { display: grid; gap: var(--space-2); min-width: 0; }
+/* The chevron turns down while the card is open. */
+.seed-fold { flex: none; align-self: flex-start; color: var(--text-2); }
+.seed-fold .icon { transition: transform var(--fast) var(--ease); }
+.seed-fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.seed-body { gap: var(--space-2); min-width: 0; }
 .seed-sub-head { min-height: 28px; font-size: var(--text-md); font-weight: var(--weight-medium); }
-.seed-sub-name { min-width: 0; overflow-wrap: anywhere; }
+.seed-sub-name { min-width: 0; overflow-wrap: break-word; }
 .seed-num { font-variant-numeric: tabular-nums; font-weight: var(--weight-semibold); }
-/* The kinds not added: one quiet line, dashed as an empty state is, each
-   kind with what the chain has there and its small Add. */
-.seed-kinds {
+/* The +: a menu of the kinds not added, each with what the chain has there. */
+.seed-add-menu .pane-menu-list { min-width: 18rem; }
+.add-kind .add-kind-name { flex: none; }
+.add-kind .add-kind-status, .add-kind .chip { margin-left: auto; }
+.add-kind-status { color: var(--text-3); font-size: var(--text-sm); font-weight: var(--weight-regular); }
+.add-kind:disabled { color: var(--text-3); cursor: default; }
+.more-item.add-kind .add-kind-status, .more-item.add-kind .chip { margin-left: auto; }
+/* A wallet on an account's card: one line of its kind, its address, its
+   balance and its buttons. Where the line is too narrow the balance and
+   the buttons drop under the address, at the right. */
+.wallet-row.wallet-compact { padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); }
+.seed-card .seed-card .wallet-compact { background: var(--surface); }
+.compact-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border: 1px dashed var(--border-control);
-  border-radius: var(--radius-lg);
-  color: var(--text-2);
-  font-size: var(--text-md);
+  gap: var(--space-1) var(--space-3);
   min-width: 0;
 }
-.seed-kinds-title { color: var(--text-3); font-size: var(--text-sm); }
-.seed-kind-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.compact-id {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
   min-width: 0;
+  flex: 1 1 18rem;
 }
-.seed-kind { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
-.seed-kind-name { color: var(--text); font-weight: var(--weight-medium); }
-.seed-kind-status { color: var(--text-3); font-size: var(--text-sm); }
-.seed-kinds-note { flex-basis: 100%; margin: 0; }
-.seed-default-list, .seed-remove-choice { display: grid; gap: var(--space-2); }
-.seed-default-list .muted { margin-left: auto; font-size: var(--text-sm); }
+.compact-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+.compact-tags > .chip.kind { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact-id > .addr-full { min-width: 0; }
+.compact-id > .addr-full code { overflow-wrap: anywhere; }
+.compact-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-left: auto;
+}
+.compact-end > .wallet-side { flex-wrap: nowrap; }
+/* A key's card holds the wallets it controls, under its head. */
+.wallet-group > .seed-body { margin-top: var(--space-1); }
+.wallet-group > .seed-body > .wallet-row { background: var(--surface-2); }
 .seed-head .pane-menu-item.danger,
 .seed-head .pane-menu-item.danger .icon { color: var(--danger-text); }
+/* A note too long for its row, as an icon with a tip: see NoteTip. */
+.note-tip { display: inline-grid; place-items: center; margin-left: 0; border: 1px solid transparent; }
+.note-tip .icon { width: 14px; height: 14px; }
+.note-tip.info { color: var(--info-text); background: var(--info-soft); border-color: var(--info-line); }
+.note-tip.warn { color: var(--warn-text); background: var(--warn-soft); border-color: var(--warn-line); }
+.help.tip.open::after { display: block; opacity: 1; }
+.vector-init-row { align-items: center; gap: var(--space-2); }
+/* On a phone a note's tip spans its row or its card's header, not the few
+   chips beside it. */
+.app.phone .compact-tags:has(> .help.tip), .app.phone .seed-title:has(> .help.tip) { position: static; }
+.app.phone .wallet-compact, .app.phone .seed-head { position: relative; }
 @media (max-width: 639px) {
-  .seed-nest { padding-left: var(--space-2); margin-left: 0; }
-  .seed-kinds { padding: var(--space-2); }
-  .seed-kind-list { gap: var(--space-2) var(--space-3); }
+  .seed-card { padding: var(--space-3); }
+  .seed-card .seed-card { padding: var(--space-2); }
+  .wallet-row.wallet-compact { padding: var(--space-2); }
+  .compact-id { flex-basis: 100%; }
 }
 /* ---------- end Wallets: one list ---------- */
 @media (max-width: 639px) {

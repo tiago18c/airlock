@@ -1,12 +1,12 @@
-//! An account's entry: its row with its menu, its wallets at number 0, and
-//! each sub-account nested under it.
+//! An account's card: its header with its menu and its +, its wallets at
+//! number 0, and each sub-account as a card of its own inside it.
 
 use super::dialogs::{DefaultModal, NameModal, RemoveSeedModal};
-use super::number::NumberItems;
+use super::number::{AddMenu, NumberItems, NumberWork};
 use super::*;
 use crate::ui::wallets::kinds::SeedKeysExportModal;
 
-/// One account and everything made from it.
+/// One account and everything made from it, as one card.
 #[component]
 pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId>) -> Element {
     let session = use_context::<Session>();
@@ -111,9 +111,15 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
         }
     };
 
+    let fold = fold_key(seed, None);
+    let collapsed = is_collapsed(&fold);
+    let current_title = account.current_title(current, collapsed);
+
     rsx! {
-        li { class: "seed-entry",
+        li { class: if collapsed { "seed-entry seed-card collapsed" } else { "seed-entry seed-card" },
+            aria_label: "{label}",
             div { class: "seed-head",
+                FoldButton { fold, name: label.clone() }
                 div { class: "seed-title",
                     h3 { class: "seed-name", "{label}" }
                     span { class: "chip kind", "seed" }
@@ -121,34 +127,46 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
                         title: "What names this account's recovery phrase. The same words typed in again show the same.",
                         "{mark}"
                     }
+                    if let Some(title) = current_title {
+                        CardCurrentChip { title }
+                    }
+                    if !locked && !held {
+                        crate::ui::NoteTip {
+                            label: "Its recovery phrase is on another device",
+                            text: "Its recovery phrase is on another device. Wallets are added to it there, and their public keys brought here.",
+                        }
+                    }
                 }
                 if !locked {
                     div { class: "btn-row wallet-side",
+                        if let Some(own) = own.clone() {
+                            AddMenu { seed, account_label: label.clone(), number: own, held }
+                        }
                         RowMenu { title: label.clone(), items }
                     }
                 }
             }
-            if !locked && !held {
-                p { class: "note seed-note", "Its recovery phrase is on another device. Wallets are added to it there, and their public keys brought here." }
-            }
             if adding_sub {
-                p { class: "muted seed-note", "Adding a sub-account…" }
+                p { class: "muted seed-note", role: "status", "Adding a sub-account…" }
             }
             if let Some(error) = error {
-                p { class: "error seed-note", "{error}" }
+                p { class: "error seed-note", role: "alert", "{error}" }
             }
-            ul { class: "tree seed-nest",
+            NumberWork { seed, index: 0 }
+            ul { class: "tree seed-body",
                 if let Some(own) = own.clone() {
-                    NumberItems { seed, account_label: label.clone(), number: own, held, current }
+                    NumberItems { number: own, collapsed }
                 }
-                for number in subs {
-                    SubAccountItem {
-                        key: "{number.index}",
-                        seed,
-                        account_label: label.clone(),
-                        number,
-                        held,
-                        current,
+                if !collapsed {
+                    for number in subs {
+                        SubAccountItem {
+                            key: "{number.index}",
+                            seed,
+                            account_label: label.clone(),
+                            number,
+                            held,
+                            current,
+                        }
                     }
                 }
             }
@@ -174,7 +192,8 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
     }
 }
 
-/// A sub-account: its row, "1 · Payroll", then its wallets nested once more.
+/// A sub-account: a card inside its account's, headed "1 · Payroll", with
+/// its wallets inside.
 #[component]
 fn SubAccountItem(
     seed: SeedId,
@@ -230,27 +249,41 @@ fn SubAccountItem(
             }
         }
     };
+    let fold = fold_key(seed, Some(index));
+    let collapsed = is_collapsed(&fold);
+    let current_title = number.current_title(current);
     rsx! {
-        li { class: "seed-sub",
+        li { class: if collapsed { "seed-sub seed-card collapsed" } else { "seed-sub seed-card" },
+            aria_label: "Sub-account {index}",
             div { class: "seed-sub-head",
-                span { class: "seed-sub-name",
-                    span { class: "seed-num", "{index}" }
-                    span { " · " }
-                    if let Some(name) = name.clone() {
-                        span { "{name}" }
-                    } else {
-                        span { class: "muted", "Sub-account" }
+                FoldButton { fold, name: format!("sub-account {index}") }
+                div { class: "seed-title",
+                    span { class: "seed-sub-name",
+                        span { class: "seed-num", "{index}" }
+                        span { " · " }
+                        if let Some(name) = name.clone() {
+                            span { "{name}" }
+                        } else {
+                            span { class: "muted", "Sub-account" }
+                        }
+                    }
+                    if let Some(title) = current_title {
+                        CardCurrentChip { title }
                     }
                 }
                 // An open number has a sub-account record to name.
-                if !locked && number.sub.is_some() {
+                if !locked {
                     div { class: "btn-row wallet-side",
-                        RowMenu { title: title.clone(), items }
+                        AddMenu { seed, account_label: account_label.clone(), number: number.clone(), held }
+                        if number.sub.is_some() {
+                            RowMenu { title: title.clone(), items }
+                        }
                     }
                 }
             }
-            ul { class: "tree seed-nest",
-                NumberItems { seed, account_label: account_label.clone(), number: number.clone(), held, current }
+            NumberWork { seed, index }
+            ul { class: "tree seed-body",
+                NumberItems { number: number.clone(), collapsed }
             }
         }
         NameModal {

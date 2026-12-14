@@ -14,6 +14,12 @@ pub(in crate::ui) fn WalletRow(
     /// It is the default wallet of its account or sub-account.
     #[props(default)]
     is_default: bool,
+    /// On an account's card: the kind's chip, and the row is compact.
+    #[props(default)]
+    compact: Option<String>,
+    /// Inside the card, under its head: the wallets its key controls.
+    #[props(default)]
+    nested: Option<Element>,
 ) -> Element {
     let session = use_context::<Session>();
     let id = wallet.id;
@@ -54,8 +60,58 @@ pub(in crate::ui) fn WalletRow(
         }
     };
 
+    let remove = move |_| {
+        session.when_unlocked("Unlock the vault to remove a wallet from it.", move || {
+            confirm_open.set(true)
+        });
+    };
+    let confirm = rsx! {
+        ConfirmRemoveModal {
+                open: confirm_open,
+                label: label.clone(),
+                require_label: can_sign,
+                lede: if can_sign {
+                    "This deletes the signer key from this device. The app does not keep a copy, so the key cannot be recovered after removal. Any programmatic signer or multisig that used it loses that setting. Its address stays in the address book as a plain address, which no key here signs for.".to_string()
+                } else {
+                    "This removes the wallet from this device. No key is stored here, so none is lost. Its address stays in the address book.".to_string()
+                },
+                on_confirm: move |_| session.remove_wallet(id).is_ok(),
+            }
+    };
+    let group_class = if nested.is_some() {
+        "wallet-row wallet-group"
+    } else {
+        "wallet-row"
+    };
+    if let Some(kind) = compact {
+        return rsx! {
+            CompactHead {
+                chip: kind,
+                label: label.clone(),
+                pubkey,
+                is_default,
+                lamports,
+                show_balance: can_send,
+                buttons: rsx! {
+                    if can_send {
+                        WalletSend { send_title, on_send: send }
+                    }
+                    if let Some(address) = show_on_device {
+                        button { class: "sm",
+                            title: "Show this address on the device, to check it against the one on this screen",
+                            onclick: move |_| crate::actions::device::show_on_device(session, address),
+                            "Show on device"
+                        }
+                    }
+                    WalletRowMenu { wallet: dialogs_of, dialogs: !can_sign, on_remove: remove }
+                },
+            }
+            {confirm}
+        };
+    }
+
     rsx! {
-        li { class: "wallet-row",
+        li { class: group_class,
             div { class: "wallet-head wallet-card-head",
                 AddressHeader {
                     pubkey,
@@ -94,11 +150,7 @@ pub(in crate::ui) fn WalletRow(
                         if !phone {
                             {buttons}
                         }
-                        WalletRowMenu { wallet: dialogs_of, dialogs: !can_sign,
-                            on_remove: move |_| {
-                                session.when_unlocked("Unlock the vault to remove a wallet from it.", move || confirm_open.set(true));
-                            },
-                        }
+                        WalletRowMenu { wallet: dialogs_of, dialogs: !can_sign, on_remove: remove }
                     }
                 }
             }
@@ -109,17 +161,70 @@ pub(in crate::ui) fn WalletRow(
                     }
                 }
             }
+            if let Some(nested) = nested {
+                {nested}
+            }
         }
-        ConfirmRemoveModal {
-            open: confirm_open,
-            label: label.clone(),
-            require_label: can_sign,
-            lede: if can_sign {
-                "This deletes the signer key from this device. The app does not keep a copy, so the key cannot be recovered after removal. Any programmatic signer or multisig that used it loses that setting. Its address stays in the address book as a plain address, which no key here signs for.".to_string()
-            } else {
-                "This removes the wallet from this device. No key is stored here, so none is lost. Its address stays in the address book.".to_string()
-            },
-            on_confirm: move |_| session.remove_wallet(id).is_ok(),
+        {confirm}
+    }
+}
+
+/// A wallet's row on an account's or a sub-account's card: its kind's chip
+/// in place of its name, which is the chip's tip and the row's name for a
+/// screen reader; its address with copy; its balance; then its buttons.
+#[component]
+pub(in crate::ui) fn CompactHead(
+    chip: String,
+    label: String,
+    pubkey: Option<Pubkey>,
+    is_default: bool,
+    lamports: Option<u64>,
+    /// The online build, where balances are.
+    show_balance: bool,
+    /// Its notes, as icons: see [`crate::ui::NoteTip`].
+    #[props(default)]
+    notes: Option<Element>,
+    /// Send, the others, then its menu.
+    buttons: Element,
+    /// Under the line: what needs attention, such as a Vector account's step.
+    #[props(default)]
+    children: Element,
+) -> Element {
+    let phone = app_ui_kit::ui::use_phone_layout();
+    rsx! {
+        li { class: "wallet-row wallet-compact", aria_label: "{label}",
+            div { class: "compact-line",
+                div { class: "compact-id",
+                    div { class: "compact-tags",
+                        span { class: "chip kind", title: "{label}", "{chip}" }
+                        if is_default {
+                            crate::ui::wallets::seeds::DefaultChip {}
+                        }
+                        if let Some(notes) = notes {
+                            {notes}
+                        }
+                    }
+                    if let Some(pubkey) = pubkey {
+                        if phone {
+                            crate::ui::CopyAddress { pubkey }
+                        } else {
+                            div { class: "addr-full",
+                                code { class: "mono", "{pubkey}" }
+                                CopyButton { text: pubkey.to_string() }
+                            }
+                        }
+                    }
+                }
+                div { class: "compact-end",
+                    if show_balance {
+                        if let Some(lamports) = lamports {
+                            span { class: "balance", "{format_sol(lamports)}" }
+                        }
+                    }
+                    div { class: "btn-row wallet-side", {buttons} }
+                }
+            }
+            {children}
         }
     }
 }

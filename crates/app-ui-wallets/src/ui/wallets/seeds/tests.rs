@@ -460,3 +460,136 @@ fn an_entry_stands_where_it_was_added_and_what_is_under_it_keeps_its_order() {
         ]
     );
 }
+
+/// Treasury with a Key and a Signer at number 0, and a Key at number 1.
+fn treasury_with_signer(default: Option<SeedKind>) -> (AccountView, [WalletSummary; 3]) {
+    let mut zero = sub(0);
+    zero.default = default;
+    let treasury = seed("Treasury", vec![zero, sub(1)]);
+    let key = of(
+        wallet(2, WalletClass::Hot, None),
+        treasury.id,
+        0,
+        Some(SeedKind::Key),
+    );
+    let signer = of(
+        wallet(6, WalletClass::SmartContract, Some(signer_kind(2))),
+        treasury.id,
+        0,
+        Some(SeedKind::Signer),
+    );
+    let payroll = of(
+        wallet(4, WalletClass::Hot, None),
+        treasury.id,
+        1,
+        Some(SeedKind::Key),
+    );
+    let list = entries(
+        &[key.clone(), signer.clone(), payroll.clone()],
+        std::slice::from_ref(&treasury),
+    );
+    let Entry::Account(account) = list[0].clone() else {
+        panic!("an account");
+    };
+    (account, [key, signer, payroll])
+}
+
+#[test]
+fn the_card_whose_number_holds_the_current_wallet_carries_current() {
+    let (account, [key, signer, payroll]) = treasury_with_signer(None);
+    let own = account.own().unwrap();
+    let one = &account.numbers[1];
+
+    // The default wallet: the chip says so, and only number 0's card has it.
+    assert_eq!(
+        own.current_title(Some(key.id)).as_deref(),
+        Some(CURRENT_DEFAULT)
+    );
+    assert_eq!(one.current_title(Some(key.id)), None);
+    // Another of its wallets: the chip's tip says which.
+    assert_eq!(
+        own.current_title(Some(signer.id)).as_deref(),
+        Some("Acting as its Signer")
+    );
+    // A sub-account's wallet: its own card has it, not the account's header,
+    // until the account is collapsed and the sub-account's card hidden.
+    assert_eq!(
+        one.current_title(Some(payroll.id)).as_deref(),
+        Some(CURRENT_DEFAULT)
+    );
+    assert_eq!(account.current_title(Some(payroll.id), false), None);
+    assert_eq!(
+        account.current_title(Some(payroll.id), true).as_deref(),
+        Some("Acting as sub-account 1: its default wallet")
+    );
+    assert_eq!(account.current_title(None, true), None);
+}
+
+#[test]
+fn a_collapsed_card_shows_its_default_wallet_even_when_it_is_not_the_key() {
+    let (account, [key, signer, _]) = treasury_with_signer(None);
+    assert_eq!(
+        account.own().unwrap().collapsed_wallet().map(|w| w.id),
+        Some(key.id)
+    );
+
+    let (account, [_, signer_chosen, _]) = treasury_with_signer(Some(SeedKind::Signer));
+    let own = account.own().unwrap();
+    assert_ne!(signer.id, signer_chosen.id);
+    assert_eq!(own.collapsed_wallet().map(|w| w.id), Some(signer_chosen.id));
+    assert_eq!(compact_chip(own.collapsed_wallet().unwrap()), "Signer");
+
+    // A number with only a wallet at a path of its own shows that one.
+    let treasury = seed("Treasury", vec![sub(0)]);
+    let at_path = of(wallet(9, WalletClass::Hot, None), treasury.id, 0, None);
+    let list = entries(
+        std::slice::from_ref(&at_path),
+        std::slice::from_ref(&treasury),
+    );
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    let own = account.own().unwrap();
+    assert_eq!(own.collapsed_wallet().map(|w| w.id), Some(at_path.id));
+    assert_eq!(compact_chip(&at_path), "m/44'/501'/0'");
+}
+
+#[test]
+fn the_plus_offers_the_kinds_not_added_and_is_gone_when_none_can_be() {
+    let (account, _) = treasury_with_signer(None);
+    let own = account.own().unwrap();
+    let offered = own.to_add(false);
+    assert!(
+        offered.is_empty(),
+        "Key and Signer are both added: {offered:?}"
+    );
+    assert!(!offers_add(&offered, true, false));
+
+    let one = &account.numbers[1];
+    assert_eq!(one.to_add(false), [(SeedKind::Signer, false)]);
+    assert!(offers_add(&one.to_add(false), true, false));
+    // Locked, or the phrase on another device: no +.
+    assert!(!offers_add(&one.to_add(false), true, true));
+    assert!(!offers_add(&one.to_add(false), false, false));
+
+    // A closed kind is listed, but alone it leaves nothing to add.
+    let xmss = SeedKind::Vector {
+        scheme: SchemeId::Xmss,
+    };
+    let closed = [(xmss, true)];
+    assert!(!offers_add(&closed, true, false));
+    let mut zero = sub(0);
+    zero.closed = vec![xmss];
+    let number = NumberView {
+        index: 0,
+        sub: Some(zero),
+        kinds: Vec::new(),
+        paths: Vec::new(),
+        controlled: Vec::new(),
+    };
+    let offered = number.to_add(true);
+    assert!(offered.contains(&(SeedKind::Key, false)));
+    if offered.iter().any(|(kind, _)| *kind == xmss) {
+        assert!(offered.contains(&(xmss, true)));
+    }
+}
