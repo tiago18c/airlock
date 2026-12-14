@@ -44,6 +44,7 @@ const LAYERS: &[&[&str]] = &[
         "import",
         "roster",
         "seed_ops",
+        "seed_paths",
         "route",
         "proposals",
         "relay",

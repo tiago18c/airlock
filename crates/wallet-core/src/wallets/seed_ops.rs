@@ -228,7 +228,7 @@ impl VaultData {
                 wallet
                     .source
                     .as_ref()
-                    .is_some_and(|source| source.seed == seed && source.sub == sub)
+                    .is_some_and(|source| source.is_at(seed, sub))
                     && wallet.seed_kind() == Some(kind)
             })
             .map(|wallet| wallet.id)
@@ -530,7 +530,8 @@ impl VaultData {
         self.source_kind(wallet).is_some_and(|(source, kind)| {
             self.seed_record(source.seed)
                 .ok()
-                .and_then(|record| record.sub(source.sub))
+                .zip(source.number())
+                .and_then(|(record, sub)| record.sub(sub))
                 .is_some_and(|open| !open.closed.contains(&kind))
         })
     }
@@ -544,7 +545,8 @@ impl VaultData {
         if let Some(open) = self
             .seed_record_mut(source.seed)
             .ok()
-            .and_then(|record| record.sub_mut(source.sub))
+            .zip(source.number())
+            .and_then(|(record, sub)| record.sub_mut(sub))
         {
             if !open.closed.contains(&kind) {
                 open.closed.push(kind);

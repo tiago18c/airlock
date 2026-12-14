@@ -158,9 +158,10 @@ impl VaultData {
     fn seed_summary(&self, wallet: &WalletRecord) -> Option<String> {
         let source = wallet.source.as_ref()?;
         let account = self.seeds.iter().find(|seed| seed.id == source.seed)?;
-        let name = match source.sub {
-            0 => account.label.clone(),
-            n => format!("{} {n}", account.label),
+        // A wallet of no number is named by its account alone.
+        let name = match source.number() {
+            None | Some(0) => account.label.clone(),
+            Some(n) => format!("{} {n}", account.label),
         };
         if let Some(path) = &source.path {
             return Some(format!("{name} · {path}"));

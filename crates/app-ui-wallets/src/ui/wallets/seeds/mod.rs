@@ -34,6 +34,9 @@ mod account;
 mod dialogs;
 pub(in crate::ui) mod key_row;
 mod number;
+mod other_paths;
+
+pub(in crate::ui) use other_paths::OtherPaths;
 
 pub(in crate::ui) use account::AccountEntry;
 
@@ -166,6 +169,8 @@ pub(in crate::ui) struct AccountView {
     pub seed: SeedRecord,
     /// Number 0 first, when there is one, then the sub-accounts in order.
     pub numbers: Vec<NumberView>,
+    /// Its wallets at a path of the person's own, of no number (D23).
+    pub other: OtherPaths,
 }
 
 /// One number of an account: 0 for the account itself, 1 and up for its
@@ -459,7 +464,8 @@ impl AccountView {
 
     /// What the `current` chip on the account's own header says: when its
     /// number 0 holds the wallet the app is acting as, or when the card is
-    /// collapsed and one of its sub-accounts does, which is then hidden.
+    /// collapsed and one of its sub-accounts or its Other paths card does,
+    /// which is then hidden.
     pub(in crate::ui) fn current_title(
         &self,
         current: Option<WalletId>,
@@ -470,6 +476,9 @@ impl AccountView {
         }
         if !collapsed {
             return None;
+        }
+        if let Some(title) = self.other.current_title(current) {
+            return Some(title);
         }
         self.numbers
             .iter()
@@ -672,6 +681,8 @@ enum Controller {
     /// Under this number of an account, after its wallets at paths of their
     /// own.
     Number(SeedId, u32),
+    /// On this account's Other paths card, after its wallets.
+    OtherPaths(SeedId),
 }
 
 /// Where `wallet` is listed when a key here controls it: a programmatic
@@ -707,7 +718,10 @@ fn controller(
         WalletClass::SmartContract => return None,
     }
     Some(match of_account(key, seeds) {
-        Some(seed) => Controller::Number(seed, key.source.as_ref()?.sub),
+        Some(seed) => match key.source.as_ref()?.number() {
+            Some(sub) => Controller::Number(seed, sub),
+            None => Controller::OtherPaths(seed),
+        },
         None => Controller::Key(key.id),
     })
 }
@@ -717,13 +731,14 @@ fn account_view(
     wallets: &[WalletSummary],
     controllers: &[Option<Controller>],
 ) -> AccountView {
+    // Only the wallets of a number: those of none are on Other paths.
     let mine: Vec<&WalletSummary> = wallets
         .iter()
         .filter(|wallet| {
             wallet
                 .source
                 .as_ref()
-                .is_some_and(|source| source.seed == record.id)
+                .is_some_and(|source| source.seed == record.id && source.number().is_some())
         })
         .collect();
     let controlled: Vec<(u32, &WalletSummary)> = wallets
@@ -731,7 +746,7 @@ fn account_view(
         .zip(controllers)
         .filter_map(|(wallet, controlled)| match (*controlled)? {
             Controller::Number(seed, sub) if seed == record.id => Some((sub, wallet)),
-            Controller::Number(..) | Controller::Key(_) => None,
+            Controller::Number(..) | Controller::OtherPaths(_) | Controller::Key(_) => None,
         })
         .collect();
     let mut indices: Vec<u32> = record.subs.iter().map(|sub| sub.index).collect();
@@ -775,6 +790,7 @@ fn account_view(
     AccountView {
         seed: record.clone(),
         numbers,
+        other: OtherPaths::of(record.id, wallets, controllers),
     }
 }
 

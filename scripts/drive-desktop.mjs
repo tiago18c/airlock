@@ -10,7 +10,11 @@
 // on Add wallet, From another device (`share-*.png`). `add-wallet` shoots
 // each form of the Add wallet dialog, at desktop and at phone width, and
 // `vector-close` a Vector wallet's Settings and its Close this wallet
-// section. See "Driving the desktop app" in AGENTS.md.
+// section. `other-paths` adds an account of the public test phrase, then a
+// wallet of the same words at a path of the person's own through Add
+// wallet, and shoots the account's card with its Other paths card open and
+// folded, at desktop and phone width (`other-paths-*.png`). See "Driving the
+// desktop app" in AGENTS.md.
 //
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
@@ -376,7 +380,7 @@ const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -1785,6 +1789,170 @@ const shareDialogs = async () => {
   console.log("share: share-menu.png, share-export.png, share-export-phone.png, share-import.png, share-import-phone.png, share-added.png");
 };
 
+// ---- other-paths: a wallet of an account at a path of the person's own ----
+
+// What the scenario reads in Add wallet and on the account's card, beside
+// WALLETS. The pull requests that change them change this table.
+const OTHER = {
+  keepWords: "Keep these words with each wallet instead", // a checkbox's label
+  pathField: "Derivation path", // its select, whose "custom" is a typed path
+  customField: "Custom path", // field
+  path: "m/44'/501'/0'/0'/3'",
+  walletLabel: "Deep",
+  saveOne: "Add selected",
+  card: ".seed-other", // the Other paths card inside the account's
+  title: "Other paths",
+};
+
+const otherPathsScreen = async () => {
+  const t = JSON.stringify({ ...WALLETS, ...OTHER });
+  const pre = `
+    const t = ${t};
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    const openSeed = async () => {
+      button(t.add).click();
+      const dialog = await until(() => document.querySelector(t.dialog));
+      if (!dialog) return null;
+      button(t.existing, dialog)?.click();
+      await w(300);
+      button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+      return await until(() => first(t.phrase, dialog)?.querySelector('textarea')) ? dialog : null;
+    };
+  `;
+  const step = async (name, body) => {
+    const got = await run(`${pre} ${body}`);
+    if (got !== "ok") {
+      console.error(`other-paths ${name}: ${got}`);
+      stop(1);
+    }
+  };
+  // The account of the public test phrase, numbers 0 and 1, as `wallets`.
+  await step("account", `
+    const nav = [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === t.nav);
+    nav?.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    const dialog = await openSeed();
+    if (!dialog) return 'no seed form: ' + buttons();
+    type(first(t.label, dialog).querySelector('input'), 'Seed');
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 2 && b; });
+    if (!boxes) return 'no derived accounts';
+    if (!boxes[0].checked) boxes[0].click();
+    if (!boxes[1].checked) boxes[1].click();
+    await w(300);
+    t.save.map((n) => button(n, dialog)).find(Boolean).click();
+    return await until(() => !document.querySelector(t.dialog), 30000) ? 'ok' : 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+  `);
+  // The same words, kept with each wallet, at a path typed in.
+  await step("typed path", `
+    const dialog = await openSeed();
+    if (!dialog) return 'no seed form: ' + buttons();
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    await w(300);
+    const keep = [...dialog.querySelectorAll('label.check')].find((l) => l.innerText.trim() === t.keepWords)?.querySelector('input');
+    if (!keep) return 'no ' + t.keepWords;
+    if (!keep.checked) keep.click();
+    const select = await until(() => field(t.pathField, dialog)?.querySelector('select'));
+    if (!select) return 'no ' + t.pathField;
+    select.value = 'custom';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const custom = await until(() => field(t.customField, dialog)?.querySelector('input'));
+    if (!custom) return 'no ' + t.customField;
+    type(custom, t.path);
+    type(first(t.label, dialog).querySelector('input'), t.walletLabel);
+    const row = await until(() => [...dialog.querySelectorAll('.derive-row')].find((r) => r.innerText.includes(t.path)));
+    if (!row) return 'no row at ' + t.path;
+    const box = row.querySelector('input[type=checkbox]');
+    if (!box.checked) box.click();
+    await w(800);
+    const body = dialog.querySelector('.add-wallet-body');
+    if (body) body.scrollTop = body.scrollHeight;
+    await w(300);
+    return 'ok';
+  `);
+  await shotPage(join(out, "other-paths-add.png"));
+  await step("save", `
+    const dialog = document.querySelector(t.dialog);
+    button(t.saveOne, dialog).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+    await w(1000);
+    await until(() => !document.body.innerText.includes(t.reading), 120000);
+    await w(500);
+    return 'ok';
+  `);
+  const top = `(() => { window.scrollTo(0, 0); document.querySelector('section.page')?.scrollTo?.(0, 0); document.querySelector('main')?.scrollTo?.(0, 0); return 1; })()`;
+  const tall = async () => {
+    const height = await evaluate(`Math.min(3000, Math.max(900, document.querySelector('section.page')?.scrollHeight + 120 || 0))`);
+    await resize({ width: VIEW.width, height });
+    await evaluate(top);
+    await sleep(500);
+  };
+  // The account's card, as it is in the window.
+  const card = async (file) => {
+    const rect = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(WALLETS.account)})?.getBoundingClientRect(); return r && { x: Math.max(0, Math.floor(r.x) - 8), y: Math.max(0, Math.floor(r.y) - 8), width: Math.ceil(r.width) + 16, height: Math.ceil(r.height) + 16 }; })()`);
+    if (rect) writeFileSync(join(out, file), await capture(rect));
+    else console.error(`other-paths: no account card for ${file}`);
+  };
+  // The account's card copied into a frame as wide as a phone, where the
+  // phone's rules apply.
+  const phone = async (file) => {
+    const frame = await run(`
+      const page = document.querySelector('section.page');
+      if (!page) return null;
+      const head = [...document.querySelectorAll('link[rel=stylesheet], style')].map((e) => e.outerHTML).join('');
+      const theme = document.documentElement.getAttribute('data-theme');
+      const f = document.createElement('iframe');
+      f.id = 'drive-phone';
+      f.style.cssText = 'position:fixed;left:0;top:0;width:${PHONE_WIDTH}px;height:2400px;border:0;z-index:99999;background:var(--bg)';
+      document.body.appendChild(f);
+      const doc = await until(() => f.contentDocument, 5000);
+      if (!doc) return null;
+      doc.open();
+      doc.write('<!doctype html><html' + (theme ? ' data-theme="' + theme + '"' : '') + '><head><meta name="viewport" content="width=device-width">' + head + '</head><body><div class="app"><main class="main">' + page.outerHTML + '</main></div></body></html>');
+      doc.close();
+      if (!await until(() => f.contentDocument?.querySelector('section.page'), 5000)) return null;
+      // Only the account's card, under the page's header.
+      for (const li of f.contentDocument.querySelectorAll('.wallet-list > li')) {
+        if (!li.matches(${JSON.stringify(WALLETS.account)})) li.remove();
+      }
+      await w(1200);
+      const h = Math.min(2400, f.contentDocument.querySelector('section.page').scrollHeight + 32);
+      f.style.height = h + 'px';
+      await w(300);
+      return { x: 0, y: 0, width: ${PHONE_WIDTH}, height: h };
+    `);
+    if (frame) {
+      await resize({ width: VIEW.width, height: Math.max(VIEW.height, frame.height) });
+      await sleep(500);
+      writeFileSync(join(out, file), await capture(frame));
+    } else console.error(`other-paths: no ${file}`);
+    await evaluate(`(() => { document.getElementById('drive-phone')?.remove(); return 1; })()`);
+  };
+  await tall();
+  await shotPage(join(out, "other-paths.png"));
+  await card("other-paths-card.png");
+  await phone("other-paths-phone.png");
+  // Other paths folded to its header. A build without the card says so.
+  const folded = await run(`
+    const t = ${t};
+    const fold = document.querySelector(t.account + ' ' + t.card + ' ' + t.fold);
+    if (!fold) return 'no ' + t.title + ' card';
+    fold.click();
+    if (!await until(() => fold.getAttribute('aria-expanded') === 'false')) return 'not folded';
+    await w(300);
+    return 'ok';
+  `);
+  console.log(`other-paths: folded: ${folded}`);
+  if (folded === "ok") {
+    await tall();
+    await card("other-paths-folded.png");
+    await phone("other-paths-folded-phone.png");
+    await run(`const t = ${t}; document.querySelector(t.account + ' ' + t.card + ' ' + t.fold)?.click(); await w(300); return 1;`);
+  }
+  await resize(VIEW);
+  console.log("other-paths: other-paths-add.png, other-paths.png, other-paths-card.png, other-paths-phone.png, other-paths-folded.png, other-paths-folded-phone.png");
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) {
     await walletsScreen();
@@ -1792,6 +1960,7 @@ if (!signing.length) {
   }
   if (chosen.includes("add-wallet")) await addWalletScreen();
   if (chosen.includes("vector-close")) await vectorCloseScreen();
+  if (chosen.includes("other-paths")) await otherPathsScreen();
   stop(0);
 }
 
@@ -1928,4 +2097,5 @@ if (chosen.includes("wallets")) {
 }
 if (chosen.includes("add-wallet")) await addWalletScreen();
 if (chosen.includes("vector-close")) await vectorCloseScreen();
+if (chosen.includes("other-paths")) await otherPathsScreen();
 stop(0);

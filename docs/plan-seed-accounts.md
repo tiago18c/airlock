@@ -118,7 +118,7 @@ A standalone wallet is a record with `source: None`. `WalletKind::Seed` and a `K
 
 With `secret: None` an account is a grouping only. Its wallets are what "From another device" makes today (an offline wallet, a Vector wallet or signer with its key elsewhere), each with a `source`.
 
-**As built:** such an account may have no number 0, when only a sub-account's keys were sent to this device. A wallet at a path of its own (`SeedSource.path`, from the upgrade) is of its account and number but none of its kinds: `seed_kind()` is `None` for it, and the Key of a number is always the key at `m/44'/501'/n'/0'`, which can be added beside it.
+**As built:** such an account may have no number 0, when only a sub-account's keys were sent to this device. A wallet at a path of its own (`SeedSource.path`, from the upgrade) is of its account and number but none of its kinds: `seed_kind()` is `None` for it, and the Key of a number is always the key at `m/44'/501'/n'/0'`, which can be added beside it. A wallet at a path outside the presets is of its account and of no number (D23): its `source` has `sub: 0` and its path, and `SeedSource::number()` is `None` for it, which every reader of a wallet's number goes through. It is listed on an "Other paths" card inside its account's, after the sub-accounts.
 
 ### The hierarchy
 
@@ -191,11 +191,11 @@ fn upgrade(&mut self, _from: u32) {}      // typed, called by open() when READS 
 
 **As built:**
 
-- Step 2 takes in a path that `sub_account_of` reads, the three presets `m/44'/501'`, `m/44'/501'/n'` and `m/44'/501'/n'/0'`. Only the last makes the record its number's Key, and the first record at a Key wins. A record at either of the other two keeps its `path`, and is of its number but none of its kinds. A path outside the presets is left standalone, with its words.
+- Step 2 takes in a path that `sub_account_of` reads, the three presets `m/44'/501'`, `m/44'/501'/n'` and `m/44'/501'/n'/0'`. Only the last makes the record its number's Key, and the first record at a Key wins. A record at either of the other two keeps its `path`, and is of its number but none of its kinds. A record at a path outside the presets whose key its words give at that path is taken in too, with its `path`, of its account and of no number (D23), and keeps no words. Only a record whose key its words do not give back is left standalone, with its words.
 - Step 3 checks a Vector record at the key number it is at (`phrase.index`), with `tree_key(seed, scheme, 0, index)` against the key it holds, and also checks the key the account was created with at 0. Ed25519 is taken only at 0. Winternitz is never taken in.
 - A step after them takes in a programmatic signer or a Vector · Ed25519 wallet whose authority is a wallet that became a Key, at the address the account gives that kind there.
 
-It runs once, on format 3 only. A standalone seed wallet added afterwards stays standalone.
+It runs once, on format 3 only. A standalone seed wallet added afterwards stays standalone, with one exception (D23): Add wallet, with the words kept with each wallet, keeps a wallet at a preset standalone with its words, as before, and makes a wallet at a path outside the presets a wallet of the phrase's account, found by its mark or made, with number 0 open, and no words (`VaultData::add_phrase_wallets`). A vault upgraded by a build of this stack from before D23 keeps such a wallet standalone, with its words: format 4 is not released, so nothing takes it in on load.
 
 ### Status
 
@@ -469,6 +469,7 @@ Files more than one package touches, and who goes first:
 | D20 | A key's chip is its scheme: "Ed25519", "ML-DSA-44", "Falcon-512", "XMSS". The Key kind is called "Ed25519" (`SeedKind::Key.label()`, `default_label`, "Acting as its Ed25519 key"); the variant keeps its name. Wallet chips are unchanged | 2026-12-13 |
 | D21 | Post-quantum keys are offered whether or not Vector is on, and nothing makes them ahead of time: `open_sub` has no `vector` flag | 2026-12-13 |
 | D22 | A key can be removed while no wallet here is of it, and added again from the same phrase it is the same key. A key whose Vector wallet is here is not removed until that wallet is | 2026-12-13 |
+| D23 | A wallet at a path outside the presets is of its phrase's account, and of none of its numbers. Its record keeps the key it signs with (D7), names its account and its path in `source`, and drops the words and the passphrase, so the phrase is in the vault once. On Wallets the account's card has one more card inside it, after the sub-accounts, titled "Other paths", listing these wallets with their path as the chip; it has no number, no +, no sub-account menu and no default wallet, and folds like the others. The same holds wherever a wallet is made from a phrase at a path: the upgrade, and Add wallet | 2026-12-13 |
 
 ## Risks
 
