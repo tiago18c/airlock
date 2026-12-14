@@ -73,7 +73,6 @@ fn a_vector_wallet_part_way_through_its_creation_is_asked_about() {
         mayo,
         VectorState::PartWay {
             left: 4,
-            of: 6,
             holds: 40_000_000,
         },
     );
@@ -180,21 +179,20 @@ fn an_account_part_way_reads_as_part_way_on_the_chip_and_in_the_key_dialog() {
         mayo,
         VectorState::PartWay {
             left: 4,
-            of: 6,
             holds: 40_000_000,
         },
     ) else {
         unreachable!()
     };
     let (chip, care, why) = status_words(&found, mayo).unwrap();
-    assert_eq!(chip, "part way · 4 of 6 left");
+    assert_eq!(chip, "part way · 4 left");
     assert!(care);
     assert_eq!(
         why.as_deref(),
-        Some("Its account was begun, here or on another device, and 4 of the 6 transactions that create it are still to come. Initialize goes on with it.")
+        Some("Its account was begun, here or on another device, and 4 more transactions finish it. Initialize goes on with it.")
     );
     assert_eq!(
         super::key_row::chain_sentence(&found, mayo).as_deref(),
-        Some("That Vector wallet's account was begun, here or on another device, and 4 of the 6 transactions that create it are still to come. Once it is added, Initialize goes on with it.")
+        Some("That Vector wallet's account was begun, here or on another device, and 4 more transactions finish it. Once it is added, Initialize goes on with it.")
     );
 }

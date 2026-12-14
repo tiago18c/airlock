@@ -161,8 +161,9 @@ impl Screen {
         self.act(|session| session.forms.vector_create.run.peek().clone())
     }
 
-    /// The run as it would be once transaction `step` of six, built from an
-    /// account `from_len` long, was on screen and landed.
+    /// The run, begun with no account, as it would be once transaction
+    /// `step` of six, built from an account `from_len` long, was on screen
+    /// and landed.
     fn landed(&self, step: usize, from_len: Option<usize>) {
         let id = self.vector;
         self.act(|session| {
@@ -173,6 +174,7 @@ impl Screen {
                 label: "Treasury MAYO".into(),
                 step,
                 of: 6,
+                finishes: false,
                 flow,
                 from_len,
             }));
@@ -181,18 +183,42 @@ impl Screen {
 }
 
 /// Initialize puts the transaction the chain has next on the Sign screen,
-/// and Review and Sign says which of the six it is, and whose.
+/// and Review and Sign says which of the run's it is, and whose account.
+/// Begun with the account part way, the run counts from there: how many
+/// made it so far is not known, so it says it finishes the account.
 #[tokio::test]
 async fn review_and_sign_says_which_transaction_of_the_creation_is_on_screen() {
     let mut screen = Screen::new(|key| Some(mayo2_account(key, AFTER_TWO, false))).await;
     let id = screen.vector;
     screen.run(move |session| start(session, id)).await.unwrap();
-    let run = screen.run_state().expect("a run of six");
-    assert_eq!((run.step, run.of, run.from_len), (3, 6, Some(AFTER_TWO)));
+    let run = screen.run_state().expect("a run of four");
+    assert_eq!(
+        (run.step, run.of, run.finishes, run.from_len),
+        (1, 4, true, Some(AFTER_TWO))
+    );
     let line = screen.act(|session| creation_line(&session)).unwrap();
     assert_eq!(
         line,
-        "Transaction 3 of the 6 that create the account of Treasury MAYO. The wallet cannot sign until the last has landed."
+        "Transaction 1 of the 4 that finish the account of Treasury MAYO. The wallet cannot sign until the last has landed."
+    );
+    assert_eq!(
+        screen.act(|session| step_on_screen(&session)),
+        Some((1, 4, true))
+    );
+}
+
+/// From nothing, the run counts every transaction of the creation.
+#[tokio::test]
+async fn a_run_from_nothing_says_it_creates_the_account() {
+    let mut screen = Screen::new(|_| None).await;
+    let id = screen.vector;
+    screen.run(move |session| start(session, id)).await.unwrap();
+    let run = screen.run_state().expect("a run of six");
+    assert_eq!((run.step, run.of, run.finishes), (1, 6, false));
+    let line = screen.act(|session| creation_line(&session)).unwrap();
+    assert!(
+        line.starts_with("Transaction 1 of the 6 that create the account of Treasury MAYO."),
+        "{line}"
     );
 }
 
@@ -224,8 +250,9 @@ async fn next_step_once_the_node_caught_up_puts_the_next_transaction_on_screen()
     let mut screen = Screen::new(|key| Some(mayo2_account(key, AFTER_TWO, false))).await;
     screen.landed(2, Some(AFTER_TWO - 20 * 1024));
     screen.run(next).await.unwrap();
+    // The run's third, of its two and the four the account has left.
     let run = screen.run_state().expect("the run goes on");
-    assert_eq!((run.step, run.of), (3, 6));
+    assert_eq!((run.step, run.of, run.finishes), (3, 6, false));
     assert!(screen
         .act(|session| session.forms.sign.wire.peek().clone())
         .is_some());

@@ -291,6 +291,7 @@ impl Desk {
             self.payer.pubkey(),
             scheme,
             key,
+            None,
         ))
         .unwrap_or_else(|err| panic!("initialize: {err}"))
         {

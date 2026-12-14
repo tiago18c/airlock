@@ -7,7 +7,7 @@
 
 use super::number::{number_name, sub_label_of};
 use super::*;
-use crate::ui::wallets::kinds::{rent_note, VectorReads};
+use crate::ui::wallets::kinds::{rent_note, still_to_come, VectorReads};
 use crate::ui::wallets::CHANGE_WALLET;
 use std::rc::Rc;
 
@@ -141,14 +141,14 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
     } = ask.clone();
     let key: NumberKey = (on.clone(), seed, index);
     let statuses = (work.statuses)();
-    // Part way through its creation: `left` of `of` transactions to come.
+    // Part way through its creation: `left` transactions to come.
     let part_way =
         match statuses.get(&key) {
             Some(StatusRead::Read(found)) => found
                 .iter()
                 .find(|status| status.kind == kind)
                 .and_then(|status| match status.vector {
-                    Some(VectorState::PartWay { left, of, .. }) => Some((left, of)),
+                    Some(VectorState::PartWay { left, .. }) => Some(left),
                     _ => None,
                 }),
             _ => None,
@@ -239,15 +239,11 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
             );
             let spends = spends(scheme);
             match part_way {
-                Some((left, of)) => (
+                Some(left) => (
                     format!("Go on initializing {name}?"),
                     format!(
-                        "This Vector wallet's account was begun, here or on another device, and {} still to come. It can receive now, but cannot send until they land.",
-                        if left == 1 {
-                            format!("the last of the {of} transactions that create it is")
-                        } else {
-                            format!("{left} of the {of} transactions that create it are")
-                        }
+                        "This Vector wallet's account was begun, here or on another device, and {}. It can receive now, but cannot send until it is finished.",
+                        still_to_come(left)
                     ),
                     format!(
                         "Initialize goes on from where the chain has it, one transaction after another. Its fee payer pays their fees. {rent}{spends} You review and sign each first."
@@ -262,7 +258,7 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
                             "Its fee payer pays the fee. {rent}{spends} You review and sign it first."
                         ),
                         of => format!(
-                            "Its account is created by {of} transactions, one after another. Its fee payer pays their fees. {rent}{spends} You review and sign each first."
+                            "Its account is created by {of} transactions, one after another (more, should two of its steps no longer fit in one). Its fee payer pays their fees. {rent}{spends} You review and sign each first."
                         ),
                     },
                     "Initialize",

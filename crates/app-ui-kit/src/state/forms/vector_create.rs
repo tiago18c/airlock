@@ -14,8 +14,13 @@ pub struct VectorCreateRun {
     pub wallet: WalletId,
     /// The wallet's label, as Review and Sign names it.
     pub label: String,
+    /// Which of the run's transactions is on screen, and how many it sends:
+    /// those that landed and those left as planned now.
     pub step: usize,
     pub of: usize,
+    /// The run began with the account part way created: it finishes the
+    /// account, and the transactions before it are not counted.
+    pub finishes: bool,
     pub flow: Option<u64>,
     /// The account's length the transaction on screen was built from, so
     /// the next is planned only once the node has it past that.

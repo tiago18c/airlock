@@ -384,7 +384,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             }
             if cost.transactions > 1 {
                 p { class: "note",
-                    "Its account is created by {cost.transactions} transactions, one after another, each paid by the fee payer. The rent stays in the account, and comes back when the wallet is closed."
+                    "Its account is created by {cost.transactions} transactions, one after another (more, should two of its steps no longer fit in one), each paid by the fee payer. The rent stays in the account, and comes back when the wallet is closed."
                 }
             }
         }

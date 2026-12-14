@@ -52,9 +52,11 @@ fn stage(session: &Session, submission: &Submission) -> Stage {
 enum Run {
     Cleanup,
     Migrate,
-    /// The creation of a Vector account, in `of` transactions.
+    /// The creation of a Vector account, in the `of` transactions this run
+    /// sends; `finishes` when the run began with it part way.
     VectorCreate {
         of: usize,
+        finishes: bool,
     },
 }
 
@@ -63,7 +65,7 @@ impl Run {
     fn has_next(self, step: usize) -> bool {
         match self {
             Self::Cleanup | Self::Migrate => true,
-            Self::VectorCreate { of } => step < of,
+            Self::VectorCreate { of, .. } => step < of,
         }
     }
 
@@ -76,11 +78,13 @@ impl Run {
             Self::Migrate => {
                 format!("Step {step} of moving this wallet. The next step reads the chain again first.")
             }
-            Self::VectorCreate { of } if step < of => format!(
-                "Transaction {step} of the {of} that create this Vector account. The next one reads the chain again first."
+            Self::VectorCreate { of, finishes } if step < of => format!(
+                "Transaction {step} of the {of} that {} this Vector account. The next one reads the chain again first.",
+                if finishes { "finish" } else { "create" }
             ),
-            Self::VectorCreate { of } => format!(
-                "That was the last of the {of} transactions that create this Vector account. It can sign now."
+            Self::VectorCreate { of, finishes } => format!(
+                "That was the last of the {of} transactions that {} this Vector account. It can sign now.",
+                if finishes { "finish" } else { "create" }
             ),
         }
     }
@@ -114,7 +118,7 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
         })
         .or_else(|| {
             crate::actions::vector_create::step_on_screen(&session)
-                .map(|(step, of)| (step, Run::VectorCreate { of }))
+                .map(|(step, of, finishes)| (step, Run::VectorCreate { of, finishes }))
         });
     // The last transaction of a creation leaves nothing to follow.
     let has_next = run_step.is_some_and(|(step, run)| run.has_next(step));
@@ -282,7 +286,10 @@ mod tests {
     fn a_run_offers_a_next_step_until_its_last_transaction_landed() {
         assert!(Run::Cleanup.has_next(7));
         assert!(Run::Migrate.has_next(1));
-        let create = Run::VectorCreate { of: 6 };
+        let create = Run::VectorCreate {
+            of: 6,
+            finishes: false,
+        };
         for step in 1..6 {
             assert!(create.has_next(step), "{step}");
             let said = create.landed(step);
@@ -297,8 +304,24 @@ mod tests {
             create.landed(6),
             "That was the last of the 6 transactions that create this Vector account. It can sign now."
         );
+        // A run that began part way counts from there, and finishes it.
+        let finish = Run::VectorCreate {
+            of: 4,
+            finishes: true,
+        };
+        assert!(finish
+            .landed(1)
+            .starts_with("Transaction 1 of the 4 that finish this Vector account"));
+        assert!(!finish.has_next(4));
+        assert_eq!(
+            finish.landed(4),
+            "That was the last of the 4 transactions that finish this Vector account. It can sign now."
+        );
         // One a transaction, as when two no longer fit: twelve.
-        let alone = Run::VectorCreate { of: 12 };
+        let alone = Run::VectorCreate {
+            of: 12,
+            finishes: false,
+        };
         assert!(alone.has_next(6));
         assert!(!alone.has_next(12));
         assert!(Run::Cleanup.landed(2).starts_with("Step 2 of burning"));

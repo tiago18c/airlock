@@ -20,7 +20,7 @@ enum VectorChain {
     /// several transactions of which some landed, how many are left of how
     /// many.
     Uninitialized {
-        steps: Option<(usize, usize)>,
+        steps: Option<usize>,
     },
     /// The program's `Migrate` moved the account, finished or not, to a key
     /// the wallet does not hold, of the scheme `now` (`None`: one this build
@@ -67,12 +67,9 @@ impl VectorReads {
                 },
                 Some((_, WalletAccount::Moved { now })) => VectorChain::Moved { now: *now },
                 Some((_, WalletAccount::Unusable(why))) => VectorChain::Unusable(why.to_string()),
-                Some((scheme, WalletAccount::Unfinished { len })) => {
-                    let (left, of) = wallet_flows::vector::steps_left(*scheme, Some(*len));
-                    VectorChain::Uninitialized {
-                        steps: (of > 1).then_some((left, of)),
-                    }
-                }
+                Some((scheme, WalletAccount::Unfinished { len })) => VectorChain::Uninitialized {
+                    steps: Some(wallet_flows::vector::transactions_left(*scheme, Some(*len))),
+                },
                 Some((_, WalletAccount::Absent)) => VectorChain::Uninitialized { steps: None },
             },
         }
@@ -85,9 +82,9 @@ impl VectorReads {
         matches!(self.chain(address), VectorChain::Uninitialized { .. })
     }
 
-    /// For an account at `address` that takes several transactions to
-    /// create and is part way: how many are left of how many.
-    pub(super) fn steps_left(&self, address: &Pubkey) -> Option<(usize, usize)> {
+    /// For an account at `address` that is part way created: how many
+    /// transactions are left, as planned now.
+    pub(super) fn steps_left(&self, address: &Pubkey) -> Option<usize> {
         match self.chain(address) {
             VectorChain::Uninitialized { steps } => steps,
             _ => None,
@@ -176,12 +173,23 @@ pub fn use_vector_reads(wallets: &[WalletSummary]) {
     }));
 }
 
-/// What an account that takes several transactions to create, of which
-/// `left` of `of` are still to come, says: how far it is, and that the same
-/// Initialize goes on.
-pub(super) fn partly_created(left: usize, of: usize) -> String {
+/// The transactions still to come for an account part way created, as
+/// planned now, in words true at any length: how many are left, and not of
+/// how many, which the account's length does not say.
+pub(in crate::ui) fn still_to_come(left: usize) -> String {
+    if left == 1 {
+        "one more transaction finishes it".to_string()
+    } else {
+        format!("{left} more transactions finish it")
+    }
+}
+
+/// What an account part way created, `left` transactions to go, says: how
+/// far it is, and that the same Initialize goes on.
+pub(super) fn partly_created(left: usize) -> String {
     format!(
-        "Part way created on this cluster: {left} of {of} steps left. It can receive now, and send once every step has landed; it keeps what it holds. Initialize goes on from where the chain has it."
+        "Part way created on this cluster: {}. It can receive now, and send once they have landed; it keeps what it holds. Initialize goes on from where the chain has it.",
+        still_to_come(left)
     )
 }
 
@@ -191,7 +199,7 @@ fn creation_note(scheme: SchemeId) -> Option<String> {
     let of = scheme.initialize_transactions(None).len();
     (of > 1).then(|| {
         format!(
-            "Its account is created by {of} transactions, one after another, each fee paid by the fee payer. If they stop part way, Initialize goes on from where the chain has it."
+            "Its account is created by {of} transactions, one after another (more, should two of its steps no longer fit in one), each fee paid by the fee payer. If they stop part way, Initialize goes on from where the chain has it."
         )
     })
 }
@@ -453,9 +461,9 @@ pub(super) fn VectorFacts(
             VectorChain::Uninitialized { .. } if !state_only => rsx! {},
             // A creation that stopped part way: the same Initialize goes on
             // from the chain.
-            VectorChain::Uninitialized { steps: Some((left, of)) } => rsx! {
+            VectorChain::Uninitialized { steps: Some(left) } => rsx! {
                 div { class: "note on-card vector-init",
-                    p { "{partly_created(left, of)}" }
+                    p { "{partly_created(left)}" }
                     if let Some(cost) = rent() {
                         p { class: "vector-rent", "{rent_note(cost)}" }
                     }

@@ -65,7 +65,8 @@
 // the account is part way (`vector-mayo2-key-partway.png`,
 // `vector-mayo2-plus-partway.png`), and the dialog after the wallet is
 // added again offers Continue (`vector-mayo2-ask-partway.png`), which goes
-// on with the third, named on Review and Sign
+// on with the third, named on Review and Sign as the first of the four
+// that finish it
 // (`vector-mayo2-review-continue.png`), to the last, Submit shot with Next
 // step and as the last lands (`vector-mayo2-submit-next.png`,
 // `vector-mayo2-submit-last.png`); then a send and a close as above. The
@@ -1473,6 +1474,9 @@ const VECTOR = {
   clear: "Clear", // and its button that leaves the run
   lastStep: "That was the last", // what Submit says once a creation's last transaction landed
   partWay: "Part way created", // the note of an account part way created, on its row and in Settings
+  partWayLeft: "4 more transactions finish it", // what it, the key's dialog and the one after the add say two of six in
+  partWayChip: "part way · 4 left", // and the + says
+  finishLine: "Transaction 1 of the 4 that finish", // Review and Sign's line, for a run begun part way
   creationLine: ".creation-step", // Review and Sign's line: which transaction of a creation is on screen
   menu: "More actions", // a line's three dots, by its accessible name
   remove: "Remove", // a wallet's menu item, which asks first
@@ -2149,7 +2153,7 @@ const vectorCloseScreen = async () => {
       // The row and Settings, two of six landed.
       const note = await rowNote(label);
       console.log(`vector-close: ${label} part way: ${note}`);
-      if (!String(note).includes("4 of 6 steps left")) await must("part way note", note);
+      if (!String(note).includes(VECTOR.partWayLeft)) await must("part way note", note);
       await shotPage(join(out, "vector-mayo2-row-partway.png"));
       await resize(PHONE);
       await must("part way note", (await rowNote(label)).startsWith("ok") ? "ok" : "no note at a phone's width");
@@ -2160,7 +2164,7 @@ const vectorCloseScreen = async () => {
       const read = await readSettings();
       const said = await run(`return document.querySelector('.wallet-dialog')?.innerText ?? ''`);
       console.log(`vector-close: ${label} Settings part way: ${read}`);
-      if (!said.includes("4 of 6 steps left") || !read.includes("Initialize offered")) await must("part way settings", read);
+      if (!said.includes(VECTOR.partWayLeft) || !read.includes("Initialize offered")) await must("part way settings", read);
       await shotSettings("vector-mayo2-partway");
       await resize(PHONE);
       await shotSettings("vector-mayo2-partway", true);
@@ -2174,7 +2178,7 @@ const vectorCloseScreen = async () => {
       await must("remove the key", await removeKeyHere("MAYO-2", ACCOUNT));
       const keyAsk = await addKeyFromPlus("MAYO-2", ACCOUNT);
       console.log(`vector-close: MAYO-2 key part way: ${keyAsk}`);
-      if (!String(keyAsk).includes("4 of the 6")) await must("key dialog part way", keyAsk);
+      if (!String(keyAsk).includes(VECTOR.partWayLeft)) await must("key dialog part way", keyAsk);
       await shotPage(join(out, "vector-mayo2-key-partway.png"));
       await resize(PHONE);
       await sleep(600);
@@ -2183,7 +2187,7 @@ const vectorCloseScreen = async () => {
       await must("not now", await run(`${t} button(t.notNow, document.querySelector(t.keyAsk))?.click(); return await until(() => !document.querySelector(t.keyAsk)) ? 'ok' : 'key dialog stayed open';`));
       const plus = await openPlusAt("Vector · MAYO-2", ACCOUNT);
       console.log(`vector-close: the + part way: ${plus}`);
-      if (!String(plus).includes("part way · 4 of 6 left")) await must("+ part way", plus);
+      if (!String(plus).includes(VECTOR.partWayChip)) await must("+ part way", plus);
       await shotPage(join(out, "vector-mayo2-plus-partway.png"));
       const asked = await run(`
         ${t}
@@ -2207,7 +2211,7 @@ const vectorCloseScreen = async () => {
       await must("continue", await run(`${t} button(t.goOn, document.querySelector(t.initAsk))?.click(); return await until(() => !document.querySelector(t.initAsk), 30000) ? 'ok' : (document.querySelector(t.initAsk)?.querySelector('.error')?.innerText ?? 'dialog stayed open');`));
       await shotReview("vector-mayo2-review-continue", VECTOR.createRow, VECTOR.creationLine);
       const line = await run(`return document.querySelector(${JSON.stringify(VECTOR.creationLine)})?.innerText ?? 'no line'`);
-      if (!line.includes("Transaction 3 of the 6")) await must("the creation's line", line);
+      if (!line.includes(VECTOR.finishLine)) await must("the creation's line", line);
       // Each of the rest signed and sent here, Submit shot with its Next
       // step once and as the last lands.
       let landed = 2;

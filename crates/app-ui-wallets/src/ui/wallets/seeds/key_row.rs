@@ -239,14 +239,10 @@ pub(in crate::ui) fn chain_sentence(read: &[KindStatus], kind: SeedKind) -> Opti
             words.push('.');
             words
         }
-        Some(VectorState::PartWay { left, of, .. }) => {
-            let left = if *left == 1 {
-                format!("the last of the {of} transactions that create it is")
-            } else {
-                format!("{left} of the {of} transactions that create it are")
-            };
+        Some(VectorState::PartWay { left, .. }) => {
             let mut words = format!(
-                "That Vector wallet's account was begun, here or on another device, and {left} still to come"
+                "That Vector wallet's account was begun, here or on another device, and {}",
+                crate::ui::wallets::kinds::still_to_come(*left)
             );
             if let Some(balance) = balance {
                 words.push_str(&format!(". Its address holds {balance}"));

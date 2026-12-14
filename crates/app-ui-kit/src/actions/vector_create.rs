@@ -16,13 +16,22 @@ use wallet_core::WalletId;
 /// screen. Refused when the account is complete, or something else is at
 /// its address.
 pub async fn start(session: Session, id: WalletId) -> Result<(), String> {
+    go_on(session, id, None).await
+}
+
+/// [`start`], for a run that sent what `so_far` says: the next of it.
+async fn go_on(
+    session: Session,
+    id: WalletId,
+    so_far: Option<wallet_flows::vector::SoFar>,
+) -> Result<(), String> {
     let route = session.route_of(id).map_err(|err| err.to_string())?;
     let Some((_, payer)) = route.fee_payer else {
         return Err("Pick a hot wallet to pay fees first.".into());
     };
     let (scheme, key) = super::wallets::vector_key_of(&session, id)?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let step = wallet_flows::vector::initialize_step(rpc.as_ref(), payer, scheme, &key)
+    let step = wallet_flows::vector::initialize_step(rpc.as_ref(), payer, scheme, &key, so_far)
         .await
         .map_err(|err| err.to_string())?
         .ok_or_else(|| "This Vector wallet is already initialized on this cluster.".to_string())?;
@@ -43,6 +52,7 @@ pub async fn start(session: Session, id: WalletId) -> Result<(), String> {
         label,
         step: step.step,
         of: step.of,
+        finishes: step.finishes,
         flow: *session.forms.sign.flow.peek(),
         from_len: step.from_len,
     }));
@@ -50,16 +60,19 @@ pub async fn start(session: Session, id: WalletId) -> Result<(), String> {
 }
 
 /// What Review and Sign says of a creation's transaction it shows, before
-/// it is signed: which of how many, and whose account it creates.
+/// it is signed: which of how many this run sends, and whose account it
+/// creates, or finishes when the run began part way.
 pub fn creation_line(session: &Session) -> Option<String> {
-    let (step, of) = step_on_screen(session)?;
+    let (step, of, _) = step_on_screen(session)?;
     let run = session.forms.vector_create.run.read();
-    let label = run
-        .as_ref()
-        .map(|run| run.label.clone())
-        .unwrap_or_default();
+    let (label, verb) = run.as_ref().map_or((String::new(), "create"), |run| {
+        (
+            run.label.clone(),
+            if run.finishes { "finish" } else { "create" },
+        )
+    });
     Some(format!(
-        "Transaction {step} of the {of} that create the account of {label}.{}",
+        "Transaction {step} of the {of} that {verb} the account of {label}.{}",
         if step == of {
             " This is the last: once it lands the wallet can sign."
         } else {
@@ -87,12 +100,13 @@ const CATCH_UP: [u64; 2] = [1_500, 3_000];
 const CATCH_UP: [u64; 2] = [10, 10];
 
 /// The transaction of a creation that is on the Sign screen, as its number
-/// and how many there are, when there is one.
-pub fn step_on_screen(session: &Session) -> Option<(usize, usize)> {
+/// and how many the run sends, when there is one, and whether the run
+/// finishes an account begun before it.
+pub fn step_on_screen(session: &Session) -> Option<(usize, usize, bool)> {
     let run = session.forms.vector_create.run.read();
     let run = run.as_ref()?;
     let on_screen = *session.forms.sign.flow.read();
-    (run.flow.is_some() && run.flow == on_screen).then_some((run.step, run.of))
+    (run.flow.is_some() && run.flow == on_screen).then_some((run.step, run.of, run.finishes))
 }
 
 /// The transaction on the Sign screen landed: put the next one there. The
@@ -113,7 +127,15 @@ pub async fn next(session: Session) -> Result<(), NotNext> {
             run.step, run.of
         )));
     }
-    let made = start(session, run.wallet).await;
+    let made = go_on(
+        session,
+        run.wallet,
+        Some(wallet_flows::vector::SoFar {
+            landed: run.step,
+            from_nothing: !run.finishes,
+        }),
+    )
+    .await;
     if made.is_err() {
         let mut runs = session.forms.vector_create.run;
         runs.set(None);

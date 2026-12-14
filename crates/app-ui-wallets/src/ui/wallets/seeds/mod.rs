@@ -1155,10 +1155,10 @@ pub(in crate::ui) fn status_words(
             }
             (words, false, None)
         }
-        Some(VectorState::PartWay { left, of, .. }) => (
-            format!("part way · {left} of {of} left"),
+        Some(VectorState::PartWay { left, .. }) => (
+            format!("part way · {left} left"),
             true,
-            Some(part_way_words(*left, *of)),
+            Some(part_way_words(*left)),
         ),
         Some(VectorState::Unusable(err)) => ("unusable".into(), true, Some(err.to_string())),
         Some(VectorState::Absent) | None => match balance {
@@ -1168,16 +1168,12 @@ pub(in crate::ui) fn status_words(
     })
 }
 
-/// An account part way through its creation, `left` of the `of`
-/// transactions that create it still to come, in a sentence.
-pub(in crate::ui) fn part_way_words(left: usize, of: usize) -> String {
-    let left = if left == 1 {
-        format!("the last of the {of} transactions that create it is")
-    } else {
-        format!("{left} of the {of} transactions that create it are")
-    };
+/// An account part way through its creation, `left` transactions to go as
+/// planned now, in a sentence.
+pub(in crate::ui) fn part_way_words(left: usize) -> String {
     format!(
-        "Its account was begun, here or on another device, and {left} still to come. Initialize goes on with it."
+        "Its account was begun, here or on another device, and {}. Initialize goes on with it.",
+        crate::ui::wallets::kinds::still_to_come(left)
     )
 }
 

@@ -100,6 +100,7 @@ fn create_steps(
             payer.pubkey(),
             key.scheme,
             &key.public,
+            None,
         ))
         .unwrap_or_else(|err| panic!("{err}")) else {
             break;
@@ -437,7 +438,7 @@ fn finished_after(landed: usize, len: usize) {
         &key.public,
     ))
     .unwrap();
-    assert_eq!(state, InitializeState::Unfinished { left: 1, of: 1 });
+    assert_eq!(state, InitializeState::Unfinished { left: 1 });
 
     // The same transaction the app makes for a new account finishes it.
     create(&node, &payer, &key);
@@ -481,10 +482,7 @@ fn a_mayo2_account_is_created_by_six_transactions_the_payer_alone_signs() {
         if step < 6 {
             assert_eq!(
                 state,
-                InitializeState::Unfinished {
-                    left: 6 - step,
-                    of: 6
-                },
+                InitializeState::Unfinished { left: 6 - step },
                 "after {step}"
             );
             assert!(matches!(
@@ -500,7 +498,8 @@ fn a_mayo2_account_is_created_by_six_transactions_the_payer_alone_signs() {
         &node,
         payer.pubkey(),
         scheme,
-        &key.public
+        &key.public,
+        None
     ))
     .unwrap()
     .is_none());
@@ -543,20 +542,22 @@ fn a_mayo2_creation_that_stopped_goes_on_from_the_chain() {
         assert_eq!(landed.len(), stopped);
         assert_eq!(
             initialize_state(&node, &key),
-            InitializeState::Unfinished {
-                left: 6 - stopped,
-                of: 6
-            }
+            InitializeState::Unfinished { left: 6 - stopped }
         );
+        // A run that begins here counts from here, and finishes it.
         let first = pollster::block_on(wallet_flows::vector::initialize_step(
             &node,
             payer.pubkey(),
             scheme,
             &key.public,
+            None,
         ))
         .unwrap()
         .unwrap();
-        assert_eq!((first.step, first.of), (stopped + 1, 6));
+        assert_eq!(
+            (first.step, first.of, first.finishes),
+            (1, 6 - stopped, true)
+        );
         let (_, rest) = create_steps(&node, &payer, &key, usize::MAX);
         assert_eq!(rest.len(), 6 - stopped, "after {stopped}");
         assert_eq!(initialize_state(&node, &key), InitializeState::Created);

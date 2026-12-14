@@ -252,8 +252,8 @@ pub(in crate::ui) enum NotSetUp {
     /// A Vector wallet whose account is not initialized on this cluster.
     VectorAccount,
     /// A Vector wallet whose account takes several transactions to create,
-    /// `left` of the `of` still to come.
-    VectorPartly { left: usize, of: usize },
+    /// `left` transactions still to come, as planned now.
+    VectorPartly { left: usize },
     /// A Vector wallet whose account the program's `Migrate` moved to
     /// another scheme or key, which the wallet does not hold. No step of the
     /// wallet's brings it back.
@@ -289,10 +289,11 @@ impl NotSetUp {
         }
     }
 
-    /// A Vector account `steps` says is part way created, `(left, of)`.
-    pub(in crate::ui) fn part_way(self, steps: Option<(usize, usize)>) -> Self {
+    /// A Vector account `steps` says is part way created, with how many
+    /// transactions are left.
+    pub(in crate::ui) fn part_way(self, steps: Option<usize>) -> Self {
         match (self, steps) {
-            (Self::VectorAccount, Some((left, of))) => Self::VectorPartly { left, of },
+            (Self::VectorAccount, Some(left)) => Self::VectorPartly { left },
             _ => self,
         }
     }
@@ -323,8 +324,9 @@ impl NotSetUp {
             Self::VectorAccount => {
                 "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then. Initialize it in this wallet's settings.".into()
             }
-            Self::VectorPartly { left, of } => format!(
-                "Part way created on this cluster: {left} of {of} steps left. It can already receive SOL and tokens, and keeps what it holds. It cannot send until every step has landed. Initialize goes on from there in this wallet's settings."
+            Self::VectorPartly { left } => format!(
+                "Part way created on this cluster: {}. It can already receive SOL and tokens, and keeps what it holds. It cannot send until they have landed. Initialize goes on from there in this wallet's settings.",
+                super::still_to_come(left)
             ),
             Self::VectorMoved => {
                 "Its account now uses another scheme or key, which this wallet does not hold: it was moved on chain. This wallet can no longer act for it, and what its address holds moves only with that key.".into()
@@ -412,10 +414,10 @@ mod tests {
             Some(NotSetUp::SignerNonce)
         );
         // Part way: only an account that is not initialized is.
-        let steps = Some((4, 6));
+        let steps = Some(4);
         assert_eq!(
             NotSetUp::VectorAccount.part_way(steps),
-            NotSetUp::VectorPartly { left: 4, of: 6 }
+            NotSetUp::VectorPartly { left: 4 }
         );
         assert_eq!(
             NotSetUp::VectorAccount.part_way(None),
@@ -426,12 +428,15 @@ mod tests {
             NotSetUp::VectorUnusable.part_way(steps),
             NotSetUp::VectorUnusable
         );
-        assert!(NotSetUp::VectorPartly { left: 4, of: 6 }
+        assert!(NotSetUp::VectorPartly { left: 4 }
             .note()
-            .contains("4 of 6 steps left"));
+            .contains("Part way created on this cluster: 4 more transactions finish it."));
+        assert!(NotSetUp::VectorPartly { left: 1 }
+            .note()
+            .contains("one more transaction finishes it"));
         for state in [
             NotSetUp::VectorAccount,
-            NotSetUp::VectorPartly { left: 4, of: 6 },
+            NotSetUp::VectorPartly { left: 4 },
             NotSetUp::VectorMoved,
             NotSetUp::VectorUnusable,
             NotSetUp::SignerNonce,
