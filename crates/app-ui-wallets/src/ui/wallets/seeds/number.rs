@@ -2,13 +2,13 @@
 //! that adds the keys and wallets not added yet with what the chain has
 //! where each wallet would be, and what an Add under way or refused says.
 
-use super::key_row::KeyRow;
+use super::key_row::KeyRowItem;
 use super::*;
 use wallet_core::default_label;
 
-/// The rows of one number, as items of its card's list, in the order of
-/// [`NumberView::lines`]. Collapsed, only the line of its default wallet:
-/// a key is never that line.
+/// The rows of one number, as items of its card's list: one per key, in the
+/// order of [`NumberView::rows`], then the lines of [`NumberView::loose`].
+/// Folded, only what [`NumberView::folded`] keeps.
 #[component]
 pub(in crate::ui) fn NumberItems(
     seed: SeedId,
@@ -19,41 +19,42 @@ pub(in crate::ui) fn NumberItems(
     /// added and removed here.
     held: bool,
 ) -> Element {
-    let default = number.default_wallet().map(|wallet| wallet.id);
+    let index = number.index;
     if collapsed {
-        return match number.collapsed_wallet().cloned() {
-            Some(wallet) => rsx! {
-                CompactEntry { key: "{wallet.id}", is_default: Some(wallet.id) == default, wallet }
+        return match number.folded() {
+            Folded::Row(row) => rsx! {
+                KeyRowItem {
+                    key: "{row.scheme.label()}",
+                    seed,
+                    account_label,
+                    index,
+                    closed: number.closed(SeedKind::Vector { scheme: row.scheme }),
+                    row: *row,
+                    held,
+                    folded: true,
+                }
             },
-            None => rsx! {},
+            Folded::Wallet(wallet) => rsx! {
+                CompactEntry { key: "{wallet.id}", wallet: *wallet }
+            },
+            Folded::Nothing => rsx! {},
         };
     }
-    let index = number.index;
     rsx! {
-        for line in number.lines() {
-            match line {
-                Line::Wallet { wallet, under_key } => rsx! {
-                    CompactEntry {
-                        key: "{wallet.id}",
-                        is_default: Some(wallet.id) == default,
-                        under_key,
-                        wallet: *wallet,
-                    }
-                },
-                Line::Key { scheme, key, vector } => rsx! {
-                    KeyRow {
-                        key: "{scheme.label()}",
-                        seed,
-                        account_label: account_label.clone(),
-                        index,
-                        scheme,
-                        closed: number.closed(SeedKind::Vector { scheme }),
-                        public: key,
-                        vector,
-                        held,
-                    }
-                },
+        for row in number.rows() {
+            KeyRowItem {
+                key: "{row.scheme.label()}",
+                seed,
+                account_label: account_label.clone(),
+                index,
+                closed: number.closed(SeedKind::Vector { scheme: row.scheme }),
+                row,
+                held,
+                folded: false,
             }
+        }
+        for wallet in number.loose() {
+            CompactEntry { key: "{wallet.id}", wallet }
         }
     }
 }
@@ -357,8 +358,8 @@ pub(in crate::ui) fn NumberWork(seed: SeedId, index: u32) -> Element {
             Some("Adding the wallet of its Ed25519 key…".to_string()),
             false,
         ),
-        Some(Adding::Kind(kind @ SeedKind::Signer)) => {
-            (Some(format!("Adding the {}…", kind.label())), false)
+        Some(Adding::Kind(SeedKind::Signer)) => {
+            (Some("Adding its programmatic signer…".to_string()), false)
         }
         Some(Adding::Kind(kind @ SeedKind::Vector { scheme })) => (
             Some(format!("Adding the {} wallet…", kind.label())),

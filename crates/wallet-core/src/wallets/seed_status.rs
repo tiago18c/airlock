@@ -125,6 +125,7 @@ mod tests {
             opened: Vec::new(),
             closed: Vec::new(),
             default: None,
+            key_defaults: Vec::new(),
         };
         (sub, keys)
     }

@@ -671,11 +671,15 @@ const WALLETS = {
   plus: "[aria-label^='Add a wallet to'], [aria-label^='Add a key or a wallet to']", // a header's +, by its accessible name
   kind: ".add-kind", // one kind not added, in the +'s menu
   kindName: ".add-kind-name",
-  row: ".wallet-compact", // a wallet on an account's card
-  rowKind: ".chip.kind", // its kind
+  // A wallet's line on an account's card: a key's row's header, a line
+  // inside it, or a line of its own. Before D27 each was an item of its own.
+  row: ".compact-wallet, li.wallet-compact:not(:has(.compact-wallet))",
+  rowKind: ".chip.kind", // its chips: the key's scheme, then its own
+  keyInside: ".key-row-inside", // the lines of a key's row under its header
   fold: ".seed-fold", // a card's chevron, which collapses it
   noteTip: ".note-tip", // a note on a wallet, as an icon
-  signer: "Signer", // the kind added by the scenario
+  signer: ["EPS", "Signer"], // the kind added by the scenario, by its chip
+  makeDefault: "Make default", // in a wallet's menu: its key's default
   menu: "More actions", // a row's three dots, by its accessible name
   addSub: "Add sub-account", // in an account's menu
   addSubConfirm: "Add", // in the dialog it opens
@@ -719,6 +723,13 @@ const PHRASE_2 = "legal winner thank year wave sausage worth useful legal winner
 
 const walletsScreen = async () => {
   const t = JSON.stringify(WALLETS);
+  /** The page as tall as its content, up to 3000px, at `width`. */
+  const tallFor = async (width) => {
+    const height = await evaluate(`Math.min(3000, Math.max(900, document.querySelector('section.page')?.scrollHeight + 120 || 0))`);
+    await resize({ width, height });
+    await evaluate(`(() => { window.scrollTo(0, 0); document.querySelector('section.page')?.scrollTo?.(0, 0); document.querySelector('main')?.scrollTo?.(0, 0); return 1; })()`);
+    await sleep(500);
+  };
   const first = `const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);`;
   // Open Add wallet on Existing wallet, Seed phrase.
   const openSeedForm = `
@@ -769,7 +780,7 @@ const walletsScreen = async () => {
     const menu = (head) => head.querySelector('[aria-label="' + t.menu + '"]');
     const item = (text) => [...document.querySelectorAll('.pane-menu-list button, .more-item')].find((b) => b.innerText.trim() === text && visible(b));
     // The account's Signers, as rows of its cards.
-    const signers = () => [...account().querySelectorAll(t.row)].filter((r) => r.querySelector(t.rowKind)?.innerText.trim() === t.signer).length;
+    const signers = () => [...account().querySelectorAll(t.row)].filter((r) => [...r.querySelectorAll(t.rowKind)].some((c) => t.signer.includes(c.innerText.trim()))).length;
     const left = signers();
     // The first + whose menu offers a Signer: number 0's is added already
     // in the fixture, so it is a sub-account's.
@@ -777,13 +788,13 @@ const walletsScreen = async () => {
     for (const plus of [...account().querySelectorAll(t.plus)]) {
       plus.click();
       await w(300);
-      const signer = [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === t.signer && !k.disabled);
+      const signer = [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => t.signer.includes(k.querySelector(t.kindName)?.innerText.trim()) && !k.disabled);
       if (signer) { signer.click(); added = true; break; }
       document.querySelector('.pane-menu-backdrop')?.click();
       await w(200);
     }
-    if (!added) return 'no ' + t.signer + ' to add';
-    if (!await until(() => signers() > left, 30000)) return t.signer + ' was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    if (!added) return 'no ' + t.signer[0] + ' to add';
+    if (!await until(() => signers() > left, 30000)) return t.signer[0] + ' was not added: ' + (account().querySelector('.error')?.innerText ?? '');
     // Sub-account 1 is named.
     const sub = () => account().querySelector(t.sub);
     if (!sub()) return 'no sub-account';
@@ -878,6 +889,67 @@ const walletsScreen = async () => {
       await run(`const m = modal(); button('Close', m)?.click(); await until(() => !modal()); return 1;`);
     }
   }
+  // D27: the account's Vector · Ed25519 wallet, where Vector wallets are
+  // offered, so its Ed25519 key's row holds its own wallet, its EPS and it.
+  const edVector = await run(`
+    const t = ${t};
+    const account = () => document.querySelector(t.account);
+    const plus = account()?.querySelector(t.accountHead + ' ' + t.plus);
+    if (!plus) return 'no + on the account';
+    plus.click();
+    const item = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === 'Vector · Ed25519'), 3000);
+    if (!item || item.disabled) { document.querySelector('.pane-menu-backdrop')?.click(); await w(200); return 'not offered'; }
+    const had = account().querySelectorAll(t.row).length;
+    item.click();
+    if (!await until(() => account().querySelectorAll(t.row).length > had, 60000)) return 'not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    await w(800);
+    return 'ok';
+  `);
+  console.log(`wallets: Vector · Ed25519: ${edVector}`);
+  /** The account's card alone, at desktop width, into `name`. */
+  const shotAccount = async (name) => {
+    await tallFor(VIEW.width);
+    const rect = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(WALLETS.account)})?.getBoundingClientRect(); return r && { x: Math.max(0, Math.floor(r.x) - 8), y: Math.max(0, Math.floor(r.y) - 8), width: Math.ceil(r.width) + 16, height: Math.ceil(r.height) + 16 }; })()`);
+    if (rect) writeFileSync(join(out, name), await capture(rect));
+    else console.error(`wallets: no ${name}`);
+  };
+  await shotAccount("wallets-rows.png");
+  // The EPS inside number 0's Ed25519 row made that row's default, from its
+  // menu: the menu open, then the card with the EPS on the row's header.
+  const eps = await run(`
+    const t = ${t};
+    const account = () => document.querySelector(t.account);
+    // Number 0's rows: those of the account's own list, not a sub-account's.
+    const own = () => [...account().querySelectorAll(':scope > .seed-body > .key-row')];
+    const line = own().flatMap((r) => [...r.querySelectorAll(t.keyInside + ' ' + t.row)]).find((r) => [...r.querySelectorAll(t.rowKind)].some((c) => t.signer.includes(c.innerText.trim())));
+    if (!line) return 'no EPS inside a row';
+    line.scrollIntoView({ block: 'center' });
+    const more = line.querySelector('[aria-label="' + t.menu + '"]');
+    if (!more) return 'no menu on the EPS line';
+    more.click();
+    const item = await until(() => [...document.querySelectorAll('.pane-menu-list button, .more-item')].find((b) => b.innerText.trim() === t.makeDefault && visible(b)), 3000);
+    if (!item) return 'no ' + t.makeDefault + ' in: ' + [...document.querySelectorAll('.pane-menu-list button')].map((b) => b.innerText.trim()).join(' / ');
+    await w(400);
+    return 'ok ' + (item.getAttribute('title') ?? '');
+  `);
+  console.log(`wallets: EPS menu: ${eps}`);
+  if (String(eps).startsWith("ok")) {
+    await shotPage(join(out, "wallets-make-default.png"));
+    const chosen = await run(`
+      const t = ${t};
+      const item = [...document.querySelectorAll('.pane-menu-list button, .more-item')].find((b) => b.innerText.trim() === t.makeDefault && visible(b));
+      item.click();
+      const account = () => document.querySelector(t.account);
+      const head = () => account().querySelector(':scope > .seed-body > .key-row > .compact-wallet');
+      if (!await until(() => [...(head()?.querySelectorAll(t.rowKind) ?? [])].some((c) => t.signer.includes(c.innerText.trim())), 10000)) return 'the row header is not the EPS: ' + head()?.innerText;
+      await w(500);
+      return 'ok';
+    `);
+    console.log(`wallets: EPS made default: ${chosen}`);
+    if (chosen === "ok") await shotAccount("wallets-eps-default.png");
+  } else {
+    await run(`document.querySelector('.pane-menu-backdrop')?.click(); await w(200); return 1;`);
+  }
   // A signer of a standalone key, from the fixture's vault only: a new
   // vault has no standalone key.
   if (fromFixture) {
@@ -958,6 +1030,9 @@ const walletsScreen = async () => {
     await evaluate(`(() => { document.getElementById('drive-phone')?.remove(); return 1; })()`);
   };
   await phoneShot("wallets-phone.png");
+  // The account alone at a phone's width.
+  const accountName = await evaluate(`document.querySelector(${JSON.stringify(WALLETS.account)} + ' .seed-name')?.innerText.trim() ?? null`);
+  if (accountName) await phoneShot("wallets-rows-phone.png", accountName);
   if (fromFixture) await phoneShot("wallets-phone-key.png", WALLETS.authorityKey);
   // The + of the account's first sub-account, open, after its status read.
   await resize(VIEW);
@@ -1003,6 +1078,7 @@ const walletsScreen = async () => {
   if (folded === "ok") {
     await tall(VIEW.width);
     await shotPage(join(out, "wallets-collapsed.png"));
+    await shotAccount("wallets-collapsed-account.png");
     await phoneShot("wallets-collapsed-phone.png");
     await run(`const t = ${t}; document.querySelector(t.account + ' ' + t.fold)?.click(); await w(300); return 1;`);
   }
@@ -1027,7 +1103,7 @@ const walletsScreen = async () => {
   }
   await shotPage(join(out, "wallets-add.png"));
   await run(`const t = ${JSON.stringify(WALLETS)}; button(t.cancel, document.querySelector(t.dialog))?.click(); await until(() => !document.querySelector(t.dialog)); return 1;`);
-  console.log("wallets: wallets.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png, wallets-vector-details.png");
+  console.log("wallets: wallets.png, wallets-rows.png, wallets-make-default.png, wallets-eps-default.png, wallets-rows-phone.png, wallets-collapsed-account.png, wallets-phone.png, wallets-phone-key.png, wallets-plus.png, wallets-note.png, wallets-collapsed.png, wallets-collapsed-phone.png, wallets-end.png, wallets-add.png, wallets-key-ask.png, wallets-key-alone.png, wallets-key-vector.png, wallets-vector-details.png");
 };
 
 // ---- add-wallet: each form of Add wallet, at desktop and at phone width ----
@@ -1486,7 +1562,7 @@ const vectorCloseScreen = async () => {
     const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify(of)}));
     if (!account()) return 'no account ${of}';
     // The account's rows of that kind: one more once it is added.
-    const rows = () => [...account().querySelectorAll(t.row)].filter((r) => r.querySelector(t.rowKind)?.innerText.trim() === ${JSON.stringify(name)}).length;
+    const rows = () => [...account().querySelectorAll(t.row)].filter((r) => r.querySelector(t.rowKind)?.innerText.trim() === ${JSON.stringify(name)} || (r.getAttribute('aria-label') ?? '').endsWith(' · ' + ${JSON.stringify(name)})).length;
     const had = rows();
     const item = async (text) => {
       const plus = account().querySelector(t.accountHead + ' ' + t.plus);

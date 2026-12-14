@@ -1308,6 +1308,21 @@ impl Session {
             Ok(())
         })
     }
+
+    /// Choose the wallet of `kind` as the default of its key at number
+    /// `sub`: the one its row shows first. The number's default moves with
+    /// it when that key stands for the number.
+    pub fn set_key_default(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        kind: SeedKind,
+    ) -> Result<(), EnrollError> {
+        self.change_seeds("set_key_default", |data| {
+            data.set_key_default(seed, sub, kind);
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

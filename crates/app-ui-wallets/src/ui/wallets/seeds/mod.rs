@@ -4,9 +4,9 @@
 //!
 //! An account is one recovery phrase. Its keys and wallets at number 0 sit
 //! right under its row, then each sub-account (numbers 1 and up) nested once
-//! more. A number lists its Ed25519 key's wallet, then each post-quantum key
-//! added, each with the wallets that key controls set a step under it; a +
-//! adds the keys and wallets not added yet. Every entry carries a chip that
+//! more. A number has one row per key, Ed25519 then each post-quantum key
+//! added, with that key's wallets inside it and the one that stands for the
+//! key on its header (D27); a + adds the keys and wallets not added yet. Every entry carries a chip that
 //! says what holds it, which the header's filter narrows the list by.
 //!
 //! A wallet one key controls is listed under that key: a programmatic signer
@@ -25,8 +25,8 @@ use dioxus::prelude::*;
 use std::collections::HashMap;
 use wallet_core::vector::{scheme_offered, signs_here, SchemeId};
 use wallet_core::{
-    Protocol, SeedId, SeedKind, SeedRecord, SubAccount, WalletClass, WalletId, WalletKind,
-    SEED_SCHEMES,
+    key_kinds, key_order, Protocol, SeedId, SeedKind, SeedRecord, SubAccount, WalletClass,
+    WalletId, WalletKind, SEED_SCHEMES,
 };
 use wallet_flows::seeds::{KindStatus, VectorState};
 
@@ -192,14 +192,24 @@ pub(in crate::ui) struct NumberView {
 }
 
 impl NumberView {
-    /// The kind that stands for this number: the one chosen, when it is
-    /// added, and the Key otherwise.
-    pub(in crate::ui) fn default_kind(&self) -> SeedKind {
+    /// The kinds whose wallets are here, as the rules of `seed_rows` read
+    /// them.
+    pub(in crate::ui) fn here(&self) -> Vec<SeedKind> {
+        self.kinds.iter().map(|(kind, _)| *kind).collect()
+    }
+
+    /// What the number keeps of its defaults: its record, or for a number
+    /// not open here, one with nothing chosen.
+    fn rules(&self) -> SubAccount {
         self.sub
-            .as_ref()
-            .and_then(|sub| sub.default)
-            .filter(|chosen| self.kinds.iter().any(|(kind, _)| kind == chosen))
-            .unwrap_or(SeedKind::Key)
+            .clone()
+            .unwrap_or_else(|| SubAccount::from_key(self.index, Default::default()))
+    }
+
+    /// The kind that stands for this number (`SubAccount::number_default`).
+    /// `None` when no key of it has a wallet here.
+    pub(in crate::ui) fn default_kind(&self) -> Option<SeedKind> {
+        self.rules().number_default(&self.here())
     }
 
     /// Whether `kind` is added here.
@@ -221,86 +231,93 @@ impl NumberView {
         self.sub.as_ref()?.key(scheme)
     }
 
-    /// What the number's card lists, in its order: the Ed25519 key's
-    /// wallet, then the wallets that key controls (Signer, Vector ·
-    /// Ed25519); then each post-quantum key added, in [`SEED_SCHEMES`]'
-    /// order, each followed by its Vector wallet; then the wallets at paths
-    /// of their own, and the ones its keys control that are not its kinds.
-    /// A wallet a key controls is a step under that key's line, when the
-    /// key's line is there.
-    pub(in crate::ui) fn lines(&self) -> Vec<Line> {
-        let mut out = Vec::new();
-        let mut listed: Vec<SeedKind> = Vec::new();
-        let key = self.wallet(SeedKind::Key).cloned();
-        let under_key = key.is_some();
-        if let Some(wallet) = key {
-            out.push(Line::Wallet {
-                wallet: Box::new(wallet),
-                under_key: false,
-            });
-        }
-        listed.push(SeedKind::Key);
-        for kind in [
-            SeedKind::Signer,
-            SeedKind::Vector {
-                scheme: SchemeId::Ed25519,
-            },
-        ] {
-            listed.push(kind);
-            if let Some(wallet) = self.wallet(kind) {
-                out.push(Line::Wallet {
-                    wallet: Box::new(wallet.clone()),
-                    under_key,
-                });
-            }
-        }
-        for scheme in SEED_SCHEMES {
-            let key = self.key(scheme);
-            if let Some(key) = key {
-                out.push(Line::Key {
+    /// The rows of the number's card, one per key (D27): the Ed25519 key's
+    /// when any of its wallets is here, then each post-quantum key added or
+    /// whose Vector wallet is here, in [`SEED_SCHEMES`]' order. Each holds
+    /// that key's wallets, which of them stands for the key, whether that
+    /// one is the number's default, and for the Ed25519 key the wallets of
+    /// no account its own wallet controls.
+    pub(in crate::ui) fn rows(&self) -> Vec<KeyRowView> {
+        let here = self.here();
+        let rules = self.rules();
+        let number_default = rules.number_default(&here);
+        key_order()
+            .filter_map(|scheme| {
+                let wallets: Vec<(SeedKind, WalletSummary)> = key_kinds(scheme)
+                    .into_iter()
+                    .filter_map(|kind| Some((kind, self.wallet(kind)?.clone())))
+                    .collect();
+                let public = match scheme {
+                    SchemeId::Ed25519 => None,
+                    SchemeId::MlDsa44
+                    | SchemeId::Falcon512
+                    | SchemeId::Xmss
+                    | SchemeId::Winternitz => self.key(scheme).map(<[u8]>::to_vec),
+                };
+                if wallets.is_empty() && public.is_none() {
+                    return None;
+                }
+                let default = rules.key_default(scheme, &here);
+                let controlled = match self
+                    .wallet(SeedKind::Key)
+                    .filter(|_| scheme == SchemeId::Ed25519)
+                {
+                    Some(key) => self
+                        .controlled
+                        .iter()
+                        .filter(|wallet| authority_of(wallet) == Some(key.id))
+                        .cloned()
+                        .collect(),
+                    None => Vec::new(),
+                };
+                Some(KeyRowView {
                     scheme,
-                    key: key.to_vec(),
-                    vector: self.has(SeedKind::Vector { scheme }),
-                });
-            }
-            let kind = SeedKind::Vector { scheme };
-            listed.push(kind);
-            if let Some(wallet) = self.wallet(kind) {
-                out.push(Line::Wallet {
-                    wallet: Box::new(wallet.clone()),
-                    under_key: key.is_some(),
-                });
-            }
-        }
-        // Any kind not placed above: none today, kept so none is lost.
-        for (kind, wallet) in &self.kinds {
-            if !listed.contains(kind) {
-                out.push(Line::Wallet {
-                    wallet: Box::new(wallet.clone()),
-                    under_key: false,
-                });
-            }
-        }
-        for wallet in self.paths.iter().chain(&self.controlled) {
-            out.push(Line::Wallet {
-                wallet: Box::new(wallet.clone()),
-                under_key: false,
-            });
-        }
-        out
+                    public,
+                    wallets,
+                    default,
+                    number_default: default.is_some() && default == number_default,
+                    controlled,
+                })
+            })
+            .collect()
     }
 
-    /// The default wallet, when its kind is added.
-    pub(in crate::ui) fn default_wallet(&self) -> Option<&WalletSummary> {
-        let kind = self.default_kind();
+    /// The lines of the number's card after its rows: a kind no key's row
+    /// holds (none today, kept so none is lost), the wallets at paths of
+    /// their own, and those its wallets control that no row lists.
+    pub(in crate::ui) fn loose(&self) -> Vec<WalletSummary> {
+        let in_rows: Vec<SeedKind> = key_order().flat_map(key_kinds).collect();
+        let key = self.wallet(SeedKind::Key).map(|wallet| wallet.id);
         self.kinds
             .iter()
-            .find(|(added, _)| *added == kind)
-            .map(|(_, wallet)| wallet)
+            .filter(|(kind, _)| !in_rows.contains(kind))
+            .map(|(_, wallet)| wallet.clone())
+            .chain(self.paths.iter().cloned())
+            .chain(
+                self.controlled
+                    .iter()
+                    .filter(|wallet| key.is_none() || authority_of(wallet) != key)
+                    .cloned(),
+            )
+            .collect()
     }
 
-    /// Every wallet the number's card lists, in its order: its kinds, its
-    /// wallets at paths of their own, then the ones its keys control.
+    /// The default wallet, when one is here.
+    pub(in crate::ui) fn default_wallet(&self) -> Option<&WalletSummary> {
+        self.wallet(self.default_kind()?)
+    }
+
+    /// How many rows have a wallet to stand for the number: more than one,
+    /// and the number's "Make default" has something to choose.
+    pub(in crate::ui) fn default_choices(&self) -> usize {
+        self.rows()
+            .iter()
+            .filter(|row| row.default.is_some())
+            .count()
+    }
+
+    /// Every wallet the number's card lists: its kinds, its wallets at
+    /// paths of their own, then the ones its keys control.
     pub(in crate::ui) fn shown(&self) -> impl Iterator<Item = &WalletSummary> {
         self.kinds
             .iter()
@@ -309,10 +326,17 @@ impl NumberView {
             .chain(&self.controlled)
     }
 
-    /// The one line a collapsed card keeps: its default wallet, or where
-    /// the Key is not added, the first wallet it lists.
-    pub(in crate::ui) fn collapsed_wallet(&self) -> Option<&WalletSummary> {
-        self.default_wallet().or_else(|| self.shown().next())
+    /// What a folded card keeps: the header of the row that holds its
+    /// default wallet, or with no row that has a wallet, the first line
+    /// after the rows.
+    pub(in crate::ui) fn folded(&self) -> Folded {
+        if let Some(row) = self.rows().into_iter().find(|row| row.number_default) {
+            return Folded::Row(Box::new(row));
+        }
+        match self.loose().into_iter().next() {
+            Some(wallet) => Folded::Wallet(Box::new(wallet)),
+            None => Folded::Nothing,
+        }
     }
 
     /// What the `current` chip on this number's card says, when the wallet
@@ -377,21 +401,147 @@ impl NumberView {
     }
 }
 
-/// One line of a number's card: see [`NumberView::lines`].
+/// What a folded number card keeps: see [`NumberView::folded`].
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::ui) enum Line {
-    /// A wallet, a step under its key's line where `under_key`.
+pub(in crate::ui) enum Folded {
+    Row(Box<KeyRowView>),
+    Wallet(Box<WalletSummary>),
+    Nothing,
+}
+
+/// One key of a number, as one row of its card (D27).
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) struct KeyRowView {
+    pub scheme: SchemeId,
+    /// A post-quantum key's public key, when it is added. `None` for the
+    /// Ed25519 key, whose own wallet's address is the key.
+    pub public: Option<Vec<u8>>,
+    /// The key's wallets here, its own first.
+    pub wallets: Vec<(SeedKind, WalletSummary)>,
+    /// The one that stands for the key, which its header shows. `None` for
+    /// a post-quantum key with no wallet here, whose header is its hash.
+    pub default: Option<SeedKind>,
+    /// That one is the number's default wallet too.
+    pub number_default: bool,
+    /// Wallets of no account that the key's own wallet controls: listed in
+    /// the row, after its own, and never its default.
+    pub controlled: Vec<WalletSummary>,
+}
+
+/// A line inside a key's row, under its header.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) enum RowLine {
+    /// A wallet of the key, or one of no account it controls (`kind`
+    /// `None`), with its chips.
     Wallet {
         wallet: Box<WalletSummary>,
-        under_key: bool,
+        chips: Vec<LineChip>,
     },
-    /// A post-quantum key added at the number, with whether its Vector
-    /// wallet is here.
-    Key {
-        scheme: SchemeId,
-        key: Vec<u8>,
-        vector: bool,
-    },
+    /// A post-quantum key's own line, the SHA-256 of its public key, where
+    /// its Vector wallet heads the row.
+    Key,
+}
+
+/// A chip at the start of a wallet's line: its word, and what it says in
+/// full for a pointer resting on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineChip {
+    pub word: String,
+    pub title: String,
+}
+
+impl KeyRowView {
+    /// The wallet its header shows, with its kind.
+    pub(in crate::ui) fn head(&self) -> Option<(SeedKind, &WalletSummary)> {
+        let kind = self.default?;
+        self.wallets
+            .iter()
+            .find(|(added, _)| *added == kind)
+            .map(|(kind, wallet)| (*kind, wallet))
+    }
+
+    /// The chips its header leads with: the key's scheme (D20), then where
+    /// the header shows another wallet than the key's own, that wallet's.
+    pub(in crate::ui) fn head_chips(&self) -> Vec<LineChip> {
+        let scheme = self.scheme.label();
+        match self.head() {
+            Some((SeedKind::Key, wallet)) => vec![LineChip {
+                word: scheme.into(),
+                title: format!("{scheme} key, and its own wallet: {}", wallet.label),
+            }],
+            Some((kind, wallet)) => vec![
+                LineChip {
+                    word: scheme.into(),
+                    title: format!("{scheme} key"),
+                },
+                row_chip(kind, &wallet.label),
+            ],
+            None => vec![LineChip {
+                word: scheme.into(),
+                title: format!("{scheme} key. It is no wallet."),
+            }],
+        }
+    }
+
+    /// The lines under its header: its other wallets, then for a
+    /// post-quantum key whose Vector wallet heads the row, the key's own
+    /// line, then the wallets of no account it controls.
+    pub(in crate::ui) fn inside(&self) -> Vec<RowLine> {
+        let mut out: Vec<RowLine> = self
+            .wallets
+            .iter()
+            .filter(|(kind, _)| Some(*kind) != self.default)
+            .map(|(kind, wallet)| RowLine::Wallet {
+                chips: vec![row_chip(*kind, &wallet.label)],
+                wallet: Box::new(wallet.clone()),
+            })
+            .collect();
+        if self.public.is_some() && self.head().is_some() {
+            out.push(RowLine::Key);
+        }
+        out.extend(self.controlled.iter().map(|wallet| RowLine::Wallet {
+            chips: vec![LineChip {
+                word: compact_chip(wallet),
+                title: wallet.label.clone(),
+            }],
+            wallet: Box::new(wallet.clone()),
+        }));
+        out
+    }
+}
+
+/// The chip of a key's wallet inside its row, where the row's chip already
+/// names the scheme: "Key" for the key's own wallet, whose address is the
+/// key; "EPS"; "Vector".
+pub(in crate::ui) fn row_chip(kind: SeedKind, label: &str) -> LineChip {
+    let (word, what) = match kind {
+        SeedKind::Key => (
+            "Key".to_string(),
+            "The Ed25519 key's own wallet: its address is the key".to_string(),
+        ),
+        SeedKind::Signer => (kind.chip(), "Ed25519 programmatic signer".to_string()),
+        SeedKind::Vector { scheme } => (
+            "Vector".to_string(),
+            format!("Vector wallet of its {} key", scheme.label()),
+        ),
+    };
+    LineChip {
+        word,
+        title: format!("{what}: {label}"),
+    }
+}
+
+/// The wallet whose key a signer or a Vector wallet answers to, when it is
+/// a wallet here.
+fn authority_of(wallet: &WalletSummary) -> Option<WalletId> {
+    match wallet.contract.as_ref()? {
+        WalletKind::Programmatic { authority, .. } => authority.wallet(),
+        WalletKind::Squads { .. }
+        | WalletKind::Offline { .. }
+        | WalletKind::Keypair { .. }
+        | WalletKind::Seed { .. }
+        | WalletKind::Hardware { .. } => None,
+    }
 }
 
 /// What the + of a number adds.
@@ -404,12 +554,12 @@ pub(in crate::ui) enum Addable {
 }
 
 impl Addable {
-    /// Its name in the + menu: "ML-DSA-44", "Ed25519", "Signer", "Vector ·
+    /// Its name in the + menu: "ML-DSA-44", "Ed25519", "EPS", "Vector ·
     /// XMSS". A key and the Ed25519 key's wallet are named by their scheme.
     pub(in crate::ui) fn label(self) -> String {
         match self {
             Addable::Key(scheme) => scheme.label().to_string(),
-            Addable::Wallet(kind) => kind.label(),
+            Addable::Wallet(kind) => kind.chip(),
         }
     }
 }
@@ -418,14 +568,14 @@ impl Addable {
 /// the app is acting as.
 pub(in crate::ui) const CURRENT_DEFAULT: &str = "The app is acting as this one's default wallet";
 
-/// The wallet of a number's card, as "Acting as …" names it: "its Signer",
+/// The wallet of a number's card, as "Acting as …" names it: "its
+/// programmatic signer",
 /// "its wallet at m/44'/501'/1'", or the name of one its key controls.
 fn acting_as(wallet: &WalletSummary) -> String {
     match (wallet.seed_kind, path_of(wallet)) {
         (Some(SeedKind::Key), _) => "its Ed25519 key".to_string(),
-        (Some(kind @ (SeedKind::Signer | SeedKind::Vector { .. })), _) => {
-            format!("its {}", kind.label())
-        }
+        (Some(SeedKind::Signer), _) => "its programmatic signer".to_string(),
+        (Some(kind @ SeedKind::Vector { .. }), _) => format!("its {}", kind.label()),
         (None, Some(path)) => format!("its wallet at {path}"),
         (None, None) => wallet.label.clone(),
     }
@@ -445,7 +595,7 @@ fn path_of(wallet: &WalletSummary) -> Option<String> {
 /// wallet its key controls, the chip of what holds it.
 pub(in crate::ui) fn compact_chip(wallet: &WalletSummary) -> String {
     match (wallet.seed_kind, path_of(wallet)) {
-        (Some(kind), _) => kind.label(),
+        (Some(kind), _) => kind.chip(),
         (None, Some(path)) => path,
         (None, None) => chip_of(wallet),
     }
@@ -801,45 +951,59 @@ pub(in crate::ui) fn short_mark(seed: &SeedRecord) -> String {
 }
 
 /// A wallet's card, the one it has as an entry of its own, or with
-/// `compact` its row on an account's card.
+/// `compact` its line on an account's card.
 #[component]
 pub(in crate::ui) fn WalletEntry(
     wallet: WalletSummary,
     current: bool,
     #[props(default)] chip: Option<String>,
     #[props(default)] is_default: bool,
-    /// On an account's card: a step under the line of the key that
-    /// controls it.
+    /// On an account's or a sub-account's card: the chips its line leads
+    /// with, in place of the wallet's name. See [`WalletLine`].
     #[props(default)]
-    under_key: bool,
-    /// On an account's or a sub-account's card: the kind's chip, in place
-    /// of the wallet's name. See [`compact_chip`].
-    #[props(default)]
-    compact: Option<String>,
+    compact: Option<Vec<LineChip>>,
     /// Inside the card, under its head: the wallets its key controls.
     #[props(default)]
     nested: Option<Element>,
 ) -> Element {
     match wallet.class {
         WalletClass::SmartContract => rsx! {
-            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact, under_key }
+            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact }
         },
         WalletClass::Hot | WalletClass::Offline | WalletClass::Hardware => rsx! {
-            WalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact, nested, under_key }
+            WalletRow { key: "{wallet.id}", wallet, current, chip, is_default, compact, nested }
         },
     }
 }
 
-/// A wallet of an account's card, as one compact row.
+/// A wallet's line led by `chips`, as an account's card draws it: a key's
+/// row's header, a line inside it, or a line of its own.
+#[component]
+pub(in crate::ui) fn CompactLine(
+    wallet: WalletSummary,
+    chips: Vec<LineChip>,
+    #[props(default)] is_default: bool,
+) -> Element {
+    rsx! {
+        WalletEntry { wallet, current: false, is_default, compact: Some(chips) }
+    }
+}
+
+/// A wallet of an account's card that is in no key's row, as an item of
+/// its own: a wallet at a path of its own, or one its number controls.
 #[component]
 pub(in crate::ui) fn CompactEntry(
     wallet: WalletSummary,
     #[props(default)] is_default: bool,
-    #[props(default)] under_key: bool,
 ) -> Element {
-    let chip = compact_chip(&wallet);
+    let chips = vec![LineChip {
+        word: compact_chip(&wallet),
+        title: wallet.label.clone(),
+    }];
     rsx! {
-        WalletEntry { wallet, current: false, is_default, compact: Some(chip), under_key }
+        li { class: "wallet-row wallet-compact",
+            CompactLine { wallet, chips, is_default }
+        }
     }
 }
 

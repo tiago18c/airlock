@@ -164,6 +164,14 @@ async fn sub_accounts_open_in_order_and_their_kinds_are_kept() {
     let wallets = open_kind(&mut window, seed, 1, SeedKind::Key, "Payroll · Ed25519")
         .await
         .unwrap();
+    // The key's own wallet made its row's default moves the number's
+    // default, the Signer chosen above, which is not here, to it.
+    window
+        .read(|session| session.set_key_default(seed, 1, SeedKind::Key))
+        .unwrap();
+    let one = view(&window).seeds[0].sub(1).unwrap().clone();
+    assert_eq!(one.key_defaults, vec![SeedKind::Key]);
+    assert_eq!(one.default, Some(SeedKind::Key));
     window
         .read(|session| session.mark_closed(wallets[0]))
         .unwrap();

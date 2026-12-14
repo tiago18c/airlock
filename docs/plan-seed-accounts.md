@@ -1,6 +1,6 @@
 # Plan: accounts made from one recovery phrase
 
-Status: **built** (2026-12-12), M1 to M3; M4 is [later](#later-choosing-by-account). F1, F2, P1, V1 and T0 are on `main` (#311, #312, #310, #313, #309). The rest is one stack of pull requests, each based on the one before it: C1 #315 (on `main`), C3 #314, V2 #316, X1 #317, C2 #318, U0 #319, U1 #320, U2 #321, U3 #322, U4 #323, X2 #324, then Z, which brought this file up to date and ran [the full pass](#what-the-full-pass-found), then U5 #327 (an account is one card) and K1 ([Keys of their own](#keys-of-their-own)). D1 to D15 were decided on 2026-12-12, D16 to D22 on 2026-12-13 ([Decisions](#decisions)). Where what was built differs from what was planned, an **As built** note says so in place. What the code does now is in [signing.md](signing.md#accounts), [vector-fork.md](vector-fork.md#decisions) and [architecture.md](architecture.md#accounts).
+Status: **built** (2026-12-12), M1 to M3; M4 is [later](#later-choosing-by-account). F1, F2, P1, V1 and T0 are on `main` (#311, #312, #310, #313, #309). The rest is one stack of pull requests, each based on the one before it: C1 #315 (on `main`), C3 #314, V2 #316, X1 #317, C2 #318, U0 #319, U1 #320, U2 #321, U3 #322, U4 #323, X2 #324, then Z, which brought this file up to date and ran [the full pass](#what-the-full-pass-found), then U5 #327 (an account is one card) and K1 ([Keys of their own](#keys-of-their-own)). D1 to D15 were decided on 2026-12-12, D16 to D23, D27 and D28 on 2026-12-13 ([Decisions](#decisions)). Where what was built differs from what was planned, an **As built** note says so in place. What the code does now is in [signing.md](signing.md#accounts), [vector-fork.md](vector-fork.md#decisions) and [architecture.md](architecture.md#accounts).
 
 Today every wallet made from a recovery phrase keeps its own copy of the words. One phrase imported with five accounts is stored five times, a Vector wallet of each scheme needs the words typed again, and nothing in the vault says that two wallets share a phrase. This plan stores a phrase once, as an **account**, and lets every kind of wallet be made from it without typing it again.
 
@@ -15,7 +15,8 @@ Background: [signing.md](signing.md#recovery-phrases-xmss) for how keys are made
 | Key | A number's public key of one scheme: Ed25519 from the start, ML-DSA-44, Falcon-512 and XMSS each once it is added (D16). A key is no wallet. A key that is not Ed25519 is shown as the SHA-256 of its public key (D19) | `SubAccount.ed25519`, `SubAccount.keys` |
 | Kind | A wallet an account or a sub-account can have: its Ed25519 key's own wallet (chip "Ed25519", D20), that key's programmatic signer, or the Vector wallet of one of its keys | `SeedKind` |
 | Standalone wallet | A wallet with no account, as all are today | a record with `source: None` |
-| Default wallet | The kind that acts, and whose address is given, when an account or a sub-account is chosen | `SubAccount.default` |
+| Default wallet | The kind that acts, and whose address is given, when an account or a sub-account is chosen. Always the default of its key (D27) | `SubAccount.default` |
+| Key's default | Of a key's wallets, the one that stands for the key and heads its row: the one chosen, else the key's own wallet, else its first (D27) | `SubAccount.key_defaults` |
 
 ## What this adds
 
@@ -91,7 +92,8 @@ pub struct SubAccount {
     pub keys: Vec<SchemeKey>,          // { scheme, key: PublicBytes }: the post-quantum keys added here (D16). Was `vector_keys`
     pub opened: Vec<SeedKind>,         // kinds ever added here on this device. Never shrinks
     pub closed: Vec<SeedKind>,         // kinds closed on chain from this device
-    pub default: Option<SeedKind>,     // the default wallet. None, or a kind not added: the Key
+    pub default: Option<SeedKind>,     // the default wallet. None, or a kind not added: its Ed25519 key's default (D27)
+    pub key_defaults: Vec<SeedKind>,   // per key, the wallet chosen to stand for it (D27)
 }
 pub enum SeedKind { Key, Signer, Vector { scheme: SchemeId } }
 pub struct SeedSource { pub seed: SeedId, pub sub: u32, pub path: Option<String> }
@@ -129,13 +131,15 @@ The Wallets screen is one list. Each entry is something the user can act as, wit
 
 ```text
 Treasury                                   an account: one phrase, and its keys at number 0
-  Ed25519             7xKp…  default      the Ed25519 key's own wallet (D20)
-    Signer            9fQa…                a PDA of the key, a step under it
-  Falcon-512          SHA-256 b09a…c41e    a key with no wallet of its own (D16, D19)
-    Vector · Falcon-512 3mNz…              a PDA of that key, a step under it
-  +                                        not added: the ML-DSA-44 and XMSS keys, the Vector · Ed25519 wallet
+  ┌ Ed25519 EPS  9fQa…  default            the Ed25519 key's row (D27), headed by its default: here its EPS
+  │ Key          7xKp…                     the key's own wallet, inside the row (D20, D28)
+  └ Vector       2bRt…                     its Vector · Ed25519 wallet, inside the row
+  ┌ Falcon-512 Vector  3mNz…               a post-quantum key's row, headed by its Vector wallet
+  └ Key          SHA-256 b09a…c41e         the key itself, inside (D16, D19)
+  ┌ ML-DSA-44    SHA-256 50e6…197b         a key with no wallet: its hash heads the row
+  +                                        not added: the XMSS key
   1 · Payroll                              a sub-account: the keys at number 1
-    Ed25519           4hTe…  default
+    ┌ Ed25519    4hTe…  default
 Ops multisig        multisig · 2 of 3      acts as Treasury
 Ledger              hardware               a standalone key
   Signer              5cWd…                a PDA of that key
@@ -144,7 +148,7 @@ Hot key             key
 
 - **Number 0 is the account.** Its kinds sit right under the account's row. Sub-accounts are numbers 1 and up, each nested once more. An account with no sub-account is two levels: itself and its wallets. In the records number 0 is `subs[0]` and `sub: 0`, and nothing treats it differently but the screens and the words.
 - **The chip says what holds the entry**, not how its address is derived: `seed`, `multisig`, `key`, `offline`, `hardware`, `vector` (a Vector wallet whose key is in its own record or elsewhere). `pda` would not tell entries apart, since a Vector wallet inside a seed account is a PDA too. As built there is a `signer` chip as well, for a programmatic signer that is an entry of its own, and the filter narrows by the entry's chip, so a signer or Vector wallet listed under its key shows with that key.
-- **A PDA wallet one key controls is that key's.** A programmatic signer and a Vector wallet sit under the account or sub-account whose key they come from. They are kinds, not entries.
+- **A PDA wallet one key controls is that key's.** A programmatic signer and a Vector wallet sit under the account or sub-account whose key they come from. They are kinds, not entries. **As built (D27):** a number's card has one row per key, and a key's wallets are inside its row: the header shows the key's default, the others are lines under it.
 - **A multisig is an entry**, since several keys control it and no phrase makes it. Its row names the entry that acts as its member.
 - **Entries are in the order they were added**, of whatever sort. The class groups (Hot, Offline, Hardware, Smart contract) go.
 - A sub-account is a sibling of the account, made from the same phrase. The account does not control it. The nesting says "same phrase".
@@ -159,7 +163,7 @@ This is `default_path` made general. Today an offline or hardware key can hand o
 
 The default is for acting and receiving. A choice with a condition filters within the identity: a fee payer picker offers its Key, which is the only kind that pays.
 
-F2 keeps the field, C1 sets it, U1 shows the default and changes it from a row's menu. What chooses by account (the switcher, pickers, sites) is [M4](#later-choosing-by-account).
+F2 keeps the field, C1 sets it, U1 shows the default and changes it from a row's menu. **As built (D27):** the default is always its key's default, which a wallet's menu changes; the account's and the sub-account's **Make default** chooses which key's row gives it. The rule is `seed_rows` in `wallet-core`. What chooses by account (the switcher, pickers, sites) is [M4](#later-choosing-by-account).
 
 ### Rules
 
@@ -228,7 +232,7 @@ Added on 2026-12-13 (D16 to D22), on what the person asked: "Creating the pqc ke
 - **A key is an entry of its number, not a wallet.** `SubAccount.keys` lists the post-quantum keys added (`key`, `keep_key`, `drop_key`; it reads the earlier `vectorKeys`, so the format stays 4). `VaultData::add_key(seed, sub, scheme)` makes one from the seed and makes nothing on chain; `remove_key` drops it while no Vector wallet here is of it (`KeyInUse`). Ed25519 is neither added nor removed (`KeyAlwaysThere`). `open_sub` makes no post-quantum key. A key is not a `WalletRecord`, so it is in no picker, has no balance, sends nothing and is never a default.
 - **A Vector wallet is of a key.** `open_kind` with a Vector kind adds its key first when it is not there, so the forms and the + need nothing more. The wallet keeps its own copy (D7).
 - **Shown by its hash.** `SchemeId::key_hash` is the SHA-256 of the public key; `show_key` gives it as 64 hex digits for every scheme but Ed25519, whose key is its address. Where it is shown it is called "SHA-256 of its public key", never an address.
-- **On Wallets** a number lists its Ed25519 key's wallet with the wallets of that key a step under it, then each added post-quantum key in `SEED_SCHEMES` order, as a row with its scheme chip, its hash and a copy button, its menu (Copy public key, Remove key) and **Add Vector wallet** while Vector is on, with its Vector wallet a step under it; then wallets at a path of their own and those the number controls. The + lists the keys not added first, then the wallets not added whose key is here. Adding a key while Vector is on asks, in a dialog, whether to add its Vector wallet too, with what the chain has at its address.
+- **On Wallets** a number lists its Ed25519 key's wallet with the wallets of that key a step under it, then each added post-quantum key in `SEED_SCHEMES` order, as a row with its scheme chip, its hash and a copy button, its menu (Copy public key, Remove key) and **Add Vector wallet** while Vector is on, with its Vector wallet a step under it; then wallets at a path of their own and those the number controls. The + lists the keys not added first, then the wallets not added whose key is here. Adding a key while Vector is on asks, in a dialog, whether to add its Vector wallet too, with what the chain has at its address. **As built (D27):** the wallets of a key are inside its row, not a step under it, and once a post-quantum key's Vector wallet is here that wallet heads the row and the key's hash is a line inside it.
 - **A vault written before K1 with Vector on** has every post-quantum key of each opened number, since `open_sub` made them all: they show as added keys.
 
 ## Work packages
@@ -474,6 +478,8 @@ Files more than one package touches, and who goes first:
 | D24 | A sub-account is named as it is added. "Add sub-account" opens a dialog titled for the number it adds ("Add sub-account 3"), with one field for its name, Cancel and Add; Enter adds, Escape cancels, and a name left empty shows as "Sub-account". The number is the lowest one from 1 not open, so a sub-account removed is the next added again, with the same keys. The number and its name are one change of the vault (`VaultData::add_sub`), and the name's rule (trimmed, empty is none) is `sub_label`'s, which naming it later applies too. The account's header shows its name with no `seed` chip and no mark; the mark is in the dialog that removes the account, the one place it still tells two accounts of one name apart | 2026-12-13 |
 | D25 | An empty sub-account can be removed: number 1 and up, with no wallet of the vault of its number (of its kinds or at a path of the number), and no kind noted closed on chain there, since that note keeps a closed key from being added again. Its post-quantum keys go with it and come back from the phrase. It works without the account's seed too, dropping the record. "Remove" is last in its menu, in the danger style, disabled with its reason as its title when `VaultData::sub_removable` refuses. A public-key export of the numbers left is unchanged | 2026-12-13 |
 | D26 | Each wallet says whether it is offered: one tick in its Settings, on by default, "Offer in the wallet picker and to sites". Off, it is not listed in the picker of the wallet the app acts as, nor in a site's connect (or sign-in) request. Everything else is unchanged: it stays on Wallets with its buttons, in Send's From, the fee payer pickers and Add wallet's forms, can pay fees, be an authority or a member, and is exported and shared as before. The field is `WalletRecord.offered` (missing reads as offered), kept in the vault, its backup and the copy kept while locked, and not in a public-key share: the other device decides for itself. One rule, `wallet_core::offer`, makes both lists. The wallet acting stays in the picker until another is picked, and turning the tick off never changes it. A site keeps what it was given: its reconnects, silent or not, are unchanged, and its next connect request lists what it was given, ticked, beside the wallets offered. With none offered, both say so and point to a wallet's Settings. Where a wallet is picked by itself (`acting_wallet`: the first after unlock, or after the one acting is removed) it is the first offered, or the first of all when none is. A hot key gets a Settings dialog that holds only this tick, and a row of a wallet not offered has a quiet note | 2026-12-13 |
+| D27 | A number's card has one row per key, and a key's wallets are inside its row. The row's header, led by the scheme's chip, shows the key's **default**: the wallet chosen for it (`SubAccount.key_defaults`, one per key, `keyDefaults` in the vault, skipped when empty) while it is here, else the key's own wallet, else its first. For a post-quantum key that is its Vector wallet once added, and with none, the header is the key's SHA-256 (D19). The others are lines inside the row, each led by its own chip (`Key` for the key's own wallet or a post-quantum key's hash line, `EPS`, `Vector`), with everything a card of their own had; a signer or Vector wallet of no account whose authority is the Ed25519 key's own wallet is a line inside that row, never its default. A wallet's menu has **Make default** for a wallet that is not its key's default where the key has another wallet here. The number's default is always its key's default: choosing it makes it that key's default, and changing the default of the key that stands for the number moves the number's default with it; a number with none chosen, or whose choice is gone, is stood for by its Ed25519 key's default, then by the first post-quantum key's. So the account's and the sub-account's **Make default** chooses a key's row, not a wallet. A folded card shows only the header of the row that holds its default. A removed wallet's choice falls back as above; a closed one falls back once it is removed. A public-key export carries neither default, as it never carried the number's | 2026-12-13 |
+| D28 | An account's programmatic signer is shown as `EPS`, "Ed25519 programmatic signer", where a few words name the account's kinds on Wallets: its chip, the + menu and the default dialog (`SeedKind::chip`). "Programmatic signer" stays its name in sentences, Details, Settings, Add wallet, From another device and standalone cards, and in a new wallet's name (`SeedKind::label`, `default_label`: "Treasury · Programmatic signer", which read "Treasury · Signer"). The `signer` filter pill is unchanged | 2026-12-13 |
 
 ## Risks
 

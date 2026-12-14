@@ -156,11 +156,15 @@ fn the_default_is_the_key_until_another_added_one_is_chosen() {
     let only_key = vec![(SeedKind::Key, key.clone())];
     let both = vec![(SeedKind::Key, key), (SeedKind::Signer, signer)];
 
-    assert_eq!(number(&zero, both.clone()).default_kind(), SeedKind::Key);
+    assert_eq!(
+        number(&zero, both.clone()).default_kind(),
+        Some(SeedKind::Key)
+    );
     zero.default = Some(SeedKind::Signer);
-    assert_eq!(number(&zero, both).default_kind(), SeedKind::Signer);
+    assert_eq!(number(&zero, both).default_kind(), Some(SeedKind::Signer));
     // Chosen, but not added here: the Key stands for it.
-    assert_eq!(number(&zero, only_key).default_kind(), SeedKind::Key);
+    assert_eq!(number(&zero, only_key).default_kind(), Some(SeedKind::Key));
+    assert_eq!(number(&zero, Vec::new()).default_kind(), None);
 }
 
 #[test]
@@ -510,7 +514,7 @@ fn the_card_whose_number_holds_the_current_wallet_carries_current() {
     // Another of its wallets: the chip's tip says which.
     assert_eq!(
         own.current_title(Some(signer.id)).as_deref(),
-        Some("Acting as its Signer")
+        Some("Acting as its programmatic signer")
     );
     // A sub-account's wallet: its own card has it, not the account's header,
     // until the account is collapsed and the sub-account's card hidden.
@@ -526,19 +530,30 @@ fn the_card_whose_number_holds_the_current_wallet_carries_current() {
     assert_eq!(account.current_title(None, true), None);
 }
 
+/// The wallet a folded card's header shows, when it shows a row.
+fn folded_head(number: &NumberView) -> Option<WalletId> {
+    match number.folded() {
+        Folded::Row(row) => row.head().map(|(_, wallet)| wallet.id),
+        Folded::Wallet(wallet) => Some(wallet.id),
+        Folded::Nothing => None,
+    }
+}
+
 #[test]
-fn a_collapsed_card_shows_its_default_wallet_even_when_it_is_not_the_key() {
+fn a_folded_card_shows_the_header_of_the_row_that_holds_its_default() {
     let (account, [key, signer, _]) = treasury_with_signer(None);
-    assert_eq!(
-        account.own().unwrap().collapsed_wallet().map(|w| w.id),
-        Some(key.id)
-    );
+    assert_eq!(folded_head(account.own().unwrap()), Some(key.id));
 
     let (account, [_, signer_chosen, _]) = treasury_with_signer(Some(SeedKind::Signer));
     let own = account.own().unwrap();
     assert_ne!(signer.id, signer_chosen.id);
-    assert_eq!(own.collapsed_wallet().map(|w| w.id), Some(signer_chosen.id));
-    assert_eq!(compact_chip(own.collapsed_wallet().unwrap()), "Signer");
+    assert_eq!(folded_head(own), Some(signer_chosen.id));
+    let Folded::Row(row) = own.folded() else {
+        panic!("a row");
+    };
+    assert!(row.number_default);
+    let words: Vec<String> = row.head_chips().into_iter().map(|chip| chip.word).collect();
+    assert_eq!(words, ["Ed25519", "EPS"]);
 
     // A number with only a wallet at a path of its own shows that one.
     let treasury = seed("Treasury", vec![sub(0)]);
@@ -551,8 +566,19 @@ fn a_collapsed_card_shows_its_default_wallet_even_when_it_is_not_the_key() {
         panic!("an account");
     };
     let own = account.own().unwrap();
-    assert_eq!(own.collapsed_wallet().map(|w| w.id), Some(at_path.id));
+    assert_eq!(folded_head(own), Some(at_path.id));
     assert_eq!(compact_chip(&at_path), "m/44'/501'/0'");
+
+    // Only a post-quantum key with no wallet: nothing, since a key is
+    // never a default.
+    let mut zero = sub(0);
+    zero.keep_key(SchemeId::Falcon512, vec![3; 897]);
+    let treasury = seed("Treasury", vec![zero]);
+    let list = entries(&[], std::slice::from_ref(&treasury));
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    assert_eq!(account.own().unwrap().folded(), Folded::Nothing);
 }
 
 #[test]
@@ -655,85 +681,232 @@ fn a_closed_vector_wallet_is_listed_but_its_key_can_still_be_added() {
     }
 }
 
-#[test]
-fn a_number_lists_its_ed25519_key_then_each_added_key_with_its_vector_wallet_under_it() {
-    let mut zero = sub(0);
-    zero.keep_key(SchemeId::Xmss, vec![1; 41]);
-    zero.keep_key(SchemeId::MlDsa44, vec![2; 1312]);
+/// A number's rows and lines, one string each: a row's header as its
+/// chips, its wallet's name and `default` where it is the number's, then
+/// the lines inside it, a step in; then the lines after the rows.
+fn layout(number: &NumberView) -> Vec<String> {
+    let mut out = Vec::new();
+    for row in number.rows() {
+        let chips: Vec<String> = row.head_chips().into_iter().map(|chip| chip.word).collect();
+        let head = match row.head() {
+            Some((_, wallet)) => wallet.label.clone(),
+            None => "SHA-256".into(),
+        };
+        let default = if row.number_default { " default" } else { "" };
+        out.push(format!("[{}] {head}{default}", chips.join(" ")));
+        for line in row.inside() {
+            out.push(match line {
+                RowLine::Wallet { wallet, chips } => {
+                    let chips: Vec<String> = chips.into_iter().map(|chip| chip.word).collect();
+                    format!("  [{}] {}", chips.join(" "), wallet.label)
+                }
+                RowLine::Key => "  [Key] SHA-256".into(),
+            });
+        }
+    }
+    for wallet in number.loose() {
+        out.push(format!("{} {}", compact_chip(&wallet), wallet.label));
+    }
+    out
+}
+
+/// Number 0 of Treasury with every kind but Falcon-512's key, chosen as
+/// `zero` says, and a wallet at a path of its own.
+fn every_kind(zero: SubAccount) -> (NumberView, Vec<WalletSummary>) {
     let treasury = seed("Treasury", vec![zero]);
     let id = treasury.id;
     let vector = |n: u8, scheme: SchemeId| {
-        of(
+        let mut wallet = of(
             wallet(n, WalletClass::SmartContract, Some(signer_kind(n))),
             id,
             0,
             Some(SeedKind::Vector { scheme }),
-        )
+        );
+        wallet.label = format!("Vector {}", scheme.label());
+        wallet
     };
     let xmss = vector(10, SchemeId::Xmss);
     let falcon = vector(11, SchemeId::Falcon512);
     let ed_vector = vector(12, SchemeId::Ed25519);
-    let signer = of(
+    let mut signer = of(
         wallet(6, WalletClass::SmartContract, Some(signer_kind(2))),
         id,
         0,
         Some(SeedKind::Signer),
     );
-    let key = of(
+    signer.label = "Signer".into();
+    let mut key = of(
         wallet(2, WalletClass::Hot, None),
         id,
         0,
         Some(SeedKind::Key),
     );
-    let custom = of(wallet(7, WalletClass::Hot, None), id, 0, None);
-    let wallets = vec![
-        xmss.clone(),
-        falcon.clone(),
-        ed_vector.clone(),
-        custom.clone(),
-        signer.clone(),
-        key.clone(),
-    ];
+    key.label = "Key".into();
+    let mut custom = of(wallet(7, WalletClass::Hot, None), id, 0, None);
+    custom.label = "Custom".into();
+    let wallets = vec![xmss, falcon, ed_vector, custom, signer, key];
     let list = entries(&wallets, std::slice::from_ref(&treasury));
     let Entry::Account(account) = &list[0] else {
         panic!("an account");
     };
-    let lines = account.own().unwrap().lines();
-    let names: Vec<String> = lines
-        .iter()
-        .map(|line| match line {
-            Line::Wallet { wallet, under_key } => {
-                format!("{}{}", if *under_key { "  " } else { "" }, wallet.label)
-            }
-            Line::Key { scheme, vector, .. } => {
-                format!(
-                    "{} key{}",
-                    scheme.label(),
-                    if *vector { " +vector" } else { "" }
-                )
-            }
-        })
-        .collect();
+    (account.own().unwrap().clone(), wallets)
+}
+
+fn pq_keys() -> SubAccount {
+    let mut zero = sub(0);
+    zero.keep_key(SchemeId::Xmss, vec![1; 41]);
+    zero.keep_key(SchemeId::MlDsa44, vec![2; 1312]);
+    zero
+}
+
+#[test]
+fn a_number_has_one_row_per_key_with_that_keys_wallets_inside() {
+    let (own, _) = every_kind(pq_keys());
     assert_eq!(
-        names,
+        layout(&own),
         [
-            key.label.clone(),
-            format!("  {}", signer.label),
-            format!("  {}", ed_vector.label),
-            "ML-DSA-44 key".to_string(),
-            // Falcon-512's key was never added here: its wallet stands
-            // alone, at its scheme's place.
-            falcon.label.clone(),
-            "XMSS key +vector".to_string(),
-            format!("  {}", xmss.label),
-            custom.label.clone(),
+            "[Ed25519] Key default",
+            "  [EPS] Signer",
+            "  [Vector] Vector Ed25519",
+            // No Vector wallet: the header is the key's hash.
+            "[ML-DSA-44] SHA-256",
+            // Falcon-512's key was never added here: its Vector wallet
+            // heads its row, with no key line inside.
+            "[Falcon-512 Vector] Vector Falcon-512",
+            // Its Vector wallet heads the row; the key's line is inside.
+            "[XMSS Vector] Vector XMSS",
+            "  [Key] SHA-256",
+            "m/44'/501'/0' Custom",
         ]
     );
-    // A key is no wallet: it is never the default nor the collapsed line.
-    let own = account.own().unwrap();
-    assert_eq!(own.default_wallet().map(|w| w.id), Some(key.id));
-    assert_eq!(own.collapsed_wallet().map(|w| w.id), Some(key.id));
     assert_eq!(own.shown().count(), 6);
+    assert_eq!(own.default_choices(), 3);
+}
+
+#[test]
+fn the_ed25519_row_shows_the_wallet_chosen_for_it_and_the_numbers_default_moves_with_it() {
+    let mut zero = pq_keys();
+    zero.choose_key_default(SeedKind::Signer, &[SeedKind::Key, SeedKind::Signer]);
+    let (own, wallets) = every_kind(zero);
+    assert_eq!(
+        layout(&own)[..3],
+        [
+            "[Ed25519 EPS] Signer default",
+            "  [Key] Key",
+            "  [Vector] Vector Ed25519",
+        ]
+    );
+    let signer = wallets.iter().find(|w| w.label == "Signer").unwrap();
+    assert_eq!(own.default_wallet().map(|w| w.id), Some(signer.id));
+
+    // The number's default chosen on another key: the Ed25519 row keeps
+    // its own default, and `default` moves to that key's row.
+    let mut zero = pq_keys();
+    zero.choose_key_default(SeedKind::Signer, &[SeedKind::Key, SeedKind::Signer]);
+    zero.choose_default(Some(SeedKind::Vector {
+        scheme: SchemeId::Xmss,
+    }));
+    let (own, _) = every_kind(zero);
+    let rows = layout(&own);
+    assert_eq!(rows[0], "[Ed25519 EPS] Signer");
+    assert_eq!(rows[5], "[XMSS Vector] Vector XMSS default");
+}
+
+#[test]
+fn a_row_whose_chosen_default_was_removed_falls_back_to_the_keys_own_wallet() {
+    let mut zero = sub(0);
+    zero.choose_default(Some(SeedKind::Vector {
+        scheme: SchemeId::Ed25519,
+    }));
+    let (own, _) = every_kind(zero.clone());
+    assert_eq!(layout(&own)[0], "[Ed25519 Vector] Vector Ed25519 default");
+
+    let treasury = seed("Treasury", vec![zero]);
+    let key = of(
+        wallet(2, WalletClass::Hot, None),
+        treasury.id,
+        0,
+        Some(SeedKind::Key),
+    );
+    let signer = of(
+        wallet(6, WalletClass::SmartContract, Some(signer_kind(2))),
+        treasury.id,
+        0,
+        Some(SeedKind::Signer),
+    );
+    let list = entries(
+        &[key.clone(), signer.clone()],
+        std::slice::from_ref(&treasury),
+    );
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    let own = account.own().unwrap();
+    assert_eq!(
+        layout(own),
+        [
+            format!("[Ed25519] {} default", key.label),
+            format!("  [EPS] {}", signer.label),
+        ]
+    );
+
+    // Its own wallet gone too: the first wallet of the row heads it.
+    let list = entries(
+        std::slice::from_ref(&signer),
+        std::slice::from_ref(&treasury),
+    );
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    assert_eq!(
+        layout(account.own().unwrap()),
+        [format!("[Ed25519 EPS] {} default", signer.label)]
+    );
+}
+
+#[test]
+fn a_wallet_the_keys_own_wallet_controls_is_inside_its_row_and_never_its_default() {
+    let treasury = seed("Treasury", vec![sub(0)]);
+    let key = of(
+        wallet(2, WalletClass::Hot, None),
+        treasury.id,
+        0,
+        Some(SeedKind::Key),
+    );
+    let custom = of(wallet(7, WalletClass::Hot, None), treasury.id, 0, None);
+    let by_key = wallet(
+        8,
+        WalletClass::SmartContract,
+        Some(WalletRecord::programmatic("Signer", pk(2), Some(key.id)).kind),
+    );
+    let by_custom = wallet(
+        9,
+        WalletClass::SmartContract,
+        Some(WalletRecord::programmatic("Signer", pk(7), Some(custom.id)).kind),
+    );
+    let list = entries(
+        &[
+            key.clone(),
+            custom.clone(),
+            by_key.clone(),
+            by_custom.clone(),
+        ],
+        std::slice::from_ref(&treasury),
+    );
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    let own = account.own().unwrap();
+    assert_eq!(
+        layout(own),
+        [
+            format!("[Ed25519] {} default", key.label),
+            format!("  [signer] {}", by_key.label),
+            format!("m/44'/501'/0' {}", custom.label),
+            format!("signer {}", by_custom.label),
+        ]
+    );
+    assert_eq!(own.default_choices(), 1);
 }
 
 #[test]
@@ -749,19 +922,26 @@ fn a_key_with_its_vector_wallet_here_says_so_and_cannot_be_removed() {
             scheme: SchemeId::MlDsa44,
         }),
     );
-    let list = entries(&[ml], std::slice::from_ref(&treasury));
+    let list = entries(std::slice::from_ref(&ml), std::slice::from_ref(&treasury));
     let Entry::Account(account) = &list[0] else {
         panic!("an account");
     };
-    let key_line = account
-        .own()
-        .unwrap()
-        .lines()
-        .into_iter()
-        .find(|line| matches!(line, Line::Key { .. }))
-        .unwrap();
-    // The row disables Remove key on `vector`; the vault refuses it too.
-    assert!(matches!(key_line, Line::Key { vector: true, .. }));
+    let rows = account.own().unwrap().rows();
+    // The row disables Remove key while its Vector wallet is here; the
+    // vault refuses it too.
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].wallets,
+        [(
+            SeedKind::Vector {
+                scheme: SchemeId::MlDsa44
+            },
+            ml
+        )]
+    );
+    assert_eq!(rows[0].inside(), [RowLine::Key]);
+    // The account's own default is that Vector wallet.
+    assert!(rows[0].number_default);
 }
 
 #[test]
@@ -778,4 +958,14 @@ fn a_key_is_shown_by_its_hash_and_shortened_in_the_middle_on_a_phone() {
         }),
         "Ed25519"
     );
+    // D28: the signer is EPS where a few words name it.
+    assert_eq!(
+        compact_chip(&{
+            let mut signer = wallet(6, WalletClass::SmartContract, Some(signer_kind(2)));
+            signer.seed_kind = Some(SeedKind::Signer);
+            signer
+        }),
+        "EPS"
+    );
+    assert_eq!(Addable::Wallet(SeedKind::Signer).label(), "EPS");
 }
