@@ -49,6 +49,7 @@ fn wallet(label: &str, address: Pubkey) -> WalletSummary {
         default_path: None,
         on_device: None,
         device: None,
+        offered: true,
     }
 }
 

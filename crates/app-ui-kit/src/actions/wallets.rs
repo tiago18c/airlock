@@ -547,6 +547,7 @@ mod tests {
             default_path: None,
             on_device: None,
             device: None,
+            offered: true,
         }
     }
 

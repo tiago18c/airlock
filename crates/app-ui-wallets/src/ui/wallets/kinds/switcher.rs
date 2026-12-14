@@ -8,13 +8,15 @@ use crate::ui::{use_phone_layout, CategoryIcon, PhoneSheet};
 pub fn WalletSwitcher() -> Element {
     let session = use_context::<Session>();
     let phone = use_phone_layout();
-    let wallets = (session.wallets)().summaries.clone();
-    if wallets.is_empty() {
+    if (session.wallets)().summaries.is_empty() {
         return rsx! {};
     }
+    // The wallets offered, and the one acting (D26).
+    let picker = session.picker_wallets();
+    let (wallets, none_offered) = (picker.listed, picker.none_offered);
     let selected = session.selected_wallet();
     if phone {
-        return rsx! { PhoneWalletSwitcher { wallets, selected } };
+        return rsx! { PhoneWalletSwitcher { wallets, selected, none_offered } };
     }
     let address = wallets
         .iter()
@@ -38,6 +40,9 @@ pub fn WalletSwitcher() -> Element {
                         "{wallet.label}"
                     }
                 }
+                if none_offered {
+                    option { disabled: true, value: "", "{NONE_OFFERED}" }
+                }
             }
         }
         if let Some(address) = address {
@@ -56,7 +61,11 @@ pub fn WalletSwitcher() -> Element {
 /// what gives way (the stylesheet cuts it first), never the name or the
 /// button's word.
 #[component]
-fn PhoneWalletSwitcher(wallets: Vec<WalletSummary>, selected: Option<WalletId>) -> Element {
+fn PhoneWalletSwitcher(
+    wallets: Vec<WalletSummary>,
+    selected: Option<WalletId>,
+    none_offered: bool,
+) -> Element {
     let session = use_context::<Session>();
     let mut open = use_signal(|| false);
     let current = wallets
@@ -128,11 +137,18 @@ fn PhoneWalletSwitcher(wallets: Vec<WalletSummary>, selected: Option<WalletId>) 
                             }
                         }
                     }
+                    if none_offered {
+                        p { class: "hint", "{NONE_OFFERED}" }
+                    }
                 }
             }
         }
     }
 }
+
+/// What the picker says when no wallet is offered in it.
+const NONE_OFFERED: &str =
+    "No other wallet is offered here. Turn it on in a wallet's Settings, on Wallets.";
 
 /// A wallet as one line: the icon its card on the Wallets pane has, its name,
 /// and its address shortened in the middle. A wallet with no address yet,

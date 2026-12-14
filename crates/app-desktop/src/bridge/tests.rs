@@ -250,6 +250,7 @@ fn shareable(pubkey: Pubkey) -> wallet_core::ShareableAccount {
         contract: false,
         summary: String::new(),
         on_device: None,
+        offered: true,
     }
 }
 

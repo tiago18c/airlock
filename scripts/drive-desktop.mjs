@@ -43,6 +43,14 @@
 // everything out first, and fails unless the section says each is closed as
 // Settings opens, in the same session (`vector-close-account-*.png`).
 //
+// `offered` adds a second wallet, Spare, and shoots Spare's Settings at a
+// phone's width, the wallet picker opened, and a connect request sent through
+// `bridge-host`: first with every wallet offered (`offered-*-before.png`),
+// then with Offer in the wallet picker and to sites turned off for Spare
+// (`offered-*-after.png`, and Wallets with its row's note), then for Main too, the wallet acting
+// (`offered-*-none.png`). Each request is rejected, and both wallets are
+// offered again after.
+//
 // For before and after screenshots, build `main`, run this into one folder,
 // then build the branch and run it into another. With DRIVE_REVIEW=1 each
 // request is also opened on Review and Sign and shot as `<scenario>-review.png`.
@@ -383,7 +391,7 @@ const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts", "offered"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -1684,6 +1692,9 @@ const phoneShot = async (selector, file) => {
     [...copy.querySelectorAll('input, textarea')].forEach((el, i) => {
       if (el instanceof HTMLTextAreaElement) el.textContent = typed[i].value;
       else el.setAttribute('value', typed[i].value);
+      // And a tick in its property, not its attribute.
+      if (typed[i].checked) el.setAttribute('checked', '');
+      else el.removeAttribute('checked');
     });
     const head = [...document.querySelectorAll('link[rel=stylesheet], style')].map((e) => e.outerHTML).join('');
     const theme = document.documentElement.getAttribute('data-theme');
@@ -2177,6 +2188,124 @@ const subAccountsScreen = async () => {
   console.log("sub-accounts: sub-accounts-head.png, sub-accounts-head-phone.png, sub-accounts-add.png, sub-accounts-add-phone.png, sub-accounts-menu.png, sub-accounts-remove.png, sub-accounts-menu-disabled.png, sub-accounts-after.png, sub-accounts-remove-account.png");
 };
 
+// ---- offered: a wallet's Offer tick, the wallet picker and a connect request ----
+
+// What the scenario reads. The pull requests that change them change this.
+const OFFERED = {
+  spare: "Spare", // the second wallet, added from a private key
+  spareSeed: Buffer.alloc(32, 2).toString("hex"), // a throwaway key. Never fund it
+  main: "Main", // the wallet added first, which the app acts as
+  settings: "Settings of ", // a row's gear, by its accessible name, then the label
+  dialog: ".wallet-dialog-modal",
+  tick: "Offer in the wallet picker and to sites",
+  save: "Save",
+  picker: ".wallet-switch select",
+  request: ".modal.request",
+};
+
+const offeredScreen = async () => {
+  const t = JSON.stringify(OFFERED);
+  await resize(VIEW);
+  const added = await run(`
+    const t = ${t};
+    button('Add wallet').click();
+    if (!await until(() => modal())) return 'no Add wallet dialog';
+    await w(500);
+    button('Private key', modal())?.click();
+    if (!await until(() => field('Label', modal()))) return 'no Label field';
+    await w(300);
+    type(field('Label', modal()).querySelector('input'), t.spare);
+    type(field('Private key', modal()).querySelector('textarea'), t.spareSeed);
+    await w(300);
+    button('Save wallet', modal()).click();
+    return await until(() => document.querySelector('[aria-label="' + t.settings + t.spare + '"]')) ? 'ok' : 'no Settings of ' + t.spare + ': ' + buttons();
+  `);
+  if (added !== "ok") {
+    console.error(`offered: ${added}`);
+    stop(1);
+  }
+  // Open a wallet's Settings, and with `on` set the tick and save.
+  const settings = (label, on) => run(`
+    const t = ${t};
+    document.querySelector('[aria-label="' + t.settings + ${JSON.stringify(label)} + '"]')?.click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no Settings dialog: ' + buttons();
+    const tick = [...dialog.querySelectorAll('label.check')].find((l) => l.innerText.trim() === t.tick)?.querySelector('input');
+    if (!tick) return 'no tick in ' + dialog.innerText;
+    ${on === undefined ? "" : `if (tick.checked !== ${on}) { tick.click(); await w(300); button(t.save, dialog).click(); if (!await until(() => !document.querySelector(t.dialog))) return 'not saved: ' + dialog.innerText; }`}
+    return tick.checked ? 'on' : 'off';
+  `);
+  const closeDialog = () => run(`button('Cancel', document.querySelector(${JSON.stringify(OFFERED.dialog)}))?.click(); await w(300); return 1;`);
+  // The picker, opened: a list box of its options, as its menu shows them.
+  const shootPicker = async (file) => {
+    const r = await run(`
+      const t = ${t};
+      window.scrollTo(0, 0);
+      const select = document.querySelector(t.picker);
+      if (!select) return null;
+      select.setAttribute('size', String(Math.max(2, select.options.length)));
+      select.style.maxWidth = 'none';
+      await w(400);
+      const b = select.getBoundingClientRect();
+      return { x: b.x, y: b.y, w: b.width, h: b.height, options: [...select.options].map((o) => o.text + (o.disabled ? ' (disabled)' : '') + (o.selected ? ' (selected)' : '')).join(' | ') };
+    `);
+    if (!r) {
+      console.error(`offered: no picker for ${file}`);
+      return;
+    }
+    console.log(`offered: picker: ${r.options}`);
+    writeFileSync(join(out, file), await capture({ x: Math.max(0, r.x - 160), y: Math.max(0, r.y - 12), width: r.w + 320, height: r.h + 24 }));
+    await run(`const s = document.querySelector(${JSON.stringify(OFFERED.picker)}); s.removeAttribute('size'); s.style.maxWidth = ''; return 1;`);
+  };
+  // A first connect request from a site of its own, shot and rejected.
+  let asked = 0;
+  const shootRequest = async (file) => {
+    const id = `offered-${++asked}`;
+    frame({
+      v: 1, id, origin: `https://offered-${asked}.example`, method: "connect",
+      expiresAt: Math.floor(Date.now() / 1000) + 600, params: {},
+    });
+    const listed = await run(`
+      const t = ${t};
+      const m = await until(() => document.querySelector(t.request));
+      if (!m) return null;
+      await w(800);
+      return [...m.querySelectorAll('.request-body label.check')].map((l) => l.innerText.trim().replace(/\\s+/g, ' ') + (l.querySelector('input')?.checked ? ' [ticked]' : '')).join(' | ') + ' // ' + [...m.querySelectorAll('.request-body .warn, .request-body .hint')].map((p) => p.innerText.trim()).join(' / ');
+    `);
+    if (listed === null) {
+      console.error(`offered: no request modal for ${file}`);
+      return;
+    }
+    console.log(`offered: request: ${listed}`);
+    // As `shotModal` does, which is defined after this runs.
+    const r = await evaluate(`(() => { const m = document.querySelector(${JSON.stringify(OFFERED.request)}); m.scrollTop = 0; const b = m.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()`);
+    writeFileSync(join(out, file), await capture({ x: r.x - 8, y: r.y - 8, width: r.w + 16, height: r.h + 16 }));
+    await run(`button('Reject', document.querySelector(${JSON.stringify(OFFERED.request)}))?.click(); await w(800); return 1;`);
+    const reply = await replyTo(id, 5000);
+    if (reply?.error?.code !== "rejected") console.log(`offered: reply ${JSON.stringify(reply)}`);
+  };
+  const shootAll = async (stage) => {
+    console.log(`offered: ${stage}: Spare is ${await settings(OFFERED.spare)}`);
+    await phoneShot(OFFERED.dialog, `offered-settings-${stage}.png`);
+    await closeDialog();
+    await shootPicker(`offered-picker-${stage}.png`);
+    await shootRequest(`offered-request-${stage}.png`);
+  };
+  await shootAll("before");
+  console.log(`offered: turn Spare off: ${await settings(OFFERED.spare, false)}`);
+  // Its row on Wallets, with its note.
+  await run(`window.scrollTo(0, 0); await w(300); return 1;`);
+  await shotPage(join(out, "offered-wallets-after.png"));
+  await shootAll("after");
+  console.log(`offered: turn Main off: ${await settings(OFFERED.main, false)}`);
+  await shootPicker("offered-picker-none.png");
+  await shootRequest("offered-request-none.png");
+  // Both offered again, for what runs after.
+  await settings(OFFERED.main, true);
+  await settings(OFFERED.spare, true);
+  console.log("offered: offered-wallets-after.png, offered-settings-before.png, offered-picker-before.png, offered-request-before.png, offered-settings-after.png, offered-picker-after.png, offered-request-after.png, offered-picker-none.png, offered-request-none.png");
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) {
     await walletsScreen();
@@ -2186,7 +2315,8 @@ if (!signing.length) {
   if (chosen.includes("vector-close")) await vectorCloseScreen();
   if (chosen.includes("other-paths")) await otherPathsScreen();
   if (chosen.includes("sub-accounts")) await subAccountsScreen();
-  stop(0);
+  // `offered` sends its requests through bridge-host, started below.
+  if (!chosen.includes("offered")) stop(0);
 }
 
 // ---- bridge-host ----
@@ -2222,6 +2352,13 @@ frame({ v: 1, id: "status-1", method: "status" });
 if ((await replyTo("status-1"))?.result?.role !== "desktop") {
   console.error("bridge-host does not reach the app");
   stop(1);
+}
+
+if (chosen.includes("offered")) {
+  await offeredScreen();
+  if (!signing.length) stop(0);
+  // It took long enough for the blockhash taken at the start to expire.
+  blockhash = await latestBlockhash("devnet");
 }
 
 // ---- connect ----

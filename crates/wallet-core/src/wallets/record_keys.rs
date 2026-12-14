@@ -78,13 +78,15 @@ impl WalletRecord {
         let address = self.address();
         let mut copy = self.clone();
         // The record's own fields hold no secret: a wallet's source names an
-        // account, and no seed.
+        // account, and no seed. Whether it is offered stays, so the picker
+        // lists the same wallets while the vault is locked.
         let WalletRecord {
             id: _,
             label: _,
             tags: _,
             kind: _,
             source: _,
+            offered: _,
         } = &copy;
         // Every field is named, with no `..`: a field added to any kind has
         // to be sorted here into secret or not before this builds.

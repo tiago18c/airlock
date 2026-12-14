@@ -205,9 +205,15 @@ pub(in crate::ui) fn SignInRequest(current: BridgePrompt, on_close: EventHandler
     let sign_in = (**sign_in).clone();
     let session = use_context::<Session>();
     let origin = current.origin.clone();
-    let accounts = sign_in_accounts(session.shareable_accounts(), &sign_in);
     let start_origin = origin.clone();
     let start = use_hook(move || session.site_choice(&start_origin));
+    // Signing in connects: it offers what a connect request lists (D26), and
+    // an address the site names, which it knows already.
+    let offered = wallet_core::offer(&session.shareable_accounts(), |account| {
+        start.choice.order.contains(&account.pubkey)
+            || sign_in.address.as_ref() == Some(&account.pubkey.to_string())
+    });
+    let accounts = sign_in_accounts(offered.listed, &sign_in);
     let first = start
         .choice
         .current
@@ -235,7 +241,9 @@ pub(in crate::ui) fn SignInRequest(current: BridgePrompt, on_close: EventHandler
     rsx! {
         RequestHead { current: current.clone(), title: "Sign in".to_string(), on_close }
         div { class: "request-body",
-            if accounts.is_empty() {
+            if accounts.is_empty() && offered.none_offered {
+                p { class: "warn", "{super::connect::NONE_OFFERED}" }
+            } else if accounts.is_empty() {
                 p { class: "warn",
                     "No wallet on this device can sign in here. It takes a wallet whose key is on this device."
                 }

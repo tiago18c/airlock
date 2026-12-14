@@ -94,8 +94,9 @@ pub(in crate::ui) fn KeyExportModal(keys: Vec<WalletKey>, on_close: EventHandler
 #[component]
 pub(in crate::ui) fn WalletRowMenu(
     wallet: WalletSummary,
-    /// The wallet has Settings, and Details where it is a smart contract
-    /// wallet: every wallet but a hot key.
+    /// The wallet has Details where it is a smart contract wallet: every
+    /// wallet but a hot key. Every wallet has Settings, a hot key's holding
+    /// only whether it is offered.
     dialogs: bool,
     on_remove: EventHandler<()>,
 ) -> Element {
@@ -143,7 +144,9 @@ pub(in crate::ui) fn WalletRowMenu(
             },
         );
     };
+    let settings_title = settings_title(&wallet);
     rsx! {
+        NotOfferedNote { wallet: wallet.clone() }
         if phone {
             button { class: "ghost icon-btn sm wallet-more",
                 title: "More actions",
@@ -153,9 +156,7 @@ pub(in crate::ui) fn WalletRowMenu(
                 Icon { glyph: Glyph::More }
             }
         } else {
-            if dialogs {
-                WalletDialogButtons { wallet: wallet.clone() }
-            }
+            WalletDialogButtons { wallet: wallet.clone() }
             PaneMenu { label: "More actions", glyph: Glyph::More, small: true,
                 button { class: "pane-menu-item",
                     role: "menuitem",
@@ -202,15 +203,13 @@ pub(in crate::ui) fn WalletRowMenu(
                     span { "Details" }
                 }
             }
-            if dialogs {
-                button { class: "more-item",
-                    title: "Settings: who pays its fees, and how it signs",
-                    aria_label: "Settings of {label}",
-                    aria_haspopup: "dialog",
-                    onclick: move |_| settings_open.set(true),
-                    Icon { glyph: Glyph::Gear }
-                    span { "Settings" }
-                }
+            button { class: "more-item",
+                title: settings_title,
+                aria_label: "Settings of {label}",
+                aria_haspopup: "dialog",
+                onclick: move |_| settings_open.set(true),
+                Icon { glyph: Glyph::Gear }
+                span { "Settings" }
             }
             button { class: "more-item",
                 aria_haspopup: "dialog",
@@ -242,9 +241,7 @@ pub(in crate::ui) fn WalletRowMenu(
             }
         }
         crate::ui::wallets::RenameWalletModal { open: rename_open, id, label: label.clone() }
-        if dialogs {
-            WalletDialogs { wallet, settings_open, details_open }
-        }
+        WalletDialogs { wallet, settings_open, details_open }
         if export_open() {
             if let Some(found) = found {
                 KeyExportModal { keys: vec![found.key.clone()], on_close: move |_| export_open.set(false) }

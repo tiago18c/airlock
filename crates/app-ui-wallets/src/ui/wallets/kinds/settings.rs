@@ -140,23 +140,32 @@ pub(in crate::ui) fn WalletSettingsDialog(
     let mut member = use_signal(|| stored_member);
     let mut with = use_signal(|| stored_with.clone());
     let mut approval_nonce = use_signal(|| stored_nonce);
+    let stored_offered = wallet.offered;
+    let mut offered = use_signal(|| stored_offered);
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
     let dirty = payer() != stored_payer
         || member() != stored_member
         || with() != stored_with
-        || approval_nonce() != stored_nonce;
+        || approval_nonce() != stored_nonce
+        || offered() != stored_offered;
 
     let save = move |_| {
         error.set(None);
         let (payer, member, with, nonce) = (payer(), member(), with(), approval_nonce());
+        let offered = offered();
         session.when_unlocked(CHANGE_WALLET, move || {
-            let saved = session.update_wallet(id, |kind| {
-                kind.set_fee_payer(payer);
-                kind.set_member_wallet(member);
-                kind.set_approves_with(with);
-                kind.set_approval_nonce(nonce);
-            });
+            let saved = session
+                .update_wallet(id, |kind| {
+                    kind.set_fee_payer(payer);
+                    kind.set_member_wallet(member);
+                    kind.set_approves_with(with);
+                    kind.set_approval_nonce(nonce);
+                })
+                .and_then(|()| match offered == stored_offered {
+                    true => Ok(()),
+                    false => session.set_wallet_offered(id, offered),
+                });
             match saved {
                 Ok(()) => on_close.call(()),
                 Err(err) => error.set(Some(err.to_string())),
@@ -379,6 +388,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                             }
                         }
                     }
+                    OfferSetting { offered: offered(), on_change: move |on| offered.set(on) }
                     if !is_contract {
                         if let Some(made_on) = nonce_elsewhere.clone() {
                             p { class: "warn",
@@ -1185,6 +1195,17 @@ pub(in crate::ui) fn WalletDetailsDialog(
     }
 }
 
+/// What a wallet's Settings button says it holds. A hot key's hold only
+/// whether it is offered.
+pub(in crate::ui) fn settings_title(wallet: &WalletSummary) -> &'static str {
+    match wallet.class {
+        WalletClass::Hot => "Settings: whether it is offered in the wallet picker and to sites",
+        WalletClass::Hardware | WalletClass::SmartContract | WalletClass::Offline => {
+            "Settings: who pays its fees, how it signs, and whether it is offered"
+        }
+    }
+}
+
 /// The two icon buttons that open a wallet's dialogs: an "i" in a circle for
 /// Details, on a smart contract wallet, and a wheel for Settings. A phone
 /// lists both in the card's sheet of actions instead: see [`WalletRowMenu`].
@@ -1204,7 +1225,7 @@ pub(in crate::ui) fn WalletDialogButtons(wallet: WalletSummary) -> Element {
             }
         }
         button { class: "icon-btn sm",
-            title: "Settings: who pays its fees, and how it signs",
+            title: settings_title(&wallet),
             aria_label: "Settings of {wallet.label}",
             aria_haspopup: "dialog",
             onclick: move |_| settings_open.set(true),
@@ -1237,7 +1258,11 @@ pub(in crate::ui) fn WalletDialogs(
             }
         }
         if settings_open() {
-            WalletSettingsDialog { wallet: wallet.clone(), on_close: move |_| settings_open.set(false) }
+            if wallet.class == WalletClass::Hot {
+                KeySettingsDialog { wallet: wallet.clone(), on_close: move |_| settings_open.set(false) }
+            } else {
+                WalletSettingsDialog { wallet: wallet.clone(), on_close: move |_| settings_open.set(false) }
+            }
         }
     }
 }

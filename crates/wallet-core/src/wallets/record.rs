@@ -21,6 +21,21 @@ pub struct WalletRecord {
     /// for a standalone wallet. The record keeps its own key either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SeedSource>,
+    /// Whether the wallet is offered in the picker of the wallet the app acts
+    /// as and in a site's connect request (D26). Every other list has it
+    /// either way. A record from before reads as offered, and an offered one
+    /// writes nothing.
+    #[serde(default = "offered", skip_serializing_if = "is_offered")]
+    pub offered: bool,
+}
+
+/// A wallet is offered unless the person said otherwise.
+fn offered() -> bool {
+    true
+}
+
+fn is_offered(offered: &bool) -> bool {
+    *offered
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,6 +359,7 @@ impl WalletRecord {
             label: label.into(),
             tags: BTreeSet::new(),
             source: None,
+            offered: true,
             kind: WalletKind::Offline {
                 pubkey,
                 fee_payer: None,
@@ -367,6 +383,7 @@ impl WalletRecord {
             label: label.into(),
             tags: BTreeSet::new(),
             source: None,
+            offered: true,
             kind: WalletKind::Hardware {
                 vendor,
                 pubkey,
@@ -390,6 +407,7 @@ impl WalletRecord {
             label: label.into(),
             tags: BTreeSet::new(),
             source: None,
+            offered: true,
             kind: WalletKind::Keypair {
                 secret_seed: SecretBytes(secret_seed.to_vec()),
                 pubkey,
@@ -417,6 +435,7 @@ impl WalletRecord {
             label: label.into(),
             tags: BTreeSet::new(),
             source: None,
+            offered: true,
             kind: WalletKind::Seed {
                 mnemonic: SecretString(mnemonic.into()),
                 passphrase,
@@ -438,6 +457,7 @@ impl WalletRecord {
             label: label.into(),
             tags: BTreeSet::new(),
             source: None,
+            offered: true,
             kind: WalletKind::Programmatic {
                 protocol: Protocol::Ed25519Signer {
                     authority,
@@ -462,6 +482,7 @@ impl WalletRecord {
             label: label.into(),
             tags: BTreeSet::new(),
             source: None,
+            offered: true,
             kind: WalletKind::Programmatic {
                 protocol: Protocol::Vector {
                     scheme,
@@ -490,6 +511,7 @@ impl WalletRecord {
             label: label.into(),
             tags: BTreeSet::new(),
             source: None,
+            offered: true,
             kind: WalletKind::Squads {
                 program: squad.program,
                 multisig: squad.address,

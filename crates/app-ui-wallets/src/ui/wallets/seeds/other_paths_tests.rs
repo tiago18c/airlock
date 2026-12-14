@@ -28,6 +28,7 @@ fn wallet(n: u8, class: WalletClass, contract: Option<WalletKind>) -> WalletSumm
         default_path: None,
         on_device: None,
         device: None,
+        offered: true,
     }
 }
 

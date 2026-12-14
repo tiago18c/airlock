@@ -6,6 +6,7 @@ use crate::book::workspace::Workspace;
 use crate::ids::WalletId;
 use crate::wallets::hardware::HardwareVendor;
 use crate::wallets::import::NewSigner;
+use crate::wallets::offered::first_offered;
 use crate::wallets::record::{
     Authority, OfflinePath, Protocol, WalletClass, WalletKind, WalletRecord,
 };
@@ -46,6 +47,9 @@ pub struct WalletSummary {
     /// What names a hardware wallet's device: a Keystone's master
     /// fingerprint, a Trezor's device id.
     pub device: Option<String>,
+    /// Listed in the picker of the wallet the app acts as and in a site's
+    /// connect request: see [`offer`](crate::wallets::offered::offer).
+    pub offered: bool,
 }
 
 /// An account a site can be shown.
@@ -61,6 +65,10 @@ pub struct ShareableAccount {
     pub summary: String,
     /// A hardware wallet of this vault holds the key.
     pub on_device: Option<HardwareVendor>,
+    /// A new connect request lists it: see
+    /// [`offer`](crate::wallets::offered::offer). What a site was already
+    /// given stays with it either way.
+    pub offered: bool,
 }
 
 /// Why a wallet may not be added.
@@ -117,11 +125,12 @@ impl VaultData {
             .filter(|id| self.wallets.iter().any(|wallet| wallet.id == *id))
     }
 
-    /// The wallet the app is acting as: the one chosen, or the first when
-    /// none was chosen or the choice was removed.
+    /// The wallet the app is acting as: the one chosen, or, when none was
+    /// chosen or the choice was removed, the first one offered, or the first
+    /// of all when none is.
     pub fn acting_wallet(&self) -> Option<WalletId> {
         self.chosen_wallet()
-            .or_else(|| self.wallets.first().map(|wallet| wallet.id))
+            .or_else(|| first_offered(&self.wallets).map(|wallet| wallet.id))
     }
 
     /// The address of the wallet the app is acting as.
@@ -221,6 +230,7 @@ impl VaultData {
                 default_path: wallet.kind.default_path(),
                 on_device: wallet.kind.hardware_vendor(),
                 device: wallet.kind.hardware_device().map(str::to_string),
+                offered: wallet.offered,
             })
             .collect()
     }
@@ -462,6 +472,7 @@ pub fn shareable_accounts(
                     contract,
                     summary: vault.map_or_else(|| wallet.summary(), |data| data.summary_of(wallet)),
                     on_device,
+                    offered: wallet.offered,
                 });
             }
         }
@@ -482,6 +493,9 @@ pub fn shareable_accounts(
                 contract: false,
                 summary: String::new(),
                 on_device: None,
+                // Named by the book before there is a vault, which keeps
+                // no setting for it.
+                offered: true,
             });
         }
     }

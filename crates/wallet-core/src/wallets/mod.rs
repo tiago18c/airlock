@@ -6,6 +6,7 @@ pub(crate) mod enroll;
 pub mod hardware;
 pub(crate) mod import;
 pub(crate) mod listing;
+pub(crate) mod offered;
 pub mod offline_nonce;
 pub mod programmatic;
 pub mod proposals;
@@ -34,6 +35,7 @@ pub use enroll::{enroll, EnrollError};
 pub use hardware::{BadVersion, DeviceSeen, HardwareVendor, PathScheme, Version, PATH_SCHEMES};
 pub use import::NewSigner;
 pub use listing::WalletListStore;
+pub use offered::{first_offered, offer, Offer, Offered};
 pub use record::{
     Authority, KeyPhrase, OfflinePath, Protocol, PublicBytes, VectorSettings, WalletClass,
     WalletKind, WalletRecord,
