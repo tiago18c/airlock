@@ -577,11 +577,14 @@ fn account_words(state: CloseAccount) -> String {
             "Still being created: Initialize finishes it, and then it can be closed".into()
         }
         CloseAccount::Other => "Not this wallet's account, so it cannot be closed".into(),
-        CloseAccount::Migrated { now: Some(now) } => format!(
-            "Moved to a {} key this wallet does not hold, so it cannot close it",
-            now.label()
+        CloseAccount::Migrated {
+            was,
+            now: Some(now),
+        } => format!(
+            "Moved to {} this wallet does not hold, so it cannot close it",
+            now.key_after(was)
         ),
-        CloseAccount::Migrated { now: None } => {
+        CloseAccount::Migrated { now: None, .. } => {
             "Moved to a key of a scheme this build does not know, so it cannot close it".into()
         }
         CloseAccount::CreatedNow { .. } => "Created just now: it can be closed in a moment".into(),

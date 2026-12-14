@@ -371,10 +371,13 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 }
             }
         }
+        // The whole account's rent. Initialize pays only what the address
+        // lacks of it: less when someone sent SOL there first, or began to
+        // create the account. The address is not known before the key is.
         if let Some(cost) = rent() {
             p { class: "wallet-fact",
                 span { class: "muted", "Rent to initialize" }
-                span { "{format_sol(cost.rent)}" }
+                span { "at most {format_sol(cost.rent)}" }
             }
         }
         label { "Authority key"

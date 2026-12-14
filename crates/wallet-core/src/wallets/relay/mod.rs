@@ -47,6 +47,7 @@ pub use vector::{
     advance_next_keys, authorizations_for_note, name_xmss_leaf, notes_for, overlay_note,
     vector_accounts, vector_signature_objects, xmss_leaves, AuthContext, VectorContext, XmssLeaf,
 };
+pub(crate) use vector_sign::refuse_moved;
 pub use vector_sign::{
     digests_to_sign, insert_vector_signature, refuse_handover, sign_vector_authorizations,
     sign_vector_authorizations_in, to_sign_now, xmss_leaf_named, ToSign,

@@ -132,6 +132,25 @@ impl SchemeId {
         }
     }
 
+    /// The article [`Self::label`] is said with: "an Ed25519 key", "a
+    /// Falcon-512 key".
+    pub const fn article(self) -> &'static str {
+        match self {
+            Self::Ed25519 | Self::MlDsa44 | Self::Xmss => "an",
+            Self::Falcon512 => "a",
+        }
+    }
+
+    /// A key of this scheme other than `was`'s, in words: "another Ed25519
+    /// key" when `was` is this scheme, "an ML-DSA-44 key" otherwise.
+    pub fn key_after(self, was: SchemeId) -> String {
+        if self == was {
+            format!("another {} key", self.label())
+        } else {
+            format!("{} {} key", self.article(), self.label())
+        }
+    }
+
     /// Bytes of a key as its holder has it: what a wallet record keeps,
     /// what a person pastes, and what [`address`] and the builders take.
     pub const fn key_len(self) -> usize {

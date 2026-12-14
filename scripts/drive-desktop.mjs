@@ -715,8 +715,8 @@ const WALLETS = {
   keyInside: ".key-row-inside", // the lines of a key's row under its header
   fold: ".seed-fold", // a card's chevron, which collapses it
   noteTip: ".note-tip", // a note on a wallet, as an icon
-  notSetUp: ["Not initialized on this cluster", "No nonce account yet", "Moved to another key"], // the notes of a wallet that cannot act, by name: the Vector wallet's first
-  noStep: ["Moved to another key"], // those of them with no step to take: a Vector wallet whose account was moved on chain
+  notSetUp: ["Not initialized on this cluster", "No nonce account yet", "Moved to another key", "Account cannot be used"], // the notes of a wallet that cannot act, by name: the Vector wallet's first
+  noStep: ["Moved to another key", "Account cannot be used"], // those of them with no step to take: a Vector wallet whose account was moved on chain, or whose address holds what Initialize cannot make its account
   initialize: "Initialize", // a Vector wallet's step, in its Settings only
   createNonce: "Create nonce account", // a signer's step, in its Settings only
   signer: ["EPS · Ed25519", "EPS", "Signer"], // the kind added by the scenario, by its chip: the newest name first

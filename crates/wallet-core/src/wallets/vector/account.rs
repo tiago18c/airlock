@@ -122,6 +122,36 @@ impl WalletAccount {
     }
 }
 
+/// What an account the Vector program at `program` owns, and has not
+/// finished, is being given: the scheme of its verifier (`None`: one this
+/// build does not know) and the key written so far, as long as that
+/// scheme's key, or what there is of it. `None` when the program does not
+/// own `account` or its nonce is set: a finished account is
+/// [`VectorAccount::parse`]'s. Its nonce is cleared while the program
+/// creates it or moves it to another key with `Migrate`, and nothing can
+/// sign for it until it is finished.
+pub fn unfinished_at(
+    program: &Pubkey,
+    account: &RawAccount,
+) -> Option<(Option<SchemeId>, Vec<u8>)> {
+    let header = header(program, account).ok()?;
+    if header[..32] != [0; 32] {
+        return None;
+    }
+    let verifier = Pubkey::new_from_array(
+        header[VERIFIER_OFFSET..VERIFIER_OFFSET + 32]
+            .try_into()
+            .expect("32 bytes"),
+    );
+    let scheme = SchemeId::from_verifier(&verifier);
+    let written = &account.data[HEADER_LEN..];
+    let key = match scheme {
+        Some(scheme) => &written[..written.len().min(scheme.key_len())],
+        None => written,
+    };
+    Some((scheme, key.to_vec()))
+}
+
 /// [`VectorError::Migrated`], for an account of `was` moved to `now`.
 pub fn moved(was: SchemeId, now: Option<SchemeId>) -> VectorError {
     VectorError::Migrated {

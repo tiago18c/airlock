@@ -4,6 +4,7 @@
 //! flag fails only here, on chain.
 
 use crate::support::node::Node;
+use crate::support::vector::Desk;
 use crate::support::{logs, Chain, Landed, SOL};
 use solana_instruction::AccountMeta;
 use solana_pubkey::Pubkey;
@@ -20,7 +21,7 @@ use wallet_core::{
     apply_local_signatures, compile_v1_budget, decode_v1_transaction, Authority, ComputeBudgetSpec,
     Instruction, KeypairSigner, SecretBytes, SignError, WalletRecord, WalletSigner,
 };
-use wallet_flows::vector::InitializeState;
+use wallet_flows::vector::{moved_signer, InitializeState};
 
 /// The most compute units a transaction may ask for.
 const MAX_CU_LIMIT: u32 = 1_400_000;
@@ -813,7 +814,8 @@ fn an_account_migrated_to_another_scheme_is_named_so_and_not_signed_for() {
 /// Send the program's `Migrate` of `account`, which `key` holds now, to
 /// `to`'s key and verifier: `VectorSigner::migrate` of the client crate,
 /// `Initialize`'s accounts with the account a signer and the new key's
-/// initial key, inside a `Passthrough` signing as the account.
+/// initial key, inside a `Passthrough` signing as the account. An XMSS key
+/// signs with the leaf the chain has next.
 fn migrate(node: &Node, payer: &KeypairSigner, key: &Key, account: &Pubkey, to: &Key) {
     let mut chain = node.chain();
     let slot = read(&chain, account).created + 1;
@@ -828,7 +830,21 @@ fn migrate(node: &Node, payer: &KeypairSigner, key: &Key, account: &Pubkey, to: 
         ],
         data: [&[7u8][..], &initial_key(to.scheme, &to.public).unwrap()].concat(),
     };
-    let part = keeping(&chain, key, account);
+    let part = match key.scheme {
+        SchemeId::Xmss => {
+            let leaf = read(&chain, account).next_leaf().unwrap();
+            Part {
+                key,
+                first: &key.public,
+                leaf,
+                next_key: xmss_next_key(&key.public, leaf + 1).unwrap(),
+                nonce: read(&chain, account).nonce,
+            }
+        }
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+            keeping(&chain, key, account)
+        }
+    };
     let (wire, _) = authorized_as(
         &chain,
         payer,
@@ -1013,6 +1029,113 @@ fn an_account_moved_on_chain_finished_or_not_is_read_as_moved_and_not_acted_for(
         initialize_state(&node, &ed),
         InitializeState::Unusable(why) if why.contains("now uses another scheme, ML-DSA-44")
     ));
+}
+
+/// The key of the Vector wallet `wallet` of `desk`, as [`Key`].
+fn desk_key(desk: &Desk, wallet: wallet_core::WalletId) -> Key {
+    let record = desk.wallets.iter().find(|it| it.id == wallet).unwrap();
+    let settings = record.kind.vector_settings().unwrap();
+    Key {
+        scheme: settings.scheme,
+        public: settings.key.to_vec(),
+        signer: VectorSigner::from_record(&desk.wallets, wallet).unwrap(),
+    }
+}
+
+/// An account moved by `Migrate` after the app built a transaction for it
+/// and before its key signs: the context of the build still names the
+/// wallet's scheme, key and nonce, and the chain does not. Signing reads the
+/// chain and refuses, before an XMSS key records a leaf; the device that
+/// sends refuses too, for a device that signed with no node and could not
+/// tell. Moves to another scheme left part way, to another Falcon-512 key
+/// (whose account keeps only a prepared key), and from XMSS to Falcon-512.
+#[test]
+fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
+    let mut desk = Desk::new();
+    let ed = desk.add_vector("Ed25519", true);
+    let falcon = desk.add_falcon("Falcon-512");
+    let xmss = desk.add_xmss("XMSS");
+    let receiver = KeypairSigner::new_random().pubkey();
+    let built = |desk: &Desk, address: Pubkey| {
+        desk.rebuild(
+            address,
+            vec![solana_system_interface::instruction::transfer(
+                &address,
+                &receiver,
+                SOL / 10,
+            )],
+        )
+    };
+    let cases = [
+        (
+            ed.wallet,
+            ed.account,
+            ed.address,
+            SchemeId::MlDsa44,
+            "now uses another scheme, ML-DSA-44",
+        ),
+        (
+            falcon.wallet,
+            falcon.account,
+            falcon.address,
+            SchemeId::Falcon512,
+            "moved to another Falcon-512 key",
+        ),
+        (
+            xmss.wallet,
+            xmss.account,
+            xmss.address,
+            SchemeId::Falcon512,
+            "now uses another scheme, Falcon-512",
+        ),
+    ];
+    for (wallet, account, address, to, said) in cases {
+        let key = desk_key(&desk, wallet);
+        let adapted = built(&desk, address);
+        let tx = decode_v1_transaction(&adapted.wire).unwrap();
+        // Not moved yet: nothing to refuse at sending.
+        let now = pollster::block_on(wallet_flows::vector::read_context(
+            &desk.node,
+            &tx,
+            &adapted.context,
+        ))
+        .unwrap();
+        assert_eq!(moved_signer(&tx, &adapted.context, &now), None, "{to:?}");
+
+        let leaf_before = desk.leaf_marks.next_leaf(&account, &key.public);
+        let to_key = new_key(to);
+        migrate(&desk.node, &desk.payer, &key, &account, &to_key);
+        let raw = desk.chain().account(&account).unwrap();
+        let unfinished = raw.data[..32] == [0; 32];
+        assert_eq!(unfinished, to == SchemeId::MlDsa44, "{to:?}");
+
+        let refused = desk.sign(&adapted.wire, &adapted.context).unwrap_err();
+        assert!(refused.contains(said), "{to:?}: {refused}");
+        assert_eq!(
+            desk.leaf_marks.next_leaf(&account, &key.public),
+            leaf_before,
+            "{to:?}: a leaf was recorded"
+        );
+        // What the device that sends reads before it sends.
+        let now = pollster::block_on(wallet_flows::vector::read_context(
+            &desk.node,
+            &tx,
+            &adapted.context,
+        ))
+        .unwrap();
+        let moved = moved_signer(&tx, &adapted.context, &now).expect("moved");
+        assert!(moved.to_string().contains(said), "{to:?}: {moved}");
+        assert!(
+            pollster::block_on(wallet_flows::vector::refuse_moved_signers(
+                &desk.node,
+                &tx,
+                &adapted.context,
+            ))
+            .is_err(),
+            "{to:?}"
+        );
+    }
+    assert_eq!(desk.chain().balance(&receiver), 0);
 }
 
 /// `key`'s signer again, as a second device holding the same key would.

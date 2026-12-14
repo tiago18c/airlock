@@ -731,7 +731,7 @@ fn what_is_at_a_wallets_address_is_read_as_absent_unfinished_moved_or_ready() {
     );
     assert_eq!(
         moved(ed, None).to_string(),
-        "This account was made as a Ed25519 account and now uses another scheme, one this build does not know: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it."
+        "This account was made as an Ed25519 account and now uses another scheme, one this build does not know: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it."
     );
 
     // An XMSS account that rotated to another key is still the wallet's.
@@ -743,4 +743,41 @@ fn what_is_at_a_wallets_address_is_read_as_absent_unfinished_moved_or_ready() {
         read(Some(&rotated), xmss, &first),
         WalletAccount::Ready(_)
     ));
+}
+
+/// A wallet restored from its recovery phrase knows its first key, and the
+/// account may hold any key of its tree after rotations made elsewhere:
+/// it reads as the wallet's, and the device finds its key by scanning. An
+/// XMSS account `Migrate` gave an unrelated XMSS key reads the same way:
+/// the account alone cannot tell it from a rotation, and an online device
+/// that does not hold the key does not know where it rotated to. Signing
+/// refuses it as not the current key (`NotCurrentKey`).
+#[test]
+fn a_restored_xmss_wallets_account_reads_as_its_own_whatever_key_it_rotated_to() {
+    let phrase = [["abandon"; 23].join(" ").as_str(), "art"].join(" ");
+    let xmss = SchemeId::Xmss;
+    let (first, _) = phrase_key(&phrase, xmss, 0).unwrap();
+    let (later, _) = phrase_key(&phrase, xmss, 3).unwrap();
+    let complete = account(xmss, &first);
+    let read = |raw: &RawAccount| WalletAccount::read(&PROGRAM_ID, Some(raw), xmss, &first);
+
+    // Before any rotation, and after rotations to a later key of its tree.
+    assert!(matches!(read(&complete), WalletAccount::Ready(_)));
+    let mut rotated = complete.clone();
+    rotated.data[HEADER_LEN..].copy_from_slice(&xmss_next_key(&later, 7).unwrap());
+    match read(&rotated) {
+        WalletAccount::Ready(held) => {
+            assert!(held.holds(&later));
+            assert_eq!(held.next_leaf(), Some(7));
+        }
+        other => panic!("{other:?}"),
+    }
+    // Moved by `Migrate` to an XMSS key of no tree of this wallet.
+    let mut moved = complete.clone();
+    moved.data[HEADER_LEN..].copy_from_slice(&xmss_next_key(&[9; 41], 0).unwrap());
+    assert!(matches!(read(&moved), WalletAccount::Ready(_)));
+    // Part way through any such move, it is told apart.
+    let mut moving = moved.clone();
+    moving.data[..32].copy_from_slice(&[0; 32]);
+    assert_eq!(read(&moving), WalletAccount::Moved { now: Some(xmss) });
 }

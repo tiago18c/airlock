@@ -1554,7 +1554,21 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
     submission.set(Some(Submission::Sending));
     let rpc = session.rpc();
     let submitter = session.submitter();
+    let built = form.vector.peek().clone();
     spawn(async move {
+        // A Vector account moved since the transaction was built: a device
+        // that signed it with no node could not tell, and it cannot land.
+        if let (Ok(rpc), Ok(tx)) = (&rpc, decode_v1_transaction(&wire)) {
+            if let Err(moved) =
+                wallet_flows::vector::refuse_moved_signers(rpc.as_ref(), &tx, &built).await
+            {
+                busy.set(false);
+                if form.still_on_screen(generation) {
+                    submission.set(Some(Submission::Refused(moved)));
+                }
+                return;
+            }
+        }
         let submitted = match rpc {
             Ok(rpc) => {
                 submitter

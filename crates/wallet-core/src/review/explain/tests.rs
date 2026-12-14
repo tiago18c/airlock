@@ -3180,6 +3180,69 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
 /// outside Inspect it is its length, as an ML-DSA-44 signature is 2,420
 /// numbers long. An XMSS `Verify`'s next key, longer than any 64 bytes, too.
 /// A 32-byte key and a 64-byte signature stay listed.
+/// Only a value its IDL types as bytes (`bytes`, or an array of `u8`) is
+/// shown by its length: a string of hex digits stays a string, and an array
+/// of `u64` stays a list, however small its numbers.
+#[test]
+fn only_a_byte_string_by_its_type_is_shown_by_its_length() {
+    let program = pk(7);
+    let mut store = IdlStore::open(MemoryStore::new(), MemoryBodies::new());
+    let idl = format!(
+        r#"{{
+            "name": "notes",
+            "version": "0.1.0",
+            "metadata": {{ "address": "{program}", "origin": "shank" }},
+            "instructions": [{{
+                "name": "note",
+                "accounts": [{{ "name": "payer", "isMut": true, "isSigner": true }}],
+                "args": [
+                    {{ "name": "text", "type": "string" }},
+                    {{ "name": "amounts", "type": {{ "vec": "u64" }} }},
+                    {{ "name": "blob", "type": "bytes" }},
+                    {{ "name": "raw", "type": {{ "vec": "u8" }} }},
+                    {{ "name": "short", "type": {{ "vec": "u8" }} }}
+                ]
+            }}]
+        }}"#
+    );
+    store.import(idl.as_bytes(), None).unwrap();
+    let text = "ab".repeat(100);
+    let mut data = vec![0u8];
+    data.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    data.extend_from_slice(text.as_bytes());
+    data.extend_from_slice(&70u32.to_le_bytes());
+    for amount in 0..70u64 {
+        data.extend_from_slice(&amount.to_le_bytes());
+    }
+    data.extend_from_slice(&100u32.to_le_bytes());
+    data.extend_from_slice(&[7; 100]);
+    data.extend_from_slice(&70u32.to_le_bytes());
+    data.extend_from_slice(&[8; 70]);
+    data.extend_from_slice(&10u32.to_le_bytes());
+    data.extend_from_slice(&[9; 10]);
+    let tx = message_with(program, data);
+    let explained = explain_transaction(&store, &tx);
+    let idl = explained.instructions[1].idl.clone().unwrap();
+    let of = |label: &str| {
+        idl.fields
+            .iter()
+            .find(|field| field.label == label)
+            .unwrap_or_else(|| panic!("no {label}: {:?}", idl.fields))
+    };
+    assert_eq!(of("Text").bytes, None);
+    assert_eq!(of("Text").shown(), text);
+    assert_eq!(of("Amounts").bytes, None);
+    assert_eq!(of("Amounts").shown().split(", ").count(), 70);
+    assert_eq!(of("Blob").bytes, Some(100));
+    assert_eq!(of("Blob").shown(), "100 bytes");
+    assert_eq!(of("Blob").value, "07".repeat(100));
+    assert_eq!(of("Raw").bytes, Some(70));
+    assert_eq!(of("Raw").shown(), "70 bytes");
+    // Not longer than `LONG_BYTES`: listed.
+    assert_eq!(of("Short").bytes, None);
+    assert_eq!(of("Short").shown(), "9, 9, 9, 9, 9, 9, 9, 9, 9, 9");
+}
+
 #[test]
 fn a_long_byte_string_is_shown_by_its_length_outside_inspect() {
     use crate::keys::signer::{KeypairSigner, WalletSigner};

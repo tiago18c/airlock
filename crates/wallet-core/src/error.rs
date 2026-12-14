@@ -274,6 +274,7 @@ fn moved_words(was: &str, now: &str) -> String {
     if was == now {
         format!("This {was} account was moved to another {now} key, which this wallet does not hold. This wallet can no longer act for it.")
     } else {
-        format!("This account was made as a {was} account and now uses another scheme, {now}: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it.")
+        let article = if was.starts_with('F') { "a" } else { "an" };
+        format!("This account was made as {article} {was} account and now uses another scheme, {now}: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it.")
     }
 }

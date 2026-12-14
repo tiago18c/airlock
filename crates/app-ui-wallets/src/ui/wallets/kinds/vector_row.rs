@@ -24,6 +24,10 @@ enum VectorChain {
     Moved {
         now: Option<SchemeId>,
     },
+    /// Something at the address that no `Initialize` makes into the
+    /// wallet's account, and why: another owner's, or one whose key or data
+    /// length the program would not have written.
+    Unusable(String),
     Ready {
         nonce: String,
         leaves_left: Option<u32>,
@@ -58,9 +62,10 @@ impl VectorReads {
                     leaves_left: leaves_left(account),
                 },
                 Some(WalletAccount::Moved { now }) => VectorChain::Moved { now: *now },
-                Some(
-                    WalletAccount::Absent | WalletAccount::Unfinished | WalletAccount::Unusable(_),
-                ) => VectorChain::Uninitialized,
+                Some(WalletAccount::Unusable(why)) => VectorChain::Unusable(why.to_string()),
+                Some(WalletAccount::Absent | WalletAccount::Unfinished) => {
+                    VectorChain::Uninitialized
+                }
             },
         }
     }
@@ -77,6 +82,13 @@ impl VectorReads {
     /// for it. False while reading, or when the read failed.
     pub(super) fn moved(&self, address: &Pubkey) -> bool {
         matches!(self.chain(address), VectorChain::Moved { .. })
+    }
+
+    /// What is at `address` is not an account the wallet can use, and no
+    /// `Initialize` makes it one. False while reading, or when the read
+    /// failed.
+    pub(super) fn unusable(&self, address: &Pubkey) -> bool {
+        matches!(self.chain(address), VectorChain::Unusable(_))
     }
 
     fn account(&self, address: &Pubkey) -> Option<VectorAccount> {
@@ -380,6 +392,14 @@ pub(super) fn VectorFacts(
                     button { disabled: busy(), onclick: initialize,
                         if busy() { "Preparing…" } else { "Initialize" }
                     }
+                }
+            },
+            // On a wallet's row its note says so (`NotSetUp::VectorMoved`),
+            // and there is no step to take: said once, here in Settings.
+            VectorChain::Moved { .. } | VectorChain::Unusable(_) if !state_only => rsx! {},
+            VectorChain::Unusable(why) => rsx! {
+                p { class: "warn",
+                    "The account at this wallet's address is not one it can use, and Initialize cannot make it one: {why}"
                 }
             },
             // The address is the program's PDA of the seed this wallet's

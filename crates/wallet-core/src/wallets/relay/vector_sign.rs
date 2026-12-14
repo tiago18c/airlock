@@ -193,7 +193,7 @@ pub fn refuse_handover(next: &[u8], key: &VectorKey, ctx: &AuthContext) -> Resul
 /// moved it to another scheme, or to another key of a scheme whose key
 /// never changes. Nothing this key signs can land for it then, and the
 /// transaction was built for an account that is no longer there.
-fn refuse_moved(key: &VectorKey, ctx: &AuthContext) -> Result<(), VectorError> {
+pub(crate) fn refuse_moved(key: &VectorKey, ctx: &AuthContext) -> Result<(), VectorError> {
     let Some(known) = ctx.of(&key.account) else {
         return Ok(());
     };
@@ -220,6 +220,20 @@ pub fn sign_vector_authorizations_in(
     mut cache: Option<&mut XmssRetryCache>,
 ) -> Result<Authorized, SignError> {
     let tx = decode(wire)?;
+    // An account the chain says was moved is refused first: it may have no
+    // nonce to sign over, and nothing signed for it can land. Only a key
+    // whose `Verify` is of its scheme: any other is refused below, as not
+    // the transaction's.
+    if let Ok(read) = read_advance(&tx.native_instructions()) {
+        for signer in &read.signers {
+            let ours = keys.iter().find(|key| {
+                key.account == signer.account && signer.scheme == Some(key.signer.scheme())
+            });
+            if let Some(key) = ours {
+                refuse_moved(key, ctx)?;
+            }
+        }
+    }
     let held: Vec<Pubkey> = keys.iter().map(|key| key.account).collect();
     let (now, message) = signing_now(&tx, &held, ctx)?;
     if now.is_empty() {
@@ -240,7 +254,6 @@ pub fn sign_vector_authorizations_in(
         if *scheme != Some(key.signer.scheme()) || len != key.signer.scheme().signature_len() {
             return Err(VectorError::AdvanceMismatch.into());
         }
-        refuse_moved(key, ctx)?;
         let next = next_key_of(&tx, slot);
         refuse_handover(next, key, ctx)?;
         let signature = match key.signer.scheme() {

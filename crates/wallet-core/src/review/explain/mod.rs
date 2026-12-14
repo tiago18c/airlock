@@ -342,27 +342,6 @@ fn grouped_span(span: IntentSpan) -> IntentSpan {
 /// A decoded value that is a number, with its thousands grouped: "200,000
 /// CUs". An address made only of digits, such as the System Program's, is
 /// left as it is.
-/// How many bytes `value`, a field as the IDL's display writes it, spells
-/// when it is a byte string longer than [`LONG_BYTES`]: hex, as a `bytes`
-/// argument is written, or numbers that each fit a byte, as an array of
-/// `u8` is. Whatever the IDL forgot to hide, a signature or a key thousands
-/// of digits long does not fill the list.
-fn long_bytes(value: &str) -> Option<usize> {
-    let hex = value.len().is_multiple_of(2) && value.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let bytes = if hex {
-        value.len() / 2
-    } else {
-        let items = value.split(", ");
-        let mut count = 0;
-        for item in items {
-            item.parse::<u8>().ok()?;
-            count += 1;
-        }
-        count
-    };
-    (bytes > LONG_BYTES).then_some(bytes)
-}
-
 fn grouped_field(value: &str) -> String {
     if value.parse::<Pubkey>().is_ok() {
         return value.to_string();
@@ -465,18 +444,24 @@ fn explain_one(
         fields: display
             .fields
             .into_iter()
-            .map(|field| match long_bytes(&field.value) {
-                Some(bytes) => IdlField {
-                    bytes: Some(bytes),
-                    value: field.value,
-                    label: field.label,
+            // A byte string longer than `LONG_BYTES`, as its IDL type says
+            // (`bytes`, or an array of `u8`): whatever the IDL forgot to
+            // hide, a signature or a key thousands of digits long does not
+            // fill the list.
+            .map(
+                |field| match field.bytes.filter(|bytes| *bytes > LONG_BYTES) {
+                    Some(bytes) => IdlField {
+                        bytes: Some(bytes),
+                        value: field.value,
+                        label: field.label,
+                    },
+                    None => IdlField {
+                        value: grouped_field(&field.value),
+                        label: field.label,
+                        bytes: None,
+                    },
                 },
-                None => IdlField {
-                    value: grouped_field(&field.value),
-                    label: field.label,
-                    bytes: None,
-                },
-            })
+            )
             .collect(),
         accounts_needed: required_accounts_for_display(client.root(), &parsed),
         accounts,
