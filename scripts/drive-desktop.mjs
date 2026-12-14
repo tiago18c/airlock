@@ -49,7 +49,11 @@
 // Vector · Ed25519 wallet of an account of the public test phrase and a
 // Vector · XMSS wallet of an account made from new words, emptied with Move
 // everything out first, and fails unless the section says each is closed as
-// Settings opens, in the same session (`vector-close-account-*.png`).
+// Settings opens, in the same session (`vector-close-account-*.png`). Last,
+// a Vector · ML-DSA-44 wallet of the first account: created, shot
+// (`vector-mldsa44-created*.png`), sent out of with Move everything out, and
+// closed (`vector-close-account-mldsa44.png`). The validator runs
+// `vector_mldsa44.so` for it.
 //
 // `offered` adds a second wallet, Spare, and shoots Spare's Settings at a
 // phone's width, the wallet picker opened, and a connect request sent through
@@ -1264,6 +1268,7 @@ const ADD = {
   account: "account", // its option for an account of this vault
   scheme: "Scheme",
   xmss: "XMSS",
+  mldsa44: "ML-DSA-44",
   passphrase: "Passphrase",
 };
 // A phone's width, for the same forms.
@@ -1382,16 +1387,19 @@ const addWalletScreen = async () => {
       `);
       await shot(name);
     }
-    await step("vector xmss", `
-      const dialog = await open(t.existing, t.vectorKind);
-      if (!dialog) return 'no dialog';
-      if (!pick(first([t.scheme], dialog)?.querySelector('select'), t.xmss)) return 'no ' + t.xmss;
-      await w(300);
-      pick(first([t.source], dialog)?.querySelector('select'), t.account);
-      await w(1500);
-      return 'ok';
-    `);
-    await shot("vector-xmss");
+    // XMSS, and ML-DSA-44, whose account is the largest a Vector wallet makes.
+    for (const [scheme, name] of [[ADD.xmss, "vector-xmss"], [ADD.mldsa44, "vector-mldsa44"]]) {
+      await step(name, `
+        const dialog = await open(t.existing, t.vectorKind);
+        if (!dialog) return 'no dialog';
+        if (!pick(first([t.scheme], dialog)?.querySelector('select'), ${JSON.stringify(scheme)})) return 'no ' + ${JSON.stringify(scheme)};
+        await w(300);
+        pick(first([t.source], dialog)?.querySelector('select'), t.account);
+        await w(1500);
+        return 'ok';
+      `);
+      await shot(name);
+    }
     await step("close", `await close(); return 'ok';`);
   };
   await shots("", true);
@@ -1784,7 +1792,7 @@ const vectorCloseScreen = async () => {
       return 'ok';
     `);
   };
-  const closeAccountKind = async (name, shot, of = ACCOUNT, added = false) => {
+  const closeAccountKind = async (name, shot, of = ACCOUNT, added = false, created = null) => {
     if (!added) await must(`add ${name}`, await addKind(name, of));
     const label = await labelOf(name, of);
     if (!label) await must(name, `no settings of ${name}`);
@@ -1793,12 +1801,26 @@ const vectorCloseScreen = async () => {
     await must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
     await must(`initialize ${name}`, await signAndSubmit());
     await sleep(2000);
+    if (created) {
+      // Its Settings once the account is created, before anything else.
+      await must("settings", await openSettings(label));
+      const read = await readSettings();
+      console.log(`vector-close: ${label} created: ${read}`);
+      if (read.includes("Initialize offered")) await must(`initialize ${name}`, "Initialize is still offered after it landed");
+      await shotSettings(created);
+      await resize(PHONE);
+      await shotSettings(created, true);
+      await resize(VIEW);
+      await closeSettings();
+    }
     // SOL left at the wallet's address, moved out with Migrate to Main, as
     // a person empties a wallet before closing it.
     const address = await addressOf(label);
     if (address && (await airdrop(address, 0.05))) {
       await must("move out", await moveOut(label));
+      // The wallet's key signs the move: a send from it, through its account.
       await must("move out", await signAndSubmit());
+      console.log(`vector-close: ${label}: sent what its address held to Main`);
       await run(`const m = document.querySelector('.modal.migrate'); if (m) { [...m.querySelectorAll('button')].find((b) => /^(Close|Cancel)$/.test(b.innerText.trim()))?.click(); } await w(500); return 1;`);
       await sleep(2000);
     } else {
@@ -1875,7 +1897,11 @@ const vectorCloseScreen = async () => {
   await must("add Vector · XMSS", await addKind("Vector · XMSS"));
   await closeAccountKind("Vector · Ed25519", "vector-close-account-ed25519");
   await closeAccountKind("Vector · XMSS", "vector-close-account-xmss", FRESH, true);
-  console.log("vector-close: vector-close-account-ed25519, vector-close-account-xmss");
+  // An ML-DSA-44 wallet of the first account: created by the app in one
+  // transaction of three Initializes, sends what its address holds to Main,
+  // and closes.
+  await closeAccountKind("Vector · ML-DSA-44", "vector-close-account-mldsa44", ACCOUNT, false, "vector-mldsa44-created");
+  console.log("vector-close: vector-close-account-ed25519, vector-close-account-xmss, vector-mldsa44-created, vector-close-account-mldsa44");
 };
 
 

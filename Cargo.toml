@@ -146,3 +146,10 @@ inherits = "dev"
 # keep full debug info.
 [profile.dev.package."*"]
 debug = "line-tables-only"
+
+# solana-ml-dsa 0.2 is not on crates.io (it has 0.1). The ML-DSA-44 verifier
+# program patches it in from this commit, and a dependency's `[patch]` does
+# not reach this workspace, so it is repeated here: the off-chain check runs
+# the code the program links. See docs/vector-fork.md.
+[patch.crates-io]
+solana-ml-dsa = { git = "https://github.com/blueshift-gg/solana-ml-dsa", rev = "5a9aec2807e35b76722894cb6c93c11a219c6d3a" }

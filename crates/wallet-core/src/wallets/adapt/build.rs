@@ -9,7 +9,7 @@ use crate::wallets::relay::{xmss_keep, xmss_rotate};
 use crate::wallets::squads::{
     SquadState, SquadsProgram, PERMISSION_ALL, PERMISSION_EXECUTE, PERMISSION_VOTE,
 };
-use crate::wallets::vector::{must_rotate, SchemeId};
+use crate::wallets::vector::{must_rotate, SchemeId, VectorError};
 
 /// Why a shape did not fit, when the next one should be tried.
 enum ShapeSkip {
@@ -947,9 +947,17 @@ fn vector_wrap<'a>(
                 error,
             }
         })?;
-    if account.scheme != vector.scheme || !account.created_with(&vector.key) {
-        return Err(AdaptError::OtherKey(vector.label.clone()));
-    }
+    // An account of another key is named as such; one the program's
+    // `Migrate` moved to another scheme says so.
+    account
+        .check_for(vector.scheme, &vector.key)
+        .map_err(|error| match error {
+            VectorError::OtherAccount => AdaptError::OtherKey(vector.label.clone()),
+            error => AdaptError::VectorAccount {
+                wallet: vector.label.clone(),
+                error,
+            },
+        })?;
     let current_key = account
         .current_key()
         .map_or_else(|| vector.key.clone(), <[u8]>::to_vec);

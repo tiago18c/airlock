@@ -542,7 +542,9 @@ fn vector_wrapped(
 /// A Vector wrap opens its Passthrough from its bytes alone, pasted or
 /// scanned with no note; what it carries reads the same as explaining those
 /// instructions on their own. The account's `Verify` comes first, then the
-/// `Advance`, whose sentence says until when the authorization holds.
+/// `Advance`, whose sentence says until when the authorization holds. Both
+/// read as the IDLs the programs publish on devnet have them: the account
+/// that authorizes is a field of each, not in a sentence.
 #[test]
 fn a_vector_passthrough_opens_to_what_it_carries() {
     use crate::keys::signer::{KeypairSigner, WalletSigner};
@@ -565,19 +567,16 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
     let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
 
     let explained = explain_transaction(&store, &tx);
-    // The verifier's `Verify` names whose signature it checks, the account
-    // as its one field; the signature itself and the message are not shown.
+    // The verifier's `Verify` names whose signature it checks, the account,
+    // beside the signature and the message.
     assert_eq!(
         explained.instructions[0].program_id,
         SchemeId::Ed25519.verifier()
     );
     let verify = explained.instructions[0].idl.as_ref().unwrap();
-    assert_eq!(verify.intent, "Verify Ed25519 signature");
-    assert_eq!(
-        verify.interpolated_intent.as_deref(),
-        Some(format!("Signature by vector {account}").as_str())
-    );
-    assert_eq!(verify.fields.len(), 1, "{:?}", verify.fields);
+    assert_eq!(verify.intent, "Verify");
+    assert_eq!(verify.interpolated_intent, None);
+    assert_eq!(verify.fields.len(), 3, "{:?}", verify.fields);
     assert_eq!(field(verify, "Vector"), account.to_string());
 
     assert_eq!(explained.instructions[1].program_id, PROGRAM_ID);
@@ -587,18 +586,19 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
         .as_deref()
         .unwrap()
         .replace(',', "");
+    assert_eq!(intent, "Authorize this transaction until slot 10000");
+    // The slot it expires after, then the account and the instructions
+    // sysvar, as the signers it lists.
+    assert_eq!(advance.fields.len(), 3, "{:?}", advance.fields);
+    assert_eq!(field(advance, "Signers #1"), account.to_string());
     assert_eq!(
-        intent,
-        format!("Vector {account} authorizes this transaction until slot 10000")
+        field(advance, "Signers #2"),
+        "Sysvar1nstructions1111111111111111111111111"
     );
-    // The sysvar is not shown; the account and the slot it expires after
-    // are.
-    assert_eq!(advance.fields.len(), 2, "{:?}", advance.fields);
-    assert_eq!(field(advance, "Vector"), account.to_string());
     let expiry = advance
         .fields
         .iter()
-        .find(|field| field.label == "Valid until slot")
+        .find(|field| field.label == "Valid Until")
         .unwrap();
     assert!(
         expiry.value.replace(',', "").contains("10000"),
@@ -818,14 +818,10 @@ fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough(
         .unwrap();
     assert_eq!(
         advance.interpolated_intent.as_deref(),
-        Some(
-            format!(
-                "Vector {account} authorizes this transaction, and the authorization never expires"
-            )
-            .as_str()
-        ),
+        Some("Authorize this transaction, and the authorization never expires"),
         "{scheme:?}"
     );
+    assert_eq!(field(&advance, "Signers #1"), account.to_string());
     let spans = advance.spans.as_ref().unwrap();
     assert!(
         !spans.iter().any(|span| match span {
@@ -834,7 +830,7 @@ fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough(
         }),
         "{spans:?}"
     );
-    assert_eq!(field(&advance, "Valid until slot"), "Never expires");
+    assert_eq!(field(&advance, "Valid Until"), "Never expires");
 }
 
 /// The data of a devnet `swap_v2`, with the pool's bitmap extension and two

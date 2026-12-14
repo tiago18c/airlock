@@ -6,8 +6,8 @@ use crate::review::signing::{signing_status_in, LocalKeys};
 use crate::wallets::record::Authority;
 use crate::wallets::relay::{authority_slots, AuthContext};
 use crate::wallets::vector::{
-    identity, read_advance, seed, xmss_next_key, ReadAdvance, SchemeId, AUTHORIZATION_SLOTS,
-    HEADER_LEN, NEVER_EXPIRES, PROGRAM_ID,
+    initial_key, read_advance, seed, stored_identity, xmss_next_key, ReadAdvance, SchemeId,
+    AUTHORIZATION_SLOTS, HEADER_LEN, NEVER_EXPIRES, PROGRAM_ID,
 };
 
 /// The advance of the rebuilt transaction `wire`.
@@ -58,8 +58,12 @@ fn account_data(scheme: SchemeId, first: &[u8], current: &[u8], nonce: [u8; 32])
 /// The account of `key` (as its holder has it) as the program writes it,
 /// at `nonce`.
 pub(super) fn vector_account(key: &[u8], scheme: SchemeId, nonce: [u8; 32]) -> RawAccount {
-    let identity = identity(scheme, key).unwrap();
-    account_data(scheme, &identity, &identity, nonce)
+    account_data(
+        scheme,
+        &initial_key(scheme, key).unwrap(),
+        &stored_identity(scheme, key).unwrap(),
+        nonce,
+    )
 }
 
 #[test]
@@ -152,10 +156,24 @@ fn an_account_that_cannot_sign_as_its_wallet_says_is_refused_before_wrapping() {
         build(&[(account, foreign)]),
         AdaptError::VectorAccount { .. }
     ));
-    let other = vector_account(&[9; 32], SchemeId::Ed25519, [0; 32]);
+    let other = vector_account(&[9; 32], SchemeId::Ed25519, [1; 32]);
     assert_eq!(
         build(&[(account, other)]),
         AdaptError::OtherKey("Quantum".into())
+    );
+    // Moved by the program's `Migrate` to an XMSS key: its seed is still
+    // the wallet's key's, its verifier and identity another scheme's.
+    let mut migrated = account_data(SchemeId::Xmss, &[0; 45], &[3; 45], [1; 32]);
+    migrated.data[32..64].copy_from_slice(&seed(SchemeId::Ed25519, &ours));
+    assert_eq!(
+        build(&[(account, migrated)]),
+        AdaptError::VectorAccount {
+            wallet: "Quantum".into(),
+            error: VectorError::Migrated {
+                was: "Ed25519",
+                now: "XMSS"
+            }
+        }
     );
 }
 

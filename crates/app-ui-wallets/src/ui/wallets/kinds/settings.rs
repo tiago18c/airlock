@@ -574,6 +574,10 @@ fn account_words(state: CloseAccount) -> String {
     match state {
         CloseAccount::Missing => "Not on this cluster".into(),
         CloseAccount::Unfinished => "Not complete, so it cannot be closed".into(),
+        CloseAccount::Migrated { now } => format!(
+            "Moved to a {} key this wallet does not hold, so it cannot close it",
+            now.label()
+        ),
         CloseAccount::CreatedNow { .. } => "Created just now: it can be closed in a moment".into(),
         CloseAccount::Open { rent } => {
             format!("Can be closed: {} of rent comes back", format_sol(rent))

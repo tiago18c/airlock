@@ -4,72 +4,99 @@ How Airlock pins the Vector program and its verifier programs, what we changed i
 
 ## Pin
 
+Vector is no longer one repository. The core (the Vector program, `vector-interface`, which every verifier builds on, and the client crate `vector-signer`) is one repository, and each verifier is a repository of its own, with its program and a small SDK crate `vector-<scheme>`. Airlock pins all five, on our forks' branches:
+
+| Repository (branch) | Revision | Crates Airlock links |
+| --- | --- | --- |
+| [tiago18c/vector](https://github.com/tiago18c/vector) (`airlock/multi-repo`) | `01b3bc812a6c7eb6981893fdf170a048140949e3` | `vector-signer`, `vector-interface` |
+| [tiago18c/vector-ed25519](https://github.com/tiago18c/vector-ed25519) (`airlock/devnet`) | `2f4d7c81a902008c68625f3797e07bcd88fd7a8f` | `vector-ed25519` |
+| [tiago18c/vector-falcon512](https://github.com/tiago18c/vector-falcon512) (`airlock/devnet`) | `fcf4dec00bf54bb2959f95533cdca57b57fe1e25` | `vector-falcon512` |
+| [tiago18c/vector-mldsa44](https://github.com/tiago18c/vector-mldsa44) (`airlock/devnet`) | `dd1b3d39eaf16ada09f0a081e9eea73b844a2e4d` | `vector-mldsa44` |
+| [tiago18c/vector-xmss](https://github.com/tiago18c/vector-xmss) (`airlock/devnet`) | `2f3fcf1c50a551b7b2a11795b4619411c2f93677` | `vector-xmss` |
+
 | What | Value |
 | --- | --- |
-| Upstream | [blueshift-gg/vector](https://github.com/blueshift-gg/vector), branch `feat/adapter` at `32c64b1` ("Initialize takes the verifier as an account"). Not merged into upstream's `master` when pinned (2026-12-11) |
-| Fork | [tiago18c/vector](https://github.com/tiago18c/vector), branch `airlock/adapter` |
-| Revision | `c196ab85e296180a0ad8463bbe049ccf5a4b8e94` (upstream `32c64b1` plus our three patches) |
-| Dependencies | In `crates/wallet-core/Cargo.toml`, all by git at that revision: `vector-core` (the client crate), `vector-verifier`, and the verifier crates `vector-ed25519`, `vector-falcon512`, `vector-mldsa44` and `vector-xmss` with the feature `no-entrypoint` |
+| Dependencies | In `crates/wallet-core/Cargo.toml`, by git at those revisions. No `vector-<scheme>-program` crate: see [The verifiers' check, in Airlock](#the-verifiers-check-in-airlock) |
+| Verification libraries | The ones the deployed verifiers link, at the versions their lockfiles resolve: `brine-ed25519` `=1.0.0`, `solana-falcon512` `=0.2.1`, `solana-ml-dsa` `=0.2.0`, `solana-xmss` `=0.1.0`, and `solana-nostd-sha256` `=0.2.0` for the XMSS digest |
+| `solana-ml-dsa` | 0.2 is not on crates.io. The root `Cargo.toml` patches it in from [blueshift-gg/solana-ml-dsa](https://github.com/blueshift-gg/solana-ml-dsa) at `5a9aec2` (`[patch.crates-io]`), as the ML-DSA-44 verifier's own workspace does |
 | Program IDs | Vector and the verifiers of its four schemes on devnet: see [Deployment](#deployment-devnet) |
-| Binary pins | SHA-256 of each dumped program in `scripts/fetch-programs.mjs`; the `get-program-hash`, upgrade authority and IDL SHA-256 of each in `resources/program-builds.toml`; the on-chain IDL's SHA-256 of each in `crates/wallet-core/src/idl/builtin.rs` |
+| Binary pins | SHA-256 of each dumped program in `scripts/fetch-programs.mjs`; the `get-program-hash`, upgrade authority, source and IDL SHA-256 of each in `resources/program-builds.toml`; the on-chain IDL's SHA-256 of each in `crates/wallet-core/src/idl/builtin.rs` |
 
-`deny.toml` allows that fork as the only git source. The libraries the verifiers build on (`brine-ed25519`, `solana-falcon512`, `solana-ml-dsa`, `solana-winternitz`, `solana-xmss`, `solana-shake`) come from crates.io. `vector-core` pins `ed25519-dalek` `=2.1.1`, so the lock holds 2.1.1. It also links the fork's secp256k1, EIP-191 and Winternitz verifier crates; the first two bring `k256` 0.13. The app calls none of them, and the advisory ignore for that `k256` stays in `deny.toml` until `vector-core` drops them.
+`deny.toml` allows those five repositories and `blueshift-gg/solana-ml-dsa` as git sources, and no other. The core still links the secp256k1 verifier library through `solana-syscalls`, which brings `k256` 0.13, and LiteSVM brings it to the flow tests: the advisory ignore for that `k256` stays in `deny.toml`.
 
-Addresses under our program ID are not the addresses the same keys have under another deployment. A wallet made here does not move there. Upstream's branch declares the Vector ID `vectorcLBXJ2TuoKuUygkEi6FWqvBnbHDEDWoYamfjV` and placeholders for its verifiers. That ID was deployed on neither devnet nor mainnet on 2026-11-14; it was not checked again.
+Addresses under our program ID are not the addresses the same keys have under another deployment. A wallet made here does not move there.
 
-## Patches on the fork
+## The verifiers' check, in Airlock
 
-Three commits on top of upstream `32c64b1`, each one thing, so they rebase and can be offered upstream on their own:
+Each verifier program's check is a function, `verify(identity, entry)`, in its program crate. Those crates declare the program's entrypoint with no way to leave it out, so two of them cannot be linked into one binary, and none into the app. Rather than patch the forks, Airlock writes the few lines each program has around its library, in `wallets::vector` (`sign.rs`: `check_ed25519`, `check_falcon512`, `check_mldsa44`, `check_xmss`), and calls the library the program calls, at the version its lockfile resolves:
 
-1. **Build as SBPF v3** (`82d22d8`). Devnet has SIMD-0500, which refuses to deploy SBPF v0, v1 and v2 programs, and a v3 build links static syscalls only. The dependencies that call syscalls take their `static-syscalls` features. `brine-ed25519` 0.7 declares `sol_curve_multiscalar_mul` the dynamic way, so the Ed25519 verifier moves to 1.0 and its `verify_strict`, which refuses a small-order key or R as 0.7's `verify` did, and hashes the challenge with the `sol_sha512` syscall (SIMD-0512). The fork's CI builds every program as v3, the default.
-2. **Our program IDs** (`b7cf009`): `declare_id!` of Vector and of the Ed25519, Falcon-512, ML-DSA-44, Winternitz and XMSS verifiers, the TS SDK's IDs and the Readme. secp256k1 and EIP-191 keep upstream's placeholders and are not deployed. Addresses and messages follow from the IDs, so `fixtures/vectors.json` (the ignored `regenerate_vectors` test), `fixtures/program.json` and the PDAs, bumps and messages the Rust and TS tests pin change with them.
-3. **Codama IDLs** (`c196ab8`) in `idl/`: `vector.json` (the seven instructions, the 112-byte header, the nonce account, the PDA and errors 0 to 6) and one file per deployed verifier (each `Verify`, told apart by the length of its data, ML-DSA-44's `Prepare` and `Close`, the Winternitz and XMSS errors), with display nodes. They are vendored unchanged as `crates/wallet-core/idls/vector.json` and `vector-<verifier>.json` (hyphens where the fork has underscores).
+- the identity is read from the account as the program reads it, copied to an 8-aligned buffer as account data is, and the `Verify`'s data is parsed by `vector_interface::Entry::parse`, the program's own parser;
+- **Ed25519**: no next key; a 32-byte identity; `brine_ed25519::verify_strict` over `"vector:" ‖ message`;
+- **Falcon-512**: no next key; a 1,024-byte prepared key that `solana-falcon512` takes; a 666-byte signature; `verify_with_prepared`;
+- **ML-DSA-44**: no next key; the 1,312-byte public key, then the 20,544-byte prepared key `solana-ml-dsa` 0.2 reads; a 2,420-byte signature; `verify` with the empty context;
+- **XMSS**: a next key always; the same key at the leaf after the one that signs, or another key at leaf 0; the leaf at or above the account's; the last leaf only to move to another key; `solana-xmss` over the SHA-256 of `"vector:" ‖ message`;
+- each refusal is the program's `ProgramError` (`MissingRequiredSignature`, `InvalidInstructionData`, `InvalidAccountData`, XMSS's `Custom(0)` `LeafUsed` and `Custom(1)` `TreeExhausted`), and `verify` maps it to the app's reason as before.
 
-The fork's earlier patch, `verify_signature(scheme, identity, digest, signature)` in `vector-core`, is gone. The program it served checked signatures itself, and upstream's off-chain check rebuilt the message from every signer's key. Now each verifier program is also a library: its crate's `verify(identity, entry)` is the code the chain runs, and `wallets::vector::verify` calls it with what the account stores and the message the transaction names. There is nothing left to patch.
+What holds the wrapper to the programs:
+
+- `verify_tests.rs` runs every refusal the verifier repositories' own tests give the deployed programs (Ed25519's small-order keys and second encodings, Falcon-512's out-of-range key, ML-DSA-44's flipped bits and hint rules, XMSS's leaf rules) through it, and expects the program's error.
+- `digest_tests.rs` checks the core repository's published vectors (`fixtures/vectors.json`) with it.
+- The flow test `the_check_here_and_each_deployed_verifier_answer_the_same` gives the wrapper and each deployed verifier, on LiteSVM, the same account and the same `Verify`, for an accepted signature and every rule of each scheme, and holds them to the same answer.
+
+A rebase that moves a verifier's revision moves its library too: check its `program/src/lib.rs` against `sign.rs`, and its lockfile against the `=` versions in `wallet-core`'s `Cargo.toml`.
 
 ## Deployment (devnet)
 
-Deployed on 2026-12-11 at new addresses. The deployments before it, `74mXFW7BSAAwc6zQC2uYKuDcWnz17HHXMWqLnEeg9BJv` (Vector 2.0) and `5N1aR1s42HnbnafoTcXR5sFRFqYAzqyp6aTZj4FQERDZ` (its SBPF v3 build, deployed on 2026-12-10 from fork revision `904c001`), are no longer the app's (see [Decisions](#decisions)).
+Deployed in place on 2026-12-14, at the IDs of 2026-12-11. Each program is byte for byte a `cargo build-sbf --arch v3` build of its revision above (`solana program dump`).
 
 | Program | ID | IDL account (program-metadata) | Last deploy slot | Bytes |
 | --- | --- | --- | --- | --- |
-| Vector | `DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib` | `AL1YwKAnjKr9pY7JBXHB72mUqL2S6PjopD6x1UaepZTF` | 531915609 | 28,200 |
-| Ed25519 verifier | `HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM` | `3YjzJSETg7NTLVT8z9UpMRz5udcNfAYg8JxjwbLkxPnw` | 531915704 | 12,096 |
-| Falcon-512 verifier | `BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU` | `vCdKP82qKRKzjwpU6q5sAqQjqHJUkHM8KgkCB5C6XQ6` | 531918411 | 105,280 |
-| ML-DSA-44 verifier | `6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh` | `AJbzbfBXHLqTC6eqCMupBQvfaJL68qBB3a3uBVwHQKmV` | 531918472 | 279,480 |
-| Winternitz verifier (no longer the app's: see [D6](#decisions)) | `4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc` | `7aqjP8fvGVcRsrFHEkijgv653qehoRHUcj6WAie9EPKb` | 531918206 | 12,376 |
-| XMSS verifier | `8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp` | `FWKe5STKZDdkzEyhucnfvZDPRbPYQ1CeXo8MKZpwPqkW` | 531918304 | 14,248 |
+| Vector | `DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib` | `AL1YwKAnjKr9pY7JBXHB72mUqL2S6PjopD6x1UaepZTF` | 532844138 | 35,136 |
+| Ed25519 verifier | `HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM` | `3YjzJSETg7NTLVT8z9UpMRz5udcNfAYg8JxjwbLkxPnw` | 532845168 | 11,328 |
+| Falcon-512 verifier | `BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU` | `vCdKP82qKRKzjwpU6q5sAqQjqHJUkHM8KgkCB5C6XQ6` | 532845138 | 105,288 |
+| ML-DSA-44 verifier | `6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh` | `AJbzbfBXHLqTC6eqCMupBQvfaJL68qBB3a3uBVwHQKmV` | 532845077 | 279,184 |
+| XMSS verifier | `8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp` | `FWKe5STKZDdkzEyhucnfvZDPRbPYQ1CeXo8MKZpwPqkW` | 532845040 | 14,240 |
 
 | Claim | Result |
 | --- | --- |
-| Cluster | Devnet, upgradeable loader. All six are executable |
-| Upgrade authority | `HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH`, for all six |
-| Build | `cargo build-sbf --manifest-path programs/<name>/Cargo.toml` at the pinned revision, SBPF v3. Every deployed program is byte for byte that build (`solana program dump`), with no padding after it. The SHA-256 of each is in `scripts/fetch-programs.mjs`. The 4.x toolchain installed on the machine that built them is Agave 4.4.2 (`cargo-build-sbf` 4.5.0, platform-tools v1.57); the fork's CI uses Agave 4.4.1 |
-| IDL | Each program publishes its IDL in a program-metadata account, byte for byte the fork's `idl/` file, and the vendored file is those bytes too. `builtin.rs` pins each to the chain's SHA-256 with `changes` saying the file is unchanged |
-| Not deployed | The secp256k1 and EIP-191 verifiers. Their IDs are placeholders, and the app offers neither scheme |
+| Cluster | Devnet, upgradeable loader. All five are executable |
+| Upgrade authority | `HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH`, for all five |
+| IDL | Each program publishes its IDL in a program-metadata account, written for this deployment: Vector's has `migrate`, ML-DSA-44's has no `prepare` or `close`. The vendored files are those bytes, and `builtin.rs` pins each to the chain's SHA-256 with `changes` saying the file is unchanged. They carry fewer display nodes than the files they replace: an `Advance` reads "Authorize this transaction until slot …" and lists its vector accounts and the instructions sysvar as Signers, and a `Verify` reads "Verify" with the signature and the message as fields |
+| No longer the app's | The Winternitz verifier `4eXpvxRm…` (see [D6](#decisions)), still the old deploy |
 | Reproducible build | Not checked on a second machine, nor in a container. Redeploy from a build anyone can repeat before mainnet |
 
-Mainnet is in scope later ([D1](#decisions)): reproducible bytes, an audit of the deployed revision, and upgrade authorities that are not one hot key.
+Mainnet is in scope later ([D1](#decisions)): reproducible bytes, an audit of the deployed revisions, and upgrade authorities that are not one hot key.
+
+## What the multi-repo programs changed for the app (2026-12-14)
+
+- **The header names the key's length.** Bytes 106 and 107 of the 112-byte header are `key_len` (u16 LE), the length of the key the account was created with; accounts the earlier program made have 0 there, and both read. An account is initialized once its nonce is not zero.
+- **`Initialize` takes the key, and the verifier fills in the rest.** Its accounts are `[payer, vector, System program, verifier]` and its data `2 ‖ key`; it creates the account with the key and asks the verifier's `Expand` (a call with the vector account alone) for more, appending each answer while the account can still grow (10,240 bytes an instruction), and writes the nonce once nothing more comes. A later `Initialize` with no key continues it. What the key becomes:
+
+  | Scheme | Key (holder's) | Initial key (data, seed) | Identity (stored) | Account | `Initialize`s |
+  | --- | --- | --- | --- | --- | --- |
+  | Ed25519 | 32 | the key, 32 | the same | 144 | 1 |
+  | Falcon-512 | 897 | the prepared key, 1,024 | the same | 1,136 | 1 |
+  | ML-DSA-44 | 1,312 | the key, 1,312 | the key, then its prepared key, 21,856 | 21,968 | 3, in one transaction |
+  | XMSS | 41 | the key at leaf 0, 45 | the key and the next leaf, 45 | 157 | 1 |
+
+  The address is `["vector", sha256(verifier ‖ initial key)]` (`scheme::initial_key`, `stored_identity`, `address`). `SchemeId::initialize_transactions` says how many `Initialize`s go in each transaction, a test holds it to `vector-signer`'s own count, and `instructions::initialize` builds them. A scheme whose creation takes several transactions fits there; `wallet_flows::vector::initialize` builds the one transaction every scheme offered today takes, and refuses one of several until the app can send them in turn.
+- **ML-DSA-44 has no scratch account.** One transaction of three `Initialize`s, signed by the payer alone, asks for 1,400,000 compute units (`SchemeId::initialize_cu`) and uses about 1.12M. The payer pays the account's rent and nothing else.
+- **A partly created account is finished, not refused.** If someone sent only part of an account's `Initialize`s, the account is there with its verifier and key and a zero nonce (`VectorError::Unfinished`). When its seed is this wallet's key's (`VectorAccount::finishes_with`), Initialize in the wallet's Settings sends the same transaction, which the program continues (`wallet_flows::vector::initialize_state`).
+- **The ML-DSA-44 address changed.** It was derived from the 20,544-byte prepared key, and is now derived from the 1,312-byte key. A wallet made before is shown at the new address, which has no account: Initialize makes one there. The old account cannot sign under this program (its identity is not what the verifier reads now) and nothing in the app reads it; what its address holds stays there.
+- **`Migrate`.** The program can give an account another key, of any verifier, inside a `Passthrough` the account signs: the address, its system PDA and what they hold stay. The app builds no `Migrate`. An account moved to another scheme is told apart (`VectorError::Migrated`, "now uses another scheme") and is neither signed for, initialized nor closed; one moved to another key of the same scheme is treated as before (it holds a key the wallet does not).
+- **`Withdraw` and `Close`** come from `vector-signer` and name the account as a signer; the app's `Passthrough` drops that flag for the account it signs as, so the bytes on chain are the same. `Withdraw` refuses to leave less than the account's rent.
 
 ## What the adapter design changed for the app
+## What the adapter design changed for the app
 
-Moving from Vector 2.0 (upstream `4b31a5d`, fork `904c001`, at `5N1aR1s4…`) to upstream's `feat/adapter` (2026-12-11):
+Kept for its history; what changed on 2026-12-14 is above. Moving from Vector 2.0 (upstream `4b31a5d`, fork `904c001`, at `5N1aR1s4…`) to upstream's `feat/adapter` (2026-12-11):
 
 - **Two programs check one signature.** Vector checks no signature. A scheme is a *verifier program*: the account names it in its header and in its address, and there is no scheme byte. Each signer of an advance has a `Verify` of its verifier, right before Vector's `Advance`, in the same transaction; neither calls the other. `SchemeId::verifier` and `SchemeId::from_verifier` map a scheme to its verifier and back, and a verifier this build does not know is refused (`UnknownVerifier`).
 - **A `Verify` carries the signature.** Its accounts are the vector account and the message, both read-only; the message is 32 bytes used as an address, with no account there. Its data is `0 ‖ signature`, or `1 ‖ next key ‖ signature`. The `Advance`'s data is `[0, valid_until (u64 LE)]` and nothing else; its accounts are the vector accounts, each with a nonce account after it when it signs over one, then the instructions sysvar. Sizes of a `Verify`'s data, from `SchemeId::verify_len`: Ed25519 65, Falcon-512 667, ML-DSA-44 2,421, XMSS 1,083.
 - **One message for every signer** (`vector::advance_message`). It is the SHA-256 of every instruction of the transaction but the `Verify`s, as the instructions sysvar holds them (each one's program, accounts with their signer and writable flags, and data), and the index of the `Advance`; then each signer is hashed in, in the `Advance`'s order: the nonce it signs over and what its `Verify` holds before the signature (the flag and any next key). Every key signs `"vector:" ‖ message`, 39 bytes; XMSS signs its SHA-256. The message is also every signer's next nonce.
 - **What the message does not cover**: the blockhash, the transaction's compute and loaded-data limits (a v1 transaction keeps them in its header, not in instructions), the order of the message's keys, the fee payer unless an instruction names it, and the signatures in the `Verify`s. So a new blockhash keeps every Vector signature (`tx::renew`), and a relayer can pay for a transaction it did not build. A payer swap that puts the new payer into an instruction changes the message.
 - **Every signer needs every signer's nonce**, since the message takes them all in. The context note carries each Vector signer's nonce. When any one moves before the transaction lands, every signature is void, and the `Verify`s name a message the transaction no longer makes: the app refuses to sign such a transaction (`MessageMismatch`). The `Verify`s name the message, so it is known before the transaction is compiled: a wrap is built with a placeholder (`PENDING_MESSAGE`), and the message computed and named (`name_message`) once every nonce is read.
-- **The header is 112 bytes**: nonce, seed, verifier, the slot it was created in, its bump and its system PDA's bump, then the identity. The address is `["vector", sha256(verifier ‖ identity)]`. What an account stores is its *identity*, which is not always the key its holder has:
-
-  | Scheme | Key (holder's) | Identity | Account |
-  | --- | --- | --- | --- |
-  | Ed25519 | 32 | the key, 32 | 144 |
-  | Falcon-512 | 897 | the prepared key, 1,024 | 1,136 |
-  | ML-DSA-44 | 1,312 | the expanded key, 20,544 | 20,656 |
-  | XMSS | 41 | the key, then the lowest leaf that may sign (u32 LE), 45 | 157 |
-
-- **ML-DSA-44 is created through a scratch account.** Its identity is too long for a transaction, so one transaction of six instructions creates it: `CreateAccount` of a scratch account of 20,544 bytes, the verifier's `Prepare` with the 1,312-byte key, three `Initialize`s (an account grows 10,240 bytes an instruction) and the verifier's `Close` of the scratch account back to the payer. The scratch account is a fresh keypair that signs the transaction, made and dropped inside `wallet_flows::vector::initialize`. The payer holds the rent for the scratch account as well as the account's until the transaction ends: `wallet_flows::vector::initialize_cost` gives both, and the create form shows the scratch account's as "Held while it is created", returned in the same transaction. Moved to a fresh blockhash (Rebuild, or Sign on an expired one), the transaction would need the dropped key again: `refresh_blockhash` takes the scratch account, which the chain has never seen, for a one-time key and puts a key made on the device in its place, so it stays signable. No other fee payer is offered for it, since `CreateAccount` names the payer. The transaction asks for 1,400,000 compute units and uses about 1.1M (see [Risks](#risks)).
+- **The header is 112 bytes**: nonce, seed, verifier, the slot it was created in, its bump and its system PDA's bump, then the identity. What an account stores is its *identity*, which is not always the key its holder has: see [the table above](#what-the-multi-repo-programs-changed-for-the-app-2026-12-14) for today's.
 - **Falcon-512 stores its prepared key**, computed off chain from the 897-byte wire key. Nothing checks it at `Initialize`, so the app refuses a key that does not prepare before an account is made for it.
 - **An XMSS `Verify` names the next identity**: the same key at the leaf after the one that signs, or another key at leaf 0, and nothing else (`LeafUsed`, `TreeExhausted` otherwise). So whoever builds the transaction fixes the leaf the key signs with. See [Stateful keys](#stateful-keys-xmss).
 - **XMSS accounts may close again.** `KeyRotates` is gone. Closing gives up the address: anyone can create the account again for the first key, which then starts over at leaf 0. The app builds a `Close` only to close an emptied wallet of its own (see [Decisions](#decisions)), and what the device records keeps such an account from reusing a key or leaf (see [Stateful keys](#stateful-keys-xmss)).
@@ -77,8 +104,8 @@ Moving from Vector 2.0 (upstream `4b31a5d`, fork `904c001`, at `5N1aR1s4…`) to
 - **Errors are renumbered.** Vector: 0 `NotTopLevel`, 1 `NotAdvanced`, 2 `ForeignNonce`, 3 `FreshNonce`, 4 `FreshVector`, 5 `Expired`, 6 `ListedTwice`. XMSS: 0 `LeafUsed`, 1 `TreeExhausted`. The app's own check of a signature runs the verifier's code and reads its codes by scheme (`LeafUsed`, `TreeExhausted`).
 - **Nonce accounts** stay: an `Advance` may list one after its vector, and that signer signs over `SHA256(nonce account's nonce ‖ vector's nonce)`. The app makes none. It reads such an `Advance` correctly (`read_advance` pairs each vector with its nonce account), and refuses to sign for a signer over one, since it does not read their nonces.
 - **SBPF v3 programs, v1 transactions.** The programs read only the instructions sysvar, so any transaction format works where it fits. The app compiles every transaction it wraps as v1, which an ML-DSA-44 `Verify` needs.
-- **Off-chain verification is the verifier's own code** (see [Patches on the fork](#patches-on-the-fork)).
-- **An account trusts its verifier and whoever can upgrade it.** A verifier that accepts a bad signature gives its accounts away, and Vector cannot tell. The verifier is part of the address, so an account never changes verifier.
+- **Off-chain verification is the verifier's own check**, around the library it links (see [The verifiers' check, in Airlock](#the-verifiers-check-in-airlock)).
+- **An account trusts its verifier and whoever can upgrade it.** A verifier that accepts a bad signature gives its accounts away, and Vector cannot tell. The verifier is part of the seed, but since 2026-12-14 `Migrate` can move an account to another verifier, signed by its current key.
 
 The expiry, the `vector:` prefix and the created slot came with Vector 2.0 (2026-11-14) and stay: an `Advance` fails with `Expired` past its `valid_until`, the Sign screen names that slot in its sentence, and `Close` refuses an account in the slot it was made in (`FreshVector`).
 
@@ -88,7 +115,7 @@ Taken on 2026-10-14 unless noted.
 
 - **Target upstream's design**, in our fork, deployed by us: pull request 17 until 2026-11-14, Vector 2.0 (`master`) until 2026-12-11, upstream's `feat/adapter` branch since. Only `vector` is forked (D2); `deny.toml` allows that fork and no other git source.
 - **D1: the maintainer deploys the programs** and holds their keys. Mainnet is in scope, later. Before it: a build anyone can repeat to the deployed bytes, an audit of the programs at the revision deployed, and upgrade authorities that are not one hot key.
-- **Link `vector-core` and the verifier crates by git**, pinned by revision, behind one module boundary (below).
+- **Link the client and verifier crates by git**, pinned by revision, behind one module boundary (below). Since 2026-12-14 that is `vector-signer`, `vector-interface` and each verifier's SDK crate, not the verifier programs (see [The verifiers' check, in Airlock](#the-verifiers-check-in-airlock)).
 - **One wallet kind for both protocols**, `Programmatic { protocol, authority, fee_payer }`. One advance per transaction, any number of Vector signers in it, and one authorization protocol per transaction.
 - **Vector is turned on by a run-time setting.** Every build holds every scheme; there are no cargo features for them. ML-DSA-44 is the post-quantum default on every build.
 - **D3: `falcon-rust` may hold a key**, desktop and airgap only, labelled experimental. Its signatures are checked against the Falcon-512 verifier's own code (header rewritten `0x59`→`0x39`). It is unaudited, uses floating point, and makes no constant-time claim.
@@ -112,7 +139,7 @@ Taken on 2026-10-14 unless noted.
 
 ## Rules for the code
 
-- **Nothing outside `wallet-core/src/wallets/vector` names `vector_core`, `vector_verifier` or a verifier crate** (`vector_ed25519`, `vector_falcon512`, `vector_mldsa44`, `vector_xmss`). Upstream's branch may still change before it merges; one module boundary keeps that cheap. `idl/builtin.rs` writes the verifier IDs out, and a test holds them equal to `SchemeId::verifier`.
+- **Nothing outside `wallet-core/src/wallets/vector` names `vector_signer`, `vector_interface`, a verifier crate** (`vector_ed25519`, `vector_falcon512`, `vector_mldsa44`, `vector_xmss`) **or a library a verifier links** (`brine_ed25519`, `solana_falcon512`, `solana_ml_dsa`). Upstream may still change; one module boundary keeps that cheap. `idl/builtin.rs` writes the verifier IDs out, and a test holds them equal to `SchemeId::verifier`.
 - **Bytes and rules live in `wallet-core`.** UI code never hashes, derives an address, parses an account or decides whether something may be signed. A form previews a wallet's address by calling `vector::wallet_address`.
 - **Anything that talks to a node is a function in `wallet-flows`** taking `&dyn SolanaRpc`, tested against the fake node.
 - **Closed enums and exhaustive matches for protocols and schemes**, never `_ =>` arms on `WalletKind`, `RouteStep`, `AskedWallet`, `AdaptedStep` or `SchemeId`, so adding a variant lists every site. Nothing outside `wallets/vector` matches on `SchemeId` except the add form's picker and `summary`.
@@ -155,11 +182,12 @@ XMSS signs through `solana-xmss`'s `hazmat`, over the SHA-256 of `"vector:" ‖ 
   | The same, XMSS | 39,846 | 1,467 | 45,600 |
   | Ed25519, XMSS and Falcon-512 in one `Advance` | 221,247 | 2,375 | |
   | XMSS rotation | 37,799 | 1,410 | |
-  | `Initialize`, ML-DSA-44 | about 1,121,700 | 1,781 | 1,400,000 |
-  | `Initialize`, any other scheme | under 13,000 | | |
+  | Three `Initialize`s, ML-DSA-44 (2026-12-14) | 1,124,103 | 1,613 | 1,400,000 |
+  | `Initialize`, any other scheme (2026-12-14) | 18,406 (Ed25519), 6,922 (Falcon-512), 6,412 (XMSS) | | |
 
 - **The Squads clear signing program knows one Vector program.** Its `verifyProposalCpi` takes a `Passthrough` of this Vector program alone as the driver of a Vector member's check (the devnet upgrade of 2026-12-11, slot 531951820), and refuses any other (6050, `UnsupportedSignerDriver`). Vector at new addresses needs that program upgraded too, or a check with a Vector member stops landing; the flow tests of a Vector member in `squads_checks.rs` fail until it is.
-- **ML-DSA-44 accounts are large.** 20,656 bytes of rent, and 20,544 bytes' more for the scratch account during the transaction that creates it, which the create form shows.
+- **ML-DSA-44 accounts are large.** 21,968 bytes of rent, and a creation that uses about 1.12M of the 1.4M compute units a transaction may ask for.
+- **A verifier's check is written twice.** The program's few lines around its library are written again in `sign.rs`, since the program crates cannot be linked. The tests in [The verifiers' check, in Airlock](#the-verifiers-check-in-airlock) hold the two together; a verifier rebased without updating `sign.rs` fails them.
 - **SOL sent to a Vector account itself is not the wallet's.** The wallet's address is the account's system PDA (since 2026-11-17). Anything sent to the account's own address, by someone who derives it, is moved out only by a `Withdraw` inside a `Passthrough` that signs as the account, which the app does not build.
 - **One level less of CPI depth** for what runs inside a `Passthrough`.
 
@@ -167,21 +195,21 @@ XMSS signs through `solana-xmss`'s `hazmat`, over the SHA-256 of `"vector:" ‖ 
 
 Most of what Airlock does with Vector accounts is built on Blueshift's work ([blueshift-gg](https://github.com/blueshift-gg)):
 
-- **The Vector program and its verifier programs** ([blueshift-gg/vector](https://github.com/blueshift-gg/vector), the `feat/adapter` design), which we fork and deploy, and its client crate `vector-core` and verifier crates. Its README's guidance on rotation (generate and persist a fresh signer, retain and rebroadcast a signed authorization, never sign twice with one leaf) is what the rotation flow follows.
+- **The Vector program and its verifier programs** ([blueshift-gg/vector](https://github.com/blueshift-gg/vector), the `feat/adapter` design), which we fork and deploy, and its client crate `vector-signer`, `vector-interface` and the verifier repositories and crates. Its README's guidance on rotation (generate and persist a fresh signer, retain and rebroadcast a signed authorization, never sign twice with one leaf) is what the rotation flow follows.
 - **`solana-winternitz`**, `solana-xmss`, `solana-ml-dsa`, `solana-falcon512` and `solana-shake`, which sign and verify the hash-based and post-quantum keys, and [`brine-ed25519`](https://github.com/zfedoran/brine-ed25519), which the Ed25519 verifier verifies with.
 - **Winterwallet** ([blueshift-gg/winterwallet](https://github.com/blueshift-gg/winterwallet/tree/672fc6789b1532ee680f24842d235e0be8737b61), at `672fc67`), whose design the recovery phrase follows: a BIP-39 phrase, a master node of `HMAC-SHA512(magic, seed)`, hardened-only SLIP-0010 style children along `wallet' / parent' / child'`, and recovery by deriving keys until one matches the key on chain. Its pattern of persisting the next signing position before anything is sent is the one `vector-leaves.json` follows. Our derivation reproduces its published test vector step for step; only the magic string and what a node becomes differ (see [signing.md](signing.md#recovery-phrases-xmss)).
 - **SLIP-0174** ([draft](https://github.com/paxosglobal/slips/blob/fcdc257d0b7b2362f4035100cdace368dc22074b/slip-0174.md), at `fcdc257`, by Jochen Hoenicke, Pavol Rusnak and Thomas M. DuBuisson), which extends SLIP-0010 to ML-DSA, SLH-DSA and Falcon. A recovery phrase's tree is the one it specifies for those schemes, and the seed of a key is made from its node as the draft's key pair generation step says. Our code reproduces its ML-DSA-44 test vectors. The draft has no XMSS, so its magic string is ours, and the path is ours except for Ed25519, which is at Solana's `m/44'/501'/0'/0'`. Ed25519 and ML-DSA-44 keys use the draft's magic strings and match its vectors to the public key.
 
 ## Rebase
 
-When upstream's branch moves:
+When a repository moves:
 
-1. Fast-forward the fork's `master` to upstream's, branch from upstream's branch, and cherry-pick the three patches (`82d22d8`, `b7cf009`, `c196ab8`). The program ID patch changes the pinned PDAs, bumps and messages in the Rust and TS tests: update them to what the failing tests print, and run `cargo test -p vector-tests -- --ignored regenerate_vectors` for `fixtures/vectors.json`. Regenerate the IDLs if an instruction, account or error changed.
-2. Build each program with `cargo build-sbf --manifest-path programs/<name>/Cargo.toml` (SBPF v3, `cargo-build-sbf` 4.4 or later): `vector`, `ed25519`, `falcon512`, `mldsa44` and `xmss`. Run `cargo test --workspace` in the fork.
-3. Upgrade each of the five devnet programs the app uses (Vector and the verifiers of its four schemes) with the upgrade authority (`solana program deploy --program-id <ID> target/deploy/<name>.so`), check each dump against the build, and write each IDL with `program-metadata write idl <ID> idl/<file>.json`.
-4. Copy their five `idl/` files to `crates/wallet-core/idls/` (`vector_<verifier>.json` becomes `vector-<verifier>.json`). Update the SHA-256 of each binary in `scripts/fetch-programs.mjs`, the five entries in `resources/program-builds.toml`, and the five on-chain IDL SHA-256s in `wallet-core/src/idl/builtin.rs`. Run `node scripts/third-party-notices.mjs` if the set of IDL files changed.
-5. Bump the `rev` of `vector-core`, `vector-verifier` and the four verifier crates in `crates/wallet-core/Cargo.toml`, and refresh `Cargo.lock`.
-6. Re-run `cargo test -p flow-tests` (after `node scripts/fetch-programs.mjs`) and the Vector unit tests in `wallet-core`.
-7. If the account layout or the message changed, accounts made before the upgrade are unreadable or unsignable; decide whether that is acceptable before upgrading in place, or deploy at new addresses as on 2026-12-11. New addresses also need the Squads clear signing program upgraded to name the new Vector program (see Risks).
+1. Rebase each fork branch (`airlock/multi-repo` of the core, `airlock/devnet` of each verifier) on upstream. Our patches set our program IDs; they change the pinned PDAs, bumps and messages in the Rust and TS tests: update them to what the failing tests print, and run the core's ignored `regenerate_vectors` test for `fixtures/vectors.json`. Regenerate the IDLs if an instruction, account or error changed.
+2. Build each program with `cargo build-sbf --arch v3` (`cargo-build-sbf` 4.4 or later), and run each repository's tests.
+3. Upgrade each devnet program with the upgrade authority (`solana program deploy --program-id <ID> target/deploy/<name>.so`), check each dump against the build, and write each IDL with `program-metadata write idl <ID> <file>`.
+4. Read each IDL back from its program-metadata account and vendor the bytes unchanged in `crates/wallet-core/idls/`. Update the SHA-256 of each binary in `scripts/fetch-programs.mjs` (`node scripts/fetch-programs.mjs --print` prints them), the entries in `resources/program-builds.toml` (`program-watch --networks devnet --no-osec` prints what the chain holds), and the on-chain IDL SHA-256s in `wallet-core/src/idl/builtin.rs`. Update the explanation tests (`review/explain/tests.rs`) to what the IDLs read. Run `node scripts/third-party-notices.mjs` if the set of IDL files changed.
+5. Bump the `rev` of the five git dependencies in `crates/wallet-core/Cargo.toml`, check each verifier's `program/src/lib.rs` against `wallets/vector/sign.rs` and its lockfile against the `=` versions of the verification libraries, and refresh `Cargo.lock` with `cargo update -p` of those crates only.
+6. Re-run `cargo test -p flow-tests` (after `node scripts/fetch-programs.mjs`) and the Vector tests in `wallet-core`.
+7. If the account layout or the message changed, accounts made before the upgrade are unreadable or unsignable; decide whether that is acceptable before upgrading in place, or deploy at new addresses. New addresses also need the Squads clear signing program upgraded to name the new Vector program (see Risks).
 
-Do not point `vector-core` at crates.io: that name is an unrelated crate.
+Do not point `vector-signer` at crates.io without checking that the name there is this crate.

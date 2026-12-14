@@ -85,6 +85,10 @@ export const LICENCES = {
   "streamflow-finance/js-sdk": "GPL-3.0",
   "tiago18c/squads-cs-poc": NONE,
   "tiago18c/vector": "MIT",
+  "tiago18c/vector-ed25519": "MIT",
+  "tiago18c/vector-falcon512": "MIT",
+  "tiago18c/vector-mldsa44": "MIT",
+  "tiago18c/vector-xmss": "MIT",
   "velocity-exchange/velocity-v1": "Apache-2.0",
 };
 
@@ -118,10 +122,10 @@ export const FILES = {
   "token-2022.json": { program: "Token-2022 (and the associated token account program)" },
   "token.json": { program: "Token (and the associated token account program)" },
   "vector.json": { program: "Vector", project: "tiago18c/vector" },
-  "vector-ed25519.json": { program: "Vector Ed25519 verifier", project: "tiago18c/vector" },
-  "vector-falcon512.json": { program: "Vector Falcon-512 verifier", project: "tiago18c/vector" },
-  "vector-mldsa44.json": { program: "Vector ML-DSA-44 verifier", project: "tiago18c/vector" },
-  "vector-xmss.json": { program: "Vector XMSS verifier", project: "tiago18c/vector" },
+  "vector-ed25519.json": { program: "Vector Ed25519 verifier", project: "tiago18c/vector-ed25519" },
+  "vector-falcon512.json": { program: "Vector Falcon-512 verifier", project: "tiago18c/vector-falcon512" },
+  "vector-mldsa44.json": { program: "Vector ML-DSA-44 verifier", project: "tiago18c/vector-mldsa44" },
+  "vector-xmss.json": { program: "Vector XMSS verifier", project: "tiago18c/vector-xmss" },
 
   // The IDL pack.
   "byreal-clmm.json": { program: "Byreal CLMM", project: "byreal-git/byreal-clmm" },

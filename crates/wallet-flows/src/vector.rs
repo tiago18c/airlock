@@ -14,15 +14,13 @@ use wallet_core::relay::{
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
 use wallet_core::vector::{
-    address, initialize as build_initialize, initialize_mldsa44 as build_initialize_mldsa44,
-    local_leaf_floor, must_rotate, rotation as build_rotation, rotation_message, system_pda,
-    verify, xmss_next_key, LeafMarks, SchemeId, VectorAccount, VectorSigner, MLDSA44_SCRATCH_LEN,
-    PROGRAM_ID,
+    address, initialize as build_initialize, local_leaf_floor, must_rotate,
+    rotation as build_rotation, rotation_message, system_pda, verify, xmss_next_key, LeafMarks,
+    SchemeId, VectorAccount, VectorSigner, PROGRAM_ID,
 };
 use wallet_core::{
-    apply_local_signatures, compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx,
-    KeypairSigner, RouteStep, RpcError, SigningRoute, SolanaRpc, VaultStore, WalletId,
-    WalletRecord, WalletSigner,
+    compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
+    SolanaRpc, VaultStore, WalletId, WalletRecord,
 };
 
 /// What is known of each Vector account the `Advance` of `tx` lists: what
@@ -96,10 +94,6 @@ pub async fn read_accounts(
 pub struct InitializeCost {
     /// Rent for the complete account, which stays in it.
     pub rent: u64,
-    /// Rent for the scratch account an ML-DSA-44 key is prepared in: held
-    /// while the transaction runs, and returned to the payer when it closes
-    /// the scratch account at its end. `None` for a scheme without one.
-    pub scratch_deposit: Option<u64>,
 }
 
 /// What [`initialize`] for `scheme` costs its payer.
@@ -108,37 +102,57 @@ pub async fn initialize_cost(
     scheme: SchemeId,
 ) -> Result<InitializeCost, RpcError> {
     let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
-    let scratch_deposit = if scheme.needs_scratch() {
-        Some(scratch_rent(rpc).await?)
-    } else {
-        None
+    Ok(InitializeCost { rent })
+}
+
+/// Where the account of a Vector wallet stands, for creating it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InitializeState {
+    /// The node has no account there: [`initialize`] creates it.
+    Absent,
+    /// The program began to create it for this key and scheme and not every
+    /// `Initialize` landed: [`initialize`] finishes it.
+    Unfinished,
+    /// It is a complete account of this wallet: nothing to create.
+    Created,
+    /// Something else is there, and [`initialize`] would fail on it: an
+    /// account of another key, one moved to another scheme, or one another
+    /// program owns. Why, in words for the person.
+    Unusable(String),
+}
+
+/// Where the account of the Vector wallet of `key` under `scheme` stands on
+/// the node.
+pub async fn initialize_state(
+    rpc: &dyn SolanaRpc,
+    scheme: SchemeId,
+    key: &[u8],
+) -> Result<InitializeState, FlowError> {
+    let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
+    let Some(raw) = rpc.get_account(&account).await? else {
+        return Ok(InitializeState::Absent);
     };
-    Ok(InitializeCost {
-        rent,
-        scratch_deposit,
+    if VectorAccount::finishes_with(&PROGRAM_ID, &raw, scheme, key) {
+        return Ok(InitializeState::Unfinished);
+    }
+    let checked =
+        VectorAccount::parse(&PROGRAM_ID, &raw).and_then(|held| held.check_for(scheme, key));
+    Ok(match checked {
+        Ok(()) => InitializeState::Created,
+        Err(error) => InitializeState::Unusable(error.to_string()),
     })
 }
 
-/// Rent for the scratch account of an ML-DSA-44 `Initialize`.
-async fn scratch_rent(rpc: &dyn SolanaRpc) -> Result<u64, RpcError> {
-    rpc.get_rent_exemption(MLDSA44_SCRATCH_LEN).await
-}
-
 /// The transaction that creates the Vector account of `key` under `scheme`,
-/// paid by `payer`. The address is derived here so the caller can check it
-/// matches the wallet.
+/// paid by `payer`, or finishes one whose `Initialize`s did not all land.
+/// The address is derived here so the caller can check it matches the
+/// wallet.
 ///
-/// An ML-DSA-44 account is made in one transaction of six instructions
-/// that a fresh scratch account signs along with `payer`: the verifier
-/// expands the key into it, three `Initialize`s copy it into the account,
-/// and the scratch account is closed back to `payer`. Its keypair is made
-/// here, signs the transaction, and is dropped before this returns, so the
-/// transaction comes back with the scratch signature in it and only the fee
-/// payer's to add. Its message does not change on the Sign screen until it
-/// has to move to another blockhash: then the scratch account, which the
-/// chain has never seen, is taken for a one-time key, and a key made on the
-/// device takes its place and signs (`refresh_blockhash` in the app). No
-/// other fee payer can be swapped in, since `CreateAccount` names the payer.
+/// Only `payer` signs. An ML-DSA-44 account is one transaction of three
+/// `Initialize`s: the verifier expands the key as the program asks, and it
+/// takes about 1.1M CU. Every scheme Airlock offers is one transaction; a
+/// scheme of several ([`SchemeId::initialize_transactions`]) is refused
+/// here until the app can send them in turn.
 pub async fn initialize(
     rpc: &dyn SolanaRpc,
     payer: Pubkey,
@@ -146,34 +160,22 @@ pub async fn initialize(
     key: &[u8],
 ) -> Result<Prepared, FlowError> {
     let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
-    let scratch = scheme.needs_scratch().then(KeypairSigner::new_random);
-    let (instructions, budget) = match &scratch {
-        None => (
-            build_initialize(&payer, scheme, key).map_err(FlowError::refused)?,
-            ComputeBudgetSpec::default(),
-        ),
-        Some(scratch) => {
-            let lamports = scratch_rent(rpc).await?;
-            let instructions = build_initialize_mldsa44(&payer, &scratch.pubkey(), lamports, key)
-                .map_err(FlowError::refused)?;
-            // Expanding the key and copying it three times takes about 1.1M CU.
-            let budget = ComputeBudgetSpec {
-                cu_limit: Some(MLDSA44_INITIALIZE_CU),
-                ..ComputeBudgetSpec::default()
-            };
-            (instructions, budget)
-        }
+    let [instructions]: [Vec<_>; 1] = build_initialize(&payer, scheme, key)
+        .map_err(FlowError::refused)?
+        .try_into()
+        .map_err(|_| {
+            FlowError::refused(format!(
+                "a {} account takes several transactions to create, which this app cannot send yet",
+                scheme.label()
+            ))
+        })?;
+    let budget = ComputeBudgetSpec {
+        cu_limit: scheme.initialize_cu(),
+        ..ComputeBudgetSpec::default()
     };
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
     let compiled = compile_v1_budget(payer, instructions, None, Some(blockhash), budget)
         .map_err(FlowError::refused)?;
-    let wire = match &scratch {
-        None => compiled.wire,
-        Some(scratch) => {
-            apply_local_signatures(&compiled.wire, &[scratch]).map_err(FlowError::refused)?
-        }
-    };
-    drop(scratch);
     let wallet = system_pda(&account);
     let note = wallet_core::Phrase::default()
         .t("This creates the Vector account ")
@@ -181,12 +183,11 @@ pub async fn initialize(
         .t(", which keeps the key and nonce of the wallet at ")
         .a(wallet)
         .t(". The fee payer pays its rent. What the wallet already holds stays where it is.");
-    Ok(Prepared { wire, note })
+    Ok(Prepared {
+        wire: compiled.wire,
+        note,
+    })
 }
-
-/// Compute units the transaction that creates an ML-DSA-44 account asks
-/// for: it uses about 1.1M.
-pub const MLDSA44_INITIALIZE_CU: u32 = 1_400_000;
 
 /// The transaction that moves the Vector account made from `key` under
 /// `scheme` to the key `rotation` names, paid by `payer`. The device that
@@ -208,6 +209,7 @@ pub async fn rotate(
     let held = read_account(rpc, &account)
         .await?
         .ok_or_else(|| FlowError::refused("this account is not initialized on this cluster"))?;
+    held.check_for(scheme, key).map_err(FlowError::refused)?;
     if held.holds(&rotation.next_key) {
         return Err(FlowError::refused(
             "the account already holds this key: the rotation has landed",
@@ -264,10 +266,12 @@ pub enum CloseAccount {
     /// The node has no account there: it was never created on this
     /// cluster, or it is closed.
     Missing,
-    /// Something is there that is not a complete Vector account of the
-    /// wallet's scheme: an ML-DSA-44 account whose key is not all written,
-    /// or an account another program owns.
+    /// Something is there that is not a complete Vector account: one whose
+    /// `Initialize`s did not all land, or an account another program owns.
     Unfinished,
+    /// The program's `Migrate` moved the account to a key of another
+    /// scheme, `now`, which this wallet does not hold.
+    Migrated { now: SchemeId },
     /// Created in the slot the cluster is at. The program refuses to close
     /// it until a later one.
     CreatedNow { slot: u64 },
@@ -328,6 +332,13 @@ impl CloseReady {
                 return Some(format!(
                     "{} is not a complete Vector account of this wallet, so it cannot be closed.",
                     self.account
+                ))
+            }
+            CloseAccount::Migrated { now } => {
+                return Some(format!(
+                    "The Vector account {} was moved to a {} key, which this wallet does not hold, so it cannot close it.",
+                    self.account,
+                    now.label()
                 ))
             }
             CloseAccount::CreatedNow { .. } => Some(
@@ -477,11 +488,15 @@ async fn read_for_close(
         clock.ok_or_else(|| FlowError::refused("The node did not say which slot it is at."))?;
     let held = raw
         .as_ref()
-        .and_then(|raw| VectorAccount::parse(&PROGRAM_ID, raw).ok())
-        .filter(|held| held.scheme == scheme);
+        .and_then(|raw| VectorAccount::parse(&PROGRAM_ID, raw).ok());
+    // The address is the program's PDA of the seed the wallet's key makes,
+    // so an account there of another scheme is this one, moved.
     let state = match (&raw, &held) {
         (None, _) => CloseAccount::Missing,
         (Some(_), None) => CloseAccount::Unfinished,
+        (Some(_), Some(held)) if held.scheme != scheme => {
+            CloseAccount::Migrated { now: held.scheme }
+        }
         (Some(_), Some(held)) if held.created >= slot => CloseAccount::CreatedNow { slot },
         (Some(raw), Some(_)) => CloseAccount::Open { rent: raw.lamports },
     };
@@ -646,37 +661,89 @@ mod tests {
     }
 
     #[test]
-    fn an_mldsa_account_comes_signed_by_its_scratch_account_with_the_payers_left() {
+    fn an_mldsa_account_is_three_initializes_signed_by_the_payer_alone() {
         let rpc = FakeRpc::default();
         let payer = pk(2);
         let (key, _) = wallet_core::vector::new_mldsa44_authority();
         let made = pollster::block_on(initialize(&rpc, payer, SchemeId::MlDsa44, &key)).unwrap();
         let tx = decode_v1_transaction(&made.wire).unwrap();
         assert_eq!(tx.fee_payer(), Some(payer));
-        assert_eq!(tx.signers.len(), 2);
+        assert_eq!(tx.signers.len(), 1);
         assert!(!tx.signers[0].filled);
-        assert!(tx.signers[1].valid);
-        assert_eq!(tx.instructions.len(), 6);
-        assert_eq!(tx.budget.compute_unit_limit, Some(MLDSA44_INITIALIZE_CU));
-        // A fresh scratch account each time.
-        let again = pollster::block_on(initialize(&rpc, payer, SchemeId::MlDsa44, &key)).unwrap();
-        let other = decode_v1_transaction(&again.wire).unwrap();
-        assert_ne!(other.signers[1].pubkey, tx.signers[1].pubkey);
+        assert_eq!(tx.instructions.len(), 3);
+        assert!(tx.instructions.iter().all(|ix| ix.program_id == PROGRAM_ID));
+        assert_eq!(tx.budget.compute_unit_limit, Some(1_400_000));
+        // The others are one `Initialize`, under the limit any transaction
+        // gets.
+        for scheme in [SchemeId::Ed25519, SchemeId::Falcon512, SchemeId::Xmss] {
+            let (key, _) = wallet_core::vector::new_held_key(scheme);
+            let made = pollster::block_on(initialize(&rpc, payer, scheme, &key)).unwrap();
+            let tx = decode_v1_transaction(&made.wire).unwrap();
+            assert_eq!(tx.signers.len(), 1, "{scheme:?}");
+            assert_eq!(tx.instructions.len(), 1, "{scheme:?}");
+            assert_eq!(tx.budget.compute_unit_limit, Some(200_000), "{scheme:?}");
+        }
     }
 
     #[test]
-    fn only_an_mldsa_account_holds_a_scratch_deposit_besides_its_rent() {
+    fn creating_an_account_costs_its_rent_alone() {
         let rpc = FakeRpc::default();
-        let rent = 2_282_880;
         for scheme in SchemeId::ALL {
             let cost = pollster::block_on(initialize_cost(&rpc, scheme)).unwrap();
-            assert_eq!(cost.rent, rent);
-            assert_eq!(
-                cost.scratch_deposit,
-                scheme.needs_scratch().then_some(rent),
-                "{scheme:?}"
-            );
+            assert_eq!(cost, InitializeCost { rent: 2_282_880 }, "{scheme:?}");
         }
+    }
+
+    #[test]
+    fn an_account_is_created_finished_or_refused_as_the_chain_has_it() {
+        let key = KeypairSigner::new_random().pubkey().to_bytes().to_vec();
+        let account = address(&PROGRAM_ID, SchemeId::Ed25519, &key).unwrap();
+        let state = |raw: Option<RawAccount>| {
+            let rpc = match raw {
+                Some(raw) => FakeRpc::default().with_account(account, raw),
+                None => FakeRpc::default(),
+            };
+            pollster::block_on(initialize_state(&rpc, SchemeId::Ed25519, &key)).unwrap()
+        };
+        assert_eq!(state(None), InitializeState::Absent);
+        assert_eq!(
+            state(Some(ed25519_account(&key, 3, 900))),
+            InitializeState::Created
+        );
+        // Its first `Initialize` landed and its nonce is not written yet.
+        let mut unfinished = ed25519_account(&key, 3, 900);
+        unfinished.data[..32].fill(0);
+        assert_eq!(state(Some(unfinished.clone())), InitializeState::Unfinished);
+        // Another key's, another verifier's, or another program's.
+        let other = ed25519_account(&[9; 32], 3, 900);
+        let mut verifier = unfinished.clone();
+        verifier.data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+        let mut owner = ed25519_account(&key, 3, 900);
+        owner.owner = pk(5);
+        for raw in [other, verifier, owner] {
+            assert!(matches!(state(Some(raw)), InitializeState::Unusable(_)));
+        }
+    }
+
+    #[test]
+    fn an_account_moved_to_another_scheme_is_neither_rotated_nor_closed() {
+        let closing = closing();
+        let mut moved = ed25519_account(&closing.key, 3, 900);
+        moved.data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+        moved.data.resize(SchemeId::Xmss.account_len(), 0);
+        let rpc = node(&closing, None).with_account(closing.account, moved);
+        let ready = pollster::block_on(close_ready(&rpc, &closing.route)).unwrap();
+        assert_eq!(
+            ready.state,
+            CloseAccount::Migrated {
+                now: SchemeId::Xmss
+            }
+        );
+        assert!(ready.refusal().unwrap().contains("XMSS key"));
+        assert!(matches!(
+            pollster::block_on(initialize_state(&rpc, SchemeId::Ed25519, &closing.key)).unwrap(),
+            InitializeState::Unusable(why) if why.contains("now uses another scheme")
+        ));
     }
 
     #[test]
@@ -878,7 +945,7 @@ mod tests {
     fn an_account_that_is_not_a_complete_vector_account_is_unfinished() {
         let closing = closing();
         let mut raw = ed25519_account(&closing.key, 3, 900);
-        raw.data[64..96].fill(0);
+        raw.data[..32].fill(0);
         let rpc = node(&closing, None).with_account(closing.account, raw);
         let ready = pollster::block_on(close_ready(&rpc, &closing.route)).unwrap();
         assert_eq!(ready.state, CloseAccount::Unfinished);

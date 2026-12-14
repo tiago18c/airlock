@@ -10,8 +10,11 @@
 //! and it is shorter than any Solana message, so a key that also pays fees
 //! can never be made to sign a transaction with it.
 //!
-//! A signature is checked by the verifier programs' own `verify`, linked as
-//! libraries: the code the chain runs, on the identity the account stores.
+//! A signature is checked as each verifier program checks it ([`verify`]):
+//! by the library the program links to verify, at the version it links,
+//! with the program's own few rules around it written out here. Tests run
+//! the programs' fixtures through it, and the flow tests give it and the
+//! deployed program the same `Verify` and hold them to the same answer.
 
 use super::scheme::SchemeId;
 use super::xmss::XMSS_SALT_LEN;
@@ -22,13 +25,14 @@ use fips204::ml_dsa_44::PrivateKey as MlDsaPrivate;
 use fips204::traits::{SerDes, Signer as MlDsaSigner};
 use rand::RngCore;
 use sha2::{Digest as _, Sha256};
+use solana_program_error::ProgramError;
 use solana_pubkey::Pubkey;
 use solana_xmss::hazmat::{OneTime, SecretKey as XmssSecret};
 
 /// What a key signs for the advance `message`: `"vector:" || message`, 39
 /// bytes.
-pub fn signed_message(message: &[u8; 32]) -> [u8; vector_core::SIGNED_LEN] {
-    vector_core::signed(message)
+pub fn signed_message(message: &[u8; 32]) -> [u8; vector_interface::SIGNED_LEN] {
+    vector_interface::signed(message)
 }
 
 /// What a scheme that signs a fixed 32 bytes signs for `digest`: the
@@ -70,7 +74,7 @@ impl VectorSigner {
 
     /// The public key that verifies this signer's signatures, as its holder
     /// has it (not the identity an account stores: see
-    /// [`identity`](super::identity)).
+    /// [`stored_identity`](super::stored_identity)).
     pub fn key(&self) -> Vec<u8> {
         match self {
             Self::Ed25519(signer) => signer.pubkey().to_bytes().to_vec(),
@@ -247,14 +251,14 @@ fn os_fill(buf: &mut [u8]) -> Result<(), solana_xmss::SigningError> {
 /// `signature` is a signature of the account that holds `identity`, of
 /// `scheme`, over the advance `message`, naming `next_key` for it to hold
 /// next (empty for a scheme whose key never changes): what its `Verify`
-/// checks on chain, by the verifier program's own code.
+/// checks on chain ([`verifier_check`]).
 ///
 /// `identity` is what the account stores now
 /// ([`VectorAccount::identity`](super::VectorAccount::identity)), or
-/// [`identity`](super::identity) of the key as its holder has it. For XMSS
-/// it carries the lowest leaf that may sign, which the check holds the
-/// signature's leaf to: [`xmss_next_key`](super::xmss_next_key) of the key
-/// and that leaf, or leaf 0 to check the signature alone.
+/// [`stored_identity`](super::stored_identity) of the key as its holder has
+/// it. For XMSS it carries the lowest leaf that may sign, which the check
+/// holds the signature's leaf to: [`xmss_next_key`](super::xmss_next_key) of
+/// the key and that leaf, or leaf 0 to check the signature alone.
 pub fn verify(
     scheme: SchemeId,
     identity: &[u8],
@@ -271,23 +275,186 @@ pub fn verify(
     }
     scheme.check_next_key(next_key)?;
     scheme.check_signature(signature)?;
-    let entry = vector_verifier::Entry {
+    verifier_check(
+        scheme,
+        identity,
         message,
-        next_key: (!next_key.is_empty()).then_some(next_key),
+        &super::verify_data(next_key, signature),
+    )
+    .map_err(|error| refusal(scheme, error))
+}
+
+/// What the verifier program of `scheme` answers a `Verify` whose data is
+/// `data`, on `message`, for an account that stores `identity`: what the
+/// program runs, step for step.
+///
+/// The data is read as `vector_interface` reads it for the program
+/// ([`Entry::parse`](vector_interface::Entry::parse)), and the identity as
+/// the program reads it from the account: in place, where the account's
+/// alignment puts it. Then each program's own `verify` ([`check_ed25519`],
+/// [`check_falcon512`], [`check_mldsa44`], [`check_xmss`]): the program's
+/// rules around the library it links, which is linked here at the same
+/// version. [`verify`] puts the app's own checks and words in front of it.
+pub fn verifier_check(
+    scheme: SchemeId,
+    identity: &[u8],
+    message: &[u8; 32],
+    data: &[u8],
+) -> Result<(), ProgramError> {
+    let entry = vector_interface::Entry::parse(message, data, identity.len())
+        .ok_or(ProgramError::InvalidInstructionData)?;
+    let identity = AccountBytes::new(identity);
+    let identity = identity.as_slice();
+    match scheme {
+        SchemeId::Ed25519 => check_ed25519(identity, &entry),
+        SchemeId::Falcon512 => check_falcon512(identity, &entry),
+        SchemeId::MlDsa44 => check_mldsa44(identity, &entry),
+        SchemeId::Xmss => check_xmss(identity, &entry),
+    }
+}
+
+/// A copy of an account's identity at the alignment the program reads it
+/// at: account data starts at a multiple of 8, and the identity 112 bytes
+/// in. Falcon-512's and ML-DSA-44's keys are read in place, as 16- and
+/// 32-bit words, and refuse bytes that are not aligned for them.
+struct AccountBytes {
+    buffer: Vec<u8>,
+    start: usize,
+    len: usize,
+}
+
+impl AccountBytes {
+    const ALIGN: usize = 8;
+
+    fn new(bytes: &[u8]) -> Self {
+        let mut buffer = vec![0u8; bytes.len() + Self::ALIGN];
+        let start = buffer.as_ptr().align_offset(Self::ALIGN);
+        buffer[start..start + bytes.len()].copy_from_slice(bytes);
+        Self {
+            buffer,
+            start,
+            len: bytes.len(),
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        &self.buffer[self.start..self.start + self.len]
+    }
+}
+
+/// The Ed25519 verifier's `verify` (`vector-ed25519`, `program/src/lib.rs`):
+/// the identity is the 32-byte key, which never changes; a signature is 64
+/// bytes over [`signed_message`], checked strictly by `brine-ed25519`.
+pub fn check_ed25519(identity: &[u8], entry: &vector_interface::Entry) -> Result<(), ProgramError> {
+    // The key never changes.
+    if entry.next_key.is_some() {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let key: &[u8; vector_ed25519::IDENTITY_LEN] = identity
+        .try_into()
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let signature: &[u8; vector_ed25519::SIGNATURE_LEN] = entry
+        .signature
+        .try_into()
+        .map_err(|_| ProgramError::InvalidInstructionData)?;
+    brine_ed25519::verify_strict(
+        &Pubkey::new_from_array(*key),
         signature,
+        &[&signed_message(entry.message)],
+    )
+    .map_err(|_| ProgramError::MissingRequiredSignature)
+}
+
+/// The Falcon-512 verifier's `verify` (`vector-falcon512`,
+/// `program/src/lib.rs`): the identity is the prepared key, every
+/// coefficient in range, which never changes; a signature is the compressed
+/// form padded to 666 bytes, over [`signed_message`].
+pub fn check_falcon512(
+    identity: &[u8],
+    entry: &vector_interface::Entry,
+) -> Result<(), ProgramError> {
+    use solana_falcon512::{Falcon512PreparedPubkey, Falcon512Signature};
+    // The key never changes.
+    if entry.next_key.is_some() {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let key = Falcon512PreparedPubkey::<false>::try_from_slice(identity)
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let signature = Falcon512Signature::try_from_slice(entry.signature)
+        .map_err(|_| ProgramError::InvalidInstructionData)?;
+    if signature.verify_with_prepared(&signed_message(entry.message), key) {
+        Ok(())
+    } else {
+        Err(ProgramError::MissingRequiredSignature)
+    }
+}
+
+/// The ML-DSA-44 verifier's `verify` (`vector-mldsa44`, `program/src/lib.rs`):
+/// the identity is the 1,312-byte key and then the key prepared, read after
+/// it; the key never changes; a signature is 2,420 bytes over
+/// [`signed_message`], with an empty context.
+pub fn check_mldsa44(identity: &[u8], entry: &vector_interface::Entry) -> Result<(), ProgramError> {
+    use solana_ml_dsa::ml_dsa_44::{PreparedVerifyingKey, Signature};
+    // The key never changes.
+    if entry.next_key.is_some() {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let key = identity
+        .get(vector_mldsa44::PUBLIC_KEY_LEN..)
+        .and_then(|prepared| PreparedVerifyingKey::<false>::ref_from_bytes(prepared).ok())
+        .ok_or(ProgramError::InvalidAccountData)?;
+    let signature = Signature::ref_from_bytes(entry.signature)
+        .map_err(|_| ProgramError::InvalidInstructionData)?;
+    key.verify(&signed_message(entry.message), signature)
+        .map_err(|_| ProgramError::MissingRequiredSignature)
+}
+
+/// The XMSS verifier's `verify` (`vector-xmss`, `program/src/lib.rs`): the
+/// identity is the key and the lowest leaf that may sign (u32 LE). The
+/// signature's leaf is no lower; the key signed the SHA-256 of
+/// [`signed_message`]; and the next identity is the same key at the leaf
+/// after the signature's, or another key at 0, inside the tree.
+pub fn check_xmss(identity: &[u8], entry: &vector_interface::Entry) -> Result<(), ProgramError> {
+    use solana_xmss::{Signature, VerifyingKey, LEAVES};
+    use vector_xmss::XmssError;
+    let (key, next_leaf) = identity
+        .split_last_chunk::<4>()
+        .ok_or(ProgramError::InvalidAccountData)?;
+    let signature = Signature::ref_from_bytes(entry.signature)
+        .map_err(|_| ProgramError::InvalidInstructionData)?;
+    if signature.leaf() < u32::from_le_bytes(*next_leaf) {
+        return Err(XmssError::LeafUsed.into());
+    }
+    VerifyingKey::ref_from_bytes(key)
+        .map_err(|_| ProgramError::InvalidAccountData)?
+        .verify(
+            &solana_nostd_sha256::hash(&signed_message(entry.message)),
+            signature,
+        )
+        .map_err(|_| ProgramError::MissingRequiredSignature)?;
+
+    // The next leaf always moves: there is always a next identity.
+    let (next_key, next) = entry
+        .next_key
+        .and_then(|next_key| next_key.split_last_chunk::<4>())
+        .ok_or(ProgramError::InvalidInstructionData)?;
+    // This key moves to its next leaf; another starts at its first.
+    let expected = if next_key == key {
+        signature.leaf() + 1
+    } else {
+        0
     };
-    let checked = match scheme {
-        SchemeId::Ed25519 => vector_ed25519::verify(identity, &entry),
-        SchemeId::Falcon512 => vector_falcon512::verify(identity, &entry),
-        SchemeId::MlDsa44 => vector_mldsa44::verify(identity, &entry),
-        SchemeId::Xmss => vector_xmss::verify(identity, &entry),
-    };
-    checked.map_err(|error| refusal(scheme, error))
+    if expected >= LEAVES {
+        return Err(XmssError::TreeExhausted.into());
+    }
+    if u32::from_le_bytes(*next) != expected {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    Ok(())
 }
 
 /// What a verifier's error means, by the scheme that raised it.
-fn refusal(scheme: SchemeId, error: solana_program_error::ProgramError) -> VectorError {
-    use solana_program_error::ProgramError;
+fn refusal(scheme: SchemeId, error: ProgramError) -> VectorError {
     let label = scheme.label();
     // The verifiers' own codes.
     let own = |code: u32| match scheme {

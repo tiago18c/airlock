@@ -289,18 +289,19 @@ pub async fn initialize_vector(session: Session, id: WalletId) -> Result<(), Str
         .ok_or_else(|| "That wallet is not a Vector wallet.".to_string())?;
     let key = settings.key.to_vec();
     let scheme = settings.scheme;
-    let account = wallet
-        .contract
-        .as_ref()
-        .and_then(WalletKind::vector_account)
-        .ok_or_else(|| "That Vector wallet's key names no account.".to_string())?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    if wallet_flows::vector::read_account(rpc.as_ref(), &account)
+    use wallet_flows::vector::InitializeState;
+    // An account whose `Initialize`s did not all land is finished by the
+    // same transaction.
+    match wallet_flows::vector::initialize_state(rpc.as_ref(), scheme, &key)
         .await
         .map_err(|err| err.to_string())?
-        .is_some()
     {
-        return Err("This Vector wallet is already initialized on this cluster.".into());
+        InitializeState::Absent | InitializeState::Unfinished => {}
+        InitializeState::Created => {
+            return Err("This Vector wallet is already initialized on this cluster.".into())
+        }
+        InitializeState::Unusable(why) => return Err(why),
     }
     let made = wallet_flows::vector::initialize(rpc.as_ref(), payer, scheme, &key)
         .await

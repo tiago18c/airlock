@@ -281,10 +281,10 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
                   and the instructions sysvar has its address as a default. Display nodes \
                   added by hand.",
     },
-    // Vector and its five verifiers publish, in their program-metadata
-    // accounts on devnet, the `idl/` files of github.com/tiago18c/vector at
-    // c196ab8 (branch airlock/adapter), display nodes included. These files
-    // are those bytes.
+    // Vector and its four verifiers publish their IDLs in their
+    // program-metadata accounts on devnet, written for the builds deployed
+    // on 2026-12-14 (github.com/tiago18c/vector at 01b3bc8 and each
+    // verifier's own repository). These files are those bytes.
     BuiltinIdl {
         program_id: VECTOR_PROGRAM_ID,
         name: "vector",
@@ -293,7 +293,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "fb0ced6fff88fa5ab25190aa1a7cd8ce7ea0a9c5a70c37625b3340c84e4564d0",
+            "8bf788ab501e4d049a452f72c0cc6ad72c42f78fc3dedd0c57ec3a1121a93290",
         ),
         changes: UNCHANGED,
     },
@@ -305,7 +305,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "fbb7e61ff19090079d17a608c5d837da463b2dd4d09bec8745f9f16d521b03ea",
+            "5d499c630da7da9d98b2f0a923800e06b53a70ee526b6ca40d64461798d303b1",
         ),
         changes: UNCHANGED,
     },
@@ -317,7 +317,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "dba833b10dca056cd6058cb520bfcfe786dd709865b7b1c33f55a5f481b1b90b",
+            "945ecec815f6b57c674f9bd7f0aae1bad7d224d1e882e155f0c2c2d001d5afa3",
         ),
         changes: UNCHANGED,
     },
@@ -329,7 +329,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "3c5489d37f504009f945ea850192e174e261f71cf6ec6e576e3b3d6ac59018a7",
+            "04d4b0608086c97c83b7845b8a4646829ea166bbbe109d82e29ea2e1f78f6924",
         ),
         changes: UNCHANGED,
     },
@@ -341,7 +341,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 14] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "55fb02db286b56fc93881a50f29e4b3c25bc34b536840713f92058465c6b1df4",
+            "adf9121682fc57115a366fc5c79f53d2816514229754eb8dbdb0b4911682457c",
         ),
         changes: UNCHANGED,
     },

@@ -3,9 +3,9 @@
 use super::*;
 use wallet_core::vector::{
     new_key_phrase, normalize_key_phrase, parse_public_key, phrase_key, scheme_offered, signs_here,
-    wallet_address, SchemeId, MLDSA44_SCRATCH_LEN, PROGRAM_ID,
+    wallet_address, SchemeId, PROGRAM_ID,
 };
-use wallet_core::{format_sol, group_thousands, Authority, SeedId, SeedKind};
+use wallet_core::{format_sol, Authority, SeedId, SeedKind};
 use zeroize::Zeroize;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,7 +71,6 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let mut error = use_signal(|| None::<String>);
     let mut rent = use_signal(|| None::<wallet_flows::vector::InitializeCost>);
     let network = crate::state::use_network();
-    let scratch_len = group_thousands(&MLDSA44_SCRATCH_LEN.to_string());
     let seed = use_signal(|| None::<SeedId>);
     let sub = use_signal(|| 0u32);
     let mut busy = use_signal(|| false);
@@ -376,17 +375,6 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             p { class: "wallet-fact",
                 span { class: "muted", "Rent to initialize" }
                 span { "{format_sol(cost.rent)}" }
-            }
-            if let Some(deposit) = cost.scratch_deposit {
-                p { class: "wallet-fact",
-                    span { class: "muted", "Held while it is created" }
-                    span { "{format_sol(deposit)}, returned in the same transaction" }
-                }
-            }
-        }
-        if scheme().needs_scratch() {
-            p { class: "hint",
-                "Initializing also holds the rent of a {scratch_len}-byte scratch account for a moment: the key is prepared in it, and it is closed and its rent returned in the same transaction."
             }
         }
         label { "Authority key"

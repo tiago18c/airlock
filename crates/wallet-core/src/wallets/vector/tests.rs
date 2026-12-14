@@ -16,16 +16,20 @@ fn key_of(scheme: SchemeId) -> Vec<u8> {
     vec![7; scheme.key_len()]
 }
 
-/// A complete account of `scheme`, as `Initialize` leaves it.
-fn account(scheme: SchemeId, identity: &[u8]) -> RawAccount {
+/// A complete account of `key` under `scheme`, as the `Initialize`s leave
+/// it.
+pub(super) fn account(scheme: SchemeId, key: &[u8]) -> RawAccount {
+    let identity = stored_identity(scheme, key).unwrap();
+    let initial = initial_key(scheme, key).unwrap();
     let mut data = vec![0u8; scheme.account_len()];
     data[..32].copy_from_slice(&[5; 32]);
-    data[32..64].copy_from_slice(&seed(scheme, identity));
+    data[32..64].copy_from_slice(&seed(scheme, &initial));
     data[64..96].copy_from_slice(scheme.verifier().as_ref());
     data[96..104].copy_from_slice(&42u64.to_le_bytes());
     data[104] = 254;
     data[105] = 253;
-    data[HEADER_LEN..].copy_from_slice(identity);
+    data[106..108].copy_from_slice(&(initial.len() as u16).to_le_bytes());
+    data[HEADER_LEN..].copy_from_slice(&identity);
     RawAccount {
         lamports: 1,
         data,
@@ -37,16 +41,17 @@ fn account(scheme: SchemeId, identity: &[u8]) -> RawAccount {
 
 #[test]
 fn every_scheme_has_the_sizes_its_verifier_gives_it() {
-    // (scheme, key, identity, signature, Verify data, account)
+    // (scheme, key, initial key, identity, signature, Verify data, account)
     let reference = [
-        (SchemeId::Ed25519, 32, 32, 64, 65, 144),
-        (SchemeId::Falcon512, 897, 1024, 666, 667, 1136),
-        (SchemeId::MlDsa44, 1312, 20_544, 2420, 2421, 20_656),
-        (SchemeId::Xmss, 41, 45, 1037, 1083, 157),
+        (SchemeId::Ed25519, 32, 32, 32, 64, 65, 144),
+        (SchemeId::Falcon512, 897, 1024, 1024, 666, 667, 1136),
+        (SchemeId::MlDsa44, 1312, 1312, 21_856, 2420, 2421, 21_968),
+        (SchemeId::Xmss, 41, 45, 45, 1037, 1083, 157),
     ];
     assert_eq!(reference.len(), SchemeId::ALL.len());
-    for (scheme, key, identity, signature, verify, account) in reference {
+    for (scheme, key, initial, identity, signature, verify, account) in reference {
         assert_eq!(scheme.key_len(), key, "{scheme:?}");
+        assert_eq!(scheme.initial_key_len(), initial, "{scheme:?}");
         assert_eq!(scheme.identity_len(), identity, "{scheme:?}");
         assert_eq!(scheme.signature_len(), signature, "{scheme:?}");
         assert_eq!(scheme.verify_len(), verify, "{scheme:?}");
@@ -79,7 +84,7 @@ fn an_address_is_this_builds_under_our_program_and_verifiers() {
         ),
         (
             SchemeId::MlDsa44,
-            "8bxknj1c2bvC8Lxc743jx4RDNvr5WhKYEnYcU3hcvRv3",
+            "A4t9uYwjDN39JX5zdP4FTaspdN9Ad5V4v7Hf8Wbt4ZST",
         ),
         (
             SchemeId::Xmss,
@@ -124,7 +129,7 @@ fn an_address_belongs_to_one_key_one_verifier_and_one_program() {
     // An XMSS account is named by its first key at leaf 0.
     assert_eq!(
         address(&PROGRAM_ID, SchemeId::Xmss, &key).unwrap(),
-        address_of_identity(
+        address_of_initial_key(
             &PROGRAM_ID,
             SchemeId::Xmss,
             &xmss_next_key(&key, 0).unwrap()
@@ -141,8 +146,8 @@ fn an_account_is_read_for_its_nonce_its_key_and_its_next_leaf() {
             SchemeId::Falcon512 => falcon.clone(),
             _ => key_of(scheme),
         };
-        let identity = identity(scheme, &key).unwrap();
-        let read = VectorAccount::parse(&PROGRAM_ID, &account(scheme, &identity)).unwrap();
+        let identity = stored_identity(scheme, &key).unwrap();
+        let read = VectorAccount::parse(&PROGRAM_ID, &account(scheme, &key)).unwrap();
         assert_eq!(read.scheme, scheme);
         assert_eq!(read.nonce, [5; 32]);
         assert_eq!(read.created, 42);
@@ -151,9 +156,10 @@ fn an_account_is_read_for_its_nonce_its_key_and_its_next_leaf() {
         assert!(read.created_with(&key), "{scheme:?}");
         assert!(!read.created_with(&[9; 32]), "{scheme:?}");
         assert!(read.holds(&key), "{scheme:?}");
+        assert!(read.check_for(scheme, &key).is_ok(), "{scheme:?}");
         match scheme {
-            SchemeId::Falcon512 | SchemeId::MlDsa44 => assert_eq!(read.current_key(), None),
-            SchemeId::Ed25519 | SchemeId::Xmss => {
+            SchemeId::Falcon512 => assert_eq!(read.current_key(), None),
+            SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Xmss => {
                 assert_eq!(read.current_key(), Some(key.as_slice()), "{scheme:?}")
             }
         }
@@ -163,7 +169,7 @@ fn an_account_is_read_for_its_nonce_its_key_and_its_next_leaf() {
     // XMSS: the key that signs now is not the one that named the account,
     // and the chain says which leaf may sign next.
     let first = key_of(SchemeId::Xmss);
-    let mut moved = account(SchemeId::Xmss, &identity(SchemeId::Xmss, &first).unwrap());
+    let mut moved = account(SchemeId::Xmss, &first);
     moved.data[HEADER_LEN..].copy_from_slice(&xmss_next_key(&[4; 41], 200).unwrap());
     let read = VectorAccount::parse(&PROGRAM_ID, &moved).unwrap();
     assert!(read.created_with(&first));
@@ -194,14 +200,42 @@ fn an_account_that_is_not_a_complete_vector_account_is_refused_with_the_reason()
     short.data.truncate(72);
     assert_eq!(parse(&short), VectorError::Truncated);
     // An account anyone assigned to the program has zeroed data, and one
-    // whose Initialize has not finished names no verifier either.
+    // whose last Initialize has not landed has no nonce yet: an ML-DSA-44
+    // account after its first, at 9,616 bytes.
     let mut zeroed = good.clone();
     zeroed.data.fill(0);
     assert_eq!(parse(&zeroed), VectorError::Unfinished);
-    let mut unfinished = account(SchemeId::MlDsa44, &vec![1; 20_544]);
-    unfinished.data[64..96].fill(0);
-    unfinished.data.truncate(10_240);
+    let mut unfinished = account(SchemeId::MlDsa44, &[1; 1312]);
+    unfinished.data[..32].fill(0);
+    unfinished.data.truncate(9_616);
     assert_eq!(parse(&unfinished), VectorError::Unfinished);
+    // A key length no key of its scheme has. Zero is an account made
+    // before the program wrote it.
+    let mut bad_len = good.clone();
+    bad_len.data[106..108].copy_from_slice(&33u16.to_le_bytes());
+    assert_eq!(
+        parse(&bad_len),
+        VectorError::BadKeyLen {
+            scheme: "Ed25519",
+            found: 33
+        }
+    );
+    let mut old = good.clone();
+    old.data[106..108].fill(0);
+    assert!(VectorAccount::parse(&PROGRAM_ID, &old).is_ok());
+    // An ML-DSA-44 account the program made before it kept the key in it
+    // is shorter than one now, and is not read.
+    let mut before = account(SchemeId::MlDsa44, &[1; 1312]);
+    before.data.truncate(HEADER_LEN + 20_544);
+    before.data[106..108].fill(0);
+    assert_eq!(
+        parse(&before),
+        VectorError::Incomplete {
+            scheme: "ML-DSA-44",
+            expected: SchemeId::MlDsa44.account_len(),
+            found: HEADER_LEN + 20_544
+        }
+    );
     // A verifier this build does not know: the fork's Winternitz, which
     // the app dropped.
     let winternitz = Pubkey::from_str_const("4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc");
@@ -269,12 +303,10 @@ fn a_passthrough_is_read_back_into_what_it_runs() {
             data: vec![],
         },
     ];
-    let verifier = SchemeId::Ed25519.verifier();
-    let crate_built = vector_core::create_passthrough_instruction(
-        &[vector_core::PassthroughSigner::vector(&verifier, &[7; 32])],
-        &runs,
+    assert_eq!(
+        account_passthrough(SchemeId::Ed25519, &[7; 32], &runs).unwrap(),
+        instruction
     );
-    assert_eq!(crate_built, instruction);
 
     let read = parse_passthrough(&instruction).unwrap();
     assert_eq!(
@@ -351,7 +383,7 @@ fn every_key_this_app_makes_signs_what_its_verifier_checks() {
     let message = [0x5a; 32];
     for scheme in SchemeId::ALL {
         let (key, secret) = new_held_key(scheme);
-        let identity = identity(scheme, &key).unwrap();
+        let identity = stored_identity(scheme, &key).unwrap();
         let (signature, next_key) = match scheme {
             SchemeId::Ed25519 => {
                 let signer = KeypairSigner::from_seed(&secret).unwrap();
@@ -447,4 +479,88 @@ fn an_expiry_is_an_hour_unless_a_hash_based_key_signs() {
         NEVER_EXPIRES
     );
     assert_eq!(valid_until(u64::MAX - 1, [SchemeId::Falcon512]), u64::MAX);
+}
+
+#[test]
+fn an_account_moved_to_another_scheme_or_key_is_not_signed_for() {
+    let key = key_of(SchemeId::Ed25519);
+    let good = account(SchemeId::Ed25519, &key);
+    let read = |raw: &RawAccount| VectorAccount::parse(&PROGRAM_ID, raw).unwrap();
+    assert_eq!(read(&good).check_for(SchemeId::Ed25519, &key), Ok(()));
+
+    // `Migrate` to an XMSS key: the address and seed stay, the verifier,
+    // key length and identity are the new key's.
+    let mut migrated = account(SchemeId::Xmss, &key_of(SchemeId::Xmss));
+    migrated.data[32..64].copy_from_slice(&good.data[32..64]);
+    let moved = read(&migrated);
+    assert_eq!(moved.scheme, SchemeId::Xmss);
+    assert!(moved.created_by(SchemeId::Ed25519, &key));
+    assert!(!moved.created_with(&key));
+    assert_eq!(
+        moved.check_for(SchemeId::Ed25519, &key),
+        Err(VectorError::Migrated {
+            was: "Ed25519",
+            now: "XMSS"
+        })
+    );
+    // To another key of its own scheme: the same account, and a key this
+    // wallet does not hold.
+    let mut rekeyed = good.clone();
+    rekeyed.data[HEADER_LEN..].copy_from_slice(&[9; 32]);
+    let rekeyed = read(&rekeyed);
+    assert_eq!(rekeyed.check_for(SchemeId::Ed25519, &key), Ok(()));
+    assert!(!rekeyed.holds(&key));
+    assert!(rekeyed.holds(&[9; 32]));
+    // Another key's account altogether.
+    assert_eq!(
+        read(&good).check_for(SchemeId::Ed25519, &[8; 32]),
+        Err(VectorError::OtherAccount)
+    );
+}
+
+#[test]
+fn an_account_whose_initialize_did_not_all_land_is_finished_by_the_same_key() {
+    let key = vec![1; SchemeId::MlDsa44.key_len()];
+    let mut partial = account(SchemeId::MlDsa44, &key);
+    partial.data[..32].fill(0);
+    partial.data.truncate(9_616);
+    assert_eq!(
+        VectorAccount::parse(&PROGRAM_ID, &partial),
+        Err(VectorError::Unfinished)
+    );
+    assert!(VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &partial,
+        SchemeId::MlDsa44,
+        &key
+    ));
+    // Not by another key, nor under another scheme, nor once complete.
+    assert!(!VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &partial,
+        SchemeId::MlDsa44,
+        &[2; 1312]
+    ));
+    let mut other_verifier = partial.clone();
+    other_verifier.data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+    assert!(!VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &other_verifier,
+        SchemeId::MlDsa44,
+        &key
+    ));
+    assert!(!VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &account(SchemeId::MlDsa44, &key),
+        SchemeId::MlDsa44,
+        &key
+    ));
+    let mut foreign = partial.clone();
+    foreign.owner = pk(3);
+    assert!(!VectorAccount::finishes_with(
+        &PROGRAM_ID,
+        &foreign,
+        SchemeId::MlDsa44,
+        &key
+    ));
 }

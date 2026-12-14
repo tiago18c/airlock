@@ -1,25 +1,33 @@
-//! The programs' instructions, built by the client crate after every length
-//! and count has been checked here. The crate's builders `assert!` on what
-//! they are given, and nothing the app is handed may reach one unchecked.
+//! The programs' instructions, built here after every length and count has
+//! been checked. `Withdraw` and `Close` come from the program's client
+//! crate, `vector-signer`; the `Initialize`s, `Verify`s, `Advance` and
+//! `Passthrough` are laid out here, as the program reads them: the crate
+//! builds those only for keys it signs with itself, and the app builds them
+//! before any key has signed, and for keys on other devices.
 //!
-//! Each builds for [`PROGRAM_ID`](super::PROGRAM_ID), the program the crate
-//! was compiled for, and the verifiers it was compiled with. A key is taken
-//! as its holder has it, and for XMSS it is always the first key, which
-//! names the account after it has moved on.
+//! Each builds for [`PROGRAM_ID`](super::PROGRAM_ID) and the verifiers of
+//! [`SchemeId`]. A key is taken as its holder has it, and for XMSS it is
+//! always the first key, which names the account after it has moved on.
 
 use super::advance::{VERIFY_KEEPS_KEY, VERIFY_NEXT_KEY};
-use super::scheme::{address, identity, SchemeId};
-use super::VectorError;
-use solana_instruction::Instruction;
+use super::passthrough::{system_pda, PASSTHROUGH_DISCRIMINATOR};
+use super::scheme::{address, initial_key, SchemeId};
+use super::{VectorError, ADVANCE_DISCRIMINATOR, PROGRAM_ID};
+use crate::ids::SYSTEM_PROGRAM_ID;
+use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
+use solana_sdk_ids::sysvar::instructions::ID as INSTRUCTIONS_SYSVAR;
 use std::collections::HashSet;
+
+/// The first byte, and all but the key, of an `Initialize`'s data.
+pub const INITIALIZE_DISCRIMINATOR: u8 = 2;
 
 /// Most accounts one instruction of a v1 message can list.
 pub const MAX_INSTRUCTION_ACCOUNTS: usize = u8::MAX as usize;
 
 /// Most accounts one `Passthrough` runs as: the runtime's limit on the
 /// signers of one call, which the program keeps.
-pub const MAX_PASSTHROUGH_SIGNERS: usize = vector_core::MAX_PASSTHROUGH_SIGNERS;
+pub const MAX_PASSTHROUGH_SIGNERS: usize = vector_signer::MAX_PASSTHROUGH_SIGNERS;
 
 /// Most accounts of one instruction a `Passthrough` runs: the program lays
 /// each call out on its stack, with room for 64.
@@ -31,49 +39,44 @@ pub const MAX_INNER_ACCOUNTS: usize = 64;
 /// [`name_message`](super::name_message) before compiling.
 pub const PENDING_MESSAGE: [u8; 32] = [0; 32];
 
-/// The `Initialize` that creates the account of `key`, for a scheme whose
-/// identity fits a transaction: every scheme but ML-DSA-44
-/// ([`initialize_mldsa44`]). Anyone may send it, and `payer` pays the rent.
+/// The transactions that create the account of `key`, paid by `payer`, in
+/// the order to send them: the `Initialize`s of each
+/// ([`SchemeId::initialize_transactions`]). The first `Initialize` carries
+/// the account's initial key; the program creates the account with it, and
+/// it and each one after it append what the verifier's `Expand` returns,
+/// until the account is complete. One transaction of one for every scheme
+/// but ML-DSA-44, whose identity takes three.
+///
+/// Anyone may send them, and only `payer` signs: it pays the rent, each
+/// `Initialize` topping it up as the account grows. They also finish an
+/// account whose first `Initialize`s landed and a later one did not, and
+/// change nothing in a complete one.
 pub fn initialize(
     payer: &Pubkey,
     scheme: SchemeId,
     key: &[u8],
-) -> Result<Vec<Instruction>, VectorError> {
+) -> Result<Vec<Vec<Instruction>>, VectorError> {
     scheme.check_creatable(key)?;
-    if scheme.needs_scratch() {
-        return Err(VectorError::NeedsScratch);
-    }
-    Ok(vec![vector_core::create_initialize_instruction(
-        payer,
-        &scheme.verifier(),
-        &identity(scheme, key)?,
-    )])
-}
-
-/// Every instruction that creates the ML-DSA-44 account of `key`, for one
-/// transaction that `payer` and `scratch` both sign: `scratch` is created
-/// with `scratch_lamports`, the rent for
-/// [`MLDSA44_SCRATCH_LEN`](super::MLDSA44_SCRATCH_LEN) bytes; the verifier
-/// expands the key into it; `Initialize` copies it into the account, three
-/// times, since an account grows 10,240 bytes an instruction; and the
-/// verifier closes `scratch`, back to `payer`. `scratch` is a new keypair,
-/// used once.
-pub fn initialize_mldsa44(
-    payer: &Pubkey,
-    scratch: &Pubkey,
-    scratch_lamports: u64,
-    key: &[u8],
-) -> Result<Vec<Instruction>, VectorError> {
-    let scheme = SchemeId::MlDsa44;
-    scheme.check_creatable(key)?;
-    let key: &[u8; vector_core::MLDSA44_PUBLIC_KEY_LEN] =
-        key.try_into().map_err(|_| scheme.wrong_key(key))?;
-    Ok(vector_core::create_initialize_mldsa44(
-        payer,
-        scratch,
-        scratch_lamports,
-        key,
-    ))
+    let initial = initial_key(scheme, key)?;
+    let account = address(&PROGRAM_ID, scheme, key)?;
+    let continued = Instruction {
+        program_id: PROGRAM_ID,
+        accounts: vec![
+            AccountMeta::new(*payer, true),
+            AccountMeta::new(account, false),
+            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            AccountMeta::new_readonly(scheme.verifier(), false),
+        ],
+        data: vec![INITIALIZE_DISCRIMINATOR],
+    };
+    let mut first = continued.clone();
+    first.data.extend_from_slice(&initial);
+    let mut all = std::iter::once(first).chain(std::iter::repeat(continued));
+    Ok(scheme
+        .initialize_transactions()
+        .iter()
+        .map(|&count| all.by_ref().take(count).collect())
+        .collect())
 }
 
 /// One account of an advance: its scheme, the key it was created with (as
@@ -105,39 +108,38 @@ pub fn advance(
     valid_until: u64,
     signers: &[AdvanceEntry],
 ) -> Result<Vec<Instruction>, VectorError> {
-    check_signers(signers.iter().map(|entry| (entry.scheme, entry.key)))?;
-    let identities = signers
+    let accounts = check_signers(signers.iter().map(|entry| (entry.scheme, entry.key)))?;
+    for entry in signers {
+        entry.scheme.check_next_key(entry.next_key)?;
+        entry.scheme.check_signature(entry.signature)?;
+    }
+    // Each signer's `Verify`, by its verifier: the account and the message,
+    // which no account is at, both read-only.
+    let message = Pubkey::new_from_array(*message);
+    let verifies = signers
         .iter()
-        .map(|entry| {
-            entry.scheme.check_next_key(entry.next_key)?;
-            entry.scheme.check_signature(entry.signature)?;
-            identity(entry.scheme, entry.key)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let verifiers: Vec<Pubkey> = signers
+        .zip(&accounts)
+        .map(|(entry, account)| Instruction {
+            program_id: entry.scheme.verifier(),
+            accounts: vec![
+                AccountMeta::new_readonly(*account, false),
+                AccountMeta::new_readonly(message, false),
+            ],
+            data: verify_data(entry.next_key, entry.signature),
+        });
+    // Then the `Advance`: every account, writable, then the instructions
+    // sysvar; its data the last slot it may land in.
+    let mut listed: Vec<AccountMeta> = accounts
         .iter()
-        .map(|entry| entry.scheme.verifier())
+        .map(|account| AccountMeta::new(*account, false))
         .collect();
-    let signed: Vec<_> = signers
-        .iter()
-        .zip(&identities)
-        .zip(&verifiers)
-        .map(|((entry, identity), verifier)| {
-            (
-                vector_core::AdvanceSigner {
-                    next_key: entry.next_key,
-                    ..vector_core::AdvanceSigner::new(verifier, identity)
-                },
-                entry.signature,
-            )
-        })
-        .collect();
-    let valid_until = (valid_until != super::NEVER_EXPIRES).then_some(valid_until);
-    Ok(vector_core::create_advance_instructions(
-        message,
-        &signed,
-        valid_until,
-    ))
+    listed.push(AccountMeta::new_readonly(INSTRUCTIONS_SYSVAR, false));
+    let advance = Instruction {
+        program_id: PROGRAM_ID,
+        accounts: listed,
+        data: [&[ADVANCE_DISCRIMINATOR][..], &valid_until.to_le_bytes()].concat(),
+    };
+    Ok(verifies.chain([advance]).collect())
 }
 
 /// The `Verify` data of one signer: the flag, its next key, its signature.
@@ -278,33 +280,50 @@ fn passthrough_as(
     if signers.len() > MAX_PASSTHROUGH_SIGNERS {
         return Err(VectorError::TooManyPassthroughSigners(signers.len()));
     }
-    let mut seen = HashSet::new();
-    let mut identities = Vec::with_capacity(signers.len());
+    let mut accounts = Vec::with_capacity(signers.len());
     for (scheme, key) in signers {
-        let identity = identity(*scheme, key)?;
-        let account = super::address_of_identity(&super::PROGRAM_ID, *scheme, &identity)?;
-        if !seen.insert(account) {
+        let account = address(&PROGRAM_ID, *scheme, key)?;
+        if accounts.contains(&account) {
             return Err(VectorError::SignerTwice(account));
         }
-        identities.push(identity);
+        accounts.push(account);
     }
     check_inner(signers.len(), instructions)?;
-    let verifiers: Vec<Pubkey> = signers
-        .iter()
-        .map(|(scheme, _)| scheme.verifier())
-        .collect();
-    let listed: Vec<_> = verifiers
-        .iter()
-        .zip(&identities)
-        .map(|(verifier, identity)| match run_as {
-            RunAs::SystemPda => vector_core::PassthroughSigner::system(verifier, identity),
-            RunAs::Account => vector_core::PassthroughSigner::vector(verifier, identity),
-        })
-        .collect();
-    Ok(vector_core::create_passthrough_instruction(
-        &listed,
-        instructions,
-    ))
+    // Who each account signs as: itself, or its system PDA.
+    let (flag, signs_as): (u8, Vec<Pubkey>) = match run_as {
+        RunAs::Account => (0, accounts.clone()),
+        RunAs::SystemPda => (1, accounts.iter().map(system_pda).collect()),
+    };
+    // Accounts: the instructions sysvar, the accounts it runs as, then each
+    // instruction's program and accounts. The program gives the accounts
+    // their signatures as it calls, so none is a signer here.
+    let mut metas = vec![AccountMeta::new_readonly(INSTRUCTIONS_SYSVAR, false)];
+    metas.extend(
+        accounts
+            .iter()
+            .map(|account| AccountMeta::new_readonly(*account, false)),
+    );
+    // Data: the discriminator, the number of accounts and each one's flag,
+    // the number of instructions, and each one's number of accounts, data
+    // length (u16 LE) and data.
+    let mut data = vec![PASSTHROUGH_DISCRIMINATOR, accounts.len() as u8];
+    data.extend(std::iter::repeat_n(flag, accounts.len()));
+    data.push(instructions.len() as u8);
+    for instruction in instructions {
+        metas.push(AccountMeta::new_readonly(instruction.program_id, false));
+        metas.extend(instruction.accounts.iter().map(|meta| AccountMeta {
+            is_signer: meta.is_signer && !signs_as.contains(&meta.pubkey),
+            ..meta.clone()
+        }));
+        data.push(instruction.accounts.len() as u8);
+        data.extend_from_slice(&(instruction.data.len() as u16).to_le_bytes());
+        data.extend_from_slice(&instruction.data);
+    }
+    Ok(Instruction {
+        program_id: PROGRAM_ID,
+        accounts: metas,
+        data,
+    })
 }
 
 /// Whether one `Passthrough` running as `signers` accounts can carry
@@ -352,11 +371,9 @@ pub fn withdraw(
     receiver: &Pubkey,
     lamports: u64,
 ) -> Result<Instruction, VectorError> {
-    Ok(vector_core::create_withdraw_subinstruction(
-        &scheme.verifier(),
-        &identity(scheme, key)?,
-        receiver,
-        lamports,
+    let account = address(&PROGRAM_ID, scheme, key)?;
+    Ok(vector_signer::create_withdraw_instruction(
+        &account, receiver, lamports,
     ))
 }
 
@@ -367,9 +384,6 @@ pub fn withdraw(
 /// transaction. Any scheme's account closes, XMSS too: created again, it
 /// starts over at its first key, at leaf 0.
 pub fn close(scheme: SchemeId, key: &[u8], receiver: &Pubkey) -> Result<Instruction, VectorError> {
-    Ok(vector_core::create_close_subinstruction(
-        &scheme.verifier(),
-        &identity(scheme, key)?,
-        receiver,
-    ))
+    let account = address(&PROGRAM_ID, scheme, key)?;
+    Ok(vector_signer::create_close_instruction(&account, receiver))
 }

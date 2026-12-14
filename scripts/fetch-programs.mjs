@@ -40,34 +40,36 @@ export const PROGRAMS = [
     sha256: "456e8deeddccabde0d143cf18111fbb17bf00db03074569ade1997f46a25db2c",
   },
   // Our deployment of the Vector program and the verifier programs of the
-  // four schemes the app signs with:
-  // github.com/tiago18c/vector, branch airlock/adapter, at c196ab8. Each
-  // deployed build is byte for byte the fork's target/deploy build. See
-  // docs/vector-fork.md.
+  // four schemes the app signs with, deployed on 2026-12-14: Vector from
+  // github.com/tiago18c/vector (branch airlock/multi-repo, 01b3bc8), each
+  // verifier from its own repository beside it (branch airlock/devnet):
+  // vector-ed25519 2f4d7c8, vector-falcon512 fcf4dec, vector-mldsa44
+  // dd1b3d3, vector-xmss 2f3fcf1. Each deployed build is byte for byte a
+  // `cargo build-sbf --arch v3` build of its head. See docs/vector-fork.md.
   {
     file: "vector.so",
     address: "DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib",
-    sha256: "c7d9d03960f3a03a084e4ba39ecb1d8b98a1a55f9808f05fb210338840368f76",
+    sha256: "eb6af1abdbe33bfafa1c3e39838d8ae9524eced8af399400115280bcb8ea41e4",
   },
   {
     file: "vector_ed25519.so",
     address: "HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM",
-    sha256: "41e9ce5d09f1294b91752942cb97e1065c481dd7c44f543d6d0915b68786808c",
+    sha256: "fe3e39b1f8bb17d9e81f4ebb7acdd003563a401561f7694bda16ea279a16811c",
   },
   {
     file: "vector_falcon512.so",
     address: "BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU",
-    sha256: "d3e0ce7db351547fab18deead3cd46014b67d259ef5376bd5b38a4fc535e153b",
+    sha256: "444b78a761ccf8c08c630fa56bb1264fbb35c4387cb6b1d4c691a8815a71e875",
   },
   {
     file: "vector_mldsa44.so",
     address: "6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh",
-    sha256: "d6a225f3400a90dfbf02149a7144aae3e1cd815c4918500ffceeb76fa242c54a",
+    sha256: "6d2e720a34978d951a193059717293537a9a371d075f73f62684e7ced2cf7b32",
   },
   {
     file: "vector_xmss.so",
     address: "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp",
-    sha256: "450fc98a2c4423e4c2a3260ab0ea3d61c59aecdfd3e9e0ca06e5a464924b2ae3",
+    sha256: "ca5e2389f273a2b5a7c018482ae6386acc4e442473b993970cbd13d64c641189",
   },
   {
     // The Squads clear signing program: github.com/tiago18c/squads-cs-poc,

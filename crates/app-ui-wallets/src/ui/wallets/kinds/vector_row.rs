@@ -7,8 +7,8 @@ use crate::ui::transfer::send::PayloadShare;
 use std::collections::HashMap;
 use wallet_core::protocol::QrObject;
 use wallet_core::vector::{
-    account_state, leaf_status_note, warn_leaves, SchemeId, VectorAccount, XMSS_LEAVES,
-    XMSS_RECOVERY_LEAVES,
+    account_state, leaf_status_note, warn_leaves, SchemeId, VectorAccount, VectorError,
+    XMSS_LEAVES, XMSS_RECOVERY_LEAVES,
 };
 
 /// What the chain says of a Vector wallet's account.
@@ -20,6 +20,9 @@ enum VectorChain {
     Ready {
         nonce: String,
         leaves_left: Option<u32>,
+        /// The scheme the account verifies with now: another than the
+        /// wallet's once the program's `Migrate` moved it.
+        now: SchemeId,
     },
     Failed(String),
 }
@@ -49,6 +52,7 @@ impl VectorReads {
                 Some(Some(account)) => VectorChain::Ready {
                     nonce: SchemeId::show_nonce(&account.nonce),
                     leaves_left: leaves_left(account),
+                    now: account.scheme,
                 },
             },
         }
@@ -352,7 +356,19 @@ pub(super) fn VectorFacts(
                     }
                 }
             },
-            VectorChain::Ready { nonce, leaves_left } => {
+            // The address is the program's PDA of the seed this wallet's
+            // key makes, so an account there of another scheme is this one,
+            // moved to a key the wallet does not hold.
+            VectorChain::Ready { now, .. } if now != scheme => {
+                let moved = VectorError::Migrated {
+                    was: scheme.label(),
+                    now: now.label(),
+                };
+                rsx! {
+                    p { class: "warn", "{moved}" }
+                }
+            },
+            VectorChain::Ready { nonce, leaves_left, .. } => {
                 let used = leaves_left.map(|left| XMSS_LEAVES.saturating_sub(left));
                 let leaf_note = used.and_then(|used| leaf_status_note(SchemeId::Xmss, used));
                 let due = used.is_some_and(warn_leaves);

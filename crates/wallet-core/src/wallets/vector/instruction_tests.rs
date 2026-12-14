@@ -82,7 +82,7 @@ fn a_key_of_the_wrong_length_is_refused_by_every_builder() {
     );
     assert_eq!(address(&PROGRAM_ID, ed, &short).unwrap_err(), wrong);
     assert!(matches!(
-        initialize_mldsa44(&pk(1), &pk(2), 1, &[5; 1311]),
+        initialize(&pk(1), SchemeId::MlDsa44, &[5; 1311]),
         Err(VectorError::KeyLength { found: 1311, .. })
     ));
 }
@@ -106,76 +106,55 @@ fn a_signature_of_the_wrong_length_is_refused() {
 }
 
 #[test]
-fn an_account_is_initialized_with_its_identity_and_its_verifier() {
+fn an_account_is_initialized_with_its_initial_key_and_its_verifier() {
     for scheme in SchemeId::ALL {
         let key = creatable_key(scheme);
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
-        if scheme.needs_scratch() {
-            assert_eq!(
-                initialize(&pk(1), scheme, &key).unwrap_err(),
-                VectorError::NeedsScratch
-            );
-            continue;
-        }
         let made = initialize(&pk(1), scheme, &key).unwrap();
         let [made] = made.as_slice() else {
-            panic!("{scheme:?}: one Initialize");
+            panic!("{scheme:?}: one transaction");
         };
-        assert_eq!(made.program_id, PROGRAM_ID);
-        assert_eq!(made.data[0], 2);
+        assert_eq!(made.len(), scheme.initialize_count(), "{scheme:?}");
+        let (first, later) = made.split_first().unwrap();
+        assert_eq!(first.data[0], INITIALIZE_DISCRIMINATOR);
         assert_eq!(
-            made.data[1..],
-            identity(scheme, &key).unwrap(),
+            first.data[1..],
+            initial_key(scheme, &key).unwrap(),
             "{scheme:?}"
         );
-        let accounts: Vec<Pubkey> = made.accounts.iter().map(|meta| meta.pubkey).collect();
-        assert_eq!(
-            accounts,
-            vec![
-                pk(1),
-                account,
-                crate::ids::SYSTEM_PROGRAM_ID,
-                scheme.verifier()
-            ]
-        );
+        // The rest continue the account, with no key.
+        for next in later {
+            assert_eq!(next.data, vec![INITIALIZE_DISCRIMINATOR]);
+        }
+        for made in made {
+            assert_eq!(made.program_id, PROGRAM_ID);
+            let accounts: Vec<(Pubkey, bool, bool)> = made
+                .accounts
+                .iter()
+                .map(|meta| (meta.pubkey, meta.is_signer, meta.is_writable))
+                .collect();
+            // Only the payer signs.
+            assert_eq!(
+                accounts,
+                vec![
+                    (pk(1), true, true),
+                    (account, false, true),
+                    (crate::ids::SYSTEM_PROGRAM_ID, false, false),
+                    (scheme.verifier(), false, false)
+                ]
+            );
+        }
     }
 }
 
 #[test]
-fn an_ml_dsa_account_is_created_through_a_scratch_account_that_signs() {
+fn an_ml_dsa_account_is_created_by_three_initializes_in_one_transaction() {
     let key = key_of(SchemeId::MlDsa44);
-    let account = address(&PROGRAM_ID, SchemeId::MlDsa44, &key).unwrap();
-    let made = initialize_mldsa44(&pk(1), &pk(2), 1_000, &key).unwrap();
-    let programs: Vec<Pubkey> = made.iter().map(|ix| ix.program_id).collect();
-    let verifier = SchemeId::MlDsa44.verifier();
-    assert_eq!(
-        programs,
-        vec![
-            crate::ids::SYSTEM_PROGRAM_ID,
-            verifier,
-            PROGRAM_ID,
-            PROGRAM_ID,
-            PROGRAM_ID,
-            verifier,
-        ]
-    );
-    // CreateAccount of the scratch, signed by it, for the prepared key.
-    assert!(made[0].accounts[1].is_signer);
-    assert_eq!(made[0].accounts[1].pubkey, pk(2));
-    assert_eq!(
-        u64::from_le_bytes(made[0].data[12..20].try_into().unwrap()),
-        MLDSA44_SCRATCH_LEN as u64
-    );
-    // Prepare takes the key; each Initialize copies from the scratch.
-    assert_eq!(made[1].data, key);
-    for grow in &made[2..5] {
-        assert_eq!(grow.data, vec![2]);
-        assert_eq!(grow.accounts[1].pubkey, account);
-        assert_eq!(grow.accounts[4].pubkey, pk(2));
-    }
-    // Close sends the scratch's rent back to the payer.
-    assert!(made[5].data.is_empty());
-    assert_eq!(made[5].accounts[1].pubkey, pk(1));
+    let made = initialize(&pk(1), SchemeId::MlDsa44, &key).unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].len(), 3);
+    assert_eq!(made[0][0].data.len(), 1 + 1312);
+    assert_eq!(SchemeId::MlDsa44.initialize_cu(), Some(1_400_000));
 }
 
 #[test]
@@ -370,7 +349,13 @@ fn a_passthrough_built_here_reads_back_into_what_it_was_built_from() {
             transfer(wallet, pk(2)),
             // The account itself, named without a signer flag: the
             // `Passthrough` signs as the wallet, not as the account.
-            withdraw(scheme, &key, &pk(3), 5).unwrap(),
+            // (vector-signer's `Withdraw` marks it a signer, which the
+            // `Passthrough` drops.)
+            {
+                let mut withdraw = withdraw(scheme, &key, &pk(3), 5).unwrap();
+                withdraw.accounts[0].is_signer = false;
+                withdraw
+            },
             Instruction {
                 program_id: pk(4),
                 accounts: vec![AccountMeta::new_readonly(pk(5), false)],
@@ -406,20 +391,34 @@ fn a_passthrough_built_here_reads_back_into_what_it_was_built_from() {
 fn a_passthrough_of_several_signers_reads_who_signs_as_what() {
     let ed = key_of(SchemeId::Ed25519);
     let xmss = key_of(SchemeId::Xmss);
-    let ed_verifier = SchemeId::Ed25519.verifier();
-    let xmss_verifier = SchemeId::Xmss.verifier();
     let ed_account = address(&PROGRAM_ID, SchemeId::Ed25519, &ed).unwrap();
     let xmss_account = address(&PROGRAM_ID, SchemeId::Xmss, &xmss).unwrap();
     let system = system_pda(&xmss_account);
-    let xmss_identity = identity(SchemeId::Xmss, &xmss).unwrap();
     let inner = vec![transfer(system, pk(2)), transfer(ed_account, pk(3))];
-    let built = vector_core::create_passthrough_instruction(
-        &[
-            vector_core::PassthroughSigner::vector(&ed_verifier, &ed),
-            vector_core::PassthroughSigner::system(&xmss_verifier, &xmss_identity),
-        ],
-        &inner,
+    // The app runs every account as one or the other; the client crate
+    // runs each as what an instruction has sign.
+    let mut ed_signer =
+        vector_ed25519::signer(
+            ed.as_slice().try_into().unwrap(),
+            |_| Err("not here".into()),
+        );
+    let mut xmss_signer = vector_xmss::signer(
+        xmss.as_slice().try_into().unwrap(),
+        &vector_xmss::identity(xmss.as_slice().try_into().unwrap(), 1),
+        |_| Err("not here".into()),
     );
+    let prepared = vector_signer::prepare(
+        &[ed_signer.at([1; 32]), xmss_signer.at([2; 32])],
+        &pk(9),
+        &inner,
+        &vector_signer::Options::default(),
+    )
+    .unwrap();
+    let built = prepared
+        .finish(&[vec![0; 64], vec![0; 1037]])
+        .unwrap()
+        .pop()
+        .unwrap();
 
     let read = parse_passthrough(&built).unwrap();
     assert_eq!(

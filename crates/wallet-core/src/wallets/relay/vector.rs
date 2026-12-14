@@ -18,8 +18,8 @@ use super::*;
 use crate::transport::handoff::SignatureObject;
 use crate::transport::protocol::ContextAuthorization;
 use crate::wallets::vector::{
-    advance_accounts, advance_message, demoted_writable, identity, must_rotate, read_advance,
-    split_xmss, verify, xmss_next_key, ReadAdvance, SchemeId, VectorError,
+    advance_accounts, advance_message, demoted_writable, must_rotate, read_advance, split_xmss,
+    stored_identity, verify, xmss_next_key, ReadAdvance, SchemeId, VectorError,
 };
 use solana_instruction::Instruction;
 
@@ -62,7 +62,7 @@ impl VectorContext {
         match self.scheme {
             SchemeId::Xmss => xmss_next_key(key, self.leaf_floor).ok(),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
-                identity(self.scheme, key).ok()
+                stored_identity(self.scheme, key).ok()
             }
         }
     }

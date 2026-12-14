@@ -29,12 +29,11 @@ ignore = [
     { id = "RUSTSEC-2026-0194", reason = "build-time only, via wayland-scanner; input is the crate's own files" },
     { id = "RUSTSEC-2026-0195", reason = "build-time only, via wayland-scanner; input is the crate's own files" },
     # crypto-bigint 0.5 has no fixed release. It comes in through k256 0.13,
-    # which vector-core links for its secp256k1 and EIP-191 signing, and its
-    # secp256k1 verifier crate through solana-nostd-secp256k1-recover. Nothing
-    # else in the tree uses k256. The app has no secp256k1 or EIP-191 Vector
-    # wallets: nothing it runs reaches that code. Drop this once vector-core
-    # stops linking k256 0.13.
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 via k256 0.13 in vector-core's secp256k1/EIP-191 code, which the app never calls" },
+    # which solana-secp256k1-recover links for the secp256k1 syscall of
+    # solana-syscalls, which litesvm runs: the flow tests' local validator,
+    # never in the app. The app has no secp256k1 Vector wallets, and its
+    # Vector crates link no k256 since they moved off vector-core.
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 via k256 0.13 in solana-syscalls, which only the flow tests' litesvm links" },
     # zstd 0.13 and zstd-safe 7 are fixed only in zstd 0.14 and zstd-safe 8.2,
     # and solana-account-decoder 4.3.2 (the latest) requires zstd ^0.13. The
     # decoder decompresses only Base64Zstd accounts, and the app asks every
@@ -94,14 +93,20 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # A git dependency is pinned to a commit, never a branch or a tag.
 required-git-spec = "rev"
 allow-git = [
-    # vector-core, the Vector program's client crate, and its verifier
-    # program crates (vector-verifier, vector-ed25519, vector-falcon512,
-    # vector-mldsa44, vector-xmss). Our fork of blueshift-gg/vector, with our
-    # program IDs compiled in. They are not on crates.io: the crate there
-    # named vector-core is unrelated. vector-core also links the fork's
-    # secp256k1, EIP-191 and Winternitz verifier crates, which the app does
-    # not use. The libraries the verifiers build on (brine-ed25519,
-    # solana-falcon512, solana-ml-dsa, solana-winternitz, solana-xmss,
-    # solana-shake) come from crates.io.
+    # Vector, from our forks of upstream's repositories: the core
+    # (vector-signer, the program's client crate, and vector-interface) and
+    # one repository per scheme, each with the SDK crate that names its
+    # verifier's address and lengths. They are not on crates.io: the crates
+    # there named vector-signer and vector-interface are empty placeholders.
+    # The libraries the verifiers check signatures with (brine-ed25519,
+    # solana-falcon512, solana-xmss) come from crates.io. See
+    # docs/vector-fork.md.
     "https://github.com/tiago18c/vector",
+    "https://github.com/tiago18c/vector-ed25519",
+    "https://github.com/tiago18c/vector-falcon512",
+    "https://github.com/tiago18c/vector-mldsa44",
+    "https://github.com/tiago18c/vector-xmss",
+    # solana-ml-dsa 0.2, which the ML-DSA-44 verifier links and crates.io
+    # does not have yet: the root `[patch.crates-io]` takes it from here.
+    "https://github.com/blueshift-gg/solana-ml-dsa",
 ]

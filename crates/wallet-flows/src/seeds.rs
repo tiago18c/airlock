@@ -248,8 +248,9 @@ mod tests {
 
     #[test]
     fn an_unfinished_account_is_not_ready() {
+        // Its first `Initialize` landed and its nonce is not written yet.
         let mut unfinished = vector_account(SchemeId::MlDsa44, 3);
-        unfinished.data[64..96].fill(0);
+        unfinished.data[..32].fill(0);
         let rpc = FakeRpc::default()
             .with_account(pk(22), unfinished)
             .with_account(pk(12), system(9));
