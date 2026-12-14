@@ -853,6 +853,20 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&signature),
             Some("InvalidAccountData"),
         ),
+        // The identity long by a word.
+        (
+            SchemeId::Mayo2,
+            [&identity[..], &[0; 8]].concat(),
+            keeps(&signature),
+            Some("InvalidAccountData"),
+        ),
+        // A tag that is neither "keeps its key" (0) nor "a next key" (1).
+        (
+            SchemeId::Mayo2,
+            identity.clone(),
+            [&[2u8][..], &signature].concat(),
+            Some("InvalidInstructionData"),
+        ),
         // A signature a byte short or long, and no data at all.
         (
             SchemeId::Mayo2,
