@@ -1,0 +1,498 @@
+//! The Wallets screen as one list: accounts, each with its wallets by
+//! sub-account, beside multisigs and standalone wallets, in the order they
+//! were added.
+//!
+//! An account is one recovery phrase. Its wallets at number 0 sit right under
+//! its row, then each sub-account (numbers 1 and up) nested once more, each
+//! with a line of the kinds not added yet. Every entry carries a chip that
+//! says what holds it, which the header's filter narrows the list by.
+//!
+//! What the list is made of is worked out here from the summaries and the
+//! accounts the session gives; nothing here derives a key or an address.
+
+use crate::state::session::{Session, WalletSummary};
+use crate::ui::wallets::kinds::ContractWalletRow;
+use crate::ui::wallets::WalletRow;
+use crate::ui::{ActionSheet, Glyph, Icon, PaneMenu};
+use dioxus::prelude::*;
+use std::collections::HashMap;
+use wallet_core::vector::{scheme_offered, signs_here, SchemeId};
+use wallet_core::{
+    Protocol, SeedId, SeedKind, SeedRecord, SubAccount, WalletClass, WalletId, WalletKind,
+    SEED_SCHEMES,
+};
+use wallet_flows::seeds::{KindStatus, VectorState};
+
+mod account;
+mod dialogs;
+mod number;
+
+pub(in crate::ui) use account::AccountEntry;
+
+#[cfg(test)]
+mod tests;
+
+/// What holds an entry of the list, as its chip names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::ui) enum Holder {
+    /// An account: a recovery phrase kept once.
+    Seed,
+    /// A Squads multisig.
+    Multisig,
+    /// A key in this vault, standalone.
+    Key,
+    /// A key on another device.
+    Offline,
+    /// A key on a hardware wallet.
+    Hardware,
+    /// A Vector wallet whose key is in its own record or elsewhere.
+    Vector,
+    /// A programmatic signer of a standalone key.
+    Signer,
+}
+
+impl Holder {
+    /// Every holder, in the order the filter lists them.
+    pub(in crate::ui) const ALL: [Holder; 7] = [
+        Holder::Seed,
+        Holder::Multisig,
+        Holder::Key,
+        Holder::Offline,
+        Holder::Hardware,
+        Holder::Vector,
+        Holder::Signer,
+    ];
+
+    /// The chip's word, which the filter shows too.
+    pub(in crate::ui) fn word(self) -> &'static str {
+        match self {
+            Holder::Seed => "seed",
+            Holder::Multisig => "multisig",
+            Holder::Key => "key",
+            Holder::Offline => "offline",
+            Holder::Hardware => "hardware",
+            Holder::Vector => "vector",
+            Holder::Signer => "signer",
+        }
+    }
+
+    /// What the filter's pill says of it, for a pointer resting on it.
+    pub(in crate::ui) fn title(self) -> &'static str {
+        match self {
+            Holder::Seed => "Accounts: a recovery phrase, and the wallets made from it",
+            Holder::Multisig => "Multisigs, which act when enough of their members approve",
+            Holder::Key => "Keys kept in this vault, each on its own",
+            Holder::Offline => "Keys kept on another device, which signs what this one prepares",
+            Holder::Hardware => "Keys on a hardware wallet",
+            Holder::Vector => "Vector wallets that are not of an account",
+            Holder::Signer => "Programmatic signers that are not of an account",
+        }
+    }
+}
+
+/// What holds a wallet that is an entry of its own.
+pub(in crate::ui) fn holder_of(wallet: &WalletSummary) -> Holder {
+    match &wallet.contract {
+        Some(WalletKind::Squads { .. }) => Holder::Multisig,
+        Some(WalletKind::Programmatic { protocol, .. }) => match protocol {
+            Protocol::Vector { .. } => Holder::Vector,
+            Protocol::Ed25519Signer { .. } => Holder::Signer,
+        },
+        Some(
+            WalletKind::Offline { .. }
+            | WalletKind::Keypair { .. }
+            | WalletKind::Seed { .. }
+            | WalletKind::Hardware { .. },
+        )
+        | None => match wallet.class {
+            WalletClass::Hot => Holder::Key,
+            WalletClass::Offline => Holder::Offline,
+            WalletClass::Hardware => Holder::Hardware,
+            // A smart contract wallet always has its settings in `contract`.
+            WalletClass::SmartContract => Holder::Signer,
+        },
+    }
+}
+
+/// The chip of a wallet that is an entry of its own: its holder's word, and
+/// a multisig's threshold.
+pub(in crate::ui) fn chip_of(wallet: &WalletSummary) -> String {
+    let holder = holder_of(wallet);
+    match &wallet.contract {
+        Some(WalletKind::Squads {
+            members, threshold, ..
+        }) if !members.is_empty() => {
+            format!("{} · {threshold} of {}", holder.word(), members.len())
+        }
+        _ => holder.word().to_string(),
+    }
+}
+
+/// One entry of the list.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) enum Entry {
+    Account(AccountView),
+    Wallet(Box<WalletSummary>),
+}
+
+impl Entry {
+    pub(in crate::ui) fn holder(&self) -> Holder {
+        match self {
+            Entry::Account(_) => Holder::Seed,
+            Entry::Wallet(wallet) => holder_of(wallet),
+        }
+    }
+}
+
+/// An account and its wallets, by number.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) struct AccountView {
+    /// As the view keeps it: never its seed.
+    pub seed: SeedRecord,
+    /// Number 0 first, when there is one, then the sub-accounts in order.
+    pub numbers: Vec<NumberView>,
+}
+
+/// One number of an account: 0 for the account itself, 1 and up for its
+/// sub-accounts.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) struct NumberView {
+    pub index: u32,
+    /// Its keys as kept, when the number is open.
+    pub sub: Option<SubAccount>,
+    /// The wallets of its kinds, in the kinds' order.
+    pub kinds: Vec<(SeedKind, WalletSummary)>,
+    /// Wallets of this number at a path of their own: not one of its kinds.
+    pub paths: Vec<WalletSummary>,
+}
+
+impl NumberView {
+    /// The kind that stands for this number: the one chosen, when it is
+    /// added, and the Key otherwise.
+    pub(in crate::ui) fn default_kind(&self) -> SeedKind {
+        self.sub
+            .as_ref()
+            .and_then(|sub| sub.default)
+            .filter(|chosen| self.kinds.iter().any(|(kind, _)| kind == chosen))
+            .unwrap_or(SeedKind::Key)
+    }
+
+    /// Whether `kind` is added here.
+    pub(in crate::ui) fn has(&self, kind: SeedKind) -> bool {
+        self.kinds.iter().any(|(added, _)| *added == kind)
+    }
+
+    /// Whether `kind` was closed on chain here, and so is not added again.
+    pub(in crate::ui) fn closed(&self, kind: SeedKind) -> bool {
+        let stateful = match kind {
+            SeedKind::Vector { scheme } => scheme.is_stateful(),
+            SeedKind::Key | SeedKind::Signer => false,
+        };
+        stateful
+            && self
+                .sub
+                .as_ref()
+                .is_some_and(|sub| sub.closed.contains(&kind))
+    }
+}
+
+/// Where a kind sits among the others of its number.
+fn kind_rank(kind: SeedKind) -> u8 {
+    match kind {
+        SeedKind::Key => 0,
+        SeedKind::Signer => 1,
+        SeedKind::Vector { scheme } => match scheme {
+            SchemeId::Ed25519 => 2,
+            SchemeId::MlDsa44 => 3,
+            SchemeId::Falcon512 => 4,
+            SchemeId::Xmss => 5,
+            SchemeId::Winternitz => 6,
+        },
+    }
+}
+
+/// The kinds a number of an account can have on this device, in their
+/// order: the Key, its Signer, and while Vector wallets are offered, a
+/// Vector wallet of each scheme an account makes and this build signs with.
+pub(in crate::ui) fn kinds_offered(vector: bool) -> Vec<SeedKind> {
+    let mut out = vec![SeedKind::Key, SeedKind::Signer];
+    if vector {
+        let schemes = std::iter::once(SchemeId::Ed25519).chain(SEED_SCHEMES);
+        out.extend(
+            schemes
+                .filter(|scheme| scheme_offered(*scheme) && signs_here(*scheme))
+                .map(|scheme| SeedKind::Vector { scheme }),
+        );
+    }
+    out
+}
+
+/// The list: accounts, multisigs and standalone wallets, in the order they
+/// were added. An account stands where its first wallet was added; one with
+/// no wallet yet comes last, in the order of the accounts.
+pub(in crate::ui) fn entries(wallets: &[WalletSummary], seeds: &[SeedRecord]) -> Vec<Entry> {
+    let of_account = |wallet: &WalletSummary| {
+        wallet
+            .source
+            .as_ref()
+            .filter(|source| seeds.iter().any(|seed| seed.id == source.seed))
+            .map(|source| source.seed)
+    };
+    let mut out = Vec::new();
+    let mut placed: Vec<SeedId> = Vec::new();
+    for wallet in wallets {
+        match of_account(wallet) {
+            Some(seed) if placed.contains(&seed) => {}
+            Some(seed) => {
+                placed.push(seed);
+                if let Some(record) = seeds.iter().find(|record| record.id == seed) {
+                    out.push(Entry::Account(account_view(record, wallets)));
+                }
+            }
+            None => out.push(Entry::Wallet(Box::new(wallet.clone()))),
+        }
+    }
+    for record in seeds {
+        if !placed.contains(&record.id) {
+            out.push(Entry::Account(account_view(record, wallets)));
+        }
+    }
+    out
+}
+
+fn account_view(record: &SeedRecord, wallets: &[WalletSummary]) -> AccountView {
+    let mine: Vec<&WalletSummary> = wallets
+        .iter()
+        .filter(|wallet| {
+            wallet
+                .source
+                .as_ref()
+                .is_some_and(|source| source.seed == record.id)
+        })
+        .collect();
+    let mut indices: Vec<u32> = record.subs.iter().map(|sub| sub.index).collect();
+    indices.extend(
+        mine.iter()
+            .filter_map(|wallet| Some(wallet.source.as_ref()?.sub)),
+    );
+    indices.sort_unstable();
+    indices.dedup();
+    let numbers = indices
+        .into_iter()
+        .map(|index| {
+            let at: Vec<&WalletSummary> = mine
+                .iter()
+                .copied()
+                .filter(|wallet| wallet.source.as_ref().is_some_and(|s| s.sub == index))
+                .collect();
+            let mut kinds: Vec<(SeedKind, WalletSummary)> = at
+                .iter()
+                .filter_map(|wallet| Some((wallet.seed_kind?, (*wallet).clone())))
+                .collect();
+            kinds.sort_by_key(|(kind, _)| kind_rank(*kind));
+            let paths = at
+                .iter()
+                .filter(|wallet| wallet.seed_kind.is_none())
+                .map(|wallet| (*wallet).clone())
+                .collect();
+            NumberView {
+                index,
+                sub: record.sub(index).cloned(),
+                kinds,
+                paths,
+            }
+        })
+        .collect();
+    AccountView {
+        seed: record.clone(),
+        numbers,
+    }
+}
+
+/// The first 8 hex digits of an account's mark, which names it.
+pub(in crate::ui) fn short_mark(seed: &SeedRecord) -> String {
+    hex::encode(&seed.mark.0[..4])
+}
+
+/// A wallet's card, the one it has as an entry of its own.
+#[component]
+pub(in crate::ui) fn WalletEntry(
+    wallet: WalletSummary,
+    current: bool,
+    #[props(default)] chip: Option<String>,
+    #[props(default)] is_default: bool,
+) -> Element {
+    match wallet.class {
+        WalletClass::SmartContract => rsx! {
+            ContractWalletRow { key: "{wallet.id}", wallet, current, chip, is_default }
+        },
+        WalletClass::Hot | WalletClass::Offline | WalletClass::Hardware => rsx! {
+            WalletRow { key: "{wallet.id}", wallet, current, chip, is_default }
+        },
+    }
+}
+
+/// Marks the default wallet of an account or a sub-account.
+#[component]
+pub(in crate::ui) fn DefaultChip() -> Element {
+    rsx! {
+        span { class: "chip",
+            title: "The default wallet: the one that acts, and whose address is given, when this account or sub-account is chosen",
+            "default"
+        }
+    }
+}
+
+/// What the chain was found to have where the kinds of one number would be.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) enum StatusRead {
+    Read(Vec<KindStatus>),
+    Failed(String),
+}
+
+/// Which number a status or an Add is of: the network, so another cluster
+/// reads again, the account and the number.
+pub(in crate::ui) type NumberKey = (String, SeedId, u32);
+
+/// What the list keeps while it is shown: each number's status, read once,
+/// and the Add under way at each number, with what it was refused.
+#[derive(Clone, Copy)]
+pub(in crate::ui) struct SeedWork {
+    pub statuses: Signal<HashMap<NumberKey, StatusRead>>,
+    /// Numbers whose status is being read.
+    pub reading: Signal<Vec<NumberKey>>,
+    /// The kind being added at a number, or `None` for a sub-account.
+    pub adding: Signal<HashMap<(SeedId, u32), Option<SeedKind>>>,
+    /// Why an Add or another change at an account or a number was refused.
+    pub errors: Signal<HashMap<(SeedId, u32), String>>,
+}
+
+impl SeedWork {
+    /// Keep a place for the list's work for as long as the Wallets screen.
+    pub(in crate::ui) fn provide() -> SeedWork {
+        let statuses = use_signal(HashMap::new);
+        let reading = use_signal(Vec::new);
+        let adding = use_signal(HashMap::new);
+        let errors = use_signal(HashMap::new);
+        use_context_provider(|| SeedWork {
+            statuses,
+            reading,
+            adding,
+            errors,
+        })
+    }
+
+    /// Read the status of `key`'s number again, or for the first time. Once
+    /// per number while the screen is open, and again after an Add: never in
+    /// a loop. The answer outlives the row that asked.
+    pub(in crate::ui) fn read(self, network: crate::state::online::Network, key: NumberKey) {
+        let SeedWork {
+            mut statuses,
+            mut reading,
+            ..
+        } = self;
+        if reading.peek().contains(&key) {
+            return;
+        }
+        reading.write().push(key.clone());
+        crate::actions::spawn_app_task(async move {
+            let found = network.seed_status(key.1, key.2).await;
+            let read = match found {
+                Ok(found) => StatusRead::Read(found),
+                Err(err) => StatusRead::Failed(err),
+            };
+            // The screen may be gone by now: then nothing is kept.
+            if let Ok(mut statuses) = statuses.try_write() {
+                statuses.insert(key.clone(), read);
+            }
+            if let Ok(mut reading) = reading.try_write() {
+                reading.retain(|other| *other != key);
+            }
+        });
+    }
+
+    pub(in crate::ui) fn set_error(self, at: (SeedId, u32), error: Option<String>) {
+        let mut errors = self.errors;
+        let Ok(mut errors) = errors.try_write() else {
+            return;
+        };
+        match error {
+            Some(error) => errors.insert(at, error),
+            None => errors.remove(&at),
+        };
+    }
+
+    pub(in crate::ui) fn set_adding(self, at: (SeedId, u32), kind: Option<Option<SeedKind>>) {
+        let mut adding = self.adding;
+        let Ok(mut adding) = adding.try_write() else {
+            return;
+        };
+        match kind {
+            Some(kind) => adding.insert(at, kind),
+            None => adding.remove(&at),
+        };
+    }
+}
+
+/// The status of `kind` in a number's read, in a few words, with whether it
+/// needs care. `None` when the read says nothing of it.
+pub(in crate::ui) fn status_words(
+    read: &[KindStatus],
+    kind: SeedKind,
+) -> Option<(String, bool, Option<String>)> {
+    let status = read.iter().find(|status| status.kind == kind)?;
+    let balance = (status.lamports > 0).then(|| crate::ui::format_sol(status.lamports));
+    Some(match &status.vector {
+        Some(VectorState::Ready { leaves_left, .. }) => {
+            let mut words = String::from("on chain");
+            if let Some(left) = leaves_left {
+                words.push_str(&format!(" · {left} leaves left"));
+            }
+            if let Some(balance) = balance {
+                words.push_str(&format!(" · {balance}"));
+            }
+            (words, false, None)
+        }
+        Some(VectorState::Unusable(err)) => ("unusable".into(), true, Some(err.to_string())),
+        Some(VectorState::Absent) | None => match balance {
+            Some(balance) => (balance, false, None),
+            None => ("nothing on chain".into(), false, None),
+        },
+    })
+}
+
+/// The items of a menu on a row of the list: a menu under three dots on a
+/// wider screen, and on a phone a sheet titled with the row's name, as a
+/// wallet card's are. `items` takes the class and role of one item.
+#[component]
+pub(in crate::ui) fn RowMenu(
+    title: String,
+    items: Callback<(&'static str, Option<&'static str>), Element>,
+) -> Element {
+    let phone = crate::ui::use_phone_layout();
+    let mut sheet_open = use_signal(|| false);
+    if phone {
+        return rsx! {
+            button { class: "ghost icon-btn sm wallet-more",
+                title: "More actions",
+                aria_label: "More actions",
+                aria_haspopup: "dialog",
+                onclick: move |_| sheet_open.set(true),
+                Icon { glyph: Glyph::More }
+            }
+            ActionSheet { open: sheet_open, title: title.clone(), label: "Actions of {title}",
+                {items.call(("more-item", None))}
+            }
+        };
+    }
+    rsx! {
+        PaneMenu { label: "More actions", glyph: Glyph::More, small: true,
+            {items.call(("pane-menu-item", Some("menuitem")))}
+        }
+    }
+}
+
+/// Whether the wallet is the one the app is acting as.
+pub(in crate::ui) fn is_current(current: Option<WalletId>, wallet: &WalletSummary) -> bool {
+    current == Some(wallet.id)
+}

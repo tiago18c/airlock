@@ -7,7 +7,7 @@ use std::time::Duration;
 use solana_pubkey::Pubkey;
 use tokio::sync::watch;
 use wallet_core::{
-    AddressBook, Cluster, Holdings, SeedRecord, Vault, VaultData, WalletId, WalletSummary,
+    AddressBook, Cluster, Holdings, SeedId, SeedRecord, Vault, VaultData, WalletId, WalletSummary,
 };
 
 use crate::bridge::{BridgeQueue, SitesView};
@@ -106,6 +106,11 @@ pub struct WalletsView {
     /// the sub-accounts made from it. Never their seed, locked or not, so
     /// the wallets of an account stay grouped while the vault is locked.
     pub seeds: Vec<SeedRecord>,
+    /// The accounts whose seed this device holds, so that wallets can be
+    /// added to them here. Known only while the vault is unlocked: the copy
+    /// kept while locked has no seed, so this is then empty, and nothing
+    /// that needs the seed is offered anyway.
+    pub seeds_held: Vec<SeedId>,
 }
 
 /// The cluster in use, and whether its node answered.
@@ -250,6 +255,12 @@ pub fn wallets_view_from(data: Option<&VaultData>, marks: &AppLeafMarks) -> Arc<
         kept_rotations: marks.kept_rotations(),
         // The copy kept while locked has no seed already; the vault's has.
         seeds: data.seeds.iter().map(SeedRecord::without_secret).collect(),
+        seeds_held: data
+            .seeds
+            .iter()
+            .filter(|seed| seed.secret.is_some())
+            .map(|seed| seed.id)
+            .collect(),
     })
 }
 

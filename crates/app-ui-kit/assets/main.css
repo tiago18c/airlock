@@ -3987,19 +3987,6 @@ textarea.editor-input:focus { box-shadow: none; }
 }
 .group-title { font-size: var(--text-md); margin-top: var(--space-3); }
 .wallet-row h3 .chip { margin-left: var(--space-2); vertical-align: middle; }
-/* The Wallets pane's group headings: a step above the old size, more room
-   above a group than inside it, and the heading close to its own cards. */
-.group-title.wallets-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-base);
-  color: var(--text);
-  margin-top: var(--space-6);
-  margin-bottom: calc(var(--space-2) - var(--space-4));
-}
-.stack > .group-title.wallets-group:first-of-type { margin-top: var(--space-2); }
-.group-title.wallets-group .help { margin-left: 0; }
 /* A wallet card's head: the name, the address and under it the balance
    with Send, on the left; the card's buttons on the right of the name's row.
    Where they do not fit beside the name they drop below, still on the right. */
@@ -4150,6 +4137,85 @@ textarea.editor-input:focus { box-shadow: none; }
   background: var(--danger-soft);
   box-shadow: inset 3px 0 0 var(--danger-solid);
 }
+
+/* ---------- Wallets: one list, accounts and their sub-accounts ---------- */
+/* The Wallets screen is one list. An account is a heading line (its name,
+   the "seed" chip and its mark) over its wallets, nested on a rail; each
+   sub-account is a quieter line nested once more. The rail is the only
+   indent, and a narrow one, so a phone keeps its addresses whole. */
+.wallet-filter { margin-top: calc(-1 * var(--space-1)); }
+.wallet-list { gap: var(--space-3); }
+.seed-entry { display: grid; gap: var(--space-2); min-width: 0; }
+.seed-head, .seed-sub-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.seed-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.seed-name {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.seed-mark { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-3); }
+.seed-head > .wallet-side, .seed-sub-head > .wallet-side { margin-left: auto; flex-wrap: nowrap; }
+.seed-note { margin: 0; }
+.seed-nest {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border);
+  margin-left: var(--space-1);
+}
+.seed-sub { display: grid; gap: var(--space-2); min-width: 0; }
+.seed-sub-head { min-height: 28px; font-size: var(--text-md); font-weight: var(--weight-medium); }
+.seed-sub-name { min-width: 0; overflow-wrap: anywhere; }
+.seed-num { font-variant-numeric: tabular-nums; font-weight: var(--weight-semibold); }
+/* The kinds not added: one quiet line, dashed as an empty state is, each
+   kind with what the chain has there and its small Add. */
+.seed-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--border-control);
+  border-radius: var(--radius-lg);
+  color: var(--text-2);
+  font-size: var(--text-md);
+  min-width: 0;
+}
+.seed-kinds-title { color: var(--text-3); font-size: var(--text-sm); }
+.seed-kind-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+.seed-kind { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+.seed-kind-name { color: var(--text); font-weight: var(--weight-medium); }
+.seed-kind-status { color: var(--text-3); font-size: var(--text-sm); }
+.seed-kinds-note { flex-basis: 100%; margin: 0; }
+.seed-default-list, .seed-remove-choice { display: grid; gap: var(--space-2); }
+.seed-default-list .muted { margin-left: auto; font-size: var(--text-sm); }
+.seed-head .pane-menu-item.danger,
+.seed-head .pane-menu-item.danger .icon { color: var(--danger-text); }
+@media (max-width: 639px) {
+  .seed-nest { padding-left: var(--space-2); margin-left: 0; }
+  .seed-kinds { padding: var(--space-2); }
+  .seed-kind-list { gap: var(--space-2) var(--space-3); }
+}
+/* ---------- end Wallets: one list ---------- */
 @media (max-width: 639px) {
   /* Only the wallet switcher gives way, as in the frameless top bar. */
   .topbar-tools { min-width: 0; }
@@ -5769,9 +5835,6 @@ html.keyboard .app.phone .sidebar { display: none; }
    Every button is a full touch target. A card is padded as an address book
    row is, so four of them fit a screen. */
 .app.phone .wallet-row { padding: var(--space-3) var(--space-4); }
-/* A group still has more room above it than inside it, but less than on a
-   wider screen, where nothing is gained by packing cards closer. */
-.app.phone .group-title.wallets-group:not(:first-of-type) { margin-top: var(--space-3); }
 .app.phone .wallet-card-head { position: relative; }
 .app.phone .wallet-foot {
   display: flex;

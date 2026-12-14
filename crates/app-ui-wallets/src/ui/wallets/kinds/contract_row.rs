@@ -8,7 +8,18 @@
 use super::*;
 /// One programmatic signer or multisig on the Wallets pane, with its settings.
 #[component]
-pub fn ContractWalletRow(wallet: WalletSummary, current: bool) -> Element {
+pub fn ContractWalletRow(
+    wallet: WalletSummary,
+    current: bool,
+    /// What holds an entry of the list, in place of its protocol:
+    /// "multisig · 2 of 3", "vector", "signer". `None` for a wallet listed
+    /// under its account, which keeps its protocol's chip.
+    #[props(default)]
+    chip: Option<String>,
+    /// It is the default wallet of its account or sub-account.
+    #[props(default)]
+    is_default: bool,
+) -> Element {
     let session = use_context::<Session>();
     let wallets = (session.wallets)().summaries.clone();
     let id = wallet.id;
@@ -24,7 +35,7 @@ pub fn ContractWalletRow(wallet: WalletSummary, current: bool) -> Element {
             })
         })
         .flatten();
-    let kind = wallet.contract.as_ref().and_then(kind_chip);
+    let kind = chip.or_else(|| wallet.contract.as_ref().and_then(kind_chip));
     let mut confirm_remove = use_signal(|| false);
     let squad = wallet.contract.as_ref().and_then(WalletKind::squad);
     let proposals_offered = crate::state::use_network().is_some();
@@ -104,6 +115,9 @@ pub fn ContractWalletRow(wallet: WalletSummary, current: bool) -> Element {
                     title_after: rsx! {
                         if let Some(kind) = kind {
                             span { class: "chip kind", "{kind}" }
+                        }
+                        if is_default {
+                            crate::ui::wallets::seeds::DefaultChip {}
                         }
                         if current {
                             CurrentChip {}
