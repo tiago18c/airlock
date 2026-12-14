@@ -302,6 +302,19 @@ impl VaultData {
         };
         if let Some(mut wallet) = wallet {
             wallet.source = Some(source);
+            // A wallet that holds its own key names nobody who signs for
+            // it, so nobody pays its fees unless one is set: the account's
+            // Key does. A Signer and a Vector · Ed25519 wallet are paid for
+            // by the key that signs for them.
+            if matches!(
+                wallet.kind,
+                WalletKind::Programmatic {
+                    authority: Authority::Held { .. },
+                    ..
+                }
+            ) {
+                wallet.kind.set_fee_payer(self.seed_fee_payer(seed, sub));
+            }
             let id = wallet.id;
             self.add_contract_wallet(wallet)?;
             added.push(id);
@@ -324,6 +337,21 @@ impl VaultData {
             opened.note_opened(kind);
         }
         Ok(added)
+    }
+
+    /// The wallet that pays the fees of a wallet of number `sub` that holds
+    /// its own key: that number's Key, or the account's own at number 0,
+    /// whichever is here first. `None` when neither is.
+    fn seed_fee_payer(&self, seed: SeedId, sub: u32) -> Option<WalletId> {
+        [sub, 0].into_iter().find_map(|number| {
+            let id = self.seed_wallet(seed, number, SeedKind::Key)?;
+            self.wallets
+                .iter()
+                .find(|wallet| wallet.id == id)?
+                .kind
+                .can_pay()
+                .then_some(id)
+        })
     }
 
     /// Add the Key of number `source.sub`, or take a standalone hot wallet

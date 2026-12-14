@@ -627,6 +627,18 @@ fn VectorCloseSection(
     };
     let move_out = move |_| {
         on_done.call(());
+        // Migrate opens on a move that is under way before the wallet it is
+        // asked for. One of another wallet whose step was left on the Sign
+        // screen gives way, so this wallet is the source. One that waits on
+        // a multisig's approvals is kept: dropping it could propose twice.
+        let mut run = session.forms.migrate.run;
+        let other = run
+            .peek()
+            .as_ref()
+            .is_some_and(|kept| kept.from != id && !kept.waiting);
+        if other {
+            run.set(None);
+        }
         session.open_migrate(Some(id));
     };
     let build = move |_| {

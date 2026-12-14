@@ -413,6 +413,39 @@ fn removing_an_account_removes_or_keeps_its_wallets() {
 }
 
 #[test]
+fn a_wallet_that_holds_its_own_key_is_paid_for_by_the_accounts_key() {
+    let falcon = vector_kind(SchemeId::Falcon512);
+    let payer = |data: &VaultData, id: WalletId| record(data, id).kind.fee_payer();
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+
+    // No Key of the account is here yet: nobody to pay.
+    let alone = data.open_kind(id, 2, falcon, "Alone").unwrap()[0];
+    assert_eq!(payer(&data, alone), None);
+
+    // The account's own Key pays for a number that has no Key.
+    let key = data.open_kind(id, 0, SeedKind::Key, "Key").unwrap()[0];
+    let at_one = data.open_kind(id, 1, falcon, "Falcon 1").unwrap()[0];
+    assert_eq!(payer(&data, at_one), Some(key));
+    let at_zero = data.open_kind(id, 0, XMSS, "XMSS").unwrap()[0];
+    assert_eq!(payer(&data, at_zero), Some(key));
+
+    // A number's own Key pays for its wallets.
+    let key_three = data.open_kind(id, 3, SeedKind::Key, "Key 3").unwrap()[0];
+    let at_three = data.open_kind(id, 3, falcon, "Falcon 3").unwrap()[0];
+    assert_eq!(payer(&data, at_three), Some(key_three));
+
+    // A Signer and a Vector · Ed25519 wallet are paid for by the key that
+    // signs for them, so none is set.
+    let signer = *data
+        .open_kind(id, 0, SeedKind::Signer, "Signer")
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(payer(&data, signer), None);
+}
+
+#[test]
 fn the_default_wallet_is_the_chosen_kind_or_the_key() {
     let mut data = VaultData::default();
     let id = data.add_seed("Treasury", &seed(), true).unwrap();
