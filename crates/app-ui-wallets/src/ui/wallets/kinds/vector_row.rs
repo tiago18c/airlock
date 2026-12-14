@@ -324,7 +324,7 @@ pub(super) fn VectorFacts(
         }
         if !online && held_here {
             p { class: "note on-card",
-                "Initializing the account needs a fee payer and a recent blockhash, so it is done from an online device. Use Export public key, add the key there under Add wallet, From another device, and initialize it from that row. This device then signs what that one prepares."
+                "Initializing the account needs a fee payer and a recent blockhash, so it is done from an online device. Use Export public key, add the key there under Add wallet, From another device, and initialize it in that wallet's Settings. This device then signs what that one prepares."
             }
         } else if !online {
             p { class: "muted", "Account state is available when the app is online." }
@@ -347,27 +347,16 @@ pub(super) fn VectorFacts(
             VectorChain::Failed(problem) => rsx! {
                 p { class: "warn", "{problem}" }
             },
-            // On a phone, Initialize is the one thing to do with this wallet,
-            // so it sits in the notice itself, the facts said in fewer words.
-            // On the card it is the primary button; in Settings, Save is.
-            // On a wallet's card, the notice is an icon beside Initialize.
-            VectorChain::Uninitialized if !state_only => rsx! {
-                div { class: "btn-row on-card vector-init-row",
-                    crate::ui::NoteTip {
-                        label: "Not initialized on this cluster",
-                        text: "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then.",
-                    }
-                    button { class: "sm",
-                        disabled: busy(),
-                        onclick: initialize,
-                        if busy() { "Preparing…" } else { "Initialize" }
-                    }
-                }
-            },
+            // On a wallet's row the notice is an icon beside its chips,
+            // which sends to Settings (`NotSetUp` in `contract_row`): the
+            // step is here, in Settings, alone.
+            VectorChain::Uninitialized if !state_only => rsx! {},
+            // On a phone the notice holds the button, the facts said in
+            // fewer words.
             VectorChain::Uninitialized if phone => rsx! {
                 div { class: "note on-card vector-init",
                     p { "Not initialized on this cluster. It can receive now, and send once initialized; it keeps what it holds." }
-                    button { class: (!state_only).then_some("primary"),
+                    button {
                         disabled: busy(),
                         onclick: initialize,
                         if busy() { "Preparing…" } else { "Initialize" }

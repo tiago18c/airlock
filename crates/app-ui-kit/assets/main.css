@@ -4326,7 +4326,6 @@ textarea.editor-input:focus { box-shadow: none; }
 .note-tip.info { color: var(--info-text); background: var(--info-soft); border-color: var(--info-line); }
 .note-tip.warn { color: var(--warn-text); background: var(--warn-soft); border-color: var(--warn-line); }
 .help.tip.open::after { display: block; opacity: 1; }
-.vector-init-row { align-items: center; gap: var(--space-2); }
 /* On a phone a note's tip spans its row or its card's header, not the few
    chips beside it. */
 .app.phone .compact-tags:has(> .help.tip), .app.phone .seed-title:has(> .help.tip) { position: static; }

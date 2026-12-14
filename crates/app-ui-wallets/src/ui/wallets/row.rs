@@ -12,9 +12,6 @@ pub(in crate::ui) fn WalletRow(
     /// "hardware". `None` for a wallet listed under its account.
     #[props(default)]
     chip: Option<String>,
-    /// It is the default wallet of its account or sub-account.
-    #[props(default)]
-    is_default: bool,
     /// On an account's card: the chips its line leads with, and the row is
     /// one line ([`WalletLine`]).
     #[props(default)]
@@ -91,7 +88,6 @@ pub(in crate::ui) fn WalletRow(
                 chips,
                 label: label.clone(),
                 pubkey,
-                is_default,
                 lamports,
                 show_balance: can_send,
                 buttons: rsx! {
@@ -124,9 +120,6 @@ pub(in crate::ui) fn WalletRow(
                     title_after: rsx! {
                         if let Some(chip) = chip {
                             span { class: "chip kind", "{chip}" }
-                        }
-                        if is_default {
-                            crate::ui::wallets::seeds::DefaultChip {}
                         }
                         if current {
                             CurrentChip {}
@@ -182,7 +175,6 @@ pub(in crate::ui) fn WalletLine(
     chips: Vec<LineChip>,
     label: String,
     pubkey: Option<Pubkey>,
-    is_default: bool,
     lamports: Option<u64>,
     /// The online build, where balances are.
     show_balance: bool,
@@ -203,9 +195,6 @@ pub(in crate::ui) fn WalletLine(
                     div { class: "compact-tags",
                         for chip in chips {
                             span { class: "chip kind", key: "{chip.word}", title: "{chip.title}", "{chip.word}" }
-                        }
-                        if is_default {
-                            crate::ui::wallets::seeds::DefaultChip {}
                         }
                         if let Some(notes) = notes {
                             {notes}

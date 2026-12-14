@@ -39,7 +39,7 @@ fn first_key(words: &str, scheme: SchemeId) -> Option<Vec<u8>> {
 
 /// Add a Vector wallet. Every offered scheme is listed; one this build cannot
 /// keep a key of is offered only with its key elsewhere. Nothing goes on
-/// chain here: Initialize is a button on the row.
+/// chain here: Initialize is in the wallet's Settings, where its row sends.
 #[component]
 pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let session = use_context::<Session>();
