@@ -275,7 +275,10 @@ pub(in crate::ui) fn WalletFoot(balance: Element, children: Element) -> Element 
 }
 
 /// Send, drawn as a card's other buttons are: first in them on a phone,
-/// beside the balance elsewhere (see [`WalletBalance`]).
+/// beside the balance elsewhere (see [`WalletBalance`]). On a wallet's line
+/// of an account's card, a phone's width draws it as its icon alone, so the
+/// line's chips, balance and buttons fit one line: its word stays its
+/// accessible name, and its title says what it does.
 #[component]
 pub(in crate::ui) fn WalletSend(
     send_title: &'static str,
@@ -287,10 +290,11 @@ pub(in crate::ui) fn WalletSend(
     rsx! {
         button { class: "sm wallet-send",
             title: cannot_send.unwrap_or(send_title),
+            aria_label: "Send",
             disabled: cannot_send.is_some(),
             onclick: move |_| on_send.call(()),
             Icon { glyph: Glyph::Send }
-            "Send"
+            span { class: "wallet-send-word", "Send" }
         }
     }
 }

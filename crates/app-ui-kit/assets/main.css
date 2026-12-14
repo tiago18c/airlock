@@ -4167,11 +4167,12 @@ textarea.editor-input:focus { box-shadow: none; }
 
 /* ---------- Wallets: one list, accounts and their sub-accounts ---------- */
 /* The Wallets screen is one list of cards. An account is one card: its
-   header (a chevron that collapses it, its name, the "seed" chip, its mark,
-   its + and its menu), its wallets as compact rows, then each sub-account
-   as a card of its own inside it. A key with the wallets it controls is one
-   card the same way. A card inside a card is indented only by its padding,
-   so a phone keeps its addresses on screen. */
+   header (a chevron that collapses it, its name, the `current` chip when
+   it is acted as, its + and its menu), a row for each of its keys with the
+   key's wallets as lines inside it, then each sub-account as a card of its
+   own inside it. A key with the wallets it controls is one card the same
+   way. A card inside a card is indented only by its padding, which a phone
+   tightens, so a phone keeps its addresses on screen. */
 .wallet-filter { margin-top: calc(-1 * var(--space-1)); }
 .wallet-list { gap: var(--space-3); }
 /* A list shorter than its pane keeps its rows at their own height. */
@@ -4234,7 +4235,8 @@ textarea.editor-input:focus { box-shadow: none; }
 .more-item.add-kind .add-kind-status, .more-item.add-kind .chip { margin-left: auto; }
 /* A wallet on an account's card (WalletLine): one line of its chips, its
    address, its balance and its buttons. Where the line is too narrow the balance and
-   the buttons drop under the address, at the right. */
+   the buttons drop under the address, at the right. A phone lays it out in
+   two lines: see the end of this section. */
 .wallet-row.wallet-compact { padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); }
 .seed-card .seed-card .wallet-compact { background: var(--surface); }
 .compact-line {
@@ -4330,11 +4332,48 @@ textarea.editor-input:focus { box-shadow: none; }
    chips beside it. */
 .app.phone .compact-tags:has(> .help.tip), .app.phone .seed-title:has(> .help.tip) { position: static; }
 .app.phone .wallet-compact, .app.phone .seed-head { position: relative; }
+/* Details and Settings in a line's menu: only where they left the line. */
+.pane-menu-item.narrow-item { display: none; }
+/* On a phone a wallet's line, and a key's, is two lines: its chips at the
+   leading end with its balance and buttons at the trailing end, then its
+   address with copy, or a key's SHA-256, on a line of its own. Send is its
+   icon alone there, still named "Send". Chips that do not fit beside the
+   balance wrap under each other in their own column, never under the
+   buttons. The cards inside an account are a step tighter, so an address in
+   a sub-account's row keeps more of the width and the list is shorter. */
 @media (max-width: 639px) {
-  .seed-card { padding: var(--space-3); }
-  .seed-card .seed-card { padding: var(--space-2); }
-  .wallet-row.wallet-compact { padding: var(--space-2); }
-  .compact-id { flex-basis: 100%; }
+  .seed-card { gap: var(--space-1); padding: var(--space-2); }
+  .seed-card.collapsed { padding-bottom: var(--space-2); }
+  .seed-card .seed-card { padding: var(--space-1); }
+  .seed-card .seed-card.collapsed { padding-bottom: var(--space-1); }
+  .seed-body { gap: var(--space-1); }
+  .wallet-row.wallet-compact { padding: var(--space-1) var(--space-2); }
+  .key-row-inside { gap: var(--space-1); margin-top: var(--space-1); }
+  .key-row-inside > .compact-wallet { padding-top: var(--space-1); }
+  .compact-line {
+    display: grid;
+    grid-template-columns: minmax(min-content, 1fr) auto;
+    grid-template-areas: "tags end" "addr addr";
+    gap: var(--space-1) var(--space-2);
+  }
+  .compact-id { display: contents; }
+  .compact-tags { grid-area: tags; }
+  .compact-id > .addr-full, .compact-id > .copy-addr { grid-area: addr; justify-self: start; }
+  .compact-end { grid-area: end; gap: var(--space-2); margin-left: 0; }
+  /* No chip is ever cut: where the room is short the balance breaks before
+     its unit, at the line's end, before a chip would. */
+  .compact-end { min-width: 0; }
+  .compact-end .balance { text-align: end; }
+  .compact-end > .wallet-side { flex: none; }
+  /* Details and Settings leave the line for its menu, as on a phone's sheet. */
+  .compact-end .wallet-dialog-btn { display: none; }
+  .compact-end .pane-menu-item.narrow-item { display: flex; }
+  .compact-end .wallet-send { width: var(--control-sm); min-width: var(--control-sm); padding: 0; }
+  .compact-end .wallet-send-word { display: none; }
+  .app.phone .compact-end .wallet-send { width: var(--control-lg); min-width: var(--control-lg); }
+}
+@media (max-width: 639px) and (pointer: coarse) {
+  .compact-end .wallet-send { width: var(--control-md); min-width: var(--control-md); }
 }
 /* ---------- end Wallets: one list ---------- */
 @media (max-width: 639px) {

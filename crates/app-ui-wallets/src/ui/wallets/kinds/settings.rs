@@ -1223,7 +1223,7 @@ pub(in crate::ui) fn WalletDialogButtons(wallet: WalletSummary) -> Element {
     let has_details = wallet.contract.is_some();
     rsx! {
         if has_details {
-            button { class: "icon-btn sm",
+            button { class: "icon-btn sm wallet-dialog-btn",
                 title: "Details: its addresses, members and how it is set up",
                 aria_label: "Details of {wallet.label}",
                 aria_haspopup: "dialog",
@@ -1231,7 +1231,7 @@ pub(in crate::ui) fn WalletDialogButtons(wallet: WalletSummary) -> Element {
                 Icon { glyph: Glyph::Info }
             }
         }
-        button { class: "icon-btn sm",
+        button { class: "icon-btn sm wallet-dialog-btn",
             title: settings_title(&wallet),
             aria_label: "Settings of {wallet.label}",
             aria_haspopup: "dialog",
