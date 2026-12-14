@@ -59,13 +59,51 @@ pub(in crate::ui) fn NumberItems(
     }
 }
 
+/// A sub-account's name where it is shown by itself (D31): its own name
+/// when it has one, else "Sub-account 2". Its number is the order it was
+/// made in, which says nothing once it is named, so a name stands alone.
+pub(in crate::ui) fn sub_title(index: u32, label: Option<&str>) -> String {
+    match label {
+        Some(label) => label.to_string(),
+        None => format!("Sub-account {index}"),
+    }
+}
+
+/// A sub-account's name inside a sentence: its own name, else
+/// "sub-account 2".
+pub(in crate::ui) fn sub_phrase(index: u32, label: Option<&str>) -> String {
+    match label {
+        Some(label) => label.to_string(),
+        None => format!("sub-account {index}"),
+    }
+}
+
 /// The name of number `index` of the account `account_label` in a
-/// sentence: the account's own name for 0.
-pub(in crate::ui) fn number_name(account_label: &str, index: u32) -> String {
+/// sentence: the account's own name for 0, else the sub-account's
+/// ([`sub_phrase`]) and its account's, "Payroll of Treasury".
+pub(in crate::ui) fn number_name(
+    account_label: &str,
+    index: u32,
+    sub_label: Option<&str>,
+) -> String {
     match index {
         0 => account_label.to_string(),
-        n => format!("sub-account {n} of {account_label}"),
+        n => format!("{} of {account_label}", sub_phrase(n, sub_label)),
     }
+}
+
+/// The name given to number `index` of the account `seed`, when it has one.
+pub(in crate::ui) fn sub_label_of(
+    seeds: &[SeedRecord],
+    seed: SeedId,
+    index: u32,
+) -> Option<String> {
+    seeds
+        .iter()
+        .find(|record| record.id == seed)?
+        .sub(index)?
+        .label
+        .clone()
 }
 
 /// Add the wallet of `kind` at number `index`, under [`default_label`], and
@@ -198,7 +236,10 @@ pub(in crate::ui) fn AddMenu(
     let name = if index == 0 {
         account_label.clone()
     } else {
-        format!("sub-account {index}")
+        sub_phrase(
+            index,
+            number.sub.as_ref().and_then(|sub| sub.label.as_deref()),
+        )
     };
     let label = format!("Add a key or a wallet to {name}");
 

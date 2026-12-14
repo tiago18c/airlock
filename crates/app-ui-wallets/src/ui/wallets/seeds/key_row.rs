@@ -7,7 +7,7 @@
 //! SHA-256 of its public key, in hex and in full ([`SchemeId::show_key`]):
 //! base58 would read as an address, and SOL sent to one would be lost.
 
-use super::number::{add_wallet, number_name};
+use super::number::{add_wallet, number_name, sub_label_of};
 use super::*;
 use std::rc::Rc;
 
@@ -61,10 +61,12 @@ pub(in crate::ui) fn KeyRowItem(
     /// Only the header line.
     folded: bool,
 ) -> Element {
+    let session = use_context::<Session>();
+    let sub_label = sub_label_of(&(session.wallets)().seeds, seed, index);
     let name = format!(
         "{} key of {}",
         row.scheme.label(),
-        number_name(&account_label, index)
+        number_name(&account_label, index, sub_label.as_deref())
     );
     let head = row.head().map(|(_, wallet)| wallet.clone());
     let inside = if folded { Vec::new() } else { row.inside() };
@@ -107,7 +109,7 @@ pub(in crate::ui) fn KeyRowItem(
                             },
                             RowLine::Key => rsx! {
                                 {line(vec![LineChip {
-                                    word: "Key".into(),
+                                    word: row.scheme.label().into(),
                                     title: format!("{name}: the SHA-256 of its public key. It is no address."),
                                 }], false)}
                             },
@@ -294,7 +296,8 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
         (true, None) if reading => Some("Reading what the chain has there…".to_string()),
         (true, None) => None,
     };
-    let name = number_name(&account_label, index);
+    let sub_label = sub_label_of(&(session.wallets)().seeds, seed, index);
+    let name = number_name(&account_label, index, sub_label.as_deref());
     let not_now = move |_| work.ask(None);
     let label = account_label.clone();
     let add = move |_| {

@@ -271,7 +271,7 @@ fn a_key_is_removed_only_while_no_wallet_here_is_of_it() {
 fn the_key_kind_is_named_by_its_scheme() {
     assert_eq!(SeedKind::Key.label(), "Ed25519");
     assert_eq!(SeedKind::Signer.label(), "Programmatic signer");
-    assert_eq!(SeedKind::Signer.chip(), "EPS");
+    assert_eq!(SeedKind::Signer.chip(), "EPS · Ed25519");
     assert_eq!(SeedKind::Key.chip(), "Ed25519");
     assert_eq!(
         default_label("Treasury", 0, SeedKind::Key),

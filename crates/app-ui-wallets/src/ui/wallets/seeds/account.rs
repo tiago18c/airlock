@@ -4,7 +4,7 @@
 use super::dialogs::{DefaultModal, NameModal, RemoveSeedModal};
 use super::init_ask::InitAskModal;
 use super::key_row::VectorAskModal;
-use super::number::{AddMenu, NumberItems, NumberWork};
+use super::number::{sub_phrase, sub_title, AddMenu, NumberItems, NumberWork};
 use super::other_paths::OtherPathsItem;
 use super::sub_dialogs::{AddSubModal, RemoveSubModal};
 use super::*;
@@ -194,8 +194,8 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
     }
 }
 
-/// A sub-account: a card inside its account's, headed "1 · Payroll", with
-/// its wallets inside.
+/// A sub-account: a card inside its account's, headed by its name, "Payroll",
+/// or "Sub-account 2" while it has none (D31), with its wallets inside.
 #[component]
 fn SubAccountItem(
     seed: SeedId,
@@ -215,9 +215,13 @@ fn SubAccountItem(
     let removable = session.sub_removable(seed, index);
     let keys = number.sub.as_ref().map_or(0, |sub| sub.keys.len());
     let choose_default = number.default_choices() > 1;
-    let title = match &name {
-        Some(name) => format!("{index} · {name}"),
-        None => format!("{index} · Sub-account"),
+    let title = sub_title(index, name.as_deref());
+    let phrase = sub_phrase(index, name.as_deref());
+    // What a screen reader calls the card, and its fold: "Sub-account
+    // Payroll", "Sub-account 2".
+    let spoken = match &name {
+        Some(name) => format!("Sub-account {name}"),
+        None => title.clone(),
     };
     let set_name = move |name: String| {
         let name = Some(name.as_str()).filter(|name| !name.is_empty());
@@ -260,19 +264,11 @@ fn SubAccountItem(
     let current_title = number.current_title(current);
     rsx! {
         li { class: if collapsed { "seed-sub seed-card collapsed" } else { "seed-sub seed-card" },
-            aria_label: "Sub-account {index}",
+            aria_label: "{spoken}",
             div { class: "seed-sub-head",
-                FoldButton { fold, name: format!("sub-account {index}") }
+                FoldButton { fold, name: phrase.clone() }
                 div { class: "seed-title",
-                    span { class: "seed-sub-name",
-                        span { class: "seed-num", "{index}" }
-                        span { " · " }
-                        if let Some(name) = name.clone() {
-                            span { "{name}" }
-                        } else {
-                            span { class: "muted", "Sub-account" }
-                        }
-                    }
+                    span { class: "seed-sub-name", "{title}" }
                     if let Some(title) = current_title {
                         CardCurrentChip { title }
                     }
@@ -294,7 +290,7 @@ fn SubAccountItem(
         }
         NameModal {
             open: name_open,
-            title: "Name sub-account {index}",
+            title: if name.is_some() { format!("Rename {phrase}") } else { format!("Name {phrase}") },
             current: name.unwrap_or_default(),
             may_clear: true,
             on_save: set_name,
@@ -307,8 +303,8 @@ fn SubAccountItem(
                 on_close: move |_| export_open.set(false),
             }
         }
-        RemoveSubModal { open: remove_open, seed, index, title: title.clone(), keys }
-        DefaultModal { open: default_open, seed, name: title, number }
+        RemoveSubModal { open: remove_open, seed, index, name: phrase.clone(), keys }
+        DefaultModal { open: default_open, seed, name: phrase, number }
     }
 }
 

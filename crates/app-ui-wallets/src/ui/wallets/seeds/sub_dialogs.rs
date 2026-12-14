@@ -118,8 +118,8 @@ pub(in crate::ui) fn RemoveSubModal(
     open: Signal<bool>,
     seed: SeedId,
     index: u32,
-    /// "1 · Payroll".
-    title: String,
+    /// Its name in a sentence: "Payroll", "sub-account 2".
+    name: String,
     keys: usize,
 ) -> Element {
     let session = use_context::<Session>();
@@ -153,7 +153,7 @@ pub(in crate::ui) fn RemoveSubModal(
             div { class: "modal",
                 role: "dialog",
                 aria_modal: "true",
-                aria_label: "Remove sub-account {index}",
+                aria_label: "Remove {name}",
                 onclick: move |evt| evt.stop_propagation(),
                 onkeydown: move |evt: KeyboardEvent| {
                     if evt.key() == Key::Escape {
@@ -161,13 +161,13 @@ pub(in crate::ui) fn RemoveSubModal(
                     }
                 },
                 div { class: "stack",
-                    h3 { "Remove sub-account {title}" }
+                    h3 { "Remove {name}" }
                     p { class: "lede",
                         "It has no wallets. "
                         if let Some(keys_go) = keys_go {
                             "{keys_go} "
                         }
-                        "Nothing on chain changes, and the recovery phrase makes the same keys when sub-account {index} is added again."
+                        "Nothing on chain changes, and the recovery phrase makes the same keys when it is added again."
                     }
                     if let Some(err) = error() {
                         p { class: "error", role: "alert", "{err}" }

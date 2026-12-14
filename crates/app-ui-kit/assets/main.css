@@ -4225,7 +4225,6 @@ textarea.editor-input:focus { box-shadow: none; }
 .seed-body { gap: var(--space-2); min-width: 0; }
 .seed-sub-head { min-height: 28px; font-size: var(--text-md); font-weight: var(--weight-medium); }
 .seed-sub-name { min-width: 0; overflow-wrap: break-word; }
-.seed-num { font-variant-numeric: tabular-nums; font-weight: var(--weight-semibold); }
 /* The +: a menu of the kinds not added, each with what the chain has there. */
 .seed-add-menu .pane-menu-list { min-width: 18rem; }
 .add-kind .add-kind-name { flex: none; }

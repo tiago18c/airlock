@@ -105,11 +105,12 @@ pub(in crate::ui) fn account_pick(
     })
 }
 
-/// "The account itself", "Sub-account 2 · Payroll".
+/// "The account itself", then a sub-account by its name, "Payroll", or
+/// "Sub-account 2" while it has none (D31).
 fn number_name(sub: &SubAccount) -> String {
     match (sub.index, sub.label.as_deref()) {
         (0, _) => "The account itself".into(),
-        (n, Some(label)) => format!("Sub-account {n} · {label}"),
+        (_, Some(label)) => label.to_string(),
         (n, None) => format!("Sub-account {n}"),
     }
 }
