@@ -357,6 +357,126 @@ pub async fn send_rotation(
     Ok(())
 }
 
+/// Where a Vector wallet stands for closing its account, as the chain and
+/// this device's history say.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VectorClose {
+    /// The account is there, or something is at its address: what it is,
+    /// and what the wallet's address still holds.
+    Ready(wallet_flows::vector::CloseReady),
+    /// The account is gone, and a close sent from this device landed.
+    Closed(solana_signature::Signature),
+    /// The account is not on this cluster, and no close sent from here
+    /// landed: it was never created here, or another device closed it.
+    Absent,
+}
+
+/// A close this device sent of the Vector account `account` on `cluster`
+/// that landed and succeeded: a transaction from here whose `Passthrough`
+/// signs as the account itself around the program's `Close`. Only the
+/// app's own close builds such a `Passthrough`; a site's is wrapped to sign
+/// as the wallet's address, which cannot close anything.
+pub fn closed_from_here(
+    history: &app_core::History,
+    cluster: &wallet_core::Cluster,
+    account: &Pubkey,
+) -> Option<solana_signature::Signature> {
+    use wallet_core::vector::{parse_passthrough, CLOSE_DISCRIMINATOR, PROGRAM_ID};
+
+    let closes = |wire: &[u8]| {
+        let Ok(tx) = wallet_core::decode_transaction(wire, &wallet_core::LookupTables::default())
+        else {
+            return false;
+        };
+        tx.native_instructions()
+            .iter()
+            .filter(|instruction| instruction.program_id == PROGRAM_ID)
+            .filter_map(|instruction| parse_passthrough(instruction).ok())
+            .any(|passthrough| {
+                passthrough
+                    .signers
+                    .iter()
+                    .any(|signer| !signer.system && signer.account == *account)
+                    && passthrough.instructions.iter().any(|inner| {
+                        inner.program_id == PROGRAM_ID && inner.data == [CLOSE_DISCRIMINATOR]
+                    })
+            })
+    };
+    history
+        .on(cluster)
+        // Sent from here: the screen that sent it named it.
+        .filter(|entry| entry.label.is_some())
+        .filter(|entry| entry.outcome == app_core::Outcome::Succeeded)
+        .find(|entry| entry.wire().is_some_and(closes))
+        .map(|entry| entry.signature)
+}
+
+/// Where the Vector wallet `id` stands for a close: what
+/// [`wallet_flows::vector::close_ready`] reads, or, when the account is not
+/// on the cluster, whether a close sent from here landed. A wallet of an
+/// account whose close landed has its kind noted as closed, while the
+/// vault is open.
+pub async fn vector_close_state(session: Session, id: WalletId) -> Result<VectorClose, String> {
+    use dioxus::prelude::ReadableExt;
+    use wallet_flows::vector::CloseAccount;
+
+    let route = session.route_of(id).map_err(|err| err.to_string())?;
+    let rpc = session.rpc().map_err(|err| err.to_string())?;
+    let ready = wallet_flows::vector::close_ready(rpc.as_ref(), &route)
+        .await
+        .map_err(|err| err.to_string())?;
+    if ready.state != CloseAccount::Missing {
+        return Ok(VectorClose::Ready(ready));
+    }
+    // Missing alone says nothing: an account never created is missing too.
+    let cluster = session.cluster();
+    let history = session.history.peek().clone();
+    let Some(signature) = closed_from_here(&history, &cluster, &ready.account) else {
+        return Ok(VectorClose::Absent);
+    };
+    let of_account = session
+        .wallet_summaries()
+        .iter()
+        .any(|wallet| wallet.id == id && wallet.source.is_some());
+    if of_account && session.is_unlocked() {
+        // Locked, it is noted the next time this is read with the vault open.
+        let _ = session.mark_closed(id);
+    }
+    Ok(VectorClose::Closed(signature))
+}
+
+/// The address a close of the Vector wallet `id` sends its rent to unless
+/// another is chosen: its fee payer's.
+pub fn close_receiver(session: Session, id: WalletId) -> Option<Pubkey> {
+    let (_, payer) = session.route_of(id).ok()?.fee_payer?;
+    Some(payer)
+}
+
+/// Open the transaction that closes the Vector wallet `id`'s account and
+/// sends its rent to `receiver`, paid by its fee payer. The flow refuses it
+/// unless the account can be closed and the wallet's address holds
+/// nothing. The vault has to be open: the leaf marks of an XMSS key and a
+/// Winternitz wallet's next key are read from it.
+pub async fn close_vector(session: Session, id: WalletId, receiver: Pubkey) -> Result<(), String> {
+    let route = session.route_of(id).map_err(|err| err.to_string())?;
+    if route.fee_payer.is_none() {
+        return Err("Pick a hot wallet to pay fees first.".into());
+    }
+    let keys = session.command(|core| {
+        core.with_vault_and_marks(|vault, marks| {
+            let data = wallet_core::Vault::data(vault).map_err(|err| err.to_string())?;
+            wallet_flows::vector::CloseKeys::of(&data.wallets, marks, id)
+                .map_err(|err| err.to_string())
+        })
+    })?;
+    let rpc = session.rpc().map_err(|err| err.to_string())?;
+    let made = wallet_flows::vector::close(rpc.as_ref(), &route, &keys, receiver)
+        .await
+        .map_err(|err| err.to_string())?;
+    session.open_in_sign(SignLoad::new(made.wire, TxSource::Wallets).with_note(made.note));
+    Ok(())
+}
+
 /// Open a transfer of `amount` of `asset`, in its smallest units, from
 /// wallet `id` to `to` in Sign, on a fresh blockhash. A token recipient
 /// without an account for it gets one created first.
@@ -549,5 +669,404 @@ mod tests {
                 TogetherNote::OfflineBesideProgrammatic,
             ]
         );
+    }
+}
+
+/// Closing a Vector wallet through the real session, on a window with no
+/// screen drawn, against a node written out in the test.
+#[cfg(test)]
+mod close_tests {
+    use super::*;
+    use crate::state::session::OnlineHooks;
+    use crate::state::submit::SubmitHandle;
+    use crate::state::use_session;
+    use app_core::testing::{kit, Kit};
+    use app_core::{Core, TxStatus};
+    use dioxus::dioxus_core::{NoOpMutations, ScopeId, VirtualDom};
+    use dioxus::prelude::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use wallet_core::stake::STAKE_HISTORY_ID;
+    use wallet_core::vector::{address, seed, system_pda, SchemeId, HEADER_LEN, PROGRAM_ID};
+    use wallet_core::{
+        Authority, KeypairSigner, NewSigner, Origin, RawAccount, SeedKind, SolanaRpc, WalletKind,
+        WalletSigner,
+    };
+    use wallet_flows::testing::{pk, stake_history_account, FakeRpc};
+    use wallet_flows::vector::{CloseAccount, CloseKeys};
+
+    const CLOCK: Pubkey = Pubkey::from_str_const("SysvarC1ock11111111111111111111111111111111");
+    const SYSVAR_OWNER: Pubkey =
+        Pubkey::from_str_const("Sysvar1111111111111111111111111111111111111");
+    const PHRASE: &str =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    #[derive(Clone)]
+    struct Held {
+        core: Core,
+        rpc: Arc<FakeRpc>,
+        session: Rc<Cell<Option<Session>>>,
+    }
+
+    fn app(held: Held) -> Element {
+        let core = use_hook(|| CopyValue::new(held.core.clone()));
+        let rpc = held.rpc.clone();
+        let hooks = OnlineHooks::new(
+            move || Ok(rpc.clone() as Arc<dyn SolanaRpc>),
+            || {},
+            || {},
+            || Box::pin(async { Ok(String::new()) }),
+        );
+        let session = use_session(core, hooks, SubmitHandle::none());
+        held.session.set(Some(session));
+        rsx! {}
+    }
+
+    fn clock(slot: u64) -> RawAccount {
+        let mut data = vec![0u8; 40];
+        data[..8].copy_from_slice(&slot.to_le_bytes());
+        RawAccount {
+            lamports: 1,
+            data,
+            owner: SYSVAR_OWNER,
+            executable: false,
+            rent_epoch: 0,
+        }
+    }
+
+    /// The Ed25519 account of `key`, created in slot `created`, holding
+    /// `rent`.
+    fn ed25519_account(key: &[u8], created: u64, rent: u64) -> RawAccount {
+        let mut data = vec![0u8; SchemeId::Ed25519.account_len()];
+        data[..32].copy_from_slice(&[4; 32]);
+        data[32..64].copy_from_slice(&seed(SchemeId::Ed25519, key));
+        data[64..96].copy_from_slice(SchemeId::Ed25519.verifier().as_ref());
+        data[96..104].copy_from_slice(&created.to_le_bytes());
+        data[104] = 254;
+        data[105] = 253;
+        data[HEADER_LEN..].copy_from_slice(key);
+        RawAccount {
+            lamports: rent,
+            data,
+            owner: PROGRAM_ID,
+            executable: false,
+            rent_epoch: 0,
+        }
+    }
+
+    /// A node at slot 10 with the stake history, and the account of `key`
+    /// when `created` says it was made.
+    fn node(key: &[u8], created: Option<u64>) -> FakeRpc {
+        let rpc = FakeRpc::default()
+            .with_account(CLOCK, clock(10))
+            .with_account(STAKE_HISTORY_ID, stake_history_account());
+        match created {
+            Some(slot) => rpc.with_account(account_of(key), ed25519_account(key, slot, 900)),
+            None => rpc,
+        }
+    }
+
+    fn account_of(key: &[u8]) -> Pubkey {
+        address(&PROGRAM_ID, SchemeId::Ed25519, key).unwrap()
+    }
+
+    /// A window over a vault with a hot key that pays fees, and a Vector
+    /// wallet of an Ed25519 key another device holds, paid by it.
+    struct Screen {
+        _kit: Kit,
+        dom: VirtualDom,
+        session: Session,
+        payer: Pubkey,
+        vector: WalletId,
+        key: Vec<u8>,
+    }
+
+    impl Screen {
+        async fn new(node: impl FnOnce(&[u8]) -> FakeRpc) -> Self {
+            let kit = kit();
+            kit.core.create_vault("pw").unwrap();
+            let fees = WalletRecord::from_keypair_seed("Fees", [7; 32]);
+            let payer = fees.address().unwrap();
+            let signers = vec![NewSigner {
+                pubkey: payer,
+                label: "Fees".into(),
+                origin: Origin::Imported,
+                wallet: fees.clone(),
+            }];
+            kit.core
+                .enroll(
+                    "add_signers",
+                    |data| data.add_signers(&signers),
+                    |book, _| wallet_core::name_signers(book, &signers),
+                )
+                .unwrap();
+            let key = KeypairSigner::new_random().pubkey().to_bytes().to_vec();
+            let mut wallet = WalletRecord::vector(
+                "Vector",
+                SchemeId::Ed25519,
+                PROGRAM_ID,
+                key.clone(),
+                Authority::Outside,
+            );
+            wallet.kind.set_fee_payer(Some(fees.id));
+            let vector = wallet.id;
+            let held = Rc::new(Cell::new(None));
+            let mut dom = VirtualDom::new_with_props(
+                app,
+                Held {
+                    core: kit.core.clone(),
+                    rpc: Arc::new(node(&key)),
+                    session: held.clone(),
+                },
+            );
+            dom.rebuild_in_place();
+            let session = held.get().unwrap();
+            dom.in_scope(ScopeId::ROOT, || session.add_contract_wallet(wallet))
+                .unwrap();
+            Self {
+                _kit: kit,
+                dom,
+                session,
+                payer,
+                vector,
+                key,
+            }
+        }
+
+        fn act<R>(&self, then: impl FnOnce(Session) -> R) -> R {
+            self.dom.in_scope(ScopeId::ROOT, || then(self.session))
+        }
+
+        /// Run `fut`, made with the session, inside the window until it ends.
+        async fn run<F>(&mut self, fut: impl FnOnce(Session) -> F) -> F::Output
+        where
+            F: std::future::Future + 'static,
+            F::Output: 'static,
+        {
+            let out = Rc::new(std::cell::RefCell::new(None));
+            let put = out.clone();
+            let fut = fut(self.session);
+            self.dom.in_scope(ScopeId::ROOT, || {
+                spawn(async move {
+                    let done = fut.await;
+                    *put.borrow_mut() = Some(done);
+                })
+            });
+            for _ in 0..200 {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(10),
+                    self.dom.wait_for_work(),
+                )
+                .await;
+                self.dom.render_immediate(&mut NoOpMutations);
+                if let Some(done) = out.borrow_mut().take() {
+                    return done;
+                }
+            }
+            panic!("it did not end");
+        }
+
+        fn on_sign(&self) -> Option<Vec<u8>> {
+            self.act(|session| session.forms.sign.wire.peek().clone())
+        }
+
+        /// Note in this device's history that `wire` was sent from here and
+        /// landed as `signature`.
+        fn sent_and_landed(&self, signature: solana_signature::Signature, wire: &[u8]) {
+            self.act(|session| {
+                let cluster = session.cluster();
+                session.history_deferred("test", |history| {
+                    history.record_sent(signature, &cluster, wire, Vec::new(), "Sign", 1);
+                    history.set_status(&signature, &TxStatus::Confirmed { slot: 11 })
+                });
+            });
+        }
+    }
+
+    /// The close of `key`'s account to `receiver`, as the flow builds it on
+    /// a node where the account is open.
+    async fn close_wire(
+        route: &wallet_core::SigningRoute,
+        key: &[u8],
+        receiver: Pubkey,
+    ) -> Vec<u8> {
+        let keys = CloseKeys {
+            key: key.to_vec(),
+            ..CloseKeys::default()
+        };
+        wallet_flows::vector::close(&node(key, Some(3)), route, &keys, receiver)
+            .await
+            .unwrap()
+            .wire
+    }
+
+    #[tokio::test]
+    async fn a_wallet_that_still_holds_sol_is_offered_no_close_and_the_flow_refuses_one() {
+        let mut screen = Screen::new(|key| {
+            let address = system_pda(&account_of(key));
+            node(key, Some(3)).with_account(
+                address,
+                RawAccount {
+                    lamports: 5_000,
+                    data: Vec::new(),
+                    owner: wallet_core::SYSTEM_PROGRAM_ID,
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+        })
+        .await;
+        let id = screen.vector;
+        let state = screen
+            .run(move |session| vector_close_state(session, id))
+            .await
+            .unwrap();
+        let VectorClose::Ready(ready) = state else {
+            panic!("the account is open: {state:?}");
+        };
+        assert_eq!(ready.state, CloseAccount::Open { rent: 900 });
+        assert_eq!(ready.lamports, 5_000);
+        assert!(ready.refusal().unwrap().contains("Move everything out"));
+
+        let payer = screen.payer;
+        let refused = screen
+            .run(move |session| close_vector(session, id, payer))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("still holds"), "{refused}");
+        assert_eq!(screen.on_sign(), None);
+    }
+
+    #[tokio::test]
+    async fn an_emptied_wallet_closes_to_its_fee_payer_on_the_sign_screen() {
+        let mut screen = Screen::new(|key| node(key, Some(3))).await;
+        let id = screen.vector;
+        let state = screen
+            .run(move |session| vector_close_state(session, id))
+            .await
+            .unwrap();
+        let VectorClose::Ready(ready) = state else {
+            panic!("the account is open: {state:?}");
+        };
+        assert!(ready.is_empty());
+        assert_eq!(ready.refusal(), None);
+        // The rent goes to the fee payer unless another is chosen.
+        let receiver = screen.act(|session| close_receiver(session, id));
+        assert_eq!(receiver, Some(screen.payer));
+
+        // Not to the wallet's own address, in the flow's words.
+        let own = ready.address;
+        let refused = screen
+            .run(move |session| close_vector(session, id, own))
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("cannot go to the wallet's own address"),
+            "{refused}"
+        );
+        assert_eq!(screen.on_sign(), None);
+
+        let payer = screen.payer;
+        screen
+            .run(move |session| close_vector(session, id, payer))
+            .await
+            .unwrap();
+        let wire = screen.on_sign().expect("the close is on the Sign screen");
+        let tx = wallet_core::decode_v1_transaction(&wire).unwrap();
+        assert_eq!(tx.fee_payer(), Some(screen.payer));
+        assert!(wallet_core::relay::vector_accounts(&tx).contains(&account_of(&screen.key)));
+    }
+
+    #[tokio::test]
+    async fn an_account_never_created_is_absent_and_not_closed() {
+        let mut screen = Screen::new(|key| node(key, None)).await;
+        let id = screen.vector;
+        // Something else sent from here that landed is no close.
+        let other = wallet_flows::testing::legacy_transfer(screen.payer, pk(9));
+        screen.sent_and_landed(solana_signature::Signature::from([1; 64]), &other);
+        let state = screen
+            .run(move |session| vector_close_state(session, id))
+            .await
+            .unwrap();
+        assert_eq!(state, VectorClose::Absent);
+    }
+
+    #[tokio::test]
+    async fn a_close_sent_from_here_that_landed_makes_the_missing_account_closed() {
+        let mut screen = Screen::new(|key| node(key, None)).await;
+        let id = screen.vector;
+        let route = screen.act(|session| session.route_of(id)).unwrap();
+        let wire = close_wire(&route, &screen.key, pk(9)).await;
+        let signature = solana_signature::Signature::from([2; 64]);
+
+        // Sent, and not landed yet: the account is only missing.
+        screen.act(|session| {
+            let cluster = session.cluster();
+            session.history_deferred("test", |history| {
+                history.record_sent(signature, &cluster, &wire, Vec::new(), "Sign", 1);
+                true
+            });
+        });
+        let state = screen
+            .run(move |session| vector_close_state(session, id))
+            .await
+            .unwrap();
+        assert_eq!(state, VectorClose::Absent);
+
+        screen.sent_and_landed(signature, &wire);
+        let state = screen
+            .run(move |session| vector_close_state(session, id))
+            .await
+            .unwrap();
+        assert_eq!(state, VectorClose::Closed(signature));
+    }
+
+    #[tokio::test]
+    async fn a_closed_wallet_of_an_account_is_noted_closed_at_its_number() {
+        let mut screen = Screen::new(|_| FakeRpc::default().with_account(CLOCK, clock(10))).await;
+        let seed = screen
+            .act(|session| session.add_seed("Treasury", PHRASE, "", true))
+            .unwrap()
+            .id;
+        let kind = SeedKind::Vector {
+            scheme: SchemeId::Ed25519,
+        };
+        let added = screen
+            .run(move |session| async move {
+                session.open_kind(seed, 0, kind, "Treasury · Vector").await
+            })
+            .await
+            .unwrap();
+        let id = *added.last().unwrap();
+        let key = screen.act(|session| {
+            session
+                .wallet_summaries()
+                .into_iter()
+                .find(|wallet| wallet.id == id)
+                .and_then(|wallet| wallet.contract)
+                .as_ref()
+                .and_then(WalletKind::vector_settings)
+                .map(|settings| settings.key.to_vec())
+                .unwrap()
+        });
+        let mut route = screen.act(|session| session.route_of(id)).unwrap();
+        route.fee_payer.get_or_insert((screen.vector, screen.payer));
+        let wire = close_wire(&route, &key, pk(9)).await;
+        let signature = solana_signature::Signature::from([3; 64]);
+        screen.sent_and_landed(signature, &wire);
+
+        let state = screen
+            .run(move |session| vector_close_state(session, id))
+            .await
+            .unwrap();
+        assert_eq!(state, VectorClose::Closed(signature));
+        let closed = screen.act(|session| {
+            (session.wallets)().seeds[0]
+                .sub(0)
+                .map(|open| open.closed.clone())
+                .unwrap_or_default()
+        });
+        assert_eq!(closed, vec![kind]);
     }
 }
