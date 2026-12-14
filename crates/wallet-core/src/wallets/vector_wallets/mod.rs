@@ -4,11 +4,14 @@
 //!
 //! The protocol itself, which needs no wallet, is [`super::vector`].
 
+mod arrival;
 mod held;
 mod leaves;
 mod rotate;
 mod rotation;
 
+#[cfg(test)]
+mod arrival_tests;
 #[cfg(test)]
 mod held_tests;
 #[cfg(test)]
@@ -20,6 +23,9 @@ mod rotate_tests;
 #[cfg(test)]
 mod rotation_tests;
 
+pub use arrival::{
+    decide_xmss_arrival, xmss_account, xmss_arrival, XmssArrival, XmssChain, XmssFacts, XmssUse,
+};
 pub use held::{held_vector_accounts, local_vector_keys};
 pub use leaves::{
     install_landed_rotations, keys_to_sign_with, local_leaf_floor, recovery_attempts_left, reserve,

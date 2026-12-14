@@ -7,6 +7,7 @@ use super::key_row::VectorAskModal;
 use super::number::{sub_phrase, sub_title, AddMenu, NumberItems, NumberWork};
 use super::other_paths::OtherPathsItem;
 use super::sub_dialogs::{AddSubModal, RemoveSubModal};
+use super::xmss_ask::XmssAskModal;
 use super::*;
 use crate::ui::wallets::kinds::SeedKeysExportModal;
 
@@ -45,6 +46,8 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
     let asked = (work.asked)().filter(|ask| ask.seed == seed);
     // One dialog at a time: a setup asked about waits for the key's dialog.
     let init = (work.init)().filter(|ask| ask.seed == seed && asked.is_none());
+    // Asked before its wallet is added, so never while another is open.
+    let xmss = (work.xmss)().filter(|ask| ask.seed == seed);
     let error = (work.errors)().get(&(seed, u32::MAX)).cloned();
     let choose_default = own.as_ref().is_some_and(|own| own.default_choices() > 1);
 
@@ -179,6 +182,9 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
         }
         if let Some(ask) = init {
             InitAskModal { key: "{ask.wallet}", ask }
+        }
+        if let Some(ask) = xmss {
+            XmssAskModal { ask }
         }
         if export_open() {
             SeedKeysExportModal {

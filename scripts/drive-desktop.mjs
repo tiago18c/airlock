@@ -91,16 +91,19 @@
 // (`init-ask-review.png`), where nothing is signed. It only reads the
 // cluster: nothing is funded.
 //
-// `xmss-restored` types in an account of the public test phrase, so that its
-// XMSS wallet comes in restored, adds that wallet, and shoots its Settings
-// before its account exists (`xmss-restored-uninitialized.png`). With
+// `xmss-restored` types in an account of the public test phrase, adds its
+// XMSS wallet, shoots the question whether a copy of its words ever signed
+// (`xmss-restored-ask.png`) and answers Yes, or not sure, so that it comes in
+// restored, and shoots its Settings before its account exists
+// (`xmss-restored-uninitialized.png`). With
 // DRIVE_RPC (a validator that runs `vector.so`, `vector_ed25519.so` and
 // `vector_xmss.so`), it initializes it, shoots its line and Settings, presses
 // Rotate key with nothing scanned and shoots the rotation on Review and Sign,
 // or the error a build that cannot rotate it there gives, and fails then.
 // It sends the rotation, shoots the line and Settings once it landed, and
-// fails unless the wallet's key then signs a send that lands
-// (`xmss-restored-*.png`).
+// fails unless the wallet's key then signs a send that lands. Last it types
+// in an account of PHRASE_2, answers No, never for its XMSS wallet, and shoots
+// its line and Settings, which must not say restored (`xmss-restored-*.png`).
 //
 // For before and after screenshots, build `main`, run this into one folder,
 // then build the branch and run it into another. With DRIVE_REVIEW=1 each
@@ -3314,6 +3317,15 @@ const RESTORED = {
   // What a restored wallet's key refuses to sign until it has rotated.
   refused: "restored from its recovery phrase",
   moved: "The account moved to its next key", // the note once the row installs it
+  // The question asked before an account's XMSS wallet is added, when a
+  // copy of its words may have signed and the chain shows no use, and its
+  // answers: restored, and fresh.
+  ask: ".modal.xmss-ask",
+  yes: "Yes, or not sure",
+  no: "No, never",
+  // A second account typed in (the BIP-39 test vector PHRASE_2), whose XMSS
+  // wallet is answered No, never.
+  fresh: "Drive fresh",
 };
 
 const xmssRestoredScreen = async () => {
@@ -3347,9 +3359,9 @@ const xmssRestoredScreen = async () => {
     }
     return 'ok';
   `));
-  // An account of the public test phrase, typed in: its words were not
-  // made here, so its XMSS wallet comes in restored.
-  const keyAddress = await run(`
+  /** Add the account `label` of `phrase` on Add wallet, as typed-in words.
+   * Answers its Key's address. */
+  const addAccount = (label, phrase) => run(`
     const t = ${JSON.stringify(WALLETS)};
     const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
     ${nav(VECTOR.walletsNav)}.click();
@@ -3361,8 +3373,8 @@ const xmssRestoredScreen = async () => {
     await w(300);
     button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
     if (!await until(() => first(t.phrase, dialog)?.querySelector('textarea'))) return 'no ' + t.phrase + ' field';
-    type(first(t.label, dialog).querySelector('input'), ${JSON.stringify(ACCOUNT)});
-    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    type(first(t.label, dialog).querySelector('input'), ${JSON.stringify("@LABEL@")});
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify("@PHRASE@")});
     const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 1 && b; });
     if (!boxes) return 'no derived accounts';
     if (!boxes[0].checked) boxes[0].click();
@@ -3372,17 +3384,15 @@ const xmssRestoredScreen = async () => {
     if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
     await w(1000);
     return key;
-  `);
-  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(keyAddress ?? "")) await must("account", keyAddress);
-  // Its Key pays for the XMSS wallet.
-  if (rpcUrl && !(await airdrop(keyAddress, 5))) await must("airdrop", `none from ${rpcUrl}`);
-  if (rpcUrl && !(await airdrop(b58encode(payer), 5))) await must("airdrop", `none from ${rpcUrl}`);
-  // Its XMSS key, then its Vector wallet from the dialog that asks; Not now
-  // to setting it up, which is done from its Settings below.
-  await must("add the XMSS wallet", await run(`
+  `.replace(JSON.stringify("@LABEL@"), JSON.stringify(label)).replace(JSON.stringify("@PHRASE@"), JSON.stringify(phrase)));
+  /** Add the XMSS wallet of the account `label` from its +: its key first,
+   * then its Vector wallet from the dialog that asks. Answers 'asked' when
+   * the question before it is added is open, 'ok' once it is added. */
+  const addXmss = (label) => run(`
     const t = ${JSON.stringify(WALLETS)};
-    const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify(ACCOUNT)}));
-    if (!account()) return 'no account';
+    const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify("@LABEL@")}));
+    ${nav(VECTOR.walletsNav)}.click();
+    if (!await until(() => account())) return 'no account';
     const item = async (text) => {
       account().querySelector(t.accountHead + ' ' + t.plus)?.click();
       const found = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === text));
@@ -3400,13 +3410,47 @@ const xmssRestoredScreen = async () => {
       if (!ask) return 'no dialog after the key';
       button(t.addVector, ask).click();
     }
-    const added = await until(() => [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? '').endsWith(${JSON.stringify(RESTORED.kind)})), 60000);
-    if (!added) return 'not added: ' + (account().querySelector('.error')?.innerText ?? buttons());
+    const added = () => [...document.querySelectorAll('button')].find((b) => { const l = b.getAttribute('aria-label') ?? ''; return l.startsWith('Settings of ' + ${JSON.stringify("@LABEL@")}) && l.endsWith(${JSON.stringify(RESTORED.kind)}); });
+    const outcome = await until(() => document.querySelector(${JSON.stringify(RESTORED.ask)}) ? 'asked' : added() ? 'ok' : null, 60000);
+    if (!outcome) return 'not added: ' + (account().querySelector('.error')?.innerText ?? buttons());
+    if (outcome === 'ok') { await notNowInit(); await w(1000); }
+    return outcome;
+  `.replaceAll(JSON.stringify("@LABEL@"), JSON.stringify(label)));
+  /** Answer the open question `answer`, and wait for the wallet of the
+   * account `label`. */
+  const answerXmss = (label, answer) => run(`
+    const ask = document.querySelector(${JSON.stringify(RESTORED.ask)});
+    if (!ask) return 'no question';
+    button(${JSON.stringify("@ANSWER@")}, ask).click();
+    const added = await until(() => [...document.querySelectorAll('button')].find((b) => { const l = b.getAttribute('aria-label') ?? ''; return l.startsWith('Settings of ' + ${JSON.stringify("@LABEL@")}) && l.endsWith(${JSON.stringify(RESTORED.kind)}); }), 60000);
+    if (!added) return 'not added: ' + buttons();
     await notNowInit();
     await w(1000);
     return 'ok';
-  `));
-  const label = await run(`return [...document.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? '').find((l) => l.startsWith('Settings of ') && l.endsWith(${JSON.stringify(RESTORED.kind)}))?.slice('Settings of '.length) ?? null;`);
+  `.replaceAll(JSON.stringify("@LABEL@"), JSON.stringify(label)).replace(JSON.stringify("@ANSWER@"), JSON.stringify(answer)));
+
+  // An account of the public test phrase, typed in: its words were not
+  // made here, so a copy may have signed with its XMSS key.
+  const keyAddress = await addAccount(ACCOUNT, PHRASE);
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(keyAddress ?? "")) await must("account", keyAddress);
+  // Its Key pays for the XMSS wallet.
+  if (rpcUrl && !(await airdrop(keyAddress, 5))) await must("airdrop", `none from ${rpcUrl}`);
+  if (rpcUrl && !(await airdrop(b58encode(payer), 5))) await must("airdrop", `none from ${rpcUrl}`);
+  // Its XMSS key, then its Vector wallet from the dialog that asks. The
+  // chain shows no use of a key never initialized, so the app asks whether
+  // a copy signed (a build before that adds it restored, unasked): Yes, or
+  // not sure. Not now to setting it up, which is done from its Settings.
+  const asked = await addXmss(ACCOUNT);
+  if (asked === "asked") {
+    await sleep(800);
+    await shotPage(join(out, `${name}-ask.png`));
+    console.log(`${name}: asked: ${await run(`return document.querySelector(${JSON.stringify(RESTORED.ask)})?.innerText.replace(/\\s+/g, ' ') ?? '';`)}`);
+    await must("answer yes", await answerXmss(ACCOUNT, RESTORED.yes));
+  } else {
+    await must("add the XMSS wallet", asked);
+    console.log(`${name}: not asked: this build adds it restored by the rule`);
+  }
+  const label = await run(`return [...document.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? '').find((l) => l.startsWith('Settings of ' + ${JSON.stringify(ACCOUNT)}) && l.endsWith(${JSON.stringify(RESTORED.kind)}))?.slice('Settings of '.length) ?? null;`);
   if (!label) await must("label", "no Settings of the XMSS wallet");
   /** Open the Settings of the XMSS wallet, once the chain is read. */
   const openSettings = () => run(`
@@ -3453,12 +3497,54 @@ const xmssRestoredScreen = async () => {
   };
   const readDialog = () => run(`return document.querySelector('.wallet-dialog')?.innerText.replace(/\\s+/g, ' ') ?? 'no dialog';`);
 
+  /** The other answer: an account of PHRASE_2 typed in, its XMSS wallet
+   * answered No, never. Its line and Settings have no restored note. */
+  const freshAnswer = async () => {
+    await must("fresh account", (await addAccount(RESTORED.fresh, PHRASE_2)) ? "ok" : "no account");
+    const outcome = await addXmss(RESTORED.fresh);
+    if (outcome !== "asked") {
+      await must("add the fresh XMSS wallet", outcome);
+      console.log(`${name}: not asked for ${RESTORED.fresh}: this build adds it restored by the rule`);
+    } else {
+      await must("answer no", await answerXmss(RESTORED.fresh, RESTORED.no));
+    }
+    const fresh = await run(`return [...document.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? '').find((l) => l.startsWith('Settings of ' + ${JSON.stringify(RESTORED.fresh)}) && l.endsWith(${JSON.stringify(RESTORED.kind)}))?.slice('Settings of '.length) ?? null;`);
+    if (!fresh) await must("fresh label", "no Settings of its XMSS wallet");
+    await must("fresh line", await run(`
+      ${nav(VECTOR.walletsNav)}.click();
+      const gear = await until(() => [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Settings of ' + ${JSON.stringify(fresh)} && visible(b)), 30000);
+      if (!gear) return 'no line';
+      await w(2500);
+      let line = gear;
+      while (line && !line.matches('li, .wallet-line, .wallet-row')) line = line.parentElement;
+      (line ?? gear).scrollIntoView({ block: 'start' });
+      await w(500);
+      return 'ok';
+    `));
+    await shotPage(join(out, `${name}-fresh-row.png`));
+    await must("fresh settings", await run(`
+      const gear = [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Settings of ' + ${JSON.stringify(fresh)} && visible(b));
+      gear.click();
+      const d = await until(() => document.querySelector('.wallet-dialog'));
+      if (!d) return 'no dialog';
+      await until(() => !d.innerText.includes('Reading the account'), 30000);
+      await w(1500);
+      return 'ok';
+    `));
+    const text = await readDialog();
+    await shotPage(join(out, `${name}-fresh-settings.png`));
+    await closeSettings();
+    if (outcome === "asked" && text.includes(RESTORED.note)) await must("fresh", `answered ${RESTORED.no}, it says restored`);
+    console.log(`${name}: ${RESTORED.fresh}: ${text.includes(RESTORED.note) ? "restored" : "fresh"}`);
+  };
+
   await must("settings", await openSettings());
   await shotAt(`${name}-uninitialized`, RESTORED.note);
   console.log(`${name}: before Initialize: ${(await readDialog()).match(/Restored from[^.]*\.[^.]*\.[^.]*\./)?.[0] ?? "no restored note"}`);
   if (!rpcUrl) {
     await closeSettings();
-    console.log(`${name}: ${name}-uninitialized.png (no DRIVE_RPC: the account is not created)`);
+    await freshAnswer();
+    console.log(`${name}: ${name}-ask, ${name}-uninitialized, ${name}-fresh-row, ${name}-fresh-settings (no DRIVE_RPC: the account is not created)`);
     return;
   }
   /** Sign the transaction on Sign with this device's keys, submit it, and
@@ -3567,7 +3653,8 @@ const xmssRestoredScreen = async () => {
   `));
   await must("the wallet signs", await signAndSubmit());
   console.log(`${name}: ${label} signed a send that landed, with its next key`);
-  console.log(`${name}: ${name}-uninitialized, ${name}-row, ${name}-settings, ${name}-rotate, ${name}-row-landed, ${name}-landed`);
+  await freshAnswer();
+  console.log(`${name}: ${name}-ask, ${name}-uninitialized, ${name}-row, ${name}-settings, ${name}-rotate, ${name}-row-landed, ${name}-landed, ${name}-fresh-row, ${name}-fresh-settings`);
 };
 
 if (!signing.length) {

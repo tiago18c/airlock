@@ -16,8 +16,8 @@ use wallet_core::token_plan::Held;
 use wallet_core::vector::{
     account_state, address, initialize_from_of, local_leaf_floor, moved, must_rotate,
     rotation as build_rotation, rotation_message, system_pda, unfinished_at, verify, xmss_next_key,
-    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, HEADER_LEN,
-    HEAD_LEN, PROGRAM_ID,
+    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, XmssChain,
+    HEADER_LEN, HEAD_LEN, PROGRAM_ID,
 };
 use wallet_core::{
     compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
@@ -256,6 +256,35 @@ pub async fn read_account_state(
             "What is at this wallet's address is not an account it can use, and Initialize cannot make it one: {why}"
         ))),
     }
+}
+
+/// What the chain says of the XMSS account of an account's number whose
+/// first key is `first_key`, before its wallet is added
+/// (`wallet_core::vector::xmss_arrival`), and the account's state when it
+/// is there, which the wallet takes once added
+/// (`wallet_core::vector::adopt_account_state`): the key it holds, which a
+/// wallet made from the account's seed finds among its keys, and where its
+/// nonce and leaves are. Read as the Wallets list reads it. A node that does
+/// not answer is [`FlowError::Rpc`]: the caller says the chain was not
+/// checked.
+pub async fn read_xmss_chain(
+    rpc: &dyn SolanaRpc,
+    first_key: &[u8],
+) -> Result<(XmssChain, Option<AccountState>), FlowError> {
+    let account = address(&PROGRAM_ID, SchemeId::Xmss, first_key).map_err(FlowError::refused)?;
+    let read = read_wallet_accounts(rpc, &[(account, SchemeId::Xmss, first_key.to_vec())])
+        .await?
+        .into_iter()
+        .next();
+    let chain = XmssChain::of(
+        Some(read.as_ref().unwrap_or(&WalletAccount::Absent)),
+        first_key,
+    );
+    let state = match &read {
+        Some(WalletAccount::Ready(found)) => Some(account_state(&account, found, first_key)),
+        _ => None,
+    };
+    Ok((chain, state))
 }
 
 /// What creating an account of a scheme costs its payer, in lamports, as the

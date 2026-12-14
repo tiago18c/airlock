@@ -37,6 +37,7 @@ pub(in crate::ui) mod key_row;
 mod number;
 mod other_paths;
 mod sub_dialogs;
+mod xmss_ask;
 
 pub(in crate::ui) use other_paths::OtherPaths;
 
@@ -47,9 +48,12 @@ mod tests;
 
 #[cfg(test)]
 mod init_ask_tests;
+#[cfg(test)]
+mod xmss_ask_tests;
 
 pub(in crate::ui) use init_ask::InitAsk;
 pub(in crate::ui) use number::number_name;
+pub(in crate::ui) use xmss_ask::{XmssAsk, XmssQuestionModal};
 
 /// What holds an entry of the list, as its chip names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1023,6 +1027,9 @@ pub(in crate::ui) struct SeedWork {
     /// A signer or Vector wallet just added, whose setup on chain is asked
     /// about (D30). A newer one takes the place of one still open.
     pub init: Signal<Option<InitAsk>>,
+    /// An XMSS wallet about to be added, whose words may have signed
+    /// elsewhere: the person is asked first.
+    pub xmss: Signal<Option<XmssAsk>>,
 }
 
 /// What is under way at a number.
@@ -1054,6 +1061,7 @@ impl SeedWork {
         let errors = use_signal(HashMap::new);
         let asked = use_signal(|| None);
         let init = use_signal(|| None);
+        let xmss = use_signal(|| None);
         use_context_provider(|| SeedWork {
             statuses,
             reading,
@@ -1061,6 +1069,7 @@ impl SeedWork {
             errors,
             asked,
             init,
+            xmss,
         })
     }
 
@@ -1123,6 +1132,15 @@ impl SeedWork {
     pub(in crate::ui) fn ask(self, ask: Option<KeyAsk>) {
         let mut asked = self.asked;
         if let Ok(mut now) = asked.try_write() {
+            *now = ask;
+        };
+    }
+
+    /// Ask whether an XMSS wallet's key signed elsewhere before it is
+    /// added, or stop asking.
+    pub(in crate::ui) fn ask_xmss(self, ask: Option<XmssAsk>) {
+        let mut xmss = self.xmss;
+        if let Ok(mut now) = xmss.try_write() {
             *now = ask;
         };
     }

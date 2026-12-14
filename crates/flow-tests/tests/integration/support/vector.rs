@@ -17,10 +17,24 @@ use wallet_core::vector::{
 };
 use wallet_core::{
     apply_local_signatures, decode_v1_transaction, Authority, Instruction, KeypairSigner,
-    MemoryStore, SecretBytes, Vault, WalletId, WalletRecord, WalletSigner,
+    MemoryStore, SecretBytes, SeedId, SeedRecord, Vault, WalletId, WalletRecord, WalletSigner,
 };
 use wallet_flows::compile::compile_fresh;
 use wallet_flows::sign::{sign_with, Signed, VectorSigning};
+
+/// Copy the desk's wallets and accounts into `vault`, as the app's vault
+/// holds them, before a press.
+fn put_in(vault: &mut Vault<MemoryStore>, wallets: &[WalletRecord], seeds: &[SeedRecord]) {
+    let data = vault.data_mut().unwrap();
+    data.wallets = wallets.to_vec();
+    data.seeds = seeds.to_vec();
+}
+
+/// What a press left in `vault`.
+fn take_out(vault: &Vault<MemoryStore>) -> (Vec<WalletRecord>, Vec<SeedRecord>) {
+    let data = vault.data().unwrap();
+    (data.wallets.clone(), data.seeds.clone())
+}
 
 pub fn run<T>(flow: impl Future<Output = T>) -> T {
     pollster::block_on(flow)
@@ -52,6 +66,9 @@ pub struct Desk {
     pub payer: KeypairSigner,
     pub wallets: Vec<WalletRecord>,
     pub xmss_retries: XmssRetryCache,
+    /// The accounts of the vault: recovery phrases kept once, whose wallets
+    /// are among `wallets`.
+    pub seeds: Vec<SeedRecord>,
     /// What the app's hash-based keys have signed, outside the vault.
     pub leaf_marks: LeafMarks<MemoryStore>,
     /// A vault the wallets are copied into for each press of Sign, so leaves
@@ -69,6 +86,7 @@ impl Desk {
             node: Node(Mutex::new(chain)),
             payer,
             wallets: vec![fees],
+            seeds: Vec::new(),
             xmss_retries: XmssRetryCache::default(),
             leaf_marks: LeafMarks::open(MemoryStore::new()),
             vault: None,
@@ -197,6 +215,119 @@ impl Desk {
         }
     }
 
+    /// An account of `phrase`, as Add wallet keeps one: its words made on
+    /// this device when `made_here`, typed in otherwise.
+    pub fn add_account(&mut self, label: &str, phrase: &str, made_here: bool) -> SeedId {
+        let seed = wallet_core::Bip39Seed::from_phrase(phrase, "").unwrap();
+        let vault = self.vault.get_or_insert_with(|| {
+            let mut vault = Vault::new(MemoryStore::new());
+            vault.create("desk").unwrap();
+            vault
+        });
+        put_in(vault, &self.wallets, &self.seeds);
+        let id = vault
+            .data_mut()
+            .unwrap()
+            .add_seed(label, &seed, made_here)
+            .unwrap();
+        (self.wallets, self.seeds) = take_out(vault);
+        id
+    }
+
+    /// This device is lost, and its account with it: another device has
+    /// never signed for `seed`, nor kept its wallets. They are gone here,
+    /// with every mark.
+    pub fn lose_account(&mut self, seed: SeedId) {
+        self.wallets.retain(|wallet| {
+            wallet
+                .source
+                .as_ref()
+                .is_none_or(|source| source.seed != seed)
+        });
+        self.seeds.retain(|record| record.id != seed);
+        self.leaf_marks = LeafMarks::open(MemoryStore::new());
+        self.xmss_retries = XmssRetryCache::default();
+    }
+
+    /// Add number `sub`'s XMSS wallet of the account `seed` as the
+    /// account's + does: the chain is read (`read_xmss_chain`), how it comes
+    /// in decided (`xmss_arrival`), the wallet added fresh or restored
+    /// (`open_kind_as`), with `answer` when the person is asked (a question
+    /// with no answer given fails the test), and the account's state taken
+    /// (`adopt_account_state`). The desk's hot wallet pays its fees.
+    pub fn add_account_xmss(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        answer: Option<bool>,
+    ) -> (wallet_core::vector::XmssArrival, WalletId) {
+        use wallet_core::vector::XmssArrival;
+        let vault = self.vault.get_or_insert_with(|| {
+            let mut vault = Vault::new(MemoryStore::new());
+            vault.create("desk").unwrap();
+            vault
+        });
+        put_in(vault, &self.wallets, &self.seeds);
+        let first_key = vault.data().unwrap().xmss_first_key(seed, sub).unwrap();
+        let (chain, state) = run(wallet_flows::vector::read_xmss_chain(
+            &self.node, &first_key,
+        ))
+        .unwrap();
+        let arrival = wallet_core::vector::xmss_arrival(
+            vault.data().unwrap(),
+            &self.leaf_marks,
+            seed,
+            sub,
+            &first_key,
+            &chain,
+        )
+        .unwrap();
+        let restored = match arrival {
+            XmssArrival::Fresh => false,
+            XmssArrival::Restored(_) => true,
+            XmssArrival::Ask { .. } => answer.unwrap_or_else(|| panic!("asked: {arrival:?}")),
+        };
+        let kind = wallet_core::SeedKind::Vector {
+            scheme: SchemeId::Xmss,
+        };
+        let payer = self.wallets[0].id;
+        let data = vault.data_mut().unwrap();
+        let added = data
+            .open_kind_as(seed, sub, kind, "Account · XMSS", Some(restored))
+            .unwrap();
+        let wallet = *added.last().unwrap();
+        data.wallets
+            .iter_mut()
+            .find(|record| record.id == wallet)
+            .unwrap()
+            .kind
+            .set_fee_payer(Some(payer));
+        if let Some(state) = state {
+            wallet_core::vector::adopt_account_state(vault, &mut self.leaf_marks, &state).unwrap();
+        }
+        (self.wallets, self.seeds) = take_out(vault);
+        (arrival, wallet)
+    }
+
+    /// Create the account of the XMSS wallet `wallet` with the key it holds
+    /// now, paid by the desk's hot wallet, and fund its address with one SOL.
+    pub fn initialize_xmss(&self, wallet: WalletId) -> HeldAccount {
+        let key = self
+            .wallets
+            .iter()
+            .find(|w| w.id == wallet)
+            .and_then(|w| w.kind.vector_settings())
+            .unwrap()
+            .key
+            .to_vec();
+        let (account, address) = self.init_vector(SchemeId::Xmss, &key);
+        HeldAccount {
+            address,
+            account,
+            wallet,
+        }
+    }
+
     /// This device is lost: `wallet` is typed in again from `phrase` on a
     /// device that has never signed for it.
     pub fn restore_from_phrase(&mut self, wallet: WalletId, phrase: &str) {
@@ -258,10 +389,10 @@ impl Desk {
             vault.create("desk").unwrap();
             vault
         });
-        vault.data_mut().unwrap().wallets = self.wallets.clone();
+        put_in(vault, &self.wallets, &self.seeds);
         let adopted = wallet_core::vector::adopt_account_state(vault, &mut self.leaf_marks, &state)
             .map_err(|err| err.to_string());
-        self.wallets = vault.data().unwrap().wallets.clone();
+        (self.wallets, self.seeds) = take_out(vault);
         adopted
     }
 
@@ -387,7 +518,7 @@ impl Desk {
             vault.create("desk").unwrap();
             vault
         });
-        vault.data_mut().unwrap().wallets = self.wallets.clone();
+        put_in(vault, &self.wallets, &self.seeds);
         let keys = keys_to_sign_with(
             vault,
             &mut self.leaf_marks,
@@ -398,7 +529,7 @@ impl Desk {
             FloorsFrom::Chain,
         )
         .map_err(|err| err.to_string())?;
-        self.wallets = vault.data().unwrap().wallets.clone();
+        (self.wallets, self.seeds) = take_out(vault);
         let mut vector = VectorSigning {
             keys: &keys,
             known: &known,
@@ -423,10 +554,10 @@ impl Desk {
             vault.create("desk").unwrap();
             vault
         });
-        vault.data_mut().unwrap().wallets = self.wallets.clone();
+        put_in(vault, &self.wallets, &self.seeds);
         let rotation =
             wallet_core::vector::sign_rotation(vault, &mut self.leaf_marks, wallet).unwrap();
-        self.wallets = vault.data().unwrap().wallets.clone();
+        (self.wallets, self.seeds) = take_out(vault);
         rotation
     }
 
@@ -440,10 +571,10 @@ impl Desk {
             vault.create("desk").unwrap();
             vault
         });
-        vault.data_mut().unwrap().wallets = self.wallets.clone();
+        put_in(vault, &self.wallets, &self.seeds);
         let rotation = wallet_core::vector::sign_rotation(vault, &mut self.leaf_marks, wallet)
             .map_err(|err| err.to_string());
-        self.wallets = vault.data().unwrap().wallets.clone();
+        (self.wallets, self.seeds) = take_out(vault);
         rotation
     }
 
@@ -471,7 +602,7 @@ impl Desk {
             vault.create("desk").unwrap();
             vault
         });
-        vault.data_mut().unwrap().wallets = self.wallets.clone();
+        put_in(vault, &self.wallets, &self.seeds);
         let pressed = wallet_core::vector::sign_rotation_from_read(
             vault,
             &mut self.leaf_marks,
@@ -479,7 +610,7 @@ impl Desk {
             &read,
         )
         .map_err(|err| err.to_string());
-        self.wallets = vault.data().unwrap().wallets.clone();
+        (self.wallets, self.seeds) = take_out(vault);
         pressed
     }
 
@@ -516,7 +647,7 @@ impl Desk {
             vault.create("desk").unwrap();
             vault
         });
-        vault.data_mut().unwrap().wallets = self.wallets.clone();
+        put_in(vault, &self.wallets, &self.seeds);
         wallet_core::vector::recovery_attempts_left(vault, &self.leaf_marks, wallet)
     }
 

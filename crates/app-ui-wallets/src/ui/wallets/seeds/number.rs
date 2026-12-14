@@ -111,6 +111,10 @@ pub(in crate::ui) fn sub_label_of(
 /// a refusal show under the number's header ([`NumberWork`]). A signer or a
 /// Vector wallet added online is then asked about ([`InitAsk`], D30), which
 /// waits for that read.
+///
+/// An XMSS wallet is checked first (`check_xmss`): when another copy of
+/// the words may have signed and the chain shows no use, the person is
+/// asked ([`XmssAsk`]) and nothing is added until they answer.
 pub(in crate::ui) fn add_wallet(
     session: Session,
     work: SeedWork,
@@ -120,38 +124,145 @@ pub(in crate::ui) fn add_wallet(
     index: u32,
     kind: SeedKind,
 ) {
+    use wallet_core::vector::XmssArrival;
     let label = default_label(&account_label, index, kind);
     let at = (seed, index);
-    let key: NumberKey = (session.network_key(), seed, index);
     work.set_error(at, None);
     work.set_adding(at, Some(Adding::Kind(kind)));
     crate::actions::spawn_app_task(async move {
-        let added = session.open_kind(seed, index, kind, &label).await;
-        work.set_adding(at, None);
-        match added {
-            Ok(added) => {
-                if let Some(network) = network {
-                    work.read(network, key.clone());
-                    let asks = match kind {
-                        SeedKind::Key => false,
-                        SeedKind::Signer | SeedKind::Vector { .. } => true,
+        let added = if kind == XMSS {
+            match crate::actions::wallets::check_xmss(session, seed, index).await {
+                Err(err) => Err(err),
+                Ok(check) => {
+                    let restored = match check.arrival {
+                        XmssArrival::Fresh => false,
+                        XmssArrival::Restored(_) => true,
+                        XmssArrival::Ask { checked } => {
+                            work.set_adding(at, None);
+                            work.ask_xmss(Some(XmssAsk {
+                                seed,
+                                account_label,
+                                index,
+                                checked,
+                                state: check.state,
+                            }));
+                            return;
+                        }
                     };
-                    // The Key comes first when it is added with it.
-                    if let Some(&wallet) = added.last().filter(|_| asks) {
-                        work.ask_init(Some(InitAsk {
-                            seed,
-                            account_label: account_label.clone(),
-                            index,
-                            kind,
-                            wallet,
-                            network: key.0,
-                        }));
-                    }
+                    crate::actions::wallets::open_xmss(
+                        session,
+                        seed,
+                        index,
+                        &label,
+                        restored,
+                        check.state,
+                    )
+                    .await
                 }
             }
-            Err(err) => work.set_error(at, Some(crate::actions::sentence(err))),
-        }
+        } else {
+            session
+                .open_kind(seed, index, kind, &label)
+                .await
+                .map(|added| (added, None))
+                .map_err(crate::actions::sentence)
+        };
+        work.set_adding(at, None);
+        after_add(
+            session,
+            work,
+            network,
+            seed,
+            account_label,
+            index,
+            kind,
+            added,
+        );
     });
+}
+
+/// Add the XMSS wallet [`XmssAsk`] asked about, fresh or `restored` as the
+/// person answered, then go on as [`add_wallet`] does.
+pub(in crate::ui) fn add_xmss_answered(
+    session: Session,
+    work: SeedWork,
+    network: Option<crate::state::online::Network>,
+    ask: XmssAsk,
+    restored: bool,
+) {
+    let XmssAsk {
+        seed,
+        account_label,
+        index,
+        state,
+        ..
+    } = ask;
+    let label = default_label(&account_label, index, XMSS);
+    let at = (seed, index);
+    work.set_error(at, None);
+    work.set_adding(at, Some(Adding::Kind(XMSS)));
+    crate::actions::spawn_app_task(async move {
+        let added =
+            crate::actions::wallets::open_xmss(session, seed, index, &label, restored, state).await;
+        work.set_adding(at, None);
+        after_add(
+            session,
+            work,
+            network,
+            seed,
+            account_label,
+            index,
+            XMSS,
+            added,
+        );
+    });
+}
+
+const XMSS: SeedKind = SeedKind::Vector {
+    scheme: SchemeId::Xmss,
+};
+
+/// Once a wallet of `kind` is added (`added`, with a note to show), read
+/// the number again and ask to set it up; or show why it was refused.
+#[allow(clippy::too_many_arguments)]
+fn after_add(
+    session: Session,
+    work: SeedWork,
+    network: Option<crate::state::online::Network>,
+    seed: SeedId,
+    account_label: String,
+    index: u32,
+    kind: SeedKind,
+    added: Result<(Vec<WalletId>, Option<String>), String>,
+) {
+    let at = (seed, index);
+    let key: NumberKey = (session.network_key(), seed, index);
+    match added {
+        Ok((added, note)) => {
+            if note.is_some() {
+                work.set_error(at, note);
+            }
+            if let Some(network) = network {
+                work.read(network, key.clone());
+                let asks = match kind {
+                    SeedKind::Key => false,
+                    SeedKind::Signer | SeedKind::Vector { .. } => true,
+                };
+                // The Key comes first when it is added with it.
+                if let Some(&wallet) = added.last().filter(|_| asks) {
+                    work.ask_init(Some(InitAsk {
+                        seed,
+                        account_label,
+                        index,
+                        kind,
+                        wallet,
+                        network: key.0,
+                    }));
+                }
+            }
+        }
+        Err(err) => work.set_error(at, Some(err)),
+    }
 }
 
 /// Add the key of `scheme` at number `index`. Once it is added, and while
