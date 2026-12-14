@@ -44,8 +44,10 @@ pub struct SeedRecord {
     /// The words were made on this device, not typed in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub made_here: bool,
-    /// Number 0, the account itself, first, and always there; then the
-    /// sub-accounts opened.
+    /// The numbers open here, in order: number 0, the account itself, and
+    /// then the sub-accounts. An account that holds its seed always has
+    /// number 0. One whose seed is on another device has the numbers whose
+    /// keys arrived, which may not include 0.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subs: Vec<SubAccount>,
 }
@@ -128,6 +130,20 @@ impl SubAccount {
             closed: Vec::new(),
             default: None,
         })
+    }
+
+    /// Number `index` of an account whose seed is on another device, from
+    /// its Ed25519 key as it arrived, with nothing added yet.
+    pub fn from_key(index: u32, ed25519: Pubkey) -> SubAccount {
+        SubAccount {
+            index,
+            label: None,
+            ed25519,
+            vector_keys: Vec::new(),
+            opened: Vec::new(),
+            closed: Vec::new(),
+            default: None,
+        }
     }
 
     /// The public key of `scheme` kept here, when it was made.

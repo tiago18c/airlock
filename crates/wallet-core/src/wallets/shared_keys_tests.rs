@@ -334,3 +334,355 @@ fn a_multisig_of_an_unknown_program_is_refused() {
     let mut online = VaultData::default();
     assert!(online.add_wallet_keys(&to_add(&[key]), None).is_err());
 }
+
+mod accounts {
+    use super::*;
+    use crate::keys::derive::Bip39Seed;
+    use crate::transport::protocol::encode_seed_keys;
+
+    const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+
+    const ML_DSA: SeedKind = SeedKind::Vector {
+        scheme: SchemeId::MlDsa44,
+    };
+
+    fn seed() -> Bip39Seed {
+        Bip39Seed::from_phrase(PHRASE, "").unwrap()
+    }
+
+    /// Device A: the account Treasury, holding its seed, with its Key, its
+    /// Signer and an ML-DSA-44 Vector wallet at number 0, and a Key at 1.
+    fn device_a() -> (VaultData, SeedId) {
+        let mut data = VaultData::default();
+        let seed = data.add_seed("Treasury", &seed(), true).unwrap();
+        data.open_kind(seed, 0, SeedKind::Key, "Treasury · Key")
+            .unwrap();
+        data.open_kind(seed, 0, SeedKind::Signer, "Treasury · Signer")
+            .unwrap();
+        data.open_kind(seed, 0, ML_DSA, "Treasury · ML-DSA-44")
+            .unwrap();
+        data.open_kind(seed, 1, SeedKind::Key, "Payroll · Key")
+            .unwrap();
+        (data, seed)
+    }
+
+    /// What A shows for number `sub`, carried across a QR transfer.
+    fn carried(a: &VaultData, seed: SeedId, sub: u32) -> SeedKeys {
+        let keys = exportable_sub(a, seed, sub).unwrap();
+        let payload = encode_seed_keys(&keys).unwrap();
+        let QrObject::SeedKeys(back) = decode_object(&payload).unwrap() else {
+            panic!("seed keys");
+        };
+        assert_eq!(back, keys);
+        back
+    }
+
+    fn labels(keys: &SeedKeys) -> Vec<String> {
+        keys.keys.iter().map(|key| key.label.clone()).collect()
+    }
+
+    fn add(data: &mut VaultData, keys: &SeedKeys) -> Result<Vec<WalletId>, RosterError> {
+        data.add_seed_keys(keys, &labels(keys), None)
+    }
+
+    fn wallet(data: &VaultData, id: WalletId) -> &WalletRecord {
+        data.wallets.iter().find(|wallet| wallet.id == id).unwrap()
+    }
+
+    fn snapshot(data: &VaultData) -> serde_json::Value {
+        serde_json::to_value(data).unwrap()
+    }
+
+    #[test]
+    fn an_account_crosses_to_another_device_without_its_seed() {
+        let (a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+        assert_eq!(keys.label, "Treasury");
+        assert_eq!(keys.mark, a.seeds[0].mark.0);
+        assert_eq!(keys.sub, 0);
+        let roles: Vec<KeyRole> = keys.keys.iter().map(|key| key.role).collect();
+        assert_eq!(
+            roles,
+            [
+                KeyRole::Address,
+                KeyRole::Programmatic,
+                KeyRole::Vector {
+                    verifier: SchemeId::MlDsa44.verifier().to_bytes()
+                },
+            ]
+        );
+
+        let mut b = VaultData::default();
+        let added = add(&mut b, &keys).unwrap();
+        assert_eq!(added.len(), 3);
+        assert_eq!(b.seeds.len(), 1);
+        let account = &b.seeds[0];
+        assert_eq!(account.label, "Treasury");
+        assert_eq!(account.mark, a.seeds[0].mark);
+        assert_eq!(account.secret, None);
+        assert!(!account.made_here);
+        let open = account.sub(0).unwrap();
+        assert_eq!(open.ed25519, a.seeds[0].subs[0].ed25519);
+        assert_eq!(open.opened, [SeedKind::Key, SeedKind::Signer, ML_DSA]);
+        assert_eq!(
+            open.vector_key(SchemeId::MlDsa44),
+            Some(&keys.keys[2].key[..])
+        );
+
+        for (id, kind) in added.iter().zip([SeedKind::Key, SeedKind::Signer, ML_DSA]) {
+            let here = wallet(&b, *id);
+            let there = wallet(&a, a.seed_wallet(seed, 0, kind).unwrap());
+            assert_eq!(here.address(), there.address(), "{}", there.label);
+            assert_eq!(here.label, there.label);
+            assert_eq!(here.seed_kind(), Some(kind));
+            assert_eq!(
+                here.source,
+                Some(SeedSource {
+                    seed: account.id,
+                    sub: 0,
+                    path: None
+                })
+            );
+        }
+        // The Key is an offline wallet, and what it controls signs as it.
+        let key = added[0];
+        assert_eq!(wallet(&b, key).kind.class(), WalletClass::Offline);
+        assert!(matches!(
+            &wallet(&b, added[1]).kind,
+            WalletKind::Programmatic {
+                authority: Authority::Wallet { wallet },
+                ..
+            } if *wallet == key
+        ));
+        let vector = wallet(&b, added[2]).kind.vector_settings().unwrap();
+        assert_eq!(*vector.authority, Authority::Outside);
+
+        // Number 1 joins the same account.
+        let payroll = carried(&a, seed, 1);
+        let added = add(&mut b, &payroll).unwrap();
+        assert_eq!(b.seeds.len(), 1);
+        let indexes: Vec<u32> = b.seeds[0].subs.iter().map(|sub| sub.index).collect();
+        assert_eq!(indexes, [0, 1]);
+        assert_eq!(
+            wallet(&b, added[0]).address(),
+            Some(a.seeds[0].sub(1).unwrap().ed25519)
+        );
+        assert_eq!(wallet(&b, added[0]).source.as_ref().unwrap().sub, 1);
+
+        // No wallet is made from an account whose seed is elsewhere.
+        let account = b.seeds[0].id;
+        assert_eq!(
+            b.open_kind(account, 0, SeedKind::Key, "Key"),
+            Err(RosterError::SeedElsewhere("Treasury".into()))
+        );
+    }
+
+    #[test]
+    fn keys_that_arrive_twice_change_nothing() {
+        let (a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+        let mut b = VaultData::default();
+        let first = add(&mut b, &keys).unwrap();
+        let before = snapshot(&b);
+        assert_eq!(add(&mut b, &keys).unwrap(), first);
+        assert_eq!(snapshot(&b), before);
+    }
+
+    #[test]
+    fn keys_that_arrive_on_the_device_with_the_seed_are_the_wallets_there() {
+        let (mut a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+        let before = snapshot(&a);
+        let answered = add(&mut a, &keys).unwrap();
+        let mine: Vec<WalletId> = [SeedKind::Key, SeedKind::Signer, ML_DSA]
+            .into_iter()
+            .map(|kind| a.seed_wallet(seed, 0, kind).unwrap())
+            .collect();
+        assert_eq!(answered, mine);
+        assert_eq!(snapshot(&a), before);
+        assert!(a.seeds[0].secret.is_some());
+        assert!(a.seeds[0].made_here);
+    }
+
+    #[test]
+    fn a_kind_missing_on_the_device_with_the_seed_is_made_from_it() {
+        let (a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+        // Another device with the same words, and none of these wallets.
+        let mut c = VaultData::default();
+        let account = c.add_seed("Mine", &self::seed(), true).unwrap();
+        let added = add(&mut c, &keys).unwrap();
+        assert_eq!(c.seeds.len(), 1);
+        assert_eq!(c.seeds[0].label, "Mine");
+        for (id, kind) in added.iter().zip([SeedKind::Key, SeedKind::Signer, ML_DSA]) {
+            assert_eq!(c.seed_wallet(account, 0, kind), Some(*id));
+            assert_eq!(
+                wallet(&c, *id).address(),
+                wallet(&a, a.seed_wallet(seed, 0, kind).unwrap()).address()
+            );
+        }
+        // Made from the seed: the Key signs here.
+        assert!(wallet(&c, added[0]).kind.can_sign());
+    }
+
+    #[test]
+    fn a_standalone_wallet_at_a_key_is_taken_into_the_account() {
+        let (a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+        let mut b = VaultData::default();
+        let address = a.seeds[0].subs[0].ed25519;
+        let standalone = b.add_offline_wallet("Cold", address, None).unwrap();
+        let added = add(&mut b, &keys).unwrap();
+        assert_eq!(added[0], standalone);
+        assert_eq!(b.wallets.len(), 3);
+        let taken = wallet(&b, standalone);
+        assert_eq!(taken.label, "Cold");
+        assert_eq!(taken.seed_kind(), Some(SeedKind::Key));
+        assert_eq!(taken.source.as_ref().unwrap().seed, b.seeds[0].id);
+    }
+
+    #[test]
+    fn a_refused_call_leaves_the_vault_as_it_was() {
+        let (a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+
+        // The Key's address is a wallet of another account here: refused
+        // once the account was made, and the account goes too.
+        let mut b = VaultData::default();
+        let id = b
+            .add_offline_wallet("Elsewhere", a.seeds[0].subs[0].ed25519, None)
+            .unwrap();
+        b.wallets[0].source = Some(SeedSource {
+            seed: SeedId::new(),
+            sub: 0,
+            path: None,
+        });
+        let before = snapshot(&b);
+        assert_eq!(
+            add(&mut b, &keys),
+            Err(RosterError::DuplicateWallet(a.seeds[0].subs[0].ed25519))
+        );
+        assert_eq!(snapshot(&b), before);
+        assert!(b.seeds.is_empty());
+        assert_eq!(b.wallets[0].id, id);
+
+        // A key that is not the one kept for the account.
+        let mut b = VaultData::default();
+        add(&mut b, &keys).unwrap();
+        let before = snapshot(&b);
+        let mut other = keys.clone();
+        other.keys[2].key = crate::wallets::vector::new_held_key(SchemeId::MlDsa44).0;
+        let refused = add(&mut b, &other).unwrap_err();
+        assert!(refused.to_string().contains("ML-DSA-44"), "{refused}");
+        assert_eq!(snapshot(&b), before);
+    }
+
+    #[test]
+    fn what_the_single_key_path_refuses_is_refused_here() {
+        let (a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+        let mut b = VaultData::default();
+        let refuse = |b: &mut VaultData, keys: &SeedKeys| {
+            let before = snapshot(b);
+            let refused = add(b, keys).unwrap_err();
+            assert_eq!(snapshot(b), before);
+            refused
+        };
+
+        let mut short = keys.clone();
+        short.keys[2].key.truncate(100);
+        assert!(matches!(refuse(&mut b, &short), RosterError::BadKey(_)));
+
+        let mut unknown = keys.clone();
+        unknown.keys[2].role = KeyRole::Vector { verifier: [9; 32] };
+        let why = refuse(&mut b, &unknown).to_string();
+        assert!(why.contains("verifier program"), "{why}");
+
+        let mut winternitz = keys.clone();
+        winternitz.keys[2] = WalletKey {
+            role: KeyRole::Vector {
+                verifier: SchemeId::Winternitz.verifier().to_bytes(),
+            },
+            label: "W".into(),
+            key: new_held_key(SchemeId::Winternitz).0,
+        };
+        assert_eq!(
+            refuse(&mut b, &winternitz),
+            RosterError::NotInAccount(SchemeId::Winternitz.label())
+        );
+
+        let mut multisig = keys.clone();
+        multisig.keys.push(WalletKey {
+            role: KeyRole::Squads {
+                program: 0,
+                vault: 0,
+            },
+            label: "Squad".into(),
+            key: vec![7; 32],
+        });
+        assert!(matches!(refuse(&mut b, &multisig), RosterError::BadKey(_)));
+
+        let mut twice = keys.clone();
+        twice.keys.push(keys.keys[0].clone());
+        let why = refuse(&mut b, &twice).to_string();
+        assert!(why.contains("twice"), "{why}");
+
+        let mut mixed = keys.clone();
+        mixed.keys[0].key = vec![7; 32];
+        let why = refuse(&mut b, &mixed).to_string();
+        assert!(why.contains("not all of one sub-account"), "{why}");
+
+        let before = snapshot(&b);
+        assert_eq!(
+            b.add_seed_keys(&keys, &[String::new(), "S".into(), "V".into()], None),
+            Err(RosterError::NoLabel)
+        );
+        assert!(b.add_seed_keys(&keys, &["K".into()], None).is_err());
+        assert_eq!(snapshot(&b), before);
+    }
+
+    #[test]
+    fn a_number_not_here_needs_its_ed25519_key_among_what_arrived() {
+        let (a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+        let mut b = VaultData::default();
+
+        // Only the ML-DSA-44 wallet: nothing gives number 0's key.
+        let alone = SeedKeys {
+            keys: vec![keys.keys[2].clone()],
+            ..keys.clone()
+        };
+        let why = add(&mut b, &alone).unwrap_err().to_string();
+        assert!(why.contains("Add its Key first"), "{why}");
+        assert!(b.seeds.is_empty());
+
+        // The Signer gives it: its authority is the Key.
+        let signer = SeedKeys {
+            keys: vec![keys.keys[1].clone()],
+            ..keys.clone()
+        };
+        add(&mut b, &signer).unwrap();
+        assert_eq!(b.seeds[0].subs[0].ed25519, a.seeds[0].subs[0].ed25519);
+        // And then the ML-DSA-44 wallet joins it.
+        add(&mut b, &alone).unwrap();
+        assert_eq!(b.wallets.len(), 2);
+    }
+
+    #[test]
+    fn a_number_with_no_wallet_or_not_open_shows_nothing() {
+        let (mut a, seed) = device_a();
+        assert_eq!(
+            exportable_sub(&a, SeedId::new(), 0),
+            Err(ShareError::NoSuchSeed)
+        );
+        assert_eq!(
+            exportable_sub(&a, seed, 2).unwrap_err().to_string(),
+            "Treasury has no sub-account 2 on this device."
+        );
+        a.open_sub(seed, 2, false).unwrap();
+        assert_eq!(
+            exportable_sub(&a, seed, 2).unwrap_err().to_string(),
+            "Sub-account 2 of Treasury has no wallet on this device that another device can add."
+        );
+    }
+}

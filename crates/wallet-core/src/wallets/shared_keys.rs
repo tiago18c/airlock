@@ -9,12 +9,17 @@
 //! as the same multisig. A Vector account is initialized from there, since
 //! initializing needs a fee payer and a recent blockhash, and the key never
 //! signs it.
+//!
+//! The wallets of one number of an account go together, with the account's
+//! label and mark ([`exportable_sub`]), so the other device groups them
+//! under the same account, without its seed ([`VaultData::add_seed_keys`]).
 
-use crate::ids::WalletId;
-use crate::transport::protocol::{KeyRole, WalletKey};
+use crate::ids::{SeedId, WalletId};
+use crate::transport::protocol::{KeyRole, SeedKeys, WalletKey};
 use crate::wallets::programmatic::programmatic_signer_address;
 use crate::wallets::record::{Authority, WalletClass, WalletKind, WalletRecord};
 use crate::wallets::roster::{RosterError, WalletSummary};
+use crate::wallets::seeds::{SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
 use crate::wallets::squads::{Squad, SquadsProgram};
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::{self, scheme_offered, SchemeId, PROGRAM_ID};
@@ -88,6 +93,65 @@ fn exportable_one(wallet: &WalletSummary) -> Option<Exportable> {
         },
         becomes,
     })
+}
+
+/// Why a number of an account has nothing to show another device.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ShareError {
+    #[error("That account is not in this vault.")]
+    NoSuchSeed,
+    #[error("{account} has no sub-account {sub} on this device.")]
+    NoSuchSub { account: String, sub: u32 },
+    #[error("{0} has no wallet on this device that another device can add.")]
+    NothingToShare(String),
+}
+
+/// What a device shows for number `sub` of the account `seed`: the
+/// account's label and mark, the number, and the key of each wallet of the
+/// account at that number that is in this vault, as [`exportable`] gives
+/// it. Public keys only.
+pub fn exportable_sub(vault: &VaultData, seed: SeedId, sub: u32) -> Result<SeedKeys, ShareError> {
+    let account = vault
+        .seeds
+        .iter()
+        .find(|record| record.id == seed)
+        .ok_or(ShareError::NoSuchSeed)?;
+    if account.sub(sub).is_none() {
+        return Err(ShareError::NoSuchSub {
+            account: account.label.clone(),
+            sub,
+        });
+    }
+    let keys: Vec<WalletKey> = vault
+        .summaries()
+        .iter()
+        .filter(|wallet| {
+            wallet.seed_kind.is_some()
+                && wallet
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| source.seed == seed && source.sub == sub)
+        })
+        .filter_map(exportable_one)
+        .map(|one| one.key)
+        .collect();
+    if keys.is_empty() {
+        return Err(ShareError::NothingToShare(sub_name(&account.label, sub)));
+    }
+    Ok(SeedKeys {
+        label: account.label.clone(),
+        mark: account.mark.0,
+        sub,
+        keys,
+    })
+}
+
+/// Number `sub` of `account` in words: the account itself for 0.
+fn sub_name(account: &str, sub: u32) -> String {
+    match sub {
+        0 => account.to_string(),
+        n => format!("Sub-account {n} of {account}"),
+    }
 }
 
 /// What adding one arriving key would do.
@@ -338,6 +402,254 @@ impl VaultData {
         Ok(added)
     }
 
+    /// Add the keys of one number of an account that arrived from another
+    /// device, `labels[i]` naming the wallet of `keys.keys[i]`, each new one
+    /// paid for by `fee_payer`. Answers the wallet of each key, in the order
+    /// they arrived.
+    ///
+    /// The account is the one here with the same mark, or a new one with
+    /// the label that arrived and no seed. The number is opened from the
+    /// Ed25519 key among what arrived (the Key's address, the Signer's
+    /// authority or a Vector · Ed25519 wallet's key); a number not open here
+    /// with none of those among its keys is refused. Each key is then:
+    ///
+    /// - the wallet of its kind already here at that number, answered as it
+    ///   is, so keys that arrive twice change nothing;
+    /// - a standalone wallet already here at its address, of the same kind,
+    ///   taken into the account;
+    /// - on a device that holds the account's seed, the wallet made from the
+    ///   seed as [`VaultData::open_kind`] makes it, an XMSS one restored,
+    ///   since another device has its key;
+    /// - otherwise, a wallet added as [`VaultData::add_wallet_keys`] adds
+    ///   one, with its key elsewhere.
+    ///
+    /// Each is checked to be at the address that arrived. One that cannot be
+    /// added refuses them all, and nothing changes.
+    pub fn add_seed_keys(
+        &mut self,
+        keys: &SeedKeys,
+        labels: &[String],
+        fee_payer: Option<WalletId>,
+    ) -> Result<Vec<WalletId>, RosterError> {
+        if labels.len() != keys.keys.len() {
+            return Err(RosterError::BadKey(
+                "Each key that arrived needs its own label.".into(),
+            ));
+        }
+        let mut arrived = Vec::with_capacity(keys.keys.len());
+        for (at, (key, label)) in keys.keys.iter().zip(labels).enumerate() {
+            let one = read_seed_key(at, key, label)?;
+            if arrived.iter().any(|known: &SeedKey| known.kind == one.kind) {
+                return Err(RosterError::BadKey(format!(
+                    "{} arrived twice for one sub-account.",
+                    one.kind.label()
+                )));
+            }
+            arrived.push(one);
+        }
+        if arrived.is_empty() {
+            return Err(RosterError::BadKey(
+                "No key arrived for this account.".into(),
+            ));
+        }
+        // The Key first, so what it controls signs as its wallet.
+        arrived.sort_by_key(|one| one.kind != SeedKind::Key);
+        let mut ed25519 = None;
+        for one in &arrived {
+            match (ed25519, one.ed25519) {
+                (Some(known), Some(key)) if known != key => {
+                    return Err(RosterError::BadKey(
+                        "These keys are not all of one sub-account.".into(),
+                    ))
+                }
+                (None, key) => ed25519 = key,
+                (Some(_), _) => {}
+            }
+        }
+
+        // Worked on a copy, so that a refusal half way leaves nothing behind.
+        let mut next = self.clone();
+        let added = next.add_seed_keys_in(keys, &arrived, ed25519, fee_payer)?;
+        *self = next;
+        Ok(added)
+    }
+
+    fn add_seed_keys_in(
+        &mut self,
+        keys: &SeedKeys,
+        arrived: &[SeedKey],
+        ed25519: Option<Pubkey>,
+        fee_payer: Option<WalletId>,
+    ) -> Result<Vec<WalletId>, RosterError> {
+        let sub = keys.sub;
+        let seed = self.seed_by_mark(keys);
+        let account = self.account(seed);
+        let account_label = account.label.clone();
+        let holds_seed = account.secret.is_some();
+        if holds_seed {
+            self.open_sub(seed, sub, false)?;
+        }
+        match (self.account(seed).sub(sub), ed25519) {
+            (Some(open), Some(key)) if open.ed25519 != key => {
+                return Err(RosterError::BadKey(format!(
+                    "These keys are not those of {} on this device.",
+                    sub_name(&account_label, sub)
+                )))
+            }
+            (Some(_), _) => {}
+            (None, Some(key)) => self
+                .account_mut(seed)
+                .insert_sub(SubAccount::from_key(sub, key)),
+            (None, None) => {
+                return Err(RosterError::BadKey(format!(
+                    "{} is not on this device yet, and its Key did not arrive with these keys. Add its Key first.",
+                    sub_name(&account_label, sub)
+                )))
+            }
+        }
+        if !holds_seed {
+            for one in arrived {
+                if let SeedKind::Vector { scheme } = one.kind {
+                    let open = self.account_mut(seed).sub_mut(sub).expect("opened above");
+                    match open.vector_key(scheme) {
+                        Some(kept) if kept != one.key.key.as_slice() => {
+                            return Err(RosterError::BadKey(format!(
+                                "The {} key that arrived is not the one {} has here.",
+                                scheme.label(),
+                                sub_name(&account_label, sub)
+                            )))
+                        }
+                        Some(_) => {}
+                        None if scheme == SchemeId::Ed25519 => {}
+                        None => open.keep_vector_key(scheme, one.key.key.clone()),
+                    }
+                }
+            }
+        }
+
+        let source = SeedSource {
+            seed,
+            sub,
+            path: None,
+        };
+        let mut answered = vec![None; arrived.len()];
+        for one in arrived {
+            let id = if let Some(id) = self.seed_wallet(seed, sub, one.kind) {
+                id
+            } else if let Some(id) = self.take_in(&source, one.kind, one.address) {
+                id
+            } else if holds_seed {
+                // Noted first, so an XMSS wallet comes in restored: another
+                // device has its key, and may have signed with it.
+                self.account_mut(seed)
+                    .sub_mut(sub)
+                    .expect("opened above")
+                    .note_opened(one.kind);
+                self.open_kind(seed, sub, one.kind, &one.label)?;
+                let id = self
+                    .seed_wallet(seed, sub, one.kind)
+                    .ok_or(RosterError::NoSuchSeed)?;
+                if let Some(wallet) = self.wallets.iter_mut().find(|wallet| wallet.id == id) {
+                    wallet.kind.set_fee_payer(fee_payer);
+                }
+                id
+            } else {
+                let added = self.add_wallet_keys(
+                    &[KeyToAdd {
+                        key: one.key.clone(),
+                        label: one.label.clone(),
+                    }],
+                    fee_payer,
+                )?;
+                let id = added
+                    .first()
+                    .map(|added| added.id)
+                    .ok_or(RosterError::NoSuchSeed)?;
+                if let Some(wallet) = self.wallets.iter_mut().find(|wallet| wallet.id == id) {
+                    wallet.source = Some(source.clone());
+                }
+                id
+            };
+            let here = self
+                .wallets
+                .iter()
+                .find(|wallet| wallet.id == id)
+                .and_then(WalletRecord::address);
+            if here != Some(one.address) {
+                return Err(RosterError::BadKey(format!(
+                    "{} of {} is at another address on this device than the one that arrived.",
+                    one.kind.label(),
+                    sub_name(&account_label, sub)
+                )));
+            }
+            self.account_mut(seed)
+                .sub_mut(sub)
+                .expect("opened above")
+                .note_opened(one.kind);
+            answered[one.at] = Some(id);
+        }
+        Ok(answered.into_iter().flatten().collect())
+    }
+
+    /// The account named by the mark of `keys`, made with no seed and the
+    /// label that arrived when it is not here.
+    fn seed_by_mark(&mut self, keys: &SeedKeys) -> SeedId {
+        let mark = SeedMark(keys.mark);
+        if let Some(known) = self.seeds.iter().find(|record| record.mark == mark) {
+            return known.id;
+        }
+        let label = match keys.label.trim() {
+            "" => "Account".to_string(),
+            label => label.to_string(),
+        };
+        let record = SeedRecord {
+            id: SeedId::new(),
+            label,
+            mark,
+            secret: None,
+            made_here: false,
+            subs: Vec::new(),
+        };
+        let id = record.id;
+        self.seeds.push(record);
+        id
+    }
+
+    fn account(&self, seed: SeedId) -> &SeedRecord {
+        self.seeds
+            .iter()
+            .find(|record| record.id == seed)
+            .expect("found or made by its mark")
+    }
+
+    fn account_mut(&mut self, seed: SeedId) -> &mut SeedRecord {
+        self.seeds
+            .iter_mut()
+            .find(|record| record.id == seed)
+            .expect("found or made by its mark")
+    }
+
+    /// Take a standalone wallet at `address` into the account, when it is
+    /// of `kind`.
+    fn take_in(
+        &mut self,
+        source: &SeedSource,
+        kind: SeedKind,
+        address: Pubkey,
+    ) -> Option<WalletId> {
+        let wallet = self
+            .wallets
+            .iter_mut()
+            .find(|wallet| wallet.source.is_none() && wallet.address() == Some(address))?;
+        wallet.source = Some(source.clone());
+        if wallet.seed_kind() == Some(kind) {
+            Some(wallet.id)
+        } else {
+            wallet.source = None;
+            None
+        }
+    }
+
     /// Who signs for a Vector account of `key`: an Ed25519 key that is a
     /// wallet here signs as that wallet, and any other key is elsewhere.
     fn authority_for(&self, scheme: SchemeId, key: &[u8]) -> Authority {
@@ -358,6 +670,57 @@ impl VaultData {
             .map(|wallet| Authority::Wallet { wallet: wallet.id })
             .unwrap_or(Authority::Outside)
     }
+}
+
+/// One key of a [`SeedKeys`], read.
+struct SeedKey {
+    /// Where it was among the keys that arrived.
+    at: usize,
+    kind: SeedKind,
+    key: WalletKey,
+    label: String,
+    /// The address of its wallet.
+    address: Pubkey,
+    /// The sub-account's Ed25519 key, when this key gives it.
+    ed25519: Option<Pubkey>,
+}
+
+/// Read one key of an account's number, refusing what the single-key path
+/// refuses and what no account has.
+fn read_seed_key(at: usize, key: &WalletKey, label: &str) -> Result<SeedKey, RosterError> {
+    let label = label.trim();
+    if label.is_empty() {
+        return Err(RosterError::NoLabel);
+    }
+    let (address, _) = read_key(key).map_err(|(_, why)| RosterError::BadKey(why))?;
+    let as_address = || Pubkey::try_from(key.key.as_slice()).ok();
+    let (kind, ed25519) = match key.role {
+        KeyRole::Address => (SeedKind::Key, Some(address)),
+        KeyRole::Programmatic => (SeedKind::Signer, as_address()),
+        KeyRole::Vector { verifier } => {
+            let scheme =
+                SchemeId::from_verifier(&Pubkey::new_from_array(verifier)).expect("read above");
+            let ed25519 = match scheme {
+                SchemeId::Ed25519 => as_address(),
+                SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => None,
+                SchemeId::Winternitz => return Err(RosterError::NotInAccount(scheme.label())),
+            };
+            (SeedKind::Vector { scheme }, ed25519)
+        }
+        KeyRole::Squads { .. } => {
+            return Err(RosterError::BadKey(
+                "A multisig is not a wallet of an account.".into(),
+            ))
+        }
+    };
+    Ok(SeedKey {
+        at,
+        kind,
+        key: key.clone(),
+        label: label.to_string(),
+        address,
+        ed25519,
+    })
 }
 
 #[cfg(test)]
