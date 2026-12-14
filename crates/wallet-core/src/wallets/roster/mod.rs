@@ -9,6 +9,7 @@ use crate::wallets::import::NewSigner;
 use crate::wallets::record::{
     Authority, OfflinePath, Protocol, WalletClass, WalletKind, WalletRecord,
 };
+use crate::wallets::seeds::{SeedKind, SeedSource};
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::{self, SchemeId};
 use solana_pubkey::Pubkey;
@@ -28,6 +29,10 @@ pub struct WalletSummary {
     pub contract: Option<WalletKind>,
     /// The hot wallet chosen to pay this wallet's fees.
     pub fee_payer: Option<WalletId>,
+    /// The account this wallet was made from, and the number under it.
+    pub source: Option<SeedSource>,
+    /// Which kind of its account the wallet is, when it was made from one.
+    pub seed_kind: Option<SeedKind>,
     /// Where a seed phrase wallet's key is derived, such as `m/44'/501'/0'/0'`.
     pub derivation_path: Option<String>,
     /// An offline wallet's durable nonce account.
@@ -73,6 +78,18 @@ pub enum RosterError {
     BadKey(String),
     #[error("Only a hardware wallet is added this way.")]
     NotHardware,
+    #[error("That account is not in this vault.")]
+    NoSuchSeed,
+    #[error("The recovery phrase of {0} is on another device, so no wallet is made from it here.")]
+    SeedElsewhere(String),
+    #[error("A {0} key is not made from a recovery phrase, so an account has none.")]
+    NotInAccount(&'static str),
+    #[error("{0} was closed on chain at this number, and its key is not used again. Use another sub-account for a new one.")]
+    Closed(String),
+    #[error("{0} makes its next keys from this account's recovery phrase. Remove it with the account, or keep the account.")]
+    KeepsSeed(String),
+    #[error("{0}")]
+    Derive(String),
 }
 
 impl VaultData {
@@ -125,6 +142,37 @@ impl VaultData {
             .collect()
     }
 
+    /// What a wallet is, in a few words for a list. A wallet of an account
+    /// names the account, and the number when it is not 0.
+    pub fn summary_of(&self, wallet: &WalletRecord) -> String {
+        self.seed_summary(wallet)
+            .unwrap_or_else(|| wallet.summary())
+    }
+
+    /// How a wallet of an account is named in a list: the account's label,
+    /// with the number when it is not 0, before what the wallet is.
+    fn seed_summary(&self, wallet: &WalletRecord) -> Option<String> {
+        let source = wallet.source.as_ref()?;
+        let account = self.seeds.iter().find(|seed| seed.id == source.seed)?;
+        let name = match source.sub {
+            0 => account.label.clone(),
+            n => format!("{} {n}", account.label),
+        };
+        Some(match wallet.seed_kind()? {
+            SeedKind::Key => match &wallet.kind {
+                WalletKind::Offline { .. } => format!("{name} · key on another device"),
+                WalletKind::Hardware { vendor, .. } => format!("{name} · {}", vendor.label()),
+                WalletKind::Keypair { .. }
+                | WalletKind::Seed { .. }
+                | WalletKind::Programmatic { .. }
+                | WalletKind::Squads { .. } => name,
+            },
+            SeedKind::Signer | SeedKind::Vector { .. } => {
+                format!("{name} · {}", wallet.summary())
+            }
+        })
+    }
+
     /// Every wallet, as the screens list it.
     pub fn summaries(&self) -> Vec<WalletSummary> {
         self.wallets
@@ -134,7 +182,7 @@ impl VaultData {
                 label: wallet.label.clone(),
                 tags: wallet.tags.iter().cloned().collect(),
                 class: wallet.kind.class(),
-                summary: wallet.summary(),
+                summary: self.summary_of(wallet),
                 address: wallet.address(),
                 contract: matches!(
                     wallet.kind,
@@ -142,6 +190,8 @@ impl VaultData {
                 )
                 .then(|| wallet.without_secrets().kind),
                 fee_payer: wallet.kind.fee_payer(),
+                source: wallet.source.clone(),
+                seed_kind: wallet.seed_kind(),
                 derivation_path: match &wallet.kind {
                     WalletKind::Seed { path, .. } | WalletKind::Hardware { path, .. }
                         if !path.is_empty() =>
@@ -394,7 +444,7 @@ pub fn shareable_accounts(
                     pubkey,
                     label: wallet.label.clone(),
                     contract,
-                    summary: wallet.summary(),
+                    summary: vault.map_or_else(|| wallet.summary(), |data| data.summary_of(wallet)),
                     on_device,
                 });
             }

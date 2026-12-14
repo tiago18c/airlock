@@ -261,7 +261,7 @@ impl Desk {
             .iter_mut()
             .find(|w| w.id == id)
             .unwrap()
-            .prepare_vector_next_key()
+            .prepare_vector_next_key(&[])
             .unwrap();
         HeldAccount {
             address,
@@ -478,7 +478,7 @@ impl Desk {
             .iter_mut()
             .find(|w| w.id == wallet)
             .expect("wallet");
-        record.prepare_vector_next_key().unwrap();
+        record.prepare_vector_next_key(&[]).unwrap();
         record.vector_prepared_next_key().unwrap().to_vec()
     }
 

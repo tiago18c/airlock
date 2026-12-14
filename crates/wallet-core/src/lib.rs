@@ -111,6 +111,7 @@ pub use wallets::{
     ShareableAccount, SigningRoute, Vault, VaultData, VectorSettings, WalletClass, WalletKind,
     WalletListStore, WalletRecord, WalletSummary,
 };
+pub use wallets::{default_label, SeedWallets, SEED_SCHEMES};
 pub use wallets::{BadVersion, PathScheme, Version, PATH_SCHEMES};
 pub use wallets::{SchemeKey, SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
 

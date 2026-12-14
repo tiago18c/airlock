@@ -415,6 +415,8 @@ mod tests {
             address: Some(pk(n)),
             contract,
             fee_payer: None,
+            source: None,
+            seed_kind: None,
             derivation_path: None,
             durable_nonce: None,
             nonce_network: None,

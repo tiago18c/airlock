@@ -79,9 +79,7 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
         let mut refused = None;
         vault
             .change(|data| {
-                if let Some(record) = data.wallets.iter_mut().find(|record| record.id == wallet) {
-                    refused = record.prepare_vector_next_key().err();
-                }
+                refused = data.prepare_vector_next_key(wallet).err();
             })
             .map_err(LeafError::Vault)?;
         if let Some(err) = refused {
@@ -241,9 +239,7 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
         let mut adopted = Ok(None);
         vault
             .change(|data| {
-                if let Some(record) = data.wallets.iter_mut().find(|record| record.id == wallet) {
-                    adopted = record.adopt_vector_key(&state.key, state.leaf_floor);
-                }
+                adopted = data.adopt_vector_key(wallet, &state.key, state.leaf_floor);
             })
             .map_err(LeafError::Vault)?;
         adopted.map_err(|err| LeafError::Rotation(err.to_string()))?

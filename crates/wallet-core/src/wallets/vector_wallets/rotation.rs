@@ -11,13 +11,15 @@
 //! controls the account.
 
 use crate::ids::WalletId;
+use crate::keys::derive::Bip39Seed;
 use crate::wallets::record::{
     Authority, KeyPhrase, Protocol, PublicBytes, WalletKind, WalletRecord,
 };
+use crate::wallets::seeds::{SeedRecord, SeedSource};
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::{
-    find_phrase_key, new_rotating_key, normalize_key_phrase, phrase_key, SchemeId, VectorError,
-    PHRASE_SEARCH_AHEAD,
+    find_tree_key, new_rotating_key, normalize_key_phrase, phrase_key, tree_key, SchemeId,
+    VectorError, PHRASE_SEARCH_AHEAD,
 };
 use thiserror::Error;
 use wallet_vault::SecretBytes;
@@ -56,6 +58,40 @@ pub enum RotationError {
     Phrase(String),
     #[error("The account of {0} holds a key this device did not make, and its key here is not made from a recovery phrase.")]
     OtherKey(String),
+    #[error(
+        "The recovery phrase {0} is made from is on another device, so its next key is made there."
+    )]
+    SeedElsewhere(String),
+    #[error("The recovery phrase {0} was made from is no longer in this vault.")]
+    NoAccount(String),
+}
+
+/// The key tree a wallet's hash-based keys come from: the seed, and the
+/// sub-account under it. A wallet that keeps its own words makes the seed
+/// of those words with no passphrase, at sub-account 0, as its keys always
+/// were. A wallet of an account keeps no words: its keys come from the
+/// account's seed, at the sub-account its `source` names.
+fn key_tree(
+    label: &str,
+    phrase: &KeyPhrase,
+    source: Option<&SeedSource>,
+    seeds: &[SeedRecord],
+) -> Result<(Bip39Seed, u32), RotationError> {
+    if !phrase.words.0.is_empty() {
+        let seed = Bip39Seed::from_phrase(&phrase.words.0, "")
+            .map_err(|_| RotationError::Phrase(VectorError::BadPhrase.to_string()))?;
+        return Ok((seed, 0));
+    }
+    let source = source.ok_or_else(|| RotationError::OtherKey(label.to_string()))?;
+    let account = seeds
+        .iter()
+        .find(|seed| seed.id == source.seed)
+        .ok_or_else(|| RotationError::NoAccount(label.to_string()))?;
+    let seed = account
+        .seed()
+        .ok_or_else(|| RotationError::SeedElsewhere(label.to_string()))?
+        .map_err(|err| RotationError::Phrase(err.to_string()))?;
+    Ok((seed, source.sub))
 }
 
 impl From<VectorError> for RotationError {
@@ -123,6 +159,9 @@ impl WalletRecord {
     /// by its number, and signs from then on. Answers the number when the
     /// key changed.
     ///
+    /// `seeds` are the vault's accounts: a wallet made from one finds its
+    /// keys from that account's seed.
+    ///
     /// Only the next key this device made for the account is a move it
     /// expects. Any other key of the phrase, before or after the one held
     /// here, means another copy of the phrase moved the account, or this
@@ -131,10 +170,17 @@ impl WalletRecord {
     /// only a move to the key after it, at its last leaf.
     pub fn adopt_vector_key(
         &mut self,
+        seeds: &[SeedRecord],
         key: &[u8],
         floor: u32,
     ) -> Result<Option<u32>, RotationError> {
-        let label = self.label.clone();
+        let WalletRecord {
+            label,
+            kind,
+            source,
+            ..
+        } = self;
+        let label = label.clone();
         let WalletKind::Programmatic {
             protocol:
                 Protocol::Vector {
@@ -146,21 +192,22 @@ impl WalletRecord {
                 },
             authority: Authority::Held { secret, next_leaf },
             ..
-        } = &mut self.kind
+        } = kind
         else {
             return Err(RotationError::NotHeldHere(label));
         };
         let Some(phrase) = phrase.as_mut() else {
             return Err(RotationError::OtherKey(label));
         };
-        let (current, _) = phrase_key(&phrase.words.0, *scheme, phrase.index)?;
+        let (tree, sub) = key_tree(&label, phrase, source.as_ref(), seeds)?;
+        let (current, _) = tree_key(&tree, *scheme, sub, phrase.index)?;
         if current == key {
             *next_leaf = (*next_leaf).max(floor);
             return Ok(None);
         }
         let upto = phrase.index.saturating_add(PHRASE_SEARCH_AHEAD);
-        let index = find_phrase_key(&phrase.words.0, *scheme, key, upto)?;
-        let (_, seed) = phrase_key(&phrase.words.0, *scheme, index)?;
+        let index = find_tree_key(&tree, *scheme, sub, key, upto)?;
+        let (_, seed) = tree_key(&tree, *scheme, sub, index)?;
         let expected = index == phrase.index.saturating_add(1)
             && next_secret.is_some()
             && next_pubkey.as_ref().is_some_and(|next| next.0 == key);
@@ -210,9 +257,16 @@ impl WalletRecord {
     }
 
     /// Make the next key of a hash-based key kept here, and keep its seed
-    /// until the rotation lands.
-    pub fn prepare_vector_next_key(&mut self) -> Result<(), RotationError> {
-        let label = self.label.clone();
+    /// until the rotation lands. `seeds` are the vault's accounts: a wallet
+    /// made from one makes its next key from that account's seed.
+    pub fn prepare_vector_next_key(&mut self, seeds: &[SeedRecord]) -> Result<(), RotationError> {
+        let WalletRecord {
+            label,
+            kind,
+            source,
+            ..
+        } = self;
+        let label = label.clone();
         let WalletKind::Programmatic {
             protocol:
                 Protocol::Vector {
@@ -224,7 +278,7 @@ impl WalletRecord {
                 },
             authority: Authority::Held { .. },
             ..
-        } = &mut self.kind
+        } = kind
         else {
             return Err(RotationError::NotHeldHere(label));
         };
@@ -234,12 +288,12 @@ impl WalletRecord {
         if next_secret.is_some() {
             return Err(RotationError::AlreadyPrepared(label));
         }
-        // A key made from a phrase moves to the phrase's next key, so that it
-        // can be made again.
+        // A key made from a phrase, its own or its account's, moves to the
+        // tree's next key, so that it can be made again.
         let (public, secret) = match phrase {
             Some(phrase) => {
-                let (public, seed) =
-                    phrase_key(&phrase.words.0, *scheme, phrase.index.saturating_add(1))?;
+                let (tree, sub) = key_tree(&label, phrase, source.as_ref(), seeds)?;
+                let (public, seed) = tree_key(&tree, *scheme, sub, phrase.index.saturating_add(1))?;
                 (public, seed.to_vec())
             }
             None => new_rotating_key(*scheme).ok_or(RotationError::NotHeldHere(label))?,
@@ -323,8 +377,10 @@ impl WalletRecord {
         }
         *next_pubkey = None;
         *next_leaf = 0;
+        // Only Winternitz always rotates, and no phrase makes its keys, so
+        // its next key is made at random and needs no account.
         if always {
-            self.prepare_vector_next_key()?;
+            self.prepare_vector_next_key(&[])?;
         }
         Ok(())
     }
@@ -381,6 +437,33 @@ impl VaultData {
         let wallet = self.vector_wallet_mut(id)?;
         wallet.accept_vector_next_pubkey(key)?;
         Ok(wallet.label.clone())
+    }
+
+    /// Make the next key of the wallet `id`'s hash-based key, from its
+    /// account's seed when it was made from one.
+    pub fn prepare_vector_next_key(&mut self, id: WalletId) -> Result<(), RotationError> {
+        let VaultData { wallets, seeds, .. } = self;
+        wallets
+            .iter_mut()
+            .find(|wallet| wallet.id == id)
+            .ok_or(RotationError::NoSuchWallet)?
+            .prepare_vector_next_key(seeds)
+    }
+
+    /// Take `key` as the key the account of the wallet `id` holds now: see
+    /// [`WalletRecord::adopt_vector_key`].
+    pub fn adopt_vector_key(
+        &mut self,
+        id: WalletId,
+        key: &[u8],
+        floor: u32,
+    ) -> Result<Option<u32>, RotationError> {
+        let VaultData { wallets, seeds, .. } = self;
+        wallets
+            .iter_mut()
+            .find(|wallet| wallet.id == id)
+            .ok_or(RotationError::NoSuchWallet)?
+            .adopt_vector_key(seeds, key, floor)
     }
 
     /// The wallet `id`, to change.

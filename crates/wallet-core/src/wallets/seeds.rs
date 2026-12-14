@@ -14,12 +14,14 @@
 //! its `source`. Signing never reads an account: the seed is read only to add
 //! a wallet, to move an XMSS wallet to its next key, and to make public keys.
 //!
-//! Nothing here makes a key or an account yet: these are the shapes the vault
-//! stores.
+//! These are the shapes the vault stores, with small helpers. The rules of
+//! adding an account and its wallets are in `seed_ops`.
 //!
 //! [`WalletRecord`]: crate::wallets::record::WalletRecord
 
+use crate::error::DeriveError;
 use crate::ids::{hex_bytes, SeedId};
+use crate::keys::derive::{sub_account_path, Bip39Seed};
 use crate::wallets::record::PublicBytes;
 use crate::wallets::vector::SchemeId;
 use serde::{Deserialize, Serialize};
@@ -69,6 +71,103 @@ impl SeedRecord {
             secret: None,
             made_here: *made_here,
             subs: subs.clone(),
+        }
+    }
+
+    /// A new account for `seed`, with number 0 and its Ed25519 key, holding
+    /// the seed. Nothing else is made: see `VaultData::open_sub`.
+    pub fn new(label: &str, seed: &Bip39Seed, made_here: bool) -> Result<SeedRecord, DeriveError> {
+        Ok(SeedRecord {
+            id: SeedId::new(),
+            label: label.trim().to_string(),
+            mark: SeedMark(seed.mark()),
+            secret: Some(SecretBytes(seed.as_bytes().to_vec())),
+            made_here,
+            subs: vec![SubAccount::new(seed, 0)?],
+        })
+    }
+
+    /// The seed this account keeps, when this device has it.
+    pub fn seed(&self) -> Option<Result<Bip39Seed, DeriveError>> {
+        self.secret
+            .as_ref()
+            .map(|secret| Bip39Seed::from_bytes(&secret.0))
+    }
+
+    /// Number `index`, when it is open.
+    pub fn sub(&self, index: u32) -> Option<&SubAccount> {
+        self.subs.iter().find(|sub| sub.index == index)
+    }
+
+    pub fn sub_mut(&mut self, index: u32) -> Option<&mut SubAccount> {
+        self.subs.iter_mut().find(|sub| sub.index == index)
+    }
+
+    /// Put `sub` in its place by number, replacing one of the same number.
+    pub fn insert_sub(&mut self, sub: SubAccount) {
+        match self
+            .subs
+            .binary_search_by_key(&sub.index, |known| known.index)
+        {
+            Ok(at) => self.subs[at] = sub,
+            Err(at) => self.subs.insert(at, sub),
+        }
+    }
+}
+
+impl SubAccount {
+    /// Number `index` of `seed`, with its Ed25519 key and nothing added yet.
+    pub fn new(seed: &Bip39Seed, index: u32) -> Result<SubAccount, DeriveError> {
+        let (_, ed25519) = seed.ed25519_at(&sub_account_path(index))?;
+        Ok(SubAccount {
+            index,
+            label: None,
+            ed25519,
+            vector_keys: Vec::new(),
+            opened: Vec::new(),
+            closed: Vec::new(),
+            default: None,
+        })
+    }
+
+    /// The public key of `scheme` kept here, when it was made.
+    pub fn vector_key(&self, scheme: SchemeId) -> Option<&[u8]> {
+        self.vector_keys
+            .iter()
+            .find(|known| known.scheme == scheme)
+            .map(|known| known.key.0.as_slice())
+    }
+
+    /// Keep `key` as the public key of `scheme`, replacing one kept before.
+    pub fn keep_vector_key(&mut self, scheme: SchemeId, key: Vec<u8>) {
+        match self
+            .vector_keys
+            .iter_mut()
+            .find(|known| known.scheme == scheme)
+        {
+            Some(known) => known.key = PublicBytes(key),
+            None => self.vector_keys.push(SchemeKey {
+                scheme,
+                key: PublicBytes(key),
+            }),
+        }
+    }
+
+    /// Note that `kind` was added here. `opened` never shrinks.
+    pub fn note_opened(&mut self, kind: SeedKind) {
+        if !self.opened.contains(&kind) {
+            self.opened.push(kind);
+        }
+    }
+}
+
+impl SeedKind {
+    /// The kind's name in a few words: "Key", "Signer", "Vector · XMSS".
+    pub fn label(&self) -> String {
+        match self {
+            SeedKind::Key => "Key".into(),
+            SeedKind::Signer => "Signer".into(),
+            SeedKind::Vector { scheme } => format!("Vector · {}", scheme.label()),
         }
     }
 }

@@ -1,0 +1,536 @@
+//! Tests of what the vault does with an account.
+
+use super::*;
+use crate::keys::signer::WalletSigner;
+use crate::wallets::programmatic::programmatic_signer_address;
+use crate::wallets::vector::VectorSigner;
+
+const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+
+fn seed() -> Bip39Seed {
+    Bip39Seed::from_phrase(PHRASE, "").unwrap()
+}
+
+/// The same words under a passphrase: another account.
+fn other_seed() -> Bip39Seed {
+    Bip39Seed::from_phrase(PHRASE, "another").unwrap()
+}
+
+const XMSS: SeedKind = SeedKind::Vector {
+    scheme: SchemeId::Xmss,
+};
+
+fn vector_kind(scheme: SchemeId) -> SeedKind {
+    SeedKind::Vector { scheme }
+}
+
+fn record(data: &VaultData, id: WalletId) -> &WalletRecord {
+    data.wallets.iter().find(|wallet| wallet.id == id).unwrap()
+}
+
+fn phrase_of(data: &VaultData, id: WalletId) -> Option<(u32, bool, bool)> {
+    record(data, id)
+        .vector_phrase()
+        .map(|phrase| (phrase.index, phrase.restored, phrase.words.0.is_empty()))
+}
+
+fn key_address(seed: &Bip39Seed, sub: u32) -> Pubkey {
+    seed.ed25519_at(&sub_account_path(sub)).unwrap().1
+}
+
+#[test]
+fn an_account_keeps_its_seed_mark_and_number_0() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    let account = &data.seeds[0];
+    assert_eq!(account.id, id);
+    assert_eq!(account.label, "Treasury");
+    assert_eq!(account.mark, SeedMark(seed().mark()));
+    assert_eq!(
+        account.secret.as_ref().map(|s| s.0.clone()),
+        Some(seed().as_bytes().to_vec())
+    );
+    assert!(account.made_here);
+    assert_eq!(account.subs.len(), 1);
+    assert_eq!(account.subs[0].index, 0);
+    assert_eq!(account.subs[0].ed25519, key_address(&seed(), 0));
+    assert!(account.subs[0].vector_keys.is_empty());
+
+    assert_eq!(
+        data.add_seed(" ", &other_seed(), false),
+        Err(RosterError::NoLabel)
+    );
+}
+
+#[test]
+fn the_same_phrase_twice_is_one_account() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), false).unwrap();
+    assert_eq!(data.add_seed("Again", &seed(), true), Ok(id));
+    assert_eq!(data.seeds.len(), 1);
+    assert_eq!(data.seeds[0].label, "Treasury");
+    assert!(!data.seeds[0].made_here);
+
+    // A passphrase makes another account.
+    let other = data.add_seed("Other", &other_seed(), false).unwrap();
+    assert_ne!(other, id);
+    assert_eq!(data.seeds.len(), 2);
+
+    // An account that came without its seed keeps it once it is typed in.
+    data.seeds[0].secret = None;
+    assert_eq!(data.add_seed("Again", &seed(), true), Ok(id));
+    assert!(data.seeds[0].secret.is_some());
+    assert!(!data.seeds[0].made_here);
+}
+
+#[test]
+fn sub_accounts_are_kept_in_order_with_their_keys() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    data.open_sub(id, 2, false).unwrap();
+    data.open_sub(id, 1, true).unwrap();
+    data.open_sub(id, 2, false).unwrap();
+    let account = &data.seeds[0];
+    let numbers: Vec<u32> = account.subs.iter().map(|sub| sub.index).collect();
+    assert_eq!(numbers, [0, 1, 2]);
+    assert_eq!(account.subs[1].ed25519, key_address(&seed(), 1));
+    assert_eq!(account.subs[2].ed25519, key_address(&seed(), 2));
+    assert!(account.subs[2].vector_keys.is_empty());
+    for scheme in SEED_SCHEMES {
+        assert_eq!(
+            account.subs[1].vector_key(scheme),
+            Some(
+                vector::tree_key(&seed(), scheme, 1, 0)
+                    .unwrap()
+                    .0
+                    .as_slice()
+            ),
+            "{scheme:?}"
+        );
+    }
+    assert_eq!(account.subs[1].vector_keys.len(), 3);
+
+    assert_eq!(
+        data.open_sub(SeedId([9; 16]), 0, false),
+        Err(RosterError::NoSuchSeed)
+    );
+}
+
+#[test]
+fn each_kind_signs_for_its_own_address() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    let sub = 1;
+    let key = data.open_kind(id, sub, SeedKind::Key, "Key").unwrap();
+    let [key] = key[..] else { panic!("{key:?}") };
+    let ed25519 = key_address(&seed(), sub);
+
+    let wallet = record(&data, key);
+    assert!(matches!(wallet.kind, WalletKind::Keypair { .. }));
+    assert_eq!(wallet.signer().unwrap().pubkey(), ed25519);
+    assert_eq!(wallet.address(), Some(ed25519));
+    assert_eq!(wallet.seed_kind(), Some(SeedKind::Key));
+
+    let signer = data.open_kind(id, sub, SeedKind::Signer, "Signer").unwrap();
+    let [signer] = signer[..] else {
+        panic!("{signer:?}")
+    };
+    let wallet = record(&data, signer);
+    assert_eq!(
+        wallet.address(),
+        Some(programmatic_signer_address(&ed25519))
+    );
+    assert_eq!(
+        wallet.kind,
+        WalletRecord::programmatic("Signer", ed25519, Some(key)).kind
+    );
+    assert_eq!(wallet.seed_kind(), Some(SeedKind::Signer));
+
+    for scheme in [
+        SchemeId::Ed25519,
+        SchemeId::MlDsa44,
+        SchemeId::Falcon512,
+        SchemeId::Xmss,
+    ] {
+        let added = data
+            .open_kind(id, sub, vector_kind(scheme), scheme.label())
+            .unwrap();
+        let [wallet_id] = added[..] else {
+            panic!("{added:?}")
+        };
+        let wallet = record(&data, wallet_id);
+        let held = VectorSigner::from_record(&data.wallets, wallet_id).unwrap();
+        let expected = match scheme {
+            SchemeId::Ed25519 => ed25519.to_bytes().to_vec(),
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
+                vector::tree_key(&seed(), scheme, sub, 0).unwrap().0
+            }
+        };
+        assert_eq!(held.key(), expected, "{scheme:?}");
+        assert_eq!(
+            wallet.address(),
+            Some(vector::wallet_address(&vector::PROGRAM_ID, scheme, &expected).unwrap()),
+            "{scheme:?}"
+        );
+        assert_eq!(wallet.seed_kind(), Some(vector_kind(scheme)));
+        let authority = wallet.kind.vector_settings().unwrap().authority;
+        match scheme {
+            SchemeId::Ed25519 => {
+                assert_eq!(authority, &Authority::Wallet { wallet: key });
+                assert_eq!(wallet.vector_phrase(), None);
+            }
+            SchemeId::MlDsa44 | SchemeId::Falcon512 => {
+                assert!(matches!(authority, Authority::Held { next_leaf: 0, .. }));
+                assert_eq!(wallet.vector_phrase(), None);
+            }
+            SchemeId::Xmss => {
+                assert_eq!(phrase_of(&data, wallet_id), Some((0, false, true)));
+            }
+            SchemeId::Winternitz => unreachable!(),
+        }
+        // What `open_sub` keeps is the key the wallet holds.
+        if scheme != SchemeId::Ed25519 {
+            assert_eq!(
+                data.seeds[0].sub(sub).unwrap().vector_key(scheme),
+                Some(expected.as_slice())
+            );
+        }
+    }
+    for wallet in &data.wallets {
+        assert_eq!(
+            wallet.source,
+            Some(SeedSource {
+                seed: id,
+                sub,
+                path: None
+            })
+        );
+    }
+    assert_eq!(data.seeds[0].sub(sub).unwrap().opened.len(), 6);
+    assert!(data.seeds[0].sub(0).unwrap().opened.is_empty());
+}
+
+#[test]
+fn a_signer_or_an_ed25519_vector_wallet_adds_the_key_first_or_uses_it() {
+    for kind in [SeedKind::Signer, vector_kind(SchemeId::Ed25519)] {
+        let mut data = VaultData::default();
+        let id = data.add_seed("Treasury", &seed(), true).unwrap();
+        let added = data.open_kind(id, 0, kind, "Wanted").unwrap();
+        assert_eq!(added.len(), 2, "{kind:?}");
+        let key = record(&data, added[0]);
+        assert_eq!(key.seed_kind(), Some(SeedKind::Key));
+        assert_eq!(key.label, "Treasury · Key");
+        assert_eq!(record(&data, added[1]).label, "Wanted");
+        assert_eq!(record(&data, added[1]).seed_kind(), Some(kind));
+        assert_eq!(data.seeds[0].subs[0].opened, [SeedKind::Key, kind]);
+
+        // The other one finds the Key there.
+        let other = match kind {
+            SeedKind::Signer => vector_kind(SchemeId::Ed25519),
+            _ => SeedKind::Signer,
+        };
+        let more = data.open_kind(id, 0, other, "Other").unwrap();
+        assert_eq!(more.len(), 1);
+        assert_eq!(data.wallets.len(), 3);
+    }
+}
+
+#[test]
+fn a_hot_wallet_at_the_keys_address_is_taken_into_the_account() {
+    let mut data = VaultData::default();
+    let (secret, pubkey) = seed().ed25519_at(&sub_account_path(0)).unwrap();
+    let standalone = WalletRecord::from_keypair_seed("Hot", secret);
+    let hot = standalone.id;
+    data.wallets.push(standalone);
+    let id = data.add_seed("Treasury", &seed(), false).unwrap();
+
+    let added = data.open_kind(id, 0, SeedKind::Signer, "Signer").unwrap();
+    assert_eq!(added[0], hot);
+    assert_eq!(data.wallets.len(), 2);
+    let taken = record(&data, hot);
+    assert_eq!(taken.label, "Hot");
+    assert_eq!(taken.address(), Some(pubkey));
+    assert_eq!(taken.source.as_ref().map(|source| source.seed), Some(id));
+    assert_eq!(record(&data, added[1]).seed_kind(), Some(SeedKind::Signer));
+    assert_eq!(data.default_wallet(id, 0), Some(hot));
+
+    // An offline wallet at that address is not a hot wallet to take in.
+    let mut data = VaultData::default();
+    data.add_offline_wallet("Cold", pubkey, None).unwrap();
+    let id = data.add_seed("Treasury", &seed(), false).unwrap();
+    assert_eq!(
+        data.open_kind(id, 0, SeedKind::Key, "Key"),
+        Err(RosterError::Duplicate(pubkey))
+    );
+    assert_eq!(data.wallets.len(), 1);
+}
+
+#[test]
+fn xmss_comes_in_fresh_once_on_the_device_that_made_the_words() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    let first = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
+    assert_eq!(phrase_of(&data, first), Some((0, false, true)));
+
+    // Removed and added again: its leaves may have signed, so it signs only
+    // a move to its next key. The account stays.
+    data.remove_wallet(first);
+    assert_eq!(data.seeds.len(), 1);
+    assert_eq!(data.seeds[0].subs[0].opened, [XMSS]);
+    let again = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
+    assert_eq!(phrase_of(&data, again), Some((0, true, true)));
+
+    // Typed in, the words may be in use elsewhere: restored from the start.
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), false).unwrap();
+    let typed = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
+    assert_eq!(phrase_of(&data, typed), Some((0, true, true)));
+}
+
+#[test]
+fn what_cannot_be_added_is_refused_and_nothing_changes() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+
+    assert_eq!(
+        data.open_kind(SeedId([9; 16]), 0, SeedKind::Key, "Key"),
+        Err(RosterError::NoSuchSeed)
+    );
+    assert_eq!(
+        data.open_kind(id, 0, SeedKind::Key, " "),
+        Err(RosterError::NoLabel)
+    );
+    assert_eq!(
+        data.open_kind(id, 0, vector_kind(SchemeId::Winternitz), "W"),
+        Err(RosterError::NotInAccount("Winternitz"))
+    );
+
+    let key = data.open_kind(id, 0, SeedKind::Key, "Key").unwrap()[0];
+    assert_eq!(
+        data.open_kind(id, 0, SeedKind::Key, "Key"),
+        Err(RosterError::Duplicate(key_address(&seed(), 0)))
+    );
+    let signer = data.open_kind(id, 0, SeedKind::Signer, "Signer").unwrap();
+    assert!(matches!(
+        data.open_kind(id, 0, SeedKind::Signer, "Signer"),
+        Err(RosterError::DuplicateWallet(_))
+    ));
+
+    // Closed on chain: XMSS is not made again at that number.
+    let tree = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
+    data.mark_closed(tree);
+    data.remove_wallet(tree);
+    assert_eq!(data.seeds[0].subs[0].closed, [XMSS]);
+    let refused = data.open_kind(id, 0, XMSS, "Tree");
+    assert_eq!(refused, Err(RosterError::Closed("Vector · XMSS".into())));
+    assert!(refused
+        .unwrap_err()
+        .to_string()
+        .contains("another sub-account"));
+    data.open_kind(id, 1, XMSS, "Tree 1").unwrap();
+    // A key that never moves may be added again after a close.
+    let falcon = vector_kind(SchemeId::Falcon512);
+    let wallet = data.open_kind(id, 0, falcon, "Falcon").unwrap()[0];
+    data.mark_closed(wallet);
+    data.remove_wallet(wallet);
+    data.open_kind(id, 0, falcon, "Falcon").unwrap();
+
+    // With its seed on another device, the account makes nothing.
+    let wallets = data.wallets.len();
+    data.seeds[0].secret = None;
+    let refused = data.open_kind(id, 2, SeedKind::Key, "Key");
+    assert_eq!(refused, Err(RosterError::SeedElsewhere("Treasury".into())));
+    assert!(refused.unwrap_err().to_string().contains("another device"));
+    assert_eq!(
+        data.open_sub(id, 2, false),
+        Err(RosterError::SeedElsewhere("Treasury".into()))
+    );
+    // An open number with what it keeps needs no seed.
+    data.open_sub(id, 0, false).unwrap();
+    assert_eq!(data.wallets.len(), wallets);
+    let _ = (key, signer);
+}
+
+#[test]
+fn removing_an_account_removes_or_keeps_its_wallets() {
+    let make = || {
+        let mut data = VaultData::default();
+        let id = data.add_seed("Treasury", &seed(), true).unwrap();
+        let other = data.add_seed("Other", &other_seed(), true).unwrap();
+        let added = data.open_kind(id, 0, SeedKind::Signer, "Signer").unwrap();
+        let theirs = data.open_kind(other, 0, SeedKind::Key, "Theirs").unwrap()[0];
+        (data, id, other, added, theirs)
+    };
+
+    let (mut data, id, other, added, theirs) = make();
+    data.selected = Some(added[0]);
+    data.remove_seed(id, SeedWallets::Remove).unwrap();
+    assert_eq!(data.seeds.len(), 1);
+    assert_eq!(data.seeds[0].id, other);
+    let left: Vec<WalletId> = data.wallets.iter().map(|wallet| wallet.id).collect();
+    assert_eq!(left, [theirs]);
+    assert_eq!(data.selected, None);
+
+    let (mut data, id, _, added, _) = make();
+    data.remove_seed(id, SeedWallets::Keep).unwrap();
+    assert_eq!(data.seeds.len(), 1);
+    assert_eq!(data.wallets.len(), 3);
+    for wallet in &added {
+        let kept = record(&data, *wallet);
+        assert_eq!(kept.source, None);
+        assert_eq!(kept.seed_kind(), None);
+    }
+    // The signer still names its key's wallet.
+    assert!(matches!(
+        record(&data, added[1]).kind,
+        WalletKind::Programmatic {
+            authority: Authority::Wallet { wallet },
+            ..
+        } if wallet == added[0]
+    ));
+
+    // An XMSS wallet makes its next keys from the seed: the account stays
+    // while it does.
+    let (mut data, id, _, _, _) = make();
+    data.open_kind(id, 0, XMSS, "Tree").unwrap();
+    let refused = data.remove_seed(id, SeedWallets::Keep);
+    assert_eq!(refused, Err(RosterError::KeepsSeed("Tree".into())));
+    assert_eq!(data.seeds.len(), 2);
+    assert!(data.wallets.iter().all(|wallet| wallet.source.is_some()));
+    data.remove_seed(id, SeedWallets::Remove).unwrap();
+    assert_eq!(data.wallets.len(), 1);
+
+    assert_eq!(
+        data.remove_seed(id, SeedWallets::Remove),
+        Err(RosterError::NoSuchSeed)
+    );
+}
+
+#[test]
+fn the_default_wallet_is_the_chosen_kind_or_the_key() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    assert_eq!(data.default_wallet(id, 0), None);
+    let added = data.open_kind(id, 0, SeedKind::Signer, "Signer").unwrap();
+    let (key, signer) = (added[0], added[1]);
+    assert_eq!(data.default_wallet(id, 0), Some(key));
+
+    data.set_default(id, 0, Some(SeedKind::Signer));
+    assert_eq!(data.seeds[0].subs[0].default, Some(SeedKind::Signer));
+    assert_eq!(data.default_wallet(id, 0), Some(signer));
+
+    // A kind not added stands for the Key.
+    data.set_default(id, 0, Some(vector_kind(SchemeId::Falcon512)));
+    assert_eq!(data.default_wallet(id, 0), Some(key));
+    data.set_default(id, 0, None);
+    assert_eq!(data.default_wallet(id, 0), Some(key));
+    assert_eq!(data.default_wallet(id, 1), None);
+}
+
+#[test]
+fn names_and_summaries_say_which_account() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    data.open_kind(id, 0, SeedKind::Key, "Key").unwrap();
+    data.open_kind(id, 3, SeedKind::Signer, "Signer").unwrap();
+    data.rename_seed(id, "  Vault ");
+    data.rename_seed(id, " ");
+    assert_eq!(data.seeds[0].label, "Vault");
+    data.set_sub_label(id, 3, Some("Payroll"));
+    assert_eq!(
+        data.seeds[0].sub(3).unwrap().label.as_deref(),
+        Some("Payroll")
+    );
+    data.set_sub_label(id, 3, Some(""));
+    assert_eq!(data.seeds[0].sub(3).unwrap().label, None);
+
+    let summaries = data.summaries();
+    let texts: Vec<&str> = summaries.iter().map(|s| s.summary.as_str()).collect();
+    assert_eq!(texts, ["Vault", "Vault 3", "Vault 3 · programmatic signer"]);
+    assert_eq!(summaries[1].seed_kind, Some(SeedKind::Key));
+    assert_eq!(summaries[2].seed_kind, Some(SeedKind::Signer));
+    assert_eq!(summaries[2].source.as_ref().map(|s| s.sub), Some(3));
+
+    assert_eq!(default_label("Vault", 0, SeedKind::Key), "Vault · Key");
+    assert_eq!(default_label("Vault", 2, XMSS), "Vault 2 · Vector · XMSS");
+}
+
+#[test]
+fn an_xmss_wallet_of_an_account_moves_on_from_the_accounts_seed() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    let wallet = data.open_kind(id, 1, XMSS, "Tree").unwrap()[0];
+    let key = |index| {
+        vector::tree_key(&seed(), SchemeId::Xmss, 1, index)
+            .unwrap()
+            .0
+    };
+
+    // A record alone cannot reach the seed.
+    let mut alone = record(&data, wallet).clone();
+    assert_eq!(
+        alone.prepare_vector_next_key(&[]),
+        Err(crate::wallets::vector::RotationError::NoAccount(
+            "Tree".into()
+        ))
+    );
+
+    data.prepare_vector_next_key(wallet).unwrap();
+    assert_eq!(
+        record(&data, wallet).vector_prepared_next_key(),
+        Some(key(1).as_slice())
+    );
+    data.vector_wallet_mut(wallet)
+        .unwrap()
+        .install_vector_next_secret(&key(1))
+        .unwrap();
+    assert_eq!(phrase_of(&data, wallet), Some((1, false, true)));
+    let held = VectorSigner::from_record(&data.wallets, wallet).unwrap();
+    assert_eq!(held.key(), key(1));
+
+    // Another copy moved the account to key 2: found from the seed.
+    assert_eq!(data.adopt_vector_key(wallet, &key(2), 9), Ok(Some(2)));
+    assert_eq!(phrase_of(&data, wallet), Some((2, true, true)));
+    let held = VectorSigner::from_record(&data.wallets, wallet).unwrap();
+    assert_eq!(held.key(), key(2));
+
+    // With the seed on another device, nothing moves on here.
+    data.seeds[0].secret = None;
+    assert_eq!(
+        data.prepare_vector_next_key(wallet),
+        Err(crate::wallets::vector::RotationError::SeedElsewhere(
+            "Tree".into()
+        ))
+    );
+}
+
+#[test]
+fn the_list_kept_outside_the_vault_holds_no_seed_and_no_key() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    data.open_kind(id, 0, SeedKind::Signer, "Signer").unwrap();
+    data.open_kind(id, 0, XMSS, "Tree").unwrap();
+    data.open_kind(id, 0, vector_kind(SchemeId::Falcon512), "Falcon")
+        .unwrap();
+
+    let mut secrets = vec![SecretBytes(seed().as_bytes().to_vec())];
+    for wallet in &data.wallets {
+        if let WalletKind::Keypair { secret_seed, .. } = &wallet.kind {
+            secrets.push(secret_seed.clone());
+        }
+        if let WalletKind::Programmatic {
+            authority: Authority::Held { secret, .. },
+            ..
+        } = &wallet.kind
+        {
+            secrets.push(secret.clone());
+        }
+    }
+    assert_eq!(secrets.len(), 4);
+    let text = serde_json::to_string(&data.without_secrets()).unwrap();
+    for secret in secrets {
+        let written = serde_json::to_string(&secret).unwrap();
+        assert!(!text.contains(written.trim_matches('"')));
+    }
+    assert!(text.contains("Treasury"));
+}

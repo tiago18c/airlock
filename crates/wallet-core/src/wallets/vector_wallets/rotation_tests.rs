@@ -43,10 +43,10 @@ fn the_next_key_is_installed_only_once_the_account_holds_it() {
         wallet.install_vector_next_secret(&[0; 41]),
         Err(RotationError::NothingPending("Here".into()))
     );
-    wallet.prepare_vector_next_key().unwrap();
+    wallet.prepare_vector_next_key(&[]).unwrap();
     let next = wallet.vector_prepared_next_key().unwrap().to_vec();
     assert_eq!(
-        wallet.prepare_vector_next_key(),
+        wallet.prepare_vector_next_key(&[]),
         Err(RotationError::AlreadyPrepared("Here".into()))
     );
 
@@ -70,7 +70,7 @@ fn the_next_key_is_installed_only_once_the_account_holds_it() {
 #[test]
 fn a_winternitz_key_makes_the_key_after_it_when_its_next_is_installed() {
     let mut wallet = held(SchemeId::Winternitz);
-    wallet.prepare_vector_next_key().unwrap();
+    wallet.prepare_vector_next_key(&[]).unwrap();
     let next = wallet.vector_prepared_next_key().unwrap().to_vec();
     wallet.install_vector_next_secret(&next).unwrap();
     let after = wallet.vector_prepared_next_key().unwrap();
@@ -80,7 +80,7 @@ fn a_winternitz_key_makes_the_key_after_it_when_its_next_is_installed() {
 #[test]
 fn a_scanned_next_key_goes_only_to_a_wallet_whose_key_is_elsewhere() {
     let mut here = held(SchemeId::Xmss);
-    here.prepare_vector_next_key().unwrap();
+    here.prepare_vector_next_key(&[]).unwrap();
     let prepared = here.vector_prepared_next_key().unwrap().to_vec();
     assert_eq!(
         here.accept_vector_next_pubkey(vec![9; 41]),
@@ -158,8 +158,8 @@ fn an_account_on_a_key_this_device_did_not_move_it_to_counts_as_restored() {
 
     // The next key it made itself, once the account holds it: expected.
     let mut wallet = made();
-    wallet.prepare_vector_next_key().unwrap();
-    assert_eq!(wallet.adopt_vector_key(&key(1), 3), Ok(Some(1)));
+    wallet.prepare_vector_next_key(&[]).unwrap();
+    assert_eq!(wallet.adopt_vector_key(&[], &key(1), 3), Ok(Some(1)));
     assert_eq!(
         wallet.vector_phrase().map(|p| (p.index, p.restored)),
         Some((1, false))
@@ -170,11 +170,14 @@ fn an_account_on_a_key_this_device_did_not_move_it_to_counts_as_restored() {
     for (index, from) in [(2, 0), (0, 3)] {
         let mut wallet = made();
         for _ in 0..from {
-            wallet.prepare_vector_next_key().unwrap();
+            wallet.prepare_vector_next_key(&[]).unwrap();
             let next = wallet.vector_next_pubkey().unwrap().to_vec();
             wallet.install_vector_next_secret(&next).unwrap();
         }
-        assert_eq!(wallet.adopt_vector_key(&key(index), 5), Ok(Some(index)));
+        assert_eq!(
+            wallet.adopt_vector_key(&[], &key(index), 5),
+            Ok(Some(index))
+        );
         assert_eq!(
             wallet.vector_phrase().map(|p| (p.index, p.restored)),
             Some((index, true)),
@@ -200,7 +203,7 @@ fn a_key_that_never_moves_made_from_a_phrase_is_never_restored_and_takes_no_next
             Some((0, false))
         );
         assert_eq!(
-            again.prepare_vector_next_key(),
+            again.prepare_vector_next_key(&[]),
             Err(RotationError::KeepsItsKey(scheme.label()))
         );
     }

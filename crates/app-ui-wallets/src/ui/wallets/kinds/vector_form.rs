@@ -251,7 +251,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         wallet.kind.set_fee_payer(fee_payer());
         // Winternitz spends its key on every signature: make the next now.
         if chosen.always_rotates() && source() == AuthoritySource::NewKey {
-            let _ = wallet.prepare_vector_next_key();
+            let _ = wallet.prepare_vector_next_key(&[]);
         }
         let id = wallet.id;
         match session.add_contract_wallet(wallet) {

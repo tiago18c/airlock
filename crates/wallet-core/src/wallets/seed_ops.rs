@@ -1,0 +1,478 @@
+//! What the vault does with an account: add one from its seed, open its
+//! sub-accounts, add each kind of wallet from it with nothing typed, rename
+//! and remove it, and keep its default wallet and the kinds it closed.
+//!
+//! A wallet made from an account is an ordinary record that keeps its own
+//! key, with a `source` naming the account and the number under it. The
+//! roster's rules for adding a wallet apply to it as to any other.
+
+use crate::book::address_book::Origin;
+use crate::ids::{SeedId, WalletId};
+use crate::keys::derive::{sub_account_path, Bip39Seed};
+use crate::wallets::import::NewSigner;
+use crate::wallets::record::{Authority, KeyPhrase, Protocol, WalletKind, WalletRecord};
+use crate::wallets::roster::RosterError;
+use crate::wallets::seeds::{SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
+use crate::wallets::vault::VaultData;
+use crate::wallets::vector::{self, SchemeId};
+use solana_pubkey::Pubkey;
+use wallet_vault::{SecretBytes, SecretString};
+
+/// The post-quantum schemes an account makes keys of. Winternitz has no
+/// phrase derivation, and Ed25519's key is the sub-account's own.
+pub const SEED_SCHEMES: [SchemeId; 3] = [SchemeId::MlDsa44, SchemeId::Falcon512, SchemeId::Xmss];
+
+/// What removing an account does with its wallets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeedWallets {
+    /// Remove them too.
+    Remove,
+    /// Keep them as standalone wallets. Their records hold their keys.
+    Keep,
+}
+
+/// The label a screen offers for the wallet of `kind` at number `sub` of
+/// the account `account_label`: "Treasury · Key", "Treasury 1 · Signer".
+pub fn default_label(account_label: &str, sub: u32, kind: SeedKind) -> String {
+    let account = account_label.trim();
+    match sub {
+        0 => format!("{account} · {}", kind.label()),
+        n => format!("{account} {n} · {}", kind.label()),
+    }
+}
+
+fn derive_err(err: impl std::fmt::Display) -> RosterError {
+    RosterError::Derive(err.to_string())
+}
+
+/// Whether a scheme's key is one an account makes.
+fn made_by_account(scheme: SchemeId) -> Result<(), RosterError> {
+    match scheme {
+        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => Ok(()),
+        SchemeId::Winternitz => Err(RosterError::NotInAccount(scheme.label())),
+    }
+}
+
+impl VaultData {
+    fn seed_record(&self, seed: SeedId) -> Result<&SeedRecord, RosterError> {
+        self.seeds
+            .iter()
+            .find(|record| record.id == seed)
+            .ok_or(RosterError::NoSuchSeed)
+    }
+
+    fn seed_record_mut(&mut self, seed: SeedId) -> Result<&mut SeedRecord, RosterError> {
+        self.seeds
+            .iter_mut()
+            .find(|record| record.id == seed)
+            .ok_or(RosterError::NoSuchSeed)
+    }
+
+    /// The seed of an account, which has to be on this device.
+    fn seed_of(&self, seed: SeedId) -> Result<Bip39Seed, RosterError> {
+        let record = self.seed_record(seed)?;
+        record
+            .seed()
+            .ok_or_else(|| RosterError::SeedElsewhere(record.label.clone()))?
+            .map_err(derive_err)
+    }
+
+    /// The account of `seed`: a new one, or the one already here with that
+    /// mark. One already here keeps its label and `made_here`, and keeps
+    /// the seed from now on when it came from another device without it.
+    pub fn add_seed(
+        &mut self,
+        label: &str,
+        seed: &Bip39Seed,
+        made_here: bool,
+    ) -> Result<SeedId, RosterError> {
+        let mark = SeedMark(seed.mark());
+        if let Some(known) = self.seeds.iter_mut().find(|record| record.mark == mark) {
+            if known.secret.is_none() {
+                known.secret = Some(SecretBytes(seed.as_bytes().to_vec()));
+            }
+            return Ok(known.id);
+        }
+        if label.trim().is_empty() {
+            return Err(RosterError::NoLabel);
+        }
+        let record = SeedRecord::new(label, seed, made_here).map_err(derive_err)?;
+        let id = record.id;
+        self.seeds.push(record);
+        Ok(id)
+    }
+
+    /// Make sure number `sub` of the account is open, with its Ed25519 key.
+    /// With `vector`, also make and keep the public keys of its ML-DSA-44,
+    /// Falcon-512 and XMSS keys, which takes a moment, so it is done here
+    /// once and nowhere else.
+    pub fn open_sub(&mut self, seed: SeedId, sub: u32, vector: bool) -> Result<(), RosterError> {
+        let schemes: &[SchemeId] = if vector { &SEED_SCHEMES } else { &[] };
+        self.open_sub_with(seed, sub, schemes)
+    }
+
+    /// Open number `sub`, and make the keys of `schemes` not kept yet.
+    fn open_sub_with(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        schemes: &[SchemeId],
+    ) -> Result<(), RosterError> {
+        let record = self.seed_record(seed)?;
+        let missing: Vec<SchemeId> = match record.sub(sub) {
+            Some(open) => schemes
+                .iter()
+                .copied()
+                .filter(|scheme| open.vector_key(*scheme).is_none())
+                .collect(),
+            None => schemes.to_vec(),
+        };
+        if record.sub(sub).is_some() && missing.is_empty() {
+            return Ok(());
+        }
+        let tree = self.seed_of(seed)?;
+        let mut open = match self.seed_record(seed)?.sub(sub) {
+            Some(open) => open.clone(),
+            None => SubAccount::new(&tree, sub).map_err(derive_err)?,
+        };
+        for scheme in missing {
+            made_by_account(scheme)?;
+            let (public, _) = vector::tree_key(&tree, scheme, sub, 0).map_err(derive_err)?;
+            open.keep_vector_key(scheme, public);
+        }
+        self.seed_record_mut(seed)?.insert_sub(open);
+        Ok(())
+    }
+
+    /// The wallet of `kind` at number `sub` of the account, when it is here.
+    pub fn seed_wallet(&self, seed: SeedId, sub: u32, kind: SeedKind) -> Option<WalletId> {
+        self.wallets
+            .iter()
+            .find(|wallet| {
+                wallet
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| source.seed == seed && source.sub == sub)
+                    && wallet.seed_kind() == Some(kind)
+            })
+            .map(|wallet| wallet.id)
+    }
+
+    /// Add the wallet of `kind` at number `sub` of the account, opening the
+    /// number when it is not open. `label` names that wallet. A Signer and
+    /// a Vector · Ed25519 wallet need the Key's wallet: one is added first,
+    /// under [`default_label`], when it is not here. Answers the wallets
+    /// added, the Key first.
+    ///
+    /// A standalone hot wallet already here at the Key's address is taken
+    /// into the account, and answered as if added. Nothing changes when the
+    /// call is refused.
+    pub fn open_kind(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        kind: SeedKind,
+        label: &str,
+    ) -> Result<Vec<WalletId>, RosterError> {
+        if label.trim().is_empty() {
+            return Err(RosterError::NoLabel);
+        }
+        let record = self.seed_record(seed)?;
+        if record.secret.is_none() {
+            return Err(RosterError::SeedElsewhere(record.label.clone()));
+        }
+        if let SeedKind::Vector { scheme } = kind {
+            made_by_account(scheme)?;
+            let closed = record
+                .sub(sub)
+                .is_some_and(|open| open.closed.contains(&kind));
+            if closed && scheme.is_stateful() {
+                return Err(RosterError::Closed(kind.label()));
+            }
+        }
+        // Worked on a copy, so that a refusal half way leaves nothing behind.
+        let mut next = self.clone();
+        let added = next.open_kind_in(seed, sub, kind, label)?;
+        *self = next;
+        Ok(added)
+    }
+
+    fn open_kind_in(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        kind: SeedKind,
+        label: &str,
+    ) -> Result<Vec<WalletId>, RosterError> {
+        let schemes: Vec<SchemeId> = match kind {
+            SeedKind::Vector { scheme } if scheme != SchemeId::Ed25519 => vec![scheme],
+            SeedKind::Vector { .. } | SeedKind::Key | SeedKind::Signer => Vec::new(),
+        };
+        self.open_sub_with(seed, sub, &schemes)?;
+        let tree = self.seed_of(seed)?;
+        let account = self.seed_record(seed)?;
+        let account_label = account.label.clone();
+        let made_here = account.made_here;
+        let open = account.sub(sub).cloned().ok_or(RosterError::NoSuchSeed)?;
+        let source = SeedSource {
+            seed,
+            sub,
+            path: None,
+        };
+
+        let mut added = Vec::new();
+        let key = match kind {
+            SeedKind::Key => Some(label.to_string()),
+            SeedKind::Signer
+            | SeedKind::Vector {
+                scheme: SchemeId::Ed25519,
+            } => self
+                .seed_wallet(seed, sub, SeedKind::Key)
+                .is_none()
+                .then(|| default_label(&account_label, sub, SeedKind::Key)),
+            SeedKind::Vector { .. } => None,
+        };
+        if let Some(key_label) = key {
+            added.push(self.add_seed_key(&tree, &source, open.ed25519, &key_label)?);
+        }
+        let key_wallet = || {
+            self.seed_wallet(seed, sub, SeedKind::Key)
+                .ok_or(RosterError::NoSuchSeed)
+        };
+
+        let wallet = match kind {
+            SeedKind::Key => None,
+            SeedKind::Signer => Some(WalletRecord::programmatic(
+                label,
+                open.ed25519,
+                Some(key_wallet()?),
+            )),
+            SeedKind::Vector { scheme } => Some(match scheme {
+                SchemeId::Ed25519 => WalletRecord::vector(
+                    label,
+                    scheme,
+                    vector::PROGRAM_ID,
+                    open.ed25519.to_bytes().to_vec(),
+                    Authority::Wallet {
+                        wallet: key_wallet()?,
+                    },
+                ),
+                SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
+                    let (public, secret) =
+                        vector::tree_key(&tree, scheme, sub, 0).map_err(derive_err)?;
+                    let mut wallet = WalletRecord::vector(
+                        label,
+                        scheme,
+                        vector::PROGRAM_ID,
+                        public,
+                        Authority::Held {
+                            secret: SecretBytes(secret.to_vec()),
+                            next_leaf: 0,
+                        },
+                    );
+                    if scheme == SchemeId::Xmss {
+                        // Fresh only on the device that made the words, the
+                        // first time: any other copy may have signed with it.
+                        let restored = !(made_here && !open.opened.contains(&kind));
+                        set_phrase(&mut wallet, restored);
+                    }
+                    wallet
+                }
+                SchemeId::Winternitz => return Err(RosterError::NotInAccount(scheme.label())),
+            }),
+        };
+        if let Some(mut wallet) = wallet {
+            wallet.source = Some(source);
+            let id = wallet.id;
+            self.add_contract_wallet(wallet)?;
+            added.push(id);
+        }
+
+        let kinds: Vec<SeedKind> = added
+            .iter()
+            .filter_map(|id| {
+                self.wallets
+                    .iter()
+                    .find(|record| record.id == *id)
+                    .and_then(WalletRecord::seed_kind)
+            })
+            .collect();
+        let opened = self
+            .seed_record_mut(seed)?
+            .sub_mut(sub)
+            .ok_or(RosterError::NoSuchSeed)?;
+        for kind in kinds {
+            opened.note_opened(kind);
+        }
+        Ok(added)
+    }
+
+    /// Add the Key of number `source.sub`, or take a standalone hot wallet
+    /// of the same address into the account.
+    fn add_seed_key(
+        &mut self,
+        tree: &Bip39Seed,
+        source: &SeedSource,
+        pubkey: Pubkey,
+        label: &str,
+    ) -> Result<WalletId, RosterError> {
+        if let Some(standalone) = self.wallets.iter_mut().find(|wallet| {
+            wallet.address() == Some(pubkey)
+                && wallet.source.is_none()
+                && matches!(
+                    wallet.kind,
+                    WalletKind::Keypair { .. } | WalletKind::Seed { .. }
+                )
+        }) {
+            standalone.source = Some(source.clone());
+            return Ok(standalone.id);
+        }
+        let (secret, derived) = tree
+            .ed25519_at(&sub_account_path(source.sub))
+            .map_err(derive_err)?;
+        debug_assert_eq!(derived, pubkey);
+        let secret = zeroize::Zeroizing::new(secret);
+        let mut wallet = WalletRecord::from_keypair_seed(label, *secret);
+        wallet.source = Some(source.clone());
+        let id = wallet.id;
+        self.add_signers(&[NewSigner {
+            wallet,
+            pubkey,
+            label: label.to_string(),
+            origin: Origin::Derived,
+        }])?;
+        Ok(id)
+    }
+
+    /// Rename the account. An empty label is ignored.
+    pub fn rename_seed(&mut self, seed: SeedId, label: &str) {
+        let label = label.trim();
+        if label.is_empty() {
+            return;
+        }
+        if let Ok(record) = self.seed_record_mut(seed) {
+            record.label = label.to_string();
+        }
+    }
+
+    /// Name number `sub` of the account, or clear its name with `None` or
+    /// an empty one.
+    pub fn set_sub_label(&mut self, seed: SeedId, sub: u32, label: Option<&str>) {
+        let label = label
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(str::to_string);
+        if let Some(open) = self
+            .seed_record_mut(seed)
+            .ok()
+            .and_then(|record| record.sub_mut(sub))
+        {
+            open.label = label;
+        }
+    }
+
+    /// Remove the account, and its wallets or not. Keeping them is refused
+    /// while an XMSS wallet of the account is here, since its next keys come
+    /// from the account's seed.
+    pub fn remove_seed(&mut self, seed: SeedId, wallets: SeedWallets) -> Result<(), RosterError> {
+        self.seed_record(seed)?;
+        let of_seed = |wallet: &WalletRecord| {
+            wallet
+                .source
+                .as_ref()
+                .is_some_and(|source| source.seed == seed)
+        };
+        match wallets {
+            SeedWallets::Remove => {
+                let ids: Vec<WalletId> = self
+                    .wallets
+                    .iter()
+                    .filter(|wallet| of_seed(wallet))
+                    .map(|wallet| wallet.id)
+                    .collect();
+                for id in ids {
+                    self.remove_wallet(id);
+                }
+            }
+            SeedWallets::Keep => {
+                if let Some(xmss) = self.wallets.iter().find(|wallet| {
+                    of_seed(wallet)
+                        && wallet.seed_kind()
+                            == Some(SeedKind::Vector {
+                                scheme: SchemeId::Xmss,
+                            })
+                }) {
+                    return Err(RosterError::KeepsSeed(xmss.label.clone()));
+                }
+                for wallet in self.wallets.iter_mut().filter(|wallet| of_seed(wallet)) {
+                    wallet.source = None;
+                }
+            }
+        }
+        self.seeds.retain(|record| record.id != seed);
+        Ok(())
+    }
+
+    /// Note that the wallet's kind was closed on chain at its number. Does
+    /// nothing for a wallet not made from an account.
+    pub fn mark_closed(&mut self, wallet: WalletId) {
+        let Some((source, kind)) = self
+            .wallets
+            .iter()
+            .find(|record| record.id == wallet)
+            .and_then(|record| Some((record.source.clone()?, record.seed_kind()?)))
+        else {
+            return;
+        };
+        if let Some(open) = self
+            .seed_record_mut(source.seed)
+            .ok()
+            .and_then(|record| record.sub_mut(source.sub))
+        {
+            if !open.closed.contains(&kind) {
+                open.closed.push(kind);
+            }
+        }
+    }
+
+    /// Choose the kind that stands for number `sub` of the account. `None`
+    /// is the Key.
+    pub fn set_default(&mut self, seed: SeedId, sub: u32, kind: Option<SeedKind>) {
+        if let Some(open) = self
+            .seed_record_mut(seed)
+            .ok()
+            .and_then(|record| record.sub_mut(sub))
+        {
+            open.default = kind;
+        }
+    }
+
+    /// The wallet that stands for number `sub` of the account: its default
+    /// kind's, or its Key's when that kind is not here.
+    pub fn default_wallet(&self, seed: SeedId, sub: u32) -> Option<WalletId> {
+        let open = self.seed_record(seed).ok()?.sub(sub)?;
+        open.default
+            .and_then(|kind| self.seed_wallet(seed, sub, kind))
+            .or_else(|| self.seed_wallet(seed, sub, SeedKind::Key))
+    }
+}
+
+/// Give a Vector XMSS wallet of an account its phrase: no words, since the
+/// keys come from the account's seed, and key number 0.
+fn set_phrase(wallet: &mut WalletRecord, restored: bool) {
+    if let WalletKind::Programmatic {
+        protocol: Protocol::Vector { phrase, .. },
+        ..
+    } = &mut wallet.kind
+    {
+        *phrase = Some(KeyPhrase {
+            words: SecretString(String::new()),
+            index: 0,
+            restored,
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "seed_ops_tests.rs"]
+mod tests;
