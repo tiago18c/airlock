@@ -171,6 +171,7 @@ fn an_account_that_cannot_sign_as_its_wallet_says_is_refused_before_wrapping() {
             wallet: "Quantum".into(),
             error: VectorError::Migrated {
                 was: "Ed25519",
+                article: "an",
                 now: "XMSS"
             }
         }
@@ -516,6 +517,7 @@ fn only_the_apps_own_close_signs_as_the_account() {
         nonce: Some([6; 32]),
         key: Some(key.pubkey().to_bytes().to_vec()),
         leaf_floor: 0,
+        cannot_sign: None,
     }];
     let local = LocalKeys {
         keys: &[d.payer.pubkey()],

@@ -1770,3 +1770,52 @@ async fn a_refusal_to_add_what_a_proposal_holds_stays_with_its_message() {
     screen.load(&screen.transfer(2), TxSource::Pasted);
     assert_eq!(screen.act(|| form.checks_refused.peek().clone()), None);
 }
+
+/// What a site's sign request and the Sign button sign by: the Vector
+/// accounts as the node has them now, over what the rebuild was told. An
+/// account moved since is marked so whatever the rebuild said, and signing
+/// refuses it; with no node, or one that cannot answer, what was told.
+#[tokio::test]
+async fn signing_goes_by_the_accounts_as_the_node_has_them_now() {
+    use wallet_core::relay::{CannotSign, VectorContext};
+    use wallet_core::vector::SchemeId;
+    use wallet_flows::testing::{vector_ed25519_account, vector_transfer};
+    let key = wallet_core::KeypairSigner::new_random()
+        .pubkey()
+        .to_bytes()
+        .to_vec();
+    let (wire, account) = vector_transfer(&key);
+    let told = vec![VectorContext {
+        account,
+        scheme: SchemeId::Ed25519,
+        nonce: Some([4; 32]),
+        key: Some(key.clone()),
+        leaf_floor: 0,
+        cannot_sign: None,
+    }];
+
+    let moved = FakeRpc::default().with_account(account, vector_ed25519_account(&key, &[9; 32]));
+    let (read, answered) = read_known(Some(&moved), &wire, told.clone()).await;
+    assert!(answered);
+    assert_eq!(
+        read[0].cannot_sign,
+        Some(CannotSign::Moved {
+            now: Some(SchemeId::Ed25519)
+        })
+    );
+
+    let held = FakeRpc::default().with_account(account, vector_ed25519_account(&key, &key));
+    let (read, answered) = read_known(Some(&held), &wire, told.clone()).await;
+    assert!(answered);
+    assert_eq!(read[0].cannot_sign, None);
+
+    let down = FakeRpc {
+        offline: true,
+        ..FakeRpc::default()
+    };
+    assert_eq!(
+        read_known(Some(&down), &wire, told.clone()).await,
+        (told.clone(), false)
+    );
+    assert_eq!(read_known(None, &wire, told.clone()).await, (told, false));
+}

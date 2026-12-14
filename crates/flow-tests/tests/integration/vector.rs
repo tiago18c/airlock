@@ -4,7 +4,7 @@
 //! flag fails only here, on chain.
 
 use crate::support::node::Node;
-use crate::support::vector::Desk;
+use crate::support::vector::{note, Desk};
 use crate::support::{logs, Chain, Landed, SOL};
 use solana_instruction::AccountMeta;
 use solana_pubkey::Pubkey;
@@ -757,6 +757,7 @@ fn an_account_migrated_to_another_scheme_is_named_so_and_not_signed_for() {
         held.check_for(SchemeId::Ed25519, &ed.public),
         Err(VectorError::Migrated {
             was: "Ed25519",
+            article: "an",
             now: "XMSS"
         })
     );
@@ -946,6 +947,7 @@ fn an_account_moved_on_chain_finished_or_not_is_read_as_moved_and_not_acted_for(
         held.check_for(SchemeId::Ed25519, &ed.public),
         Err(VectorError::Migrated {
             was: "Ed25519",
+            article: "an",
             now: "Ed25519"
         })
     );
@@ -998,6 +1000,7 @@ fn an_account_moved_on_chain_finished_or_not_is_read_as_moved_and_not_acted_for(
         sign_vector_authorizations(&wire, &[old_key], &AuthContext { vector: &known }),
         Err(SignError::Vector(VectorError::Migrated {
             was: "Ed25519",
+            article: "an",
             now: "Ed25519"
         }))
     ));
@@ -1047,12 +1050,16 @@ fn desk_key(desk: &Desk, wallet: wallet_core::WalletId) -> Key {
 /// wallet's scheme, key and nonce, and the chain does not. Signing reads the
 /// chain and refuses, before an XMSS key records a leaf; the device that
 /// sends refuses too, for a device that signed with no node and could not
-/// tell. Moves to another scheme left part way, to another Falcon-512 key
-/// (whose account keeps only a prepared key), and from XMSS to Falcon-512.
+/// tell, and with no build context or a note with no keys: the account's own
+/// seed says it moved. Moves to another scheme left part way, to another key
+/// of the same scheme (Ed25519, ML-DSA-44 left part way, and Falcon-512,
+/// whose account keeps only a prepared key), and from XMSS to Falcon-512.
 #[test]
 fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
     let mut desk = Desk::new();
     let ed = desk.add_vector("Ed25519", true);
+    let ed_again = desk.add_vector("Ed25519 again", true);
+    let mldsa = desk.add_mldsa("ML-DSA-44");
     let falcon = desk.add_falcon("Falcon-512");
     let xmss = desk.add_xmss("XMSS");
     let receiver = KeypairSigner::new_random().pubkey();
@@ -1073,6 +1080,20 @@ fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
             ed.address,
             SchemeId::MlDsa44,
             "now uses another scheme, ML-DSA-44",
+        ),
+        (
+            ed_again.wallet,
+            ed_again.account,
+            ed_again.address,
+            SchemeId::Ed25519,
+            "moved to another Ed25519 key",
+        ),
+        (
+            mldsa.wallet,
+            mldsa.account,
+            mldsa.address,
+            SchemeId::MlDsa44,
+            "moved to another ML-DSA-44 key",
         ),
         (
             falcon.wallet,
@@ -1104,7 +1125,17 @@ fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
 
         let leaf_before = desk.leaf_marks.next_leaf(&account, &key.public);
         let to_key = new_key(to);
-        migrate(&desk.node, &desk.payer, &key, &account, &to_key);
+        if key.scheme == SchemeId::MlDsa44 {
+            // Its signature and the new key make one transaction too large
+            // for `migrate` here: what `Migrate` leaves part way, written in.
+            let initial = initial_key(to, &to_key.public).unwrap();
+            desk.chain().patch_data(&account, |data| {
+                data[..32].fill(0);
+                data[HEADER_LEN..HEADER_LEN + initial.len()].copy_from_slice(&initial);
+            });
+        } else {
+            migrate(&desk.node, &desk.payer, &key, &account, &to_key);
+        }
         let raw = desk.chain().account(&account).unwrap();
         let unfinished = raw.data[..32] == [0; 32];
         assert_eq!(unfinished, to == SchemeId::MlDsa44, "{to:?}");
@@ -1134,6 +1165,15 @@ fn an_account_moved_between_build_and_sign_is_refused_and_no_leaf_is_spent() {
             .is_err(),
             "{to:?}"
         );
+        // With nothing from the build, as after a signed transaction is read
+        // back from another device, and with a note, which has no keys.
+        for told in [Vec::new(), note(&adapted.context)] {
+            let refused = pollster::block_on(wallet_flows::vector::refuse_moved_signers(
+                &desk.node, &tx, &told,
+            ))
+            .expect_err("moved");
+            assert!(refused.contains(said), "{to:?}: {refused}");
+        }
     }
     assert_eq!(desk.chain().balance(&receiver), 0);
 }

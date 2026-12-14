@@ -85,6 +85,7 @@ impl Press for Device {
             nonce: Some(NONCE),
             key: Some(current),
             leaf_floor: 0,
+            cannot_sign: None,
         }];
         (wire, known)
     }

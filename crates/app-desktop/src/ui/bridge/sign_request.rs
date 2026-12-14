@@ -280,6 +280,13 @@ async fn sign_for_site(
     }: &SignWire,
     site_signs: &[Pubkey],
 ) -> Result<Vec<u8>, String> {
+    // The accounts as the chain has them now, not only as the rebuild read
+    // them when the modal opened: a Vector account moved or closed since is
+    // refused before a key signs or an XMSS leaf is recorded.
+    let rpc = session.rpc().ok();
+    let (read, _) =
+        app_ui_kit::actions::sign_screen::read_known(rpc.as_deref(), wire, known.clone()).await;
+    let known = &read;
     let devices = session.local_device_keys();
     let only_devices = wallet_core::decode_transaction(wire, tables).is_ok_and(|tx| {
         let local = wallet_core::LocalKeys {

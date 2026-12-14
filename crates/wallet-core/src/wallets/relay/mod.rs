@@ -45,7 +45,8 @@ mod vector_tests;
 pub use submit::*;
 pub use vector::{
     advance_next_keys, authorizations_for_note, name_xmss_leaf, notes_for, overlay_note,
-    vector_accounts, vector_signature_objects, xmss_leaves, AuthContext, VectorContext, XmssLeaf,
+    vector_accounts, vector_signature_objects, xmss_leaves, AuthContext, CannotSign, VectorContext,
+    XmssLeaf,
 };
 pub(crate) use vector_sign::refuse_moved;
 pub use vector_sign::{

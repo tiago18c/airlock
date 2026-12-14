@@ -178,9 +178,11 @@ pub enum VectorError {
     /// key of its own, which an Ed25519, Falcon-512 or ML-DSA-44 account
     /// never takes otherwise. Finished or not, the wallet can no longer act
     /// for it.
-    #[error("{}", moved_words(.was, .now))]
+    #[error("{}", moved_words(.was, .article, .now))]
     Migrated {
         was: &'static str,
+        /// "a" or "an", as `was` is read aloud.
+        article: &'static str,
         now: &'static str,
     },
     #[error("This Vector account was made for another key than this wallet's.")]
@@ -270,11 +272,10 @@ pub enum VectorError {
 }
 
 /// What [`VectorError::Migrated`] says.
-fn moved_words(was: &str, now: &str) -> String {
+fn moved_words(was: &str, article: &str, now: &str) -> String {
     if was == now {
         format!("This {was} account was moved to another {now} key, which this wallet does not hold. This wallet can no longer act for it.")
     } else {
-        let article = if was.starts_with('F') { "a" } else { "an" };
         format!("This account was made as {article} {was} account and now uses another scheme, {now}: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it.")
     }
 }

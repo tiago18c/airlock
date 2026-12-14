@@ -1050,6 +1050,25 @@ pub fn keep_batch_item(session: Session) {
     }
 }
 
+/// The Vector accounts `wire` acts as, as `rpc` has them now, over what
+/// `told` (a rebuild, or a context note) says, and whether the node
+/// answered. Without a node, or when it cannot answer, what `told` says.
+/// Signing goes by this: an account the chain says was moved or is still
+/// being created is refused before any key signs or records a leaf.
+pub async fn read_known(
+    rpc: Option<&dyn wallet_core::SolanaRpc>,
+    wire: &[u8],
+    told: Vec<wallet_core::relay::VectorContext>,
+) -> (Vec<wallet_core::relay::VectorContext>, bool) {
+    match (rpc, decode_v1_transaction(wire)) {
+        (Some(rpc), Ok(tx)) => match wallet_flows::vector::read_context(rpc, &tx, &told).await {
+            Ok(read) => (read, true),
+            Err(_) => (told, false),
+        },
+        _ => (told, false),
+    }
+}
+
 /// Sign what is loaded with this device's keys, once the vault is unlocked. The
 /// press was for what is on screen now, so nothing is signed if that has changed
 /// by then. When every signature left is a device's (a hardware wallet, the
@@ -1144,15 +1163,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         };
         // Online, what a hash-based key signs is recorded against the
         // accounts as the chain has them now, not as a note said.
-        let (known, known_is_current) = match (&rpc, decode_v1_transaction(&wire)) {
-            (Some(rpc), Ok(tx)) => {
-                match wallet_flows::vector::read_context(rpc.as_ref(), &tx, &told).await {
-                    Ok(read) => (read, true),
-                    Err(_) => (told, false),
-                }
-            }
-            _ => (told, false),
-        };
+        let (known, known_is_current) = read_known(rpc.as_deref(), &wire, told).await;
         // Before a hash-based key spends a leaf on what is no longer on screen.
         if !form.still_on_screen(generation) {
             busy.set(false);

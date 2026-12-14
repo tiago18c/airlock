@@ -532,6 +532,7 @@ fn an_account_moved_to_another_scheme_or_key_is_not_signed_for() {
         moved.check_for(SchemeId::Ed25519, &key),
         Err(VectorError::Migrated {
             was: "Ed25519",
+            article: "an",
             now: "XMSS"
         })
     );
@@ -544,6 +545,7 @@ fn an_account_moved_to_another_scheme_or_key_is_not_signed_for() {
         rekeyed.check_for(SchemeId::Ed25519, &key),
         Err(VectorError::Migrated {
             was: "Ed25519",
+            article: "an",
             now: "Ed25519"
         })
     );
@@ -563,6 +565,7 @@ fn an_account_moved_to_another_scheme_or_key_is_not_signed_for() {
                 checked,
                 Err(VectorError::Migrated {
                     was: scheme.label(),
+                    article: scheme.article(),
                     now: scheme.label()
                 }),
                 "{scheme:?}"

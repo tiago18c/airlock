@@ -1013,6 +1013,7 @@ fn vector_wrap<'a>(
         nonce: Some(account.nonce),
         key: Some(current_key),
         leaf_floor,
+        cannot_sign: None,
     };
     Ok((
         VectorWrap {

@@ -1676,6 +1676,60 @@ mod tests {
         }
     }
 
+    /// `bytes` is the length of a byte string by its type: a `bytes`
+    /// argument and an array of `u8` have one; a string and an array of
+    /// `u64` do not, however short.
+    #[test]
+    fn a_fields_bytes_go_by_its_type() {
+        use codama_nodes::{ArrayTypeNode, BytesTypeNode, FixedCountNode};
+        let root = RootNode::new(ProgramNode::new("prog", pk(1).to_string()));
+        let instruction = InstructionNode {
+            name: "keep".into(),
+            arguments: vec![
+                InstructionArgumentNode::new("blob", BytesTypeNode::new()),
+                InstructionArgumentNode::new(
+                    "small",
+                    ArrayTypeNode::new(NumberTypeNode::le(U8), FixedCountNode::new(3)),
+                ),
+                InstructionArgumentNode::new("name", StringTypeNode::utf8()),
+                InstructionArgumentNode::new(
+                    "wide",
+                    ArrayTypeNode::new(NumberTypeNode::le(U64), FixedCountNode::new(2)),
+                ),
+            ],
+            ..Default::default()
+        };
+        let parsed = parsed(
+            &root,
+            instruction,
+            Value::struct_from([
+                ("blob".into(), Value::Bytes(vec![1, 2, 3, 4, 5])),
+                (
+                    "small".into(),
+                    Value::Array(vec![1u8.into(), 2u8.into(), 3u8.into()]),
+                ),
+                ("name".into(), Value::String("abcd".into())),
+                ("wide".into(), Value::Array(vec![1u64.into(), 2u64.into()])),
+            ]),
+            vec![],
+        );
+        let display =
+            get_instruction_display(&root, &parsed, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(
+            display
+                .fields
+                .iter()
+                .map(|f| (f.label.as_str(), f.bytes))
+                .collect::<Vec<_>>(),
+            vec![
+                ("Blob", Some(5)),
+                ("Small", Some(3)),
+                ("Name", None),
+                ("Wide", None)
+            ]
+        );
+    }
+
     #[test]
     fn epoch_formats_as_iso_utc() {
         assert_eq!(

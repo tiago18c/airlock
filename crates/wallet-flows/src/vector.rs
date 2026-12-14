@@ -9,14 +9,14 @@ use solana_pubkey::Pubkey;
 use wallet_core::migrate::NonceHeld;
 use wallet_core::protocol::KeyRotation;
 use wallet_core::relay::{
-    vector_accounts, wrap_close, xmss_keep, xmss_rotate, VectorContext, VectorWrap,
+    vector_accounts, wrap_close, xmss_keep, xmss_rotate, CannotSign, VectorContext, VectorWrap,
 };
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
 use wallet_core::vector::{
     address, initialize as build_initialize, local_leaf_floor, moved, must_rotate,
     rotation as build_rotation, rotation_message, system_pda, unfinished_at, verify, xmss_next_key,
-    LeafMarks, SchemeId, VectorAccount, VectorSigner, WalletAccount, HEADER_LEN, PROGRAM_ID,
+    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, PROGRAM_ID,
 };
 use wallet_core::{
     compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
@@ -27,26 +27,34 @@ use wallet_core::{
 /// the chain says now, over what `known` says.
 ///
 /// The nonce and the key that verifies come from the account. A key the
-/// account does not keep (Falcon-512's) comes from `known` when the account
-/// holds it; when it does not, what the account stores stands in for it,
-/// so the account reads as moved to another key. An account the program
-/// has not finished, being created or being moved to another key by
-/// `Migrate`, has no nonce, and the scheme and key it is being given: no
-/// signature can land for it until it is finished; so has a finished one
-/// of a verifier this build does not know, and what it stores stands in for
-/// its key. An account the node does not have, or that the program does not
-/// own, is as `known` says, or left out.
+/// account does not keep (Falcon-512's) comes from `known`, when the account
+/// holds it. An account the chain takes no signature for says why
+/// ([`VectorContext::cannot_sign`]): one the program has not finished
+/// creating; one `Migrate` moved, finished or not, to a key its address was
+/// not made for (its seed is not that of the key it holds, under its
+/// verifier now); or one of a verifier this build does not know. Only a
+/// finished account of a verifier this build reads has a nonce. Its scheme
+/// is its verifier's, or else what `known` says, or else its `Verify`'s. An account the node does not have, or that the program
+/// does not own, is as `known` says, or left out.
 ///
-/// This is how [`WalletAccount::read`] tells a moved account apart, from
-/// what the transaction knows of it: another verifier, or another key of a
-/// scheme whose key never changes, finished or not. Signing refuses it
-/// ([`VectorError::Migrated`](wallet_core::vector::VectorError::Migrated)).
+/// An XMSS account rotates to keys its seed does not name, so one moved to
+/// another XMSS key is not told apart here; its key refuses to sign
+/// (`NotCurrentKey`).
 pub async fn read_context(
     rpc: &dyn SolanaRpc,
     tx: &DecodedTx,
     known: &[VectorContext],
 ) -> Result<Vec<VectorContext>, RpcError> {
     let listed = vector_accounts(tx);
+    let verifies: Vec<(Pubkey, Option<SchemeId>)> =
+        wallet_core::vector::read_advance(&tx.native_instructions())
+            .map(|read| {
+                read.signers
+                    .iter()
+                    .map(|signer| (signer.account, signer.scheme))
+                    .collect()
+            })
+            .unwrap_or_default();
     let read = rpc.get_accounts(&listed).await?;
     Ok(listed
         .iter()
@@ -56,36 +64,50 @@ pub async fn read_context(
             let Some(raw) = raw.filter(|raw| raw.owner == PROGRAM_ID) else {
                 return before.cloned();
             };
-            if let Some((scheme, key)) = unfinished_at(&PROGRAM_ID, &raw) {
-                // A verifier this build does not know: the key it is being
-                // given is not the one `known` has.
-                let scheme = scheme.or(before.map(|context| context.scheme))?;
-                return Some(VectorContext {
+            let earlier = before.map(|context| context.scheme).or_else(|| {
+                verifies
+                    .iter()
+                    .find(|(account, _)| account == address)
+                    .and_then(|(_, scheme)| *scheme)
+            });
+            let refused = |scheme: Option<SchemeId>, why: CannotSign| {
+                Some(VectorContext {
                     account: *address,
-                    scheme,
+                    scheme: scheme.or(earlier)?,
                     nonce: None,
-                    key: Some(key),
+                    key: before.and_then(|context| context.key.clone()),
                     leaf_floor: 0,
-                });
+                    cannot_sign: Some(why),
+                })
+            };
+            if let Some((scheme, own)) = unfinished_at(&PROGRAM_ID, &raw) {
+                let why = if own {
+                    CannotSign::Unfinished
+                } else {
+                    CannotSign::Moved { now: scheme }
+                };
+                return refused(scheme, why);
             }
-            let Ok(account) = VectorAccount::parse(&PROGRAM_ID, &raw) else {
-                // Finished, and not an account this build reads: a verifier
-                // it does not know. What it stores is not `known`'s key.
-                let before = before?;
-                return Some(VectorContext {
-                    nonce: None,
-                    key: raw.data.get(HEADER_LEN..).map(<[u8]>::to_vec),
-                    leaf_floor: 0,
-                    ..before.clone()
-                });
+            let account = match VectorAccount::parse(&PROGRAM_ID, &raw) {
+                Ok(account) => account,
+                Err(VectorError::UnknownVerifier(_)) => {
+                    return refused(None, CannotSign::Moved { now: None })
+                }
+                // Not an account the program would have written: as `known`
+                // says, with no nonce to sign over.
+                Err(_) => {
+                    return before.map(|context| VectorContext {
+                        nonce: None,
+                        ..context.clone()
+                    })
+                }
             };
             let key = match account.current_key() {
                 Some(key) => Some(key.to_vec()),
-                None => match before.and_then(|context| context.key.as_deref()) {
-                    Some(key) if account.holds(key) => Some(key.to_vec()),
-                    Some(_) => Some(account.identity().to_vec()),
-                    None => None,
-                },
+                None => before
+                    .and_then(|context| context.key.as_deref())
+                    .filter(|key| account.holds(key))
+                    .map(<[u8]>::to_vec),
             };
             Some(VectorContext {
                 account: *address,
@@ -93,25 +115,31 @@ pub async fn read_context(
                 nonce: Some(account.nonce),
                 key,
                 leaf_floor: account.next_leaf().unwrap_or(0),
+                cannot_sign: account
+                    .moved_from_its_address()
+                    .then_some(CannotSign::Moved {
+                        now: Some(account.scheme),
+                    }),
             })
         })
         .collect())
 }
 
-/// The first Vector account `tx` acts as that the chain says was moved since
-/// the transaction was built, as [`VectorError::Migrated`]: what `now`
-/// ([`read_context`]) has of it is another scheme than its `Verify`'s, or,
-/// for a scheme whose key never changes, another key than `before` (what
-/// the transaction was built with) has. A device that signs with no node
-/// cannot tell: its note has no key, and the scheme comes from the `Verify`
-/// itself. So the device that sends refuses here what it would not land.
-///
-/// [`VectorError::Migrated`]: wallet_core::vector::VectorError::Migrated
+/// The first Vector account `tx` acts as that the chain, as `now`
+/// ([`read_context`]) has it, takes no signature for, and why: one moved by
+/// `Migrate` to a key its address was not made for, or to a verifier this
+/// build does not know ([`VectorError::Migrated`]); one still being created
+/// ([`VectorError::Unfinished`]); one whose scheme now is not its
+/// `Verify`'s; or, for a scheme whose key never changes, one holding
+/// another key than `before` (what the transaction was built with) has. The
+/// first three need no key from `before`: a device that signs with no node
+/// cannot tell them, and the device that sends refuses here what would not
+/// land. An XMSS account moved to another XMSS key is not told apart.
 pub fn moved_signer(
     tx: &DecodedTx,
     before: &[VectorContext],
     now: &[VectorContext],
-) -> Option<wallet_core::vector::VectorError> {
+) -> Option<VectorError> {
     let instructions = tx.native_instructions();
     let read = wallet_core::vector::read_advance(&instructions).ok()?;
     read.signers.iter().find_map(|signer| {
@@ -119,6 +147,9 @@ pub fn moved_signer(
         let now = now
             .iter()
             .find(|context| context.account == signer.account)?;
+        if let Some(why) = now.cannot_sign {
+            return Some(why.error(scheme));
+        }
         if now.scheme != scheme {
             return Some(moved(scheme, Some(now.scheme)));
         }
@@ -936,6 +967,105 @@ mod tests {
             pollster::block_on(initialize_state(&rpc, SchemeId::Ed25519, &closing.key)).unwrap(),
             InitializeState::Unusable(why) if why.contains("moved to another Ed25519 key")
         ));
+    }
+
+    /// A transfer out of the wallet of the Ed25519 `key`, wrapped for its
+    /// account at nonce `[4; 32]`, as `ed25519_account` holds it.
+    fn wrapped_for(key: &[u8]) -> DecodedTx {
+        let account = address(&PROGRAM_ID, SchemeId::Ed25519, key).unwrap();
+        let site = crate::testing::transfer(system_pda(&account), pk(5));
+        let wire = wallet_core::relay::wrap_for_vector(
+            &site,
+            &[wallet_core::relay::VectorWrap {
+                account,
+                scheme: SchemeId::Ed25519,
+                key: key.to_vec(),
+                nonce: [4; 32],
+                next_key: None,
+            }],
+            pk(2),
+            solana_hash::Hash::default(),
+            100,
+        )
+        .unwrap();
+        decode_v1_transaction(&wire).unwrap()
+    }
+
+    /// What the chain takes no signature for is read so from the account
+    /// alone, with no key from the build: what a device that sends has after
+    /// scanning back a transaction an offline device signed. Moved to
+    /// another key of the scheme (the key held does not give the seed), to
+    /// a verifier this build does not know, or still being created; the
+    /// wallet's own account, finished, is not refused.
+    #[test]
+    fn what_the_chain_takes_no_signature_for_is_read_from_the_account_alone() {
+        let key = KeypairSigner::new_random().pubkey().to_bytes().to_vec();
+        let account = address(&PROGRAM_ID, SchemeId::Ed25519, &key).unwrap();
+        let tx = wrapped_for(&key);
+        let read = |raw: RawAccount, before: &[VectorContext]| {
+            let rpc = FakeRpc::default().with_account(account, raw);
+            let now = pollster::block_on(read_context(&rpc, &tx, before)).unwrap();
+            let refused = pollster::block_on(refuse_moved_signers(&rpc, &tx, before));
+            (now, refused)
+        };
+        let note = [VectorContext {
+            account,
+            scheme: SchemeId::Ed25519,
+            nonce: Some([4; 32]),
+            key: None,
+            leaf_floor: 0,
+            cannot_sign: None,
+        }];
+
+        let (now, refused) = read(ed25519_account(&key, 3, 900), &[]);
+        assert_eq!(now[0].cannot_sign, None);
+        assert_eq!(now[0].nonce, Some([4; 32]));
+        assert_eq!(refused, Ok(()));
+
+        let mut moved = ed25519_account(&key, 3, 900);
+        moved.data[112..144].copy_from_slice(&[9; 32]);
+        for before in [&[][..], &note[..]] {
+            let (now, refused) = read(moved.clone(), before);
+            assert_eq!(
+                now[0].cannot_sign,
+                Some(CannotSign::Moved {
+                    now: Some(SchemeId::Ed25519)
+                })
+            );
+            // Finished: its nonce is the chain's, for the other signers.
+            assert_eq!(now[0].nonce, Some([4; 32]));
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|why| why.contains("moved to another Ed25519 key")),
+                "{refused:?}"
+            );
+        }
+
+        let mut unknown = ed25519_account(&key, 3, 900);
+        unknown.data[64..96].copy_from_slice(pk(8).as_ref());
+        for before in [&[][..], &note[..]] {
+            let (now, refused) = read(unknown.clone(), before);
+            assert_eq!(now[0].cannot_sign, Some(CannotSign::Moved { now: None }));
+            assert_eq!(now[0].scheme, SchemeId::Ed25519);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|why| why.contains("one this build does not know")),
+                "{refused:?}"
+            );
+        }
+
+        let mut creating = ed25519_account(&key, 3, 900);
+        creating.data[..32].copy_from_slice(&[0; 32]);
+        let (now, refused) = read(creating, &note);
+        assert_eq!(now[0].cannot_sign, Some(CannotSign::Unfinished));
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|why| why.contains("still being created")),
+            "{refused:?}"
+        );
     }
 
     #[test]

@@ -78,6 +78,7 @@ impl Holder {
             nonce: Some(NONCE),
             key: Some(self.key.clone()),
             leaf_floor: 0,
+            cannot_sign: None,
         }
     }
 }

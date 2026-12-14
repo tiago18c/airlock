@@ -84,6 +84,7 @@ impl Holder {
             nonce: Some([nonce; 32]),
             key: Some(self.key.clone()),
             leaf_floor: 0,
+            cannot_sign: None,
         }
     }
 }
@@ -397,6 +398,7 @@ fn an_account_the_chain_says_was_moved_is_not_signed_for() {
         signs(now_xmss),
         Err(SignError::Vector(VectorError::Migrated {
             was: "Ed25519",
+            article: "an",
             now: "XMSS"
         }))
     ));
@@ -409,6 +411,7 @@ fn an_account_the_chain_says_was_moved_is_not_signed_for() {
         signs(other_key),
         Err(SignError::Vector(VectorError::Migrated {
             was: "Ed25519",
+            article: "an",
             now: "Ed25519"
         }))
     ));
@@ -418,4 +421,46 @@ fn an_account_the_chain_says_was_moved_is_not_signed_for() {
     let mut no_key = plain.context(1);
     no_key.key = None;
     assert_eq!(signs(no_key).unwrap().signed, 1);
+}
+
+/// What the chain was read to say of an account refuses every key of it,
+/// XMSS's too, before a nonce is asked for: moved to a verifier this build
+/// does not know (with no nonce), or still being created.
+#[test]
+fn what_the_chain_takes_no_signature_for_is_refused_for_every_scheme() {
+    for holder in [Holder::ed25519(), Holder::of(SchemeId::Xmss, [14; 32])] {
+        let scheme = holder.signer(None).signer.scheme();
+        let wire = wrapped(
+            &[holder.wrap(None)],
+            vec![transfer(
+                crate::wallets::vector::system_pda(&holder.account),
+                pk(5),
+                1,
+            )],
+        );
+        let signs = |why: CannotSign| {
+            let mut known = holder.context(1);
+            known.nonce = None;
+            known.cannot_sign = Some(why);
+            sign_vector_authorizations(
+                &wire,
+                &[holder.signer(None)],
+                &AuthContext { vector: &[known] },
+            )
+        };
+        assert_eq!(
+            signs(CannotSign::Moved { now: None }).unwrap_err(),
+            SignError::from(VectorError::Migrated {
+                was: scheme.label(),
+                article: scheme.article(),
+                now: "one this build does not know",
+            }),
+            "{scheme:?}"
+        );
+        assert_eq!(
+            signs(CannotSign::Unfinished).unwrap_err(),
+            SignError::from(VectorError::Unfinished),
+            "{scheme:?}"
+        );
+    }
 }

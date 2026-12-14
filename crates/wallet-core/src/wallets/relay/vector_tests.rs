@@ -66,6 +66,7 @@ impl Owner {
             nonce: Some(nonce),
             key: Some(self.key.pubkey().to_bytes().to_vec()),
             leaf_floor: 0,
+            cannot_sign: None,
         }
     }
 }
@@ -555,6 +556,7 @@ fn a_note_moves_the_nonce_and_floor_and_the_scheme_is_the_transactions() {
         nonce: Some([1; 32]),
         key: Some(vec![2; 3]),
         leaf_floor: 0,
+        cannot_sign: None,
     }];
     let recorded_as =
         |scheme: SchemeId| move |account: &Pubkey| (*account == held).then_some(scheme);
@@ -751,6 +753,7 @@ fn an_xmss_account_is_named_at_the_leaf_its_key_device_asked_for() {
         nonce: Some(NONCE),
         key: Some(held.to_vec()),
         leaf_floor: floor,
+        cannot_sign: None,
     };
     let known = [other.context(NONCE), context(3, &key)];
     let ctx = AuthContext { vector: &known };

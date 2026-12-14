@@ -226,6 +226,7 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
             nonce: Some(state.nonce),
             key: Some(state.key.clone()),
             leaf_floor: state.leaf_floor,
+            cannot_sign: None,
         }],
     )?;
 

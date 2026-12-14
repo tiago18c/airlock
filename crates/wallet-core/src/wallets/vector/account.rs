@@ -124,16 +124,13 @@ impl WalletAccount {
 
 /// What an account the Vector program at `program` owns, and has not
 /// finished, is being given: the scheme of its verifier (`None`: one this
-/// build does not know) and the key written so far, as long as that
-/// scheme's key, or what there is of it. `None` when the program does not
-/// own `account` or its nonce is set: a finished account is
-/// [`VectorAccount::parse`]'s. Its nonce is cleared while the program
-/// creates it or moves it to another key with `Migrate`, and nothing can
-/// sign for it until it is finished.
-pub fn unfinished_at(
-    program: &Pubkey,
-    account: &RawAccount,
-) -> Option<(Option<SchemeId>, Vec<u8>)> {
+/// build does not know), and whether the key written so far is the one its
+/// address was made for, under that verifier, so that this is its own
+/// creation and not a move. `None` when the program does not own `account`
+/// or its nonce is set: a finished account is [`VectorAccount::parse`]'s.
+/// Its nonce is cleared while the program creates it or moves it to another
+/// key with `Migrate`, and nothing can sign for it until it is finished.
+pub fn unfinished_at(program: &Pubkey, account: &RawAccount) -> Option<(Option<SchemeId>, bool)> {
     let header = header(program, account).ok()?;
     if header[..32] != [0; 32] {
         return None;
@@ -144,18 +141,19 @@ pub fn unfinished_at(
             .expect("32 bytes"),
     );
     let scheme = SchemeId::from_verifier(&verifier);
-    let written = &account.data[HEADER_LEN..];
-    let key = match scheme {
-        Some(scheme) => &written[..written.len().min(scheme.key_len())],
-        None => written,
-    };
-    Some((scheme, key.to_vec()))
+    let own = scheme.is_some_and(|scheme| {
+        account.data[HEADER_LEN..]
+            .get(..scheme.initial_key_len())
+            .is_some_and(|key| seed(scheme, key) == header[32..64])
+    });
+    Some((scheme, own))
 }
 
 /// [`VectorError::Migrated`], for an account of `was` moved to `now`.
 pub fn moved(was: SchemeId, now: Option<SchemeId>) -> VectorError {
     VectorError::Migrated {
         was: was.label(),
+        article: was.article(),
         now: now.map_or("one this build does not know", SchemeId::label),
     }
 }
@@ -297,6 +295,19 @@ impl VectorAccount {
             SchemeId::Xmss => split_xmss(&self.identity).map(|(key, _)| key),
             SchemeId::Falcon512 => None,
         }
+    }
+
+    /// The program's `Migrate` moved the account to a key its address was
+    /// not made for: the key it holds, under its verifier now, does not give
+    /// the seed it keeps. Told only for a scheme whose key never changes:
+    /// an XMSS account rotates to keys its seed does not name, so for it
+    /// this is always false.
+    pub fn moved_from_its_address(&self) -> bool {
+        !self.scheme.is_stateful()
+            && self
+                .identity
+                .get(..self.scheme.initial_key_len())
+                .is_none_or(|key| seed(self.scheme, key) != self.seed)
     }
 
     /// The account's next signature is `key`'s, as its holder has it.

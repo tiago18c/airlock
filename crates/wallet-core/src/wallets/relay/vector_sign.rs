@@ -188,16 +188,22 @@ pub fn refuse_handover(next: &[u8], key: &VectorKey, ctx: &AuthContext) -> Resul
     Ok(())
 }
 
-/// Refuse to sign for `key`'s account when what `ctx` says it verifies
-/// with now, as the chain has it, is not `key`: the program's `Migrate`
-/// moved it to another scheme, or to another key of a scheme whose key
-/// never changes. Nothing this key signs can land for it then, and the
-/// transaction was built for an account that is no longer there.
+/// Refuse to sign for `key`'s account when the chain, as `ctx` has it,
+/// takes no signature for it ([`CannotSign`](super::CannotSign)), or when what `ctx` says it
+/// verifies with now is not `key`: the program's `Migrate` moved it to
+/// another scheme, or to another key of a scheme whose key never changes.
+/// Nothing this key signs can land for it then, and the transaction was
+/// built for an account that is no longer there.
 pub(crate) fn refuse_moved(key: &VectorKey, ctx: &AuthContext) -> Result<(), VectorError> {
     let Some(known) = ctx.of(&key.account) else {
         return Ok(());
     };
     let scheme = key.signer.scheme();
+    // What the chain was read to say, for every scheme: moved, to a scheme
+    // this build may not know, or still being created.
+    if let Some(why) = known.cannot_sign {
+        return Err(why.error(scheme));
+    }
     if known.scheme != scheme {
         return Err(moved(scheme, Some(known.scheme)));
     }
@@ -371,6 +377,7 @@ pub fn insert_vector_signature(
                     nonce: Some(*nonce),
                     key: None,
                     leaf_floor: 0,
+                    cannot_sign: None,
                 });
             }
         }
