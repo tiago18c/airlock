@@ -158,6 +158,9 @@ impl VaultData {
             0 => account.label.clone(),
             n => format!("{} {n}", account.label),
         };
+        if let Some(path) = &source.path {
+            return Some(format!("{name} · {path}"));
+        }
         Some(match wallet.seed_kind()? {
             SeedKind::Key => match &wallet.kind {
                 WalletKind::Offline { .. } => format!("{name} · key on another device"),

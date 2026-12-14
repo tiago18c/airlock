@@ -16,8 +16,15 @@ impl WalletRecord {
     /// Which kind of an account this wallet is, when it was made from one.
     /// `None` for a standalone wallet. It follows from the wallet's kind: a
     /// key, here or on another device, is the Key.
+    ///
+    /// A wallet at a path of its own (`source.path`) is of its account and
+    /// is none of its kinds: the Key of a number is the key at
+    /// `m/44'/501'/n'/0'`, which every other kind there is made for, so
+    /// another key cannot stand in for it.
     pub fn seed_kind(&self) -> Option<SeedKind> {
-        self.source.as_ref()?;
+        if self.source.as_ref()?.path.is_some() {
+            return None;
+        }
         match &self.kind {
             WalletKind::Keypair { .. }
             | WalletKind::Seed { .. }

@@ -112,3 +112,21 @@ async fn before_there_is_a_vault_there_are_no_wallets() {
     assert!(kit.core.slices().wallets.get().summaries.is_empty());
     kit.core.with_wallets(|data| assert!(data.is_none()));
 }
+
+#[tokio::test]
+async fn a_seed_wallet_added_to_this_format_stays_standalone_across_an_unlock() {
+    let (kit, ids) = with_wallets();
+    kit.core.lock();
+    kit.core.unlock("pw").unwrap();
+    kit.core.with_wallets(|data| {
+        let data = data.unwrap();
+        assert!(data.seeds.is_empty());
+        let seed = data
+            .wallets
+            .iter()
+            .find(|wallet| wallet.id == ids[1])
+            .unwrap();
+        assert!(matches!(seed.kind, WalletKind::Seed { .. }));
+        assert_eq!(seed.source, None);
+    });
+}
