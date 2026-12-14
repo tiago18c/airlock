@@ -30,7 +30,11 @@
 // verifier and gives airdrops (solana-test-validator with `--bpf-program`
 // for each, from `node scripts/fetch-programs.mjs`), the app uses that RPC,
 // creates the accounts, and shoots the section with SOL left, emptied, with
-// Close opened, and once the close landed.
+// Close opened, and once the close landed. Then it does the same for a
+// Vector · Ed25519 wallet of an account of the public test phrase and a
+// Vector · XMSS wallet of an account made from new words, emptied with Move
+// everything out first, and fails unless the section says each is closed as
+// Settings opens, in the same session (`vector-close-account-*.png`).
 //
 // For before and after screenshots, build `main`, run this into one folder,
 // then build the branch and run it into another. With DRIVE_REVIEW=1 each
@@ -1066,6 +1070,10 @@ const VECTOR = {
   cancel: "Cancel",
 };
 const rpcUrl = process.env.DRIVE_RPC;
+// The account the second pass adds, of the public test phrase.
+const ACCOUNT = "Drive account";
+// The account the second pass makes from new words, for a fresh XMSS key.
+const FRESH = "Drive new words";
 /** Ask the DRIVE_RPC validator for an airdrop of `sol` to `address`. */
 const airdrop = async (address, sol) => {
   const ask = async (method, params) => (await (await fetch(rpcUrl, {
@@ -1201,15 +1209,17 @@ const vectorCloseScreen = async () => {
     }
     return 'not sent: ' + buttons();
   `);
-  const must = (what, said) => {
+  const must = async (what, said) => {
     if (said !== "ok") {
       console.error(`vector-close: ${what}: ${said}`);
+      // What the window showed, for the failure.
+      await shotPage(join(out, "vector-close-failed.png"));
       stop(1);
     }
   };
 
   await addVector("Vector", "Main");
-  must("settings", await openSettings("Vector"));
+  await must("settings", await openSettings("Vector"));
   await shotSettings("vector-settings-new");
   if (!rpcUrl) {
     await closeSettings();
@@ -1217,8 +1227,8 @@ const vectorCloseScreen = async () => {
     return;
   }
   // Create the account, then leave SOL at the wallet's address.
-  must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
-  must("initialize", await signAndSubmit());
+  await must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
+  await must("initialize", await signAndSubmit());
   // The wallet's address, as its card shows it.
   const vectorAddress = await run(`
     ${nav(VECTOR.walletsNav)}.click();
@@ -1231,7 +1241,7 @@ const vectorCloseScreen = async () => {
   `);
   if (!vectorAddress) console.log("vector-close: the wallet's address was not found on its card; no SOL left at it");
   else await airdrop(vectorAddress, 0.25);
-  must("settings", await openSettings("Vector"));
+  await must("settings", await openSettings("Vector"));
   await shotSettings("vector-close-holds");
   await resize(PHONE);
   await shotSettings("vector-close-holds", true);
@@ -1250,7 +1260,7 @@ const vectorCloseScreen = async () => {
     button('Save wallet', dialog).click();
     return await until(() => !document.querySelector('${VECTOR.dialog}')) ? 'ok' : 'dialog stayed open';
   `);
-  must("second key", other);
+  await must("second key", other);
   // It pays for its own Vector wallet: the authority key pays unless another is chosen.
   const otherKey = crypto.createPublicKey(crypto.createPrivateKey({
     key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 2)]),
@@ -1259,27 +1269,213 @@ const vectorCloseScreen = async () => {
   })).export({ format: "der", type: "spki" }).subarray(-32);
   await airdrop(b58encode(otherKey), 2);
   await addVector("Emptied", "Other");
-  must("settings", await openSettings("Emptied"));
-  must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
-  must("initialize", await signAndSubmit());
+  await must("settings", await openSettings("Emptied"));
+  await must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
+  await must("initialize", await signAndSubmit());
   // The program closes it only in a later slot than it was created in.
   await sleep(2000);
-  must("settings", await openSettings("Emptied"));
+  await must("settings", await openSettings("Emptied"));
   await shotSettings("vector-close-empty");
-  must("close", await run(`${t} button(t.close, document.querySelector(t.section))?.click(); await w(800); return 'ok';`));
+  await must("close", await run(`${t} button(t.close, document.querySelector(t.section))?.click(); await w(800); return 'ok';`));
   await shotSettings("vector-close-confirm");
   await resize(PHONE);
   await shotSettings("vector-close-confirm", true);
   await resize(VIEW);
-  must("close", await run(`${t} button(t.closeAndSign, document.querySelector(t.section))?.click(); await w(2000); return document.querySelector(t.section)?.querySelector('.error')?.innerText ?? 'ok';`));
-  must("close", await signAndSubmit());
-  must("settings", await openSettings("Emptied"));
+  await must("close", await run(`${t} button(t.closeAndSign, document.querySelector(t.section))?.click(); await w(2000); return document.querySelector(t.section)?.querySelector('.error')?.innerText ?? 'ok';`));
+  await must("close", await signAndSubmit());
+  await must("settings", await openSettings("Emptied"));
   await shotSettings("vector-close-closed");
   await resize(PHONE);
   await shotSettings("vector-close-closed", true);
   await resize(VIEW);
   await closeSettings();
   console.log("vector-close: vector-settings-new, vector-close-holds, vector-close-empty, vector-close-confirm, vector-close-closed");
+
+  // The same for wallets of an account: Vector · Ed25519 of an account of
+  // the public test phrase, and Vector · XMSS of one made from new words,
+  // each added from the list, created, emptied with Move everything out,
+  // closed, and its section read as Settings opens, in this session with
+  // the vault open, then again.
+  const keyAddress = await run(`
+    const t = ${JSON.stringify(WALLETS)};
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    ${nav(VECTOR.walletsNav)}.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog';
+    button(t.existing, dialog)?.click();
+    await w(300);
+    button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+    if (!await until(() => first(t.phrase, dialog)?.querySelector('textarea'))) return 'no ' + t.phrase + ' field';
+    type(first(t.label, dialog).querySelector('input'), ${JSON.stringify(ACCOUNT)});
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 1 && b; });
+    if (!boxes) return 'no derived accounts';
+    if (!boxes[0].checked) boxes[0].click();
+    await w(300);
+    const key = [...dialog.querySelectorAll('.derive-row code')].map((c) => c.innerText.trim()).find((s) => !s.startsWith('m/'));
+    t.save.map((n) => button(n, dialog)).find(Boolean).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+    await w(1000);
+    return key;
+  `);
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(keyAddress ?? "")) {
+    console.error(`vector-close: account: ${keyAddress}`);
+    stop(1);
+  }
+  // The account's Key pays for its Vector wallets.
+  await airdrop(keyAddress, 5);
+  /** Add kind `name` of the account from the list's line of kinds not added. */
+  const addKind = (name, of = ACCOUNT) => run(`
+    const t = ${JSON.stringify(WALLETS)};
+    const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify(of)}));
+    if (!account()) return 'no account ${of}';
+    const kind = () => [...account().querySelectorAll(t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === ${JSON.stringify(name)});
+    if (!kind()) return 'no ${name} to add';
+    button(t.kindAdd, kind()).click();
+    if (!await until(() => !kind(), 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    await w(1000);
+    return 'ok';
+  `);
+  const gearOf = (name, of) => `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Settings of ') && b.getAttribute('aria-label').includes(${JSON.stringify(of)}) && b.getAttribute('aria-label').endsWith(${JSON.stringify(name)}) && visible(b))`;
+  const labelOf = (name, of) => run(`return ${gearOf(name, of)}?.getAttribute('aria-label').slice('Settings of '.length) ?? null;`);
+  /** The open Settings dialog, in a line: its close section, or what it shows. */
+  const readSettings = () => run(`
+    const d = document.querySelector('.wallet-dialog');
+    if (!d) return 'no dialog';
+    const s = d.querySelector(${JSON.stringify(VECTOR.section)});
+    const initialize = !!button(${JSON.stringify(VECTOR.initialize)}, d);
+    return (s ? 'section: ' + s.innerText.replace(/\\s+/g, ' ').slice(0, 160) : 'no section') + (initialize ? ' | Initialize offered' : '');
+  `);
+  /** The address of wallet `label`, as its card on the Wallets screen shows it. */
+  const addressOf = (label) => run(`
+    ${nav(VECTOR.walletsNav)}.click();
+    await w(1000);
+    // Its card: the one its Settings button is on.
+    let card = await until(() => [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Settings of ' + ${JSON.stringify(label)} && visible(b)));
+    while (card && !card.querySelector('code')) card = card.parentElement;
+    const shown = card?.querySelector('code')?.innerText.trim();
+    return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(shown ?? '') ? shown : null;
+  `);
+  /** Open the Settings of wallet `label`, press Move everything out, and
+   * start the move to Main: it waits on the Sign screen. */
+  const moveOut = async (label) => {
+    await must("settings", await openSettings(label));
+    return run(`
+      const out = await until(() => button('Move everything out', document.querySelector('.wallet-dialog')), 20000);
+      if (!out) return 'no Move everything out: ' + buttons();
+      out.click();
+      const migrate = await until(() => document.querySelector('.modal.migrate'));
+      if (!migrate) return 'no Migrate';
+      await w(800);
+      const to = [...migrate.querySelectorAll('label, .picker')].find((l) => l.innerText.trim().startsWith('To'))?.querySelector('input');
+      if (!to) return 'no To field';
+      to.focus();
+      type(to, ${JSON.stringify(b58encode(payer))});
+      // Main, from the picker's list.
+      const main = await until(() => [...migrate.querySelectorAll('.picker-menu button')].find((b) => b.innerText.includes(${JSON.stringify(b58encode(payer).slice(0, 5))})));
+      if (!main) return 'Main not offered as To';
+      main.click();
+      const go = await until(() => { const b = [...migrate.querySelectorAll('.btn-row button')].find((b) => b.innerText.trim() === 'Migrate'); return b && !b.disabled && b; }, 30000);
+      if (!go) return 'Migrate not enabled: ' + migrate.innerText.slice(0, 400);
+      go.click();
+      await w(2000);
+      return 'ok';
+    `);
+  };
+  const closeAccountKind = async (name, shot, of = ACCOUNT, added = false) => {
+    if (!added) await must(`add ${name}`, await addKind(name, of));
+    const label = await labelOf(name, of);
+    if (!label) await must(name, `no settings of ${name}`);
+    await must("settings", await openSettings(label));
+    console.log(`vector-close: ${label}: ${await run(`return document.querySelector('.wallet-dialog')?.innerText.match(/Pays fees\\s*([^\\n]*)/)?.[0] ?? 'no Pays fees line';`)}`);
+    await must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
+    await must(`initialize ${name}`, await signAndSubmit());
+    await sleep(2000);
+    // SOL left at the wallet's address, moved out with Migrate to Main, as
+    // a person empties a wallet before closing it.
+    const address = await addressOf(label);
+    if (address && (await airdrop(address, 0.05))) {
+      await must("move out", await moveOut(label));
+      await must("move out", await signAndSubmit());
+      await run(`const m = document.querySelector('.modal.migrate'); if (m) { [...m.querySelectorAll('button')].find((b) => /^(Close|Cancel)$/.test(b.innerText.trim()))?.click(); } await w(500); return 1;`);
+      await sleep(2000);
+    } else {
+      console.log(`vector-close: ${label}: no SOL left at its address`);
+    }
+    await must("settings", await openSettings(label));
+    await must("close", await run(`${t} const b = button(t.close, document.querySelector(t.section)); if (!b || b.disabled) return 'Close not offered: ' + (document.querySelector(t.section)?.innerText ?? 'no section'); b.click(); await w(800); return 'ok';`));
+    await must("close", await run(`${t} button(t.closeAndSign, document.querySelector(t.section))?.click(); await w(2000); return document.querySelector(t.section)?.querySelector('.error')?.innerText ?? 'ok';`));
+    await must(`close ${name}`, await signAndSubmit());
+    // The same session, the vault still open.
+    const asked = Date.now();
+    await must("settings", await openSettings(label));
+    console.log(`vector-close: ${label}: Settings read in ${Date.now() - asked} ms`);
+    const first = await readSettings();
+    console.log(`vector-close: ${label} after its close: ${first}`);
+    await shotSettings(shot);
+    await closeSettings();
+    await must("settings", await openSettings(label));
+    console.log(`vector-close: ${label} reopened: ${await readSettings()}`);
+    await closeSettings();
+    if (!first.includes("Its account is closed")) {
+      console.error(`vector-close: ${label}: the close is not recognised in this session`);
+      stop(1);
+    }
+  };
+  // A second account, from words made here (never shown to this script), so
+  // that its XMSS key is a fresh one that can sign: one restored from a
+  // phrase signs nothing until it is rotated. Its key is added first, so the
+  // vault holds it while the Ed25519 close is read, as in a person's vault
+  // with every kind added.
+  const fresh = await run(`
+    const t = ${JSON.stringify(WALLETS)};
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    ${nav(VECTOR.walletsNav)}.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog';
+    button('Create new', dialog)?.click();
+    await w(300);
+    button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+    await w(300);
+    button('24 words', dialog)?.click();
+    await w(300);
+    const name = await until(() => first(t.label, dialog)?.querySelector('input'));
+    if (!name) return 'no account name field';
+    type(name, ${JSON.stringify(FRESH)});
+    const written = [...dialog.querySelectorAll('label.check')].find((l) => l.innerText.includes('I wrote the words down'))?.querySelector('input');
+    if (!written) return 'no written checkbox';
+    if (!written.checked) written.click();
+    await w(300);
+    const save = await until(() => { const b = ["Create account", ...t.save].map((n) => button(n, dialog)).find(Boolean); return b && !b.disabled && b; });
+    if (!save) return 'no save: ' + buttons();
+    save.click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+    await w(1000);
+    return 'ok';
+  `);
+  await must("fresh account", fresh);
+  const freshKey = await run(`
+    const t = ${JSON.stringify(WALLETS)};
+    const account = [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify(FRESH)}));
+    // Its Key, the first address listed under it.
+    return [...(account?.querySelectorAll('code') ?? [])].map((c) => c.innerText.trim()).find((s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)) ?? null;
+  `);
+  if (!freshKey) await must("fresh account", "its Key's address was not found");
+  await airdrop(freshKey, 5);
+  await must("add Vector · XMSS", await addKind("Vector · XMSS", FRESH));
+  // The first account's XMSS key too, restored from the public phrase. With
+  // it in the vault, every screen that reads the wallets takes seconds to
+  // render in a debug build, so a change to the wallets made while the
+  // Ed25519 close is read holds the answer back: the section has to show
+  // at once all the same.
+  await must("add Vector · XMSS", await addKind("Vector · XMSS"));
+  await closeAccountKind("Vector · Ed25519", "vector-close-account-ed25519");
+  await closeAccountKind("Vector · XMSS", "vector-close-account-xmss", FRESH, true);
+  console.log("vector-close: vector-close-account-ed25519, vector-close-account-xmss");
 };
 
 

@@ -469,7 +469,7 @@ Files more than one package touches, and who goes first:
 - Finding which sub-accounts of a typed-in phrase were used before: how far to look (10, as "Derive more" does), and whether to add what is found. Add wallet looks nothing up today.
 - Resolving a chosen account or sub-account to its default wallet (`roster::acting_wallet`), with M4.
 - Whether Export public keys should carry a sub-account's label. Today the receiving device names it "Sub-account".
-- The failures of the full pass, below.
+- The smaller things the full pass found, below. Its failures A, B and C are fixed.
 
 ## What the full pass found
 
@@ -482,5 +482,9 @@ What failed:
 | A | Add a Vector · ML-DSA-44, Falcon-512 or XMSS wallet from an account whose Key is a hot wallet here | A fee payer set, since the account's Key is a hot wallet that can pay | It has no fee payer: Settings says "Nothing on this device can pay fees for this wallet", and Initialize waits until one is chosen by hand | `open_kind_in` in `crates/wallet-core/src/wallets/seed_ops.rs` makes it with `WalletRecord::vector` and sets none; or the session's `open_kind` |
 | B | Close a Vector wallet of an account (Ed25519, XMSS) from its Settings; the close lands | The section says the account is closed, links the close and offers Remove wallet | It reads "Not initialized" with Initialize, for minutes and after reopening, until the app is restarted; then it shows the closed section. History on disk had the entry, labelled, succeeded, with the wire `closed_from_here` matches. The `vector-close` scenario, a wallet of its own on a new vault, was recognised at once | `vector_close_state` and `closed_from_here` in `crates/app-ui-kit/src/actions/wallets.rs`, which read `session.history`; whether the history slice has the landed entry's wire and outcome before a restart |
 | C | Move everything out on a second Vector wallet, after doing it on another | Migrate wallet opens with this wallet as its source | It opens with the first wallet as source ("No SOL is left to send"), even after the dialog was closed. Choosing the source by hand works | `Session::open_migrate` and the migrate form in `app-ui-kit`, which keep the earlier form |
+
+- A is fixed in #326: a Vector kind that holds its own key is paid for by the account's Key when it is a hot wallet here.
+- B is fixed in #328: reading the close no longer notes the kind. It did on every read, and each note gave every screen that reads the wallets a new list, whose render (seconds with a restored XMSS key in the vault) came before the answer while the section hid itself. The kind is noted once, after the answer is on screen.
+- C is fixed in #326: Move everything out drops another wallet's move left on the Sign screen, so Migrate opens on this wallet.
 
 Smaller things: a wallet at a path of its own, and a Key just added to an account, showed no SOL balance line while the pass looked at them; the line of kinds not added sits above a wallet at a path of its own at the same number; the `signer` chip leaves out a signer listed under its key (by design of the filter, above); `xdotool` finds no window titled "Airlock" in Airlock Offline, whose title is "Airlock Offline", which leaves its window at its default size; the format 3 upgrade was not driven on Airlock Offline.

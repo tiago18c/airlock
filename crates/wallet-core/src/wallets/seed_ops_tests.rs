@@ -324,7 +324,9 @@ fn what_cannot_be_added_is_refused_and_nothing_changes() {
 
     // Closed on chain: XMSS is not made again at that number.
     let tree = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
+    assert!(data.closed_unnoted(tree));
     data.mark_closed(tree);
+    assert!(!data.closed_unnoted(tree));
     data.remove_wallet(tree);
     assert_eq!(data.seeds[0].subs[0].closed, [XMSS]);
     let refused = data.open_kind(id, 0, XMSS, "Tree");

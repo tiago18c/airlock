@@ -1179,8 +1179,16 @@ impl Session {
     }
 
     /// Note that the wallet's kind was closed on chain, so it is not offered
-    /// again at its number.
+    /// again at its number. Once: a kind noted already, or a wallet not of
+    /// an account, saves nothing and leaves the wallets as they are, since a
+    /// save gives every screen that reads them a new list to render.
     pub fn mark_closed(&self, wallet: WalletId) -> Result<(), EnrollError> {
+        let unnoted = self
+            .core()
+            .with_wallets(|data| data.is_some_and(|data| data.closed_unnoted(wallet)));
+        if !unnoted {
+            return Ok(());
+        }
         self.change_seeds("mark_closed", |data| {
             data.mark_closed(wallet);
             Ok(())
