@@ -7,7 +7,7 @@
 
 use super::number::{number_name, sub_label_of};
 use super::*;
-use crate::ui::wallets::kinds::VectorReads;
+use crate::ui::wallets::kinds::{rent_note, VectorReads};
 use crate::ui::wallets::CHANGE_WALLET;
 use std::rc::Rc;
 
@@ -85,8 +85,10 @@ pub(in crate::ui) fn init_answer(facts: InitFacts) -> InitAnswer {
         SeedKind::Key => InitAnswer::Leave,
         SeedKind::Signer => InitAnswer::Ask,
         SeedKind::Vector { .. } => match found.iter().find(|status| status.kind == kind) {
+            // Not there, or part way through its creation, here or on
+            // another device: Initialize creates it, or goes on with it.
             Some(KindStatus {
-                vector: Some(VectorState::Absent) | None,
+                vector: Some(VectorState::Absent | VectorState::PartWay { .. }) | None,
                 ..
             }) => InitAnswer::Ask,
             // On chain already (set up from this phrase elsewhere), or an
@@ -139,6 +141,18 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
     } = ask.clone();
     let key: NumberKey = (on.clone(), seed, index);
     let statuses = (work.statuses)();
+    // Part way through its creation: `left` of `of` transactions to come.
+    let part_way =
+        match statuses.get(&key) {
+            Some(StatusRead::Read(found)) => found
+                .iter()
+                .find(|status| status.kind == kind)
+                .and_then(|status| match status.vector {
+                    Some(VectorState::PartWay { left, of, .. }) => Some((left, of)),
+                    _ => None,
+                }),
+            _ => None,
+        };
     let listed = (session.wallets)();
     let held = listed.seeds_held.contains(&seed);
     let wallet = listed.summaries.iter().find(|wallet| wallet.id == id);
@@ -154,6 +168,26 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
             .and_then(WalletKind::vector_settings)
             .is_some(),
     };
+    // What the fee payer pays of a Vector wallet's account rent.
+    let account = contract.as_ref().and_then(WalletKind::vector_account);
+    let mut rent = use_signal(|| None::<wallet_flows::vector::CreationRent>);
+    use_effect(use_reactive!(|(account, part_way)| {
+        let _ = part_way;
+        let (SeedKind::Vector { scheme }, Some(account), Some(network)) = (kind, account, network)
+        else {
+            return;
+        };
+        spawn(async move {
+            let Ok(rpc) = network.rpc() else {
+                return;
+            };
+            if let Ok(cost) =
+                wallet_flows::vector::creation_rent(rpc.as_ref(), scheme, &account).await
+            {
+                rent.set(Some(cost));
+            }
+        });
+    }));
     let answer = if still && session.network_key() == on {
         init_answer(InitFacts {
             kind,
@@ -197,21 +231,44 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
             "Its fee payer pays the account's rent. You review and sign it first.".to_string(),
             "Create nonce account",
         ),
-        SeedKind::Vector { scheme } => (
-            format!("Initialize {name}?"),
-            "This Vector wallet can receive now, but cannot send until its account is initialized on chain.".to_string(),
-            match scheme.initialize_transactions(None).len() {
-                1 => format!(
-                    "Its fee payer pays the fee and the account's rent. {} You review and sign it first.",
-                    spends(scheme)
+        SeedKind::Vector { scheme } => {
+            let rent = rent().map(rent_note);
+            let rent = rent.as_deref().map_or_else(
+                || "It pays the account's rent too, which comes back when the wallet is closed. ".to_string(),
+                |rent| format!("{rent} "),
+            );
+            let spends = spends(scheme);
+            match part_way {
+                Some((left, of)) => (
+                    format!("Go on initializing {name}?"),
+                    format!(
+                        "This Vector wallet's account was begun, here or on another device, and {} still to come. It can receive now, but cannot send until they land.",
+                        if left == 1 {
+                            format!("the last of the {of} transactions that create it is")
+                        } else {
+                            format!("{left} of the {of} transactions that create it are")
+                        }
+                    ),
+                    format!(
+                        "Initialize goes on from where the chain has it, one transaction after another. Its fee payer pays their fees. {rent}{spends} You review and sign each first."
+                    ),
+                    "Continue",
                 ),
-                of => format!(
-                    "Its account is created by {of} transactions, one after another. Its fee payer pays their fees and the account's rent, which comes back when the wallet is closed. {} You review and sign each first.",
-                    spends(scheme)
+                None => (
+                    format!("Initialize {name}?"),
+                    "This Vector wallet can receive now, but cannot send until its account is initialized on chain.".to_string(),
+                    match scheme.initialize_transactions(None).len() {
+                        1 => format!(
+                            "Its fee payer pays the fee. {rent}{spends} You review and sign it first."
+                        ),
+                        of => format!(
+                            "Its account is created by {of} transactions, one after another. Its fee payer pays their fees. {rent}{spends} You review and sign each first."
+                        ),
+                    },
+                    "Initialize",
                 ),
-            },
-            "Initialize",
-        ),
+            }
+        }
         // Never asked about: `init_answer` leaves it.
         SeedKind::Key => return rsx! {},
     };

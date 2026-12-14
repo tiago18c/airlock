@@ -51,7 +51,7 @@ pub use switcher::*;
 pub use vector_form::*;
 pub use vector_row::use_vector_reads;
 use vector_row::VectorFacts;
-pub(in crate::ui) use vector_row::VectorReads;
+pub(in crate::ui) use vector_row::{rent_note, VectorReads};
 
 pub fn find_id(wallets: &[WalletSummary], value: &str) -> Option<WalletId> {
     wallets

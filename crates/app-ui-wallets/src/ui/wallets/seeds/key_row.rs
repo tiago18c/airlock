@@ -239,6 +239,21 @@ pub(in crate::ui) fn chain_sentence(read: &[KindStatus], kind: SeedKind) -> Opti
             words.push('.');
             words
         }
+        Some(VectorState::PartWay { left, of, .. }) => {
+            let left = if *left == 1 {
+                format!("the last of the {of} transactions that create it is")
+            } else {
+                format!("{left} of the {of} transactions that create it are")
+            };
+            let mut words = format!(
+                "That Vector wallet's account was begun, here or on another device, and {left} still to come"
+            );
+            if let Some(balance) = balance {
+                words.push_str(&format!(". Its address holds {balance}"));
+            }
+            words.push_str(". Once it is added, Initialize goes on with it.");
+            words
+        }
         Some(VectorState::Unusable(err)) => {
             format!("There is an account at that Vector wallet's address that this app cannot use: {err}")
         }

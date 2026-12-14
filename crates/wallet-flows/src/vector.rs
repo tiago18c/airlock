@@ -245,6 +245,42 @@ pub async fn initialize_cost(
     })
 }
 
+/// The rent of a Vector account, and what its address holds toward it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreationRent {
+    /// Rent for the complete account, as the node prices it. It stays in the
+    /// account and comes back when the wallet is closed.
+    pub rent: u64,
+    /// What the account's address holds already: what the transactions
+    /// that landed paid, or SOL sent there before it was created.
+    pub holds: u64,
+}
+
+impl CreationRent {
+    /// What the payer still pays toward the rent: never below nothing.
+    pub fn owed(&self) -> u64 {
+        self.rent.saturating_sub(self.holds)
+    }
+}
+
+/// The rent of the account at `account`, of `scheme`, and what it holds
+/// toward it, in one read of its balance and one of the rent: not its data.
+pub async fn creation_rent(
+    rpc: &dyn SolanaRpc,
+    scheme: SchemeId,
+    account: &Pubkey,
+) -> Result<CreationRent, RpcError> {
+    let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
+    let holds = rpc
+        .get_lamports(std::slice::from_ref(account))
+        .await?
+        .into_iter()
+        .next()
+        .flatten()
+        .unwrap_or(0);
+    Ok(CreationRent { rent, holds })
+}
+
 /// Where the account of a Vector wallet stands, for creating it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InitializeState {
@@ -1028,6 +1064,32 @@ mod tests {
 
     /// A MAYO-2 account of `key` as far as `len` bytes, its nonce not
     /// written: what the chain holds part way through its creation.
+    /// The rent still owed is the rent less what the account holds, and
+    /// never below nothing; an account not there owes all of it.
+    #[test]
+    fn creation_rent_owed_is_what_the_account_does_not_hold_yet() {
+        let scheme = SchemeId::Mayo2;
+        let key = vec![9u8; scheme.initial_key_len()];
+        let account = address(&PROGRAM_ID, scheme, &key).unwrap();
+        let rent =
+            |rpc: &FakeRpc| pollster::block_on(creation_rent(rpc, scheme, &account)).unwrap();
+
+        let none = rent(&FakeRpc::default());
+        assert_eq!(
+            (none.rent, none.holds, none.owed()),
+            (2_282_880, 0, 2_282_880)
+        );
+
+        let mut held = unfinished_mayo2(&key, 20_000);
+        held.lamports = 1_000_000;
+        let part = rent(&FakeRpc::default().with_account(account, held.clone()));
+        assert_eq!(part.owed(), 1_282_880);
+
+        held.lamports = 9_000_000;
+        let over = rent(&FakeRpc::default().with_account(account, held));
+        assert_eq!(over.owed(), 0);
+    }
+
     fn unfinished_mayo2(key: &[u8], len: usize) -> RawAccount {
         use wallet_core::vector::{seed, HEADER_LEN};
         let mut data = vec![0u8; len];

@@ -1155,12 +1155,30 @@ pub(in crate::ui) fn status_words(
             }
             (words, false, None)
         }
+        Some(VectorState::PartWay { left, of, .. }) => (
+            format!("part way · {left} of {of} left"),
+            true,
+            Some(part_way_words(*left, *of)),
+        ),
         Some(VectorState::Unusable(err)) => ("unusable".into(), true, Some(err.to_string())),
         Some(VectorState::Absent) | None => match balance {
             Some(balance) => (balance, false, None),
             None => ("nothing on chain".into(), false, None),
         },
     })
+}
+
+/// An account part way through its creation, `left` of the `of`
+/// transactions that create it still to come, in a sentence.
+pub(in crate::ui) fn part_way_words(left: usize, of: usize) -> String {
+    let left = if left == 1 {
+        format!("the last of the {of} transactions that create it is")
+    } else {
+        format!("{left} of the {of} transactions that create it are")
+    };
+    format!(
+        "Its account was begun, here or on another device, and {left} still to come. Initialize goes on with it."
+    )
 }
 
 /// The items of a menu on a row of the list: a menu under three dots on a

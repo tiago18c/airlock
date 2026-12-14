@@ -2,10 +2,13 @@
 //! Wallets screen can say it beside a kind not added yet, and find the
 //! wallets a phrase typed in already has.
 
+use crate::vector::steps_left;
 use solana_pubkey::Pubkey;
 use wallet_core::seed_status::Candidate;
-use wallet_core::vector::{leaves_left, VectorAccount, VectorError};
-use wallet_core::{RpcError, SeedKind, SolanaRpc};
+use wallet_core::vector::{
+    leaves_left, moved, unfinished_at, SchemeId, VectorAccount, VectorError, HEAD_LEN,
+};
+use wallet_core::{RawAccount, RpcError, SeedKind, SolanaRpc, SYSTEM_PROGRAM_ID};
 
 /// What the chain has for one kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,8 +26,14 @@ pub struct KindStatus {
 /// What is at a Vector kind's account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VectorState {
-    /// Nothing: it can be initialized.
+    /// Nothing the program owns: it can be initialized. SOL sent to the
+    /// account's address first stays there, and goes toward its rent.
     Absent,
+    /// The program began to create the account for this kind's key and
+    /// not every `Initialize` landed: `left` of the `of` transactions that
+    /// create one are still to come, and Initialize goes on with them. It
+    /// holds `holds` lamports toward its rent already.
+    PartWay { left: usize, of: usize, holds: u64 },
     /// A complete account of the program.
     Ready {
         /// What its next signature is made over.
@@ -33,18 +42,45 @@ pub enum VectorState {
         /// `None` for every other scheme.
         leaves_left: Option<u32>,
     },
-    /// An account that is not a complete one of the program: another owner,
-    /// an `Initialize` not finished, a verifier this build does not know.
-    /// Nothing can be initialized over it.
+    /// An account that is not a complete one of the program for this kind:
+    /// another owner, one moved to another key, finished or not, a
+    /// verifier this build does not know. Nothing can be initialized over
+    /// it.
     Unusable(VectorError),
 }
 
 impl VectorState {
-    fn of(program: &Pubkey, raw: Option<&wallet_core::RawAccount>) -> Self {
-        let Some(raw) = raw else {
+    /// What `raw`, the head of the account of the kind of `scheme` and how
+    /// long it is, says. The account's address is the program's of this
+    /// kind's key, so an account the program owns there was made for it:
+    /// only its verifier and the key written since tell whether it was
+    /// moved, as [`WalletAccount::read_head`](wallet_core::vector::WalletAccount::read_head)
+    /// reads it for the Wallets list.
+    fn of(program: &Pubkey, scheme: SchemeId, raw: Option<(&RawAccount, usize)>) -> Self {
+        let Some((raw, len)) = raw else {
             return Self::Absent;
         };
-        match VectorAccount::parse(program, raw) {
+        if raw.owner == SYSTEM_PROGRAM_ID && raw.data.is_empty() {
+            return Self::Absent;
+        }
+        match unfinished_at(program, raw) {
+            Some((Some(now), true)) if now == scheme => {
+                let (left, of) = steps_left(scheme, Some(len));
+                return Self::PartWay {
+                    left,
+                    of,
+                    holds: raw.lamports,
+                };
+            }
+            // Being moved to another key by `Migrate`, or zeros someone
+            // assigned to the program: nothing to go on with.
+            Some(_) => return Self::Unusable(VectorError::Unfinished),
+            None => {}
+        }
+        match VectorAccount::parse_head(program, raw, len) {
+            Ok(account) if account.scheme != scheme => {
+                Self::Unusable(moved(scheme, Some(account.scheme)))
+            }
             Ok(account) => Self::Ready {
                 nonce: account.nonce,
                 leaves_left: account.next_leaf().map(leaves_left),
@@ -57,9 +93,11 @@ impl VectorState {
 /// What the chain has at each of `candidates`, under the Vector program at
 /// `program`: one [`KindStatus`] per candidate, in their order.
 ///
-/// Every address and every Vector account is read in one `get_accounts`.
-/// SOL and existence only: no token balances. A Signer's nonce account
-/// depends on who paid for it, so it is not read.
+/// Every address and every Vector account is read in one request, each
+/// account's first [`HEAD_LEN`] bytes only: a MAYO-2 account is 122 KB, and
+/// its head says all this needs. SOL and existence only: no token
+/// balances. A Signer's nonce account depends on who paid for it, so it is
+/// not read.
 pub async fn read_status(
     rpc: &dyn SolanaRpc,
     program: &Pubkey,
@@ -70,16 +108,23 @@ pub async fn read_status(
         addresses.push(candidate.address);
         addresses.extend(candidate.account);
     }
-    let read = rpc.get_accounts(&addresses).await?;
+    if addresses.is_empty() {
+        return Ok(Vec::new());
+    }
+    let read = rpc.get_account_heads(&addresses, HEAD_LEN).await?;
     let mut read = read.into_iter();
     let mut next = || read.next().flatten();
     Ok(candidates
         .iter()
         .map(|candidate| {
-            let lamports = next().map_or(0, |raw| raw.lamports);
-            let vector = candidate
-                .account
-                .map(|_| VectorState::of(program, next().as_ref()));
+            let lamports = next().map_or(0, |(raw, _)| raw.lamports);
+            let vector = candidate.account.map(|_| {
+                let SeedKind::Vector { scheme } = candidate.kind else {
+                    unreachable!("only a Vector kind has an account")
+                };
+                let raw = next();
+                VectorState::of(program, scheme, raw.as_ref().map(|(raw, len)| (raw, *len)))
+            });
             KindStatus {
                 kind: candidate.kind,
                 address: candidate.address,
@@ -248,26 +293,136 @@ mod tests {
         assert_eq!(status[3].vector, Some(VectorState::Absent));
     }
 
+    /// Where `scheme`'s candidate is in [`every_scheme`], and its account.
+    fn place(scheme: SchemeId) -> (usize, Pubkey) {
+        let n = SchemeId::ALL.iter().position(|it| *it == scheme).unwrap();
+        (2 + n, pk(20 + n as u8))
+    }
+
+    /// The account of `scheme`'s key `key`, `len` bytes of it created and
+    /// its nonce not written: part way through its own creation.
+    fn part_way(scheme: SchemeId, key: &[u8], len: usize) -> RawAccount {
+        let mut data = vec![0u8; len];
+        data[32..64].copy_from_slice(&seed(scheme, key));
+        data[64..96].copy_from_slice(scheme.verifier().as_ref());
+        data[106..108].copy_from_slice(&(key.len() as u16).to_le_bytes());
+        data[HEADER_LEN..HEADER_LEN + key.len()].copy_from_slice(key);
+        RawAccount {
+            lamports: 40_000_000,
+            data,
+            owner: PROGRAM_ID,
+            executable: false,
+            rent_epoch: 0,
+        }
+    }
+
+    /// Two of the six transactions that create a MAYO-2 account landed:
+    /// another device's, say. The kind says how far it is and what it
+    /// holds, so Initialize goes on with it, and only its head was read.
     #[test]
-    fn an_unfinished_account_is_not_ready() {
-        // Its first `Initialize` landed and its nonce is not written yet.
-        let mut unfinished = vector_account(SchemeId::MlDsa44, 3);
-        unfinished.data[..32].fill(0);
-        let rpc = FakeRpc::default()
-            .with_account(pk(22), unfinished)
-            .with_account(pk(12), system(9));
+    fn a_mayo2_account_part_way_through_its_creation_says_how_far() {
+        let scheme = SchemeId::Mayo2;
+        let key = vec![9u8; scheme.initial_key_len()];
+        let after_two = HEADER_LEN + key.len() + 7 * 1024 + 3 * 10 * 1024;
+        let (at, account) = place(scheme);
+        let rpc = FakeRpc::default().with_account(account, part_way(scheme, &key, after_two));
+        let status = pollster::block_on(read_status(&rpc, &PROGRAM_ID, &every_scheme())).unwrap();
+        assert_eq!(status[at].kind, SeedKind::Vector { scheme });
+        assert_eq!(
+            status[at].vector,
+            Some(VectorState::PartWay {
+                left: 4,
+                of: 6,
+                holds: 40_000_000,
+            })
+        );
+        assert_eq!((rpc.asked(), rpc.whole_reads()), (1, 0));
+
+        // Whole but for its nonce: the last transaction is left.
+        let rpc =
+            FakeRpc::default().with_account(account, part_way(scheme, &key, scheme.account_len()));
+        let status = pollster::block_on(read_status(&rpc, &PROGRAM_ID, &every_scheme())).unwrap();
+        assert!(matches!(
+            status[at].vector,
+            Some(VectorState::PartWay { left: 1, of: 6, .. })
+        ));
+    }
+
+    /// An account one `Initialize` makes, whose nonce is not written yet,
+    /// reads as part way too, with its one transaction left.
+    #[test]
+    fn an_account_of_one_transaction_not_finished_is_part_way() {
+        let scheme = SchemeId::Falcon512;
+        let key = vec![3u8; scheme.initial_key_len()];
+        let (at, account) = place(scheme);
+        let raw = part_way(scheme, &key, scheme.account_len());
+        let rpc = FakeRpc::default().with_account(account, raw);
+        let status = pollster::block_on(read_status(&rpc, &PROGRAM_ID, &every_scheme())).unwrap();
+        assert!(matches!(
+            status[at].vector,
+            Some(VectorState::PartWay { left: 1, of: 1, .. })
+        ));
+    }
+
+    /// An account `Migrate` is moving to another key, of its scheme or
+    /// another, is not finished either, and still reads as one nothing can
+    /// be initialized over, as it did before part way was read.
+    #[test]
+    fn an_account_being_moved_is_unusable_not_part_way() {
+        let scheme = SchemeId::Falcon512;
+        let first = vec![3u8; scheme.initial_key_len()];
+        let (at, account) = place(scheme);
+
+        // The same verifier, another key written where the first was.
+        let mut raw = part_way(scheme, &vec![4u8; first.len()], scheme.account_len());
+        raw.data[32..64].copy_from_slice(&seed(scheme, &first));
+        let rpc = FakeRpc::default().with_account(account, raw);
         let status = pollster::block_on(read_status(&rpc, &PROGRAM_ID, &every_scheme())).unwrap();
         assert_eq!(
-            status[4].kind,
-            SeedKind::Vector {
-                scheme: SchemeId::MlDsa44
-            }
-        );
-        assert_eq!(status[4].lamports, 9);
-        assert_eq!(
-            status[4].vector,
+            status[at].vector,
             Some(VectorState::Unusable(VectorError::Unfinished))
         );
+
+        // Another scheme's verifier and key, on its way in.
+        let now = SchemeId::Mayo2;
+        let mut raw = part_way(now, &vec![4u8; now.initial_key_len()], 4_000);
+        raw.data[32..64].copy_from_slice(&seed(scheme, &first));
+        let rpc = FakeRpc::default().with_account(account, raw);
+        let status = pollster::block_on(read_status(&rpc, &PROGRAM_ID, &every_scheme())).unwrap();
+        assert_eq!(
+            status[at].vector,
+            Some(VectorState::Unusable(VectorError::Unfinished))
+        );
+    }
+
+    /// A complete account under another scheme's verifier was moved there:
+    /// it is not this kind's to sign with.
+    #[test]
+    fn a_complete_account_moved_to_another_scheme_is_unusable() {
+        let (at, account) = place(SchemeId::Falcon512);
+        let rpc = FakeRpc::default().with_account(account, vector_account(SchemeId::Mayo2, 3));
+        let status = pollster::block_on(read_status(&rpc, &PROGRAM_ID, &every_scheme())).unwrap();
+        assert!(
+            matches!(
+                status[at].vector,
+                Some(VectorState::Unusable(VectorError::Migrated {
+                    now: "MAYO-2",
+                    ..
+                }))
+            ),
+            "{:?}",
+            status[at].vector
+        );
+    }
+
+    /// SOL sent to an account's address before it was created stays there
+    /// and goes toward its rent: the kind can still be initialized.
+    #[test]
+    fn sol_at_an_account_not_created_is_absent() {
+        let (at, account) = place(SchemeId::Mayo2);
+        let rpc = FakeRpc::default().with_account(account, system(5_000));
+        let status = pollster::block_on(read_status(&rpc, &PROGRAM_ID, &every_scheme())).unwrap();
+        assert_eq!(status[at].vector, Some(VectorState::Absent));
     }
 
     #[test]

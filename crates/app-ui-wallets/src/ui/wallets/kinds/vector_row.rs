@@ -191,9 +191,31 @@ fn creation_note(scheme: SchemeId) -> Option<String> {
     let of = scheme.initialize_transactions(None).len();
     (of > 1).then(|| {
         format!(
-            "Its account is created by {of} transactions, one after another, each paid by the fee payer. If they stop part way, Initialize goes on from where the chain has it."
+            "Its account is created by {of} transactions, one after another, each fee paid by the fee payer. If they stop part way, Initialize goes on from where the chain has it."
         )
     })
+}
+
+/// What its fee payer pays of the rent of a Vector wallet's account, and
+/// that it comes back: all of it, or what the account does not hold yet,
+/// once part of its creation landed or SOL was sent to it first.
+pub(in crate::ui) fn rent_note(cost: wallet_flows::vector::CreationRent) -> String {
+    let rent = crate::ui::format_sol(cost.rent);
+    let owed = cost.owed();
+    if cost.holds == 0 {
+        format!(
+            "Its account's rent, {rent}, is paid by the fee payer and stays in the account: it comes back when the wallet is closed."
+        )
+    } else if owed == 0 {
+        format!(
+            "Its account holds its rent, {rent}, already: it comes back when the wallet is closed."
+        )
+    } else {
+        let owed = crate::ui::format_sol(owed);
+        format!(
+            "Of its account's rent, {rent}, the account holds part already and the fee payer pays the {owed} left. The rent stays in the account: it comes back when the wallet is closed."
+        )
+    }
 }
 
 /// The account of the Vector wallet `id`, at `address`, as the chain has it.
@@ -332,6 +354,25 @@ pub(super) fn VectorFacts(
             install_when_landed(session, id, &account, note, error);
         }
     }));
+    // What the fee payer pays of the account's rent, while it is to create
+    // or part way, read again with the account.
+    let mut rent = use_signal(|| None::<wallet_flows::vector::CreationRent>);
+    use_effect(move || {
+        let waiting = matches!(chain(), VectorChain::Uninitialized { .. });
+        let Some(network) = network.filter(|_| waiting) else {
+            return;
+        };
+        spawn(async move {
+            let Ok(rpc) = network.rpc() else {
+                return;
+            };
+            if let Ok(cost) =
+                wallet_flows::vector::creation_rent(rpc.as_ref(), scheme, &address).await
+            {
+                rent.set(Some(cost));
+            }
+        });
+    });
     let initialize = move |_| {
         error.set(None);
         busy.set(true);
@@ -415,6 +456,9 @@ pub(super) fn VectorFacts(
             VectorChain::Uninitialized { steps: Some((left, of)) } => rsx! {
                 div { class: "note on-card vector-init",
                     p { "{partly_created(left, of)}" }
+                    if let Some(cost) = rent() {
+                        p { class: "vector-rent", "{rent_note(cost)}" }
+                    }
                     button {
                         disabled: busy(),
                         onclick: initialize,
@@ -430,6 +474,9 @@ pub(super) fn VectorFacts(
                     if let Some(note) = creation_note(scheme) {
                         p { "{note}" }
                     }
+                    if let Some(cost) = rent() {
+                        p { class: "vector-rent", "{rent_note(cost)}" }
+                    }
                     button {
                         disabled: busy(),
                         onclick: initialize,
@@ -443,6 +490,9 @@ pub(super) fn VectorFacts(
                 }
                 if let Some(note) = creation_note(scheme) {
                     p { class: "note on-card", "{note}" }
+                }
+                if let Some(cost) = rent() {
+                    p { class: "note on-card vector-rent", "{rent_note(cost)}" }
                 }
                 div { class: "btn-row on-card",
                     button { disabled: busy(), onclick: initialize,

@@ -62,6 +62,26 @@ fn a_vector_wallet_already_on_chain_is_not() {
     assert_eq!(init_answer(facts(XMSS, Some(&found))), InitAnswer::Leave);
 }
 
+/// Another device began creating the MAYO-2 account of a key this one
+/// adds: it is asked about, to go on with it.
+#[test]
+fn a_vector_wallet_part_way_through_its_creation_is_asked_about() {
+    let mayo = SeedKind::Vector {
+        scheme: SchemeId::Mayo2,
+    };
+    let found = read(
+        mayo,
+        VectorState::PartWay {
+            left: 4,
+            of: 6,
+            holds: 40_000_000,
+        },
+    );
+    assert_eq!(init_answer(facts(mayo, Some(&found))), InitAnswer::Ask);
+}
+
+/// An account `Migrate` is moving to another key is not finished either,
+/// and is still left to its row, as before part way was told apart.
 #[test]
 fn an_account_the_app_cannot_use_is_left_to_its_row() {
     let found = read(FALCON, VectorState::Unusable(VectorError::Unfinished));
@@ -147,4 +167,34 @@ fn the_key_is_never_asked_about() {
         InitAnswer::Leave
     );
     assert_eq!(init_answer(facts(SeedKind::Key, None)), InitAnswer::Leave);
+}
+
+/// The + menu's chip and the key dialog say how far an account part way
+/// through its creation is, not that it cannot be used.
+#[test]
+fn an_account_part_way_reads_as_part_way_on_the_chip_and_in_the_key_dialog() {
+    let mayo = SeedKind::Vector {
+        scheme: SchemeId::Mayo2,
+    };
+    let StatusRead::Read(found) = read(
+        mayo,
+        VectorState::PartWay {
+            left: 4,
+            of: 6,
+            holds: 40_000_000,
+        },
+    ) else {
+        unreachable!()
+    };
+    let (chip, care, why) = status_words(&found, mayo).unwrap();
+    assert_eq!(chip, "part way · 4 of 6 left");
+    assert!(care);
+    assert_eq!(
+        why.as_deref(),
+        Some("Its account was begun, here or on another device, and 4 of the 6 transactions that create it are still to come. Initialize goes on with it.")
+    );
+    assert_eq!(
+        super::key_row::chain_sentence(&found, mayo).as_deref(),
+        Some("That Vector wallet's account was begun, here or on another device, and 4 of the 6 transactions that create it are still to come. Once it is added, Initialize goes on with it.")
+    );
 }
