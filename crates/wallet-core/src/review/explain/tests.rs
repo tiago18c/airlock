@@ -3410,3 +3410,74 @@ fn the_initializes_of_one_account_read_as_its_steps() {
         "Create vector"
     );
 }
+
+/// A MAYO-2 account takes thirteen `Initialize`s over six transactions,
+/// and each reads from what its instructions carry, as one pasted with no
+/// plan would: the first transaction, which carries the key, as the
+/// creation's steps 1 and 2 of 13; one that goes on with it as calls within
+/// itself, never "step 2 of 2", which would read as the creation's end; and
+/// a lone call as going on with its creation.
+#[test]
+fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() {
+    use crate::wallets::vector::{initialize_from_of, new_held_key, SchemeId};
+
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let payer = pk(1);
+    let scheme = SchemeId::Mayo2;
+    let (key, _) = new_held_key(scheme);
+    let intents = |instructions: Vec<Instruction>| -> Vec<String> {
+        let built = compile_v1(
+            payer,
+            instructions,
+            None,
+            Some(Hash::new_from_array([2; 32])),
+        )
+        .unwrap();
+        let tx = decode_v1_transaction(&built.wire).unwrap();
+        explain_transaction(&store, &tx)
+            .instructions
+            .iter()
+            .map(|ix| ix.idl.as_ref().unwrap().intent.clone())
+            .collect()
+    };
+    let plan = |len: Option<usize>, per: usize| {
+        initialize_from_of(&payer, scheme, &key, len, per).unwrap()
+    };
+
+    let first = plan(None, 2).remove(0);
+    assert_eq!(
+        intents(first),
+        [
+            "Create vector (step 1 of 13)",
+            "Create vector (step 2 of 13)"
+        ]
+    );
+    // The third, from the length two transactions leave.
+    let after_two = 112 + 2928 + 7 * 1024 + 3 * 10 * 1024;
+    let third = plan(Some(after_two), 2).remove(0);
+    assert_eq!(
+        intents(third),
+        [
+            "Create vector (call 1 of 2 in this transaction)",
+            "Create vector (call 2 of 2 in this transaction)"
+        ]
+    );
+    // The last, three calls, the last of which only writes the nonce.
+    let last = plan(Some(scheme.account_len()), 2).pop().unwrap();
+    let before_last = plan(Some(after_two), 2).pop().unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(before_last.len(), 3);
+    assert_eq!(
+        intents(before_last),
+        [
+            "Create vector (call 1 of 3 in this transaction)",
+            "Create vector (call 2 of 3 in this transaction)",
+            "Create vector (call 3 of 3 in this transaction)"
+        ]
+    );
+    assert_eq!(intents(last), ["Create vector (goes on with its creation)"]);
+    // One a transaction, as when two no longer fit: the first is still the
+    // creation's first step.
+    let alone = plan(None, 1).remove(0);
+    assert_eq!(intents(alone), ["Create vector (step 1 of 13)"]);
+}

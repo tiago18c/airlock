@@ -309,6 +309,9 @@ pub struct InitializeStep {
     pub step: usize,
     pub of: usize,
     pub height: u64,
+    /// The account's length it was built from: `None` when there was none.
+    /// Once it lands the chain has more ([`landed_past`]).
+    pub from_len: Option<usize>,
 }
 
 /// The next transaction that creates the Vector account of `key` under
@@ -413,7 +416,39 @@ pub async fn initialize_step(
         step,
         of,
         height,
+        from_len: len,
     }))
+}
+
+/// The node has the account of `key` under `scheme` past `len` bytes, the
+/// length a creation step was built from ([`InitializeStep::from_len`]):
+/// longer, or finished. A node that still has it as it was has not caught
+/// up with the step that landed, and planning again from it would offer
+/// the same step. Anything that is not this key's creation answers true:
+/// planning again says what it is.
+pub async fn landed_past(
+    rpc: &dyn SolanaRpc,
+    scheme: SchemeId,
+    key: &[u8],
+    len: Option<usize>,
+) -> Result<bool, FlowError> {
+    let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
+    let raw = rpc.get_account_heads(&[account], HEAD_LEN).await?;
+    let raw = raw.into_iter().next().flatten();
+    Ok(
+        match WalletAccount::read_head(
+            &PROGRAM_ID,
+            raw.as_ref().map(|(raw, len)| (raw, *len)),
+            scheme,
+            key,
+        ) {
+            WalletAccount::Absent => false,
+            WalletAccount::Unfinished { len: now } => Some(now) > len,
+            WalletAccount::Ready(_) | WalletAccount::Moved { .. } | WalletAccount::Unusable(_) => {
+                true
+            }
+        },
+    )
 }
 
 /// [`steps_left`], when each transaction holds at most `per` `Initialize`s:

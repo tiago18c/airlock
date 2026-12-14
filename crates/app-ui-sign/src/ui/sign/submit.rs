@@ -119,6 +119,9 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
     // The last transaction of a creation leaves nothing to follow.
     let has_next = run_step.is_some_and(|(step, run)| run.has_next(step));
     let mut next_error = use_signal(|| None::<String>);
+    // A node that does not show the transaction that landed yet: said, and
+    // Next step stays.
+    let mut next_behind = use_signal(|| None::<String>);
     // A vote, an execution or a close made in a multisig's Proposals: the
     // way back there, for the next one.
     let proposals = (form.proposals)();
@@ -144,13 +147,21 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
         };
         continuing.set(true);
         next_error.set(None);
+        next_behind.set(None);
         spawn(async move {
             match run {
                 Run::Migrate => crate::actions::migrate::next(session).await,
                 Run::Cleanup => crate::actions::cleanup::next(session).await,
                 Run::VectorCreate { .. } => {
-                    if let Err(err) = crate::actions::vector_create::next(session).await {
-                        next_error.set(Some(err));
+                    match crate::actions::vector_create::next(session).await {
+                        Ok(()) => {}
+                        // The node is behind: Next step stays, to ask again.
+                        Err(crate::actions::vector_create::NotNext::Behind(err)) => {
+                            next_behind.set(Some(err));
+                        }
+                        Err(crate::actions::vector_create::NotNext::Failed(err)) => {
+                            next_error.set(Some(err));
+                        }
                     }
                 }
             }
@@ -190,6 +201,9 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
                             }
                             if let Some(err) = next_error() {
                                 p { class: "error", role: "alert", "{err}" }
+                            }
+                            if let Some(behind) = next_behind() {
+                                p { class: "note", role: "status", "{behind}" }
                             }
                             div { class: "btn-row",
                                 button { class: "ghost",
@@ -254,5 +268,40 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Run;
+
+    /// A token cleanup and a move go on until the next step finds nothing
+    /// left. A Vector account's creation knows how many transactions it
+    /// takes: none follows the last, which says the wallet can sign now.
+    #[test]
+    fn a_run_offers_a_next_step_until_its_last_transaction_landed() {
+        assert!(Run::Cleanup.has_next(7));
+        assert!(Run::Migrate.has_next(1));
+        let create = Run::VectorCreate { of: 6 };
+        for step in 1..6 {
+            assert!(create.has_next(step), "{step}");
+            let said = create.landed(step);
+            assert!(
+                said.starts_with(&format!("Transaction {step} of the 6 that create")),
+                "{said}"
+            );
+            assert!(said.contains("reads the chain again"), "{said}");
+        }
+        assert!(!create.has_next(6));
+        assert_eq!(
+            create.landed(6),
+            "That was the last of the 6 transactions that create this Vector account. It can sign now."
+        );
+        // One a transaction, as when two no longer fit: twelve.
+        let alone = Run::VectorCreate { of: 12 };
+        assert!(alone.has_next(6));
+        assert!(!alone.has_next(12));
+        assert!(Run::Cleanup.landed(2).starts_with("Step 2 of burning"));
+        assert!(Run::Migrate.landed(1).starts_with("Step 1 of moving"));
     }
 }

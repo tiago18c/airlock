@@ -31,15 +31,60 @@ pub async fn start(session: Session, id: WalletId) -> Result<(), String> {
             .with_note(step.prepared.note)
             .expiring_at(Some(step.height)),
     );
+    let label = session
+        .wallet_summaries()
+        .into_iter()
+        .find(|wallet| wallet.id == id)
+        .map(|wallet| wallet.label)
+        .unwrap_or_default();
     let mut run = session.forms.vector_create.run;
     run.set((step.of > 1).then(|| VectorCreateRun {
         wallet: id,
+        label,
         step: step.step,
         of: step.of,
         flow: *session.forms.sign.flow.peek(),
+        from_len: step.from_len,
     }));
     Ok(())
 }
+
+/// What Review and Sign says of a creation's transaction it shows, before
+/// it is signed: which of how many, and whose account it creates.
+pub fn creation_line(session: &Session) -> Option<String> {
+    let (step, of) = step_on_screen(session)?;
+    let run = session.forms.vector_create.run.read();
+    let label = run
+        .as_ref()
+        .map(|run| run.label.clone())
+        .unwrap_or_default();
+    Some(format!(
+        "Transaction {step} of the {of} that create the account of {label}.{}",
+        if step == of {
+            " This is the last: once it lands the wallet can sign."
+        } else {
+            " The wallet cannot sign until the last has landed."
+        }
+    ))
+}
+
+/// Why [`next`] put no transaction on the Sign screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotNext {
+    /// The node does not show the transaction that landed yet: asking
+    /// again in a moment goes on. The run is kept.
+    Behind(String),
+    /// The next transaction could not be made. The run ends: Initialize
+    /// goes on from the chain.
+    Failed(String),
+}
+
+/// How long [`next`] waits for the node between reads, while it does not
+/// show the transaction that landed.
+#[cfg(not(test))]
+const CATCH_UP: [u64; 2] = [1_500, 3_000];
+#[cfg(test)]
+const CATCH_UP: [u64; 2] = [10, 10];
 
 /// The transaction of a creation that is on the Sign screen, as its number
 /// and how many there are, when there is one.
@@ -53,21 +98,57 @@ pub fn step_on_screen(session: &Session) -> Option<(usize, usize)> {
 /// The transaction on the Sign screen landed: put the next one there. The
 /// run ends when the last one is on screen, or when the next cannot be
 /// made; Initialize goes on from the chain then.
-pub async fn next(session: Session) -> Result<(), String> {
+///
+/// A node that does not show the transaction that landed yet would plan the
+/// same one again: it is read again, a little later, and if it still does
+/// not, nothing is put on screen and the person is told to ask again
+/// ([`NotNext::Behind`]).
+pub async fn next(session: Session) -> Result<(), NotNext> {
     let Some(run) = session.forms.vector_create.run.peek().clone() else {
         return Ok(());
     };
+    if !caught_up(session, &run).await {
+        return Err(NotNext::Behind(format!(
+            "Transaction {} of {} landed, but the node does not show it yet: it still has the account as it was, so the same transaction would be offered again. Press Next step again in a moment.",
+            run.step, run.of
+        )));
+    }
     let made = start(session, run.wallet).await;
     if made.is_err() {
         let mut runs = session.forms.vector_create.run;
         runs.set(None);
     }
     made.map_err(|err| {
-        format!(
+        NotNext::Failed(format!(
             "Transaction {} of {} landed, but the next one could not be made: {}. Initialize in the wallet's Settings goes on from where the chain has it.",
             run.step,
             run.of,
             err.trim_end_matches('.')
-        )
+        ))
     })
 }
+
+/// The node has the account past where `run`'s transaction found it, now
+/// or after waiting [`CATCH_UP`]. A node that cannot be asked, or a wallet
+/// that cannot be read, is not waited for: [`start`] says what is wrong.
+async fn caught_up(session: Session, run: &VectorCreateRun) -> bool {
+    let (Ok((scheme, key)), Ok(rpc)) = (
+        super::wallets::vector_key_of(&session, run.wallet),
+        session.rpc(),
+    ) else {
+        return true;
+    };
+    for wait in std::iter::once(0).chain(CATCH_UP) {
+        if wait > 0 {
+            crate::rt::sleep(std::time::Duration::from_millis(wait)).await;
+        }
+        match wallet_flows::vector::landed_past(rpc.as_ref(), scheme, &key, run.from_len).await {
+            Ok(false) => continue,
+            Ok(true) | Err(_) => return true,
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests;

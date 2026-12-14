@@ -12,9 +12,14 @@ use wallet_core::WalletId;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VectorCreateRun {
     pub wallet: WalletId,
+    /// The wallet's label, as Review and Sign names it.
+    pub label: String,
     pub step: usize,
     pub of: usize,
     pub flow: Option<u64>,
+    /// The account's length the transaction on screen was built from, so
+    /// the next is planned only once the node has it past that.
+    pub from_len: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
