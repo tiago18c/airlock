@@ -139,7 +139,13 @@ const trace = (...args) => process.env.DRIVE_TRACE && console.error(...args);
 // ---- keys and transactions ----
 
 // A throwaway key, the same every run so screenshots match. Never fund it.
-const seed = Buffer.alloc(32, 1);
+// DRIVE_SEED, 64 hex digits, is another key's seed: the fee payer of the
+// transactions DRIVE_WIRES names, so the app holds the key that paid them.
+const seed = process.env.DRIVE_SEED ? Buffer.from(process.env.DRIVE_SEED, "hex") : Buffer.alloc(32, 1);
+if (seed.length !== 32) {
+  console.error("DRIVE_SEED is the 64 hex digits of a 32-byte seed");
+  process.exit(2);
+}
 const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
 const privateKey = crypto.createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
 const payer = crypto.createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(-32);
@@ -559,6 +565,14 @@ const scenarios = {
 // Scenarios on mainnet. The app is switched to it before each, and stays
 // there for the rest of the run.
 const onMainnet = new Set(["jupiter"]);
+// DRIVE_WIRES names a JSON file of transactions as they are on the wire, an
+// array of `{ name, wire }` with the wire in base64: each is one more
+// scenario, on devnet. For transactions that landed, read back from a node.
+if (process.env.DRIVE_WIRES) {
+  for (const { name, wire } of JSON.parse(readFileSync(process.env.DRIVE_WIRES, "utf8"))) {
+    scenarios[name] = () => [Buffer.from(wire, "base64")];
+  }
+}
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.

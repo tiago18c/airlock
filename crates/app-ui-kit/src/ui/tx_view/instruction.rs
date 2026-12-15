@@ -95,8 +95,11 @@ pub fn IdlInstruction(idl: IdlExplanation, data: Vec<u8>, inspect: bool) -> Elem
         if lists {
             AccountRowDeltas { inspect,
                 ul { class: "ix-accounts",
-                    for account in accounts {
-                        li { class: "chip-row", key: "{account.name}-{account.pubkey}",
+                    // An instruction may name one account twice, as a
+                    // `Passthrough` lists what it carries: its place
+                    // keeps the keys apart.
+                    for (i, account) in accounts.into_iter().enumerate() {
+                        li { class: "chip-row", key: "{i}-{account.name}-{account.pubkey}",
                             span { class: "ix-name ix-account-name", "{account.name}" }
                             AddressRow { pubkey: account.pubkey, full: true,
                                 if account.writable {
