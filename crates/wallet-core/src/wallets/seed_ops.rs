@@ -214,6 +214,20 @@ impl VaultData {
         Ok(())
     }
 
+    /// The first XMSS key of number `sub` of the account, whose account's
+    /// address its wallet keeps: the one kept at the number, or made from
+    /// the seed, which takes a moment (do it away from the window). Nothing
+    /// changes.
+    pub fn xmss_first_key(&self, seed: SeedId, sub: u32) -> Result<Vec<u8>, RosterError> {
+        let record = self.seed_record(seed)?;
+        if let Some(key) = record.sub(sub).and_then(|open| open.key(SchemeId::Xmss)) {
+            return Ok(key.to_vec());
+        }
+        let tree = self.seed_of(seed)?;
+        let (public, _) = vector::tree_key(&tree, SchemeId::Xmss, sub, 0).map_err(derive_err)?;
+        Ok(public)
+    }
+
     /// The wallet of `kind` at number `sub` of the account, when it is here.
     pub fn seed_wallet(&self, seed: SeedId, sub: u32, kind: SeedKind) -> Option<WalletId> {
         self.wallets
@@ -246,6 +260,21 @@ impl VaultData {
         kind: SeedKind,
         label: &str,
     ) -> Result<Vec<WalletId>, RosterError> {
+        self.open_kind_as(seed, sub, kind, label, None)
+    }
+
+    /// [`Self::open_kind`], with an XMSS wallet coming in restored when
+    /// `restored` says so: the answer the chain or the person gave
+    /// (`vector::xmss_arrival`). `None` keeps the rule of
+    /// [`SeedRecord::xmss_comes_restored`]. Ignored for any other kind.
+    pub fn open_kind_as(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        kind: SeedKind,
+        label: &str,
+        restored: Option<bool>,
+    ) -> Result<Vec<WalletId>, RosterError> {
         if label.trim().is_empty() {
             return Err(RosterError::NoLabel);
         }
@@ -263,7 +292,7 @@ impl VaultData {
         }
         // Worked on a copy, so that a refusal half way leaves nothing behind.
         let mut next = self.clone();
-        let added = next.open_kind_in(seed, sub, kind, label)?;
+        let added = next.open_kind_in(seed, sub, kind, label, restored)?;
         *self = next;
         Ok(added)
     }
@@ -274,6 +303,7 @@ impl VaultData {
         sub: u32,
         kind: SeedKind,
         label: &str,
+        restored: Option<bool>,
     ) -> Result<Vec<WalletId>, RosterError> {
         let schemes: Vec<SchemeId> = match kind {
             SeedKind::Vector { scheme } if scheme != SchemeId::Ed25519 => vec![scheme],
@@ -342,7 +372,8 @@ impl VaultData {
                         },
                     );
                     if scheme == SchemeId::Xmss {
-                        set_phrase(&mut wallet, xmss_restored(made_here, &open));
+                        let restored = restored.unwrap_or_else(|| xmss_restored(made_here, &open));
+                        set_phrase(&mut wallet, restored);
                     }
                     wallet
                 }

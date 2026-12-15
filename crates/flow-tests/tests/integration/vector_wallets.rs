@@ -1093,6 +1093,177 @@ fn a_restored_wallet_signs_no_more_than_the_leaves_kept_for_it() {
     // which is why the row says to do that only once a rotation has landed.
 }
 
+/// What Rotate key signed online, where it was expected to sign.
+fn signed_online(
+    pressed: Result<wallet_core::vector::RotationFromRead, String>,
+) -> wallet_core::protocol::KeyRotation {
+    match pressed.unwrap() {
+        wallet_core::vector::RotationFromRead::Signed(rotation) => rotation,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_restored_wallet_on_an_online_device_rotates_from_its_own_read_and_signs_again() {
+    let mut desk = Desk::new();
+    let account = desk.add_xmss_phrase("Tree", PHRASE);
+    let receiver = KeypairSigner::new_random().pubkey();
+    let send = |desk: &mut Desk| -> Result<(), String> {
+        let adapted = desk.rebuild(
+            account.address,
+            vec![transfer(&account.address, &receiver, SOL / 8)],
+        );
+        let signed = desk.sign(&adapted.wire, &adapted.context)?;
+        desk.land(&signed.wire);
+        Ok(())
+    };
+    send(&mut desk).unwrap();
+
+    // Typed in again on an online device, the only one there is. It signs
+    // nothing, and says to press Rotate key rather than scan a state.
+    desk.restore_from_phrase(account.wallet, PHRASE);
+    let refused = send(&mut desk).unwrap_err();
+    assert!(
+        refused.contains("press Rotate key in its Settings"),
+        "{refused}"
+    );
+    assert!(!refused.contains("scan"), "{refused}");
+    // Rotate key with no read had no nonce to sign at: the dead end.
+    let refused = desk.try_sign_rotation(account.wallet).unwrap_err();
+    assert!(refused.contains("Scan its account state"), "{refused}");
+
+    // Online, Rotate key reads the account itself, and signs once, at the
+    // nonce it read, with the last leaf.
+    let rotation = signed_online(desk.rotate_online(account.wallet));
+    assert_eq!(rotation.signed.len(), 1);
+    assert_eq!(rotation.signed[0].nonce, nonce_of(&desk, &account.account));
+    assert_eq!(
+        leaf_of(&rotation.signed[0]),
+        wallet_core::vector::XMSS_LEAVES - 1
+    );
+    let paid = desk.send_rotation(account.wallet, &rotation).unwrap();
+    desk.land(&paid);
+
+    // It landed against the program: the next transfer installs the next
+    // key, the wallet is whole again, and its transfer lands.
+    send(&mut desk).unwrap();
+    assert_eq!(phrase_index(&desk, account.wallet), (1, false));
+    assert_eq!(desk.chain().balance(&receiver), SOL / 4);
+}
+
+#[test]
+fn pressing_rotate_key_again_online_spends_an_attempt_only_once_the_nonce_moved() {
+    use wallet_core::vector::{XMSS_LEAVES, XMSS_RECOVERY_LEAVES};
+
+    let mut desk = Desk::new();
+    let account = desk.add_xmss_phrase("Tree", PHRASE);
+    let receiver = KeypairSigner::new_random().pubkey();
+    let signed_transfer = |desk: &mut Desk| {
+        let adapted = desk.rebuild(
+            account.address,
+            vec![transfer(&account.address, &receiver, SOL / 8)],
+        );
+        desk.sign(&adapted.wire, &adapted.context).unwrap().wire
+    };
+    let first = signed_transfer(&mut desk);
+    desk.land(&first);
+    // Signed before the device was lost, and never sent.
+    let held_back = signed_transfer(&mut desk);
+    desk.restore_from_phrase(account.wallet, PHRASE);
+
+    // Before it lands: the same signature, and no attempt spent.
+    let first_try = signed_online(desk.rotate_online(account.wallet));
+    assert_eq!(leaf_of(&first_try.signed[0]), XMSS_LEAVES - 1);
+    assert_eq!(
+        desk.recovery_left(account.wallet),
+        Some(XMSS_RECOVERY_LEAVES - 1)
+    );
+    assert_eq!(signed_online(desk.rotate_online(account.wallet)), first_try);
+    assert_eq!(
+        desk.recovery_left(account.wallet),
+        Some(XMSS_RECOVERY_LEAVES - 1)
+    );
+
+    // What was held back lands first and moves the nonce: the first try
+    // can no longer land, and the next press reads the new nonce and signs
+    // there with the leaf below.
+    desk.land(&held_back);
+    let refused = desk.send_rotation(account.wallet, &first_try).unwrap_err();
+    assert!(
+        refused.contains("nonces this account is not at"),
+        "{refused}"
+    );
+    let second_try = signed_online(desk.rotate_online(account.wallet));
+    assert_eq!(second_try.signed.len(), 1);
+    assert_ne!(second_try.signed[0].nonce, first_try.signed[0].nonce);
+    assert_eq!(leaf_of(&second_try.signed[0]), XMSS_LEAVES - 2);
+    assert_eq!(
+        desk.recovery_left(account.wallet),
+        Some(XMSS_RECOVERY_LEAVES - 2)
+    );
+    let paid = desk.send_rotation(account.wallet, &second_try).unwrap();
+    desk.land(&paid);
+
+    // Pressed once more after it landed: the next key is installed and
+    // nothing is signed, no third leaf kept for recovery either.
+    assert_eq!(
+        desk.rotate_online(account.wallet).unwrap(),
+        wallet_core::vector::RotationFromRead::Landed {
+            label: "Tree".into()
+        }
+    );
+    let key_0 = wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 0)
+        .unwrap()
+        .0;
+    assert_eq!(desk.leaf_marks.recovery_used(&account.account, &key_0), 2);
+    assert_eq!(phrase_index(&desk, account.wallet), (1, false));
+    assert_eq!(desk.recovery_left(account.wallet), None);
+    let after = signed_transfer(&mut desk);
+    desk.land(&after);
+    assert_eq!(desk.chain().balance(&receiver), 3 * SOL / 8);
+}
+
+#[test]
+fn a_restored_wallet_with_no_account_on_chain_is_initialized_first_then_rotates() {
+    let mut desk = Desk::new();
+    let mut wallet = wallet_core::WalletRecord::vector_from_phrase(
+        "Tree",
+        SchemeId::Xmss,
+        PROGRAM_ID,
+        PHRASE,
+        true,
+    )
+    .unwrap();
+    wallet.kind.set_fee_payer(Some(desk.wallets[0].id));
+    let (id, account) = (wallet.id, wallet.vector_account().unwrap());
+    let address = wallet_core::vector::system_pda(&account);
+    desk.wallets.push(wallet);
+
+    // Nothing to read: refused, saying what comes first, with nothing
+    // signed or recorded.
+    let refused = desk.rotate_online(id).unwrap_err();
+    assert!(refused.contains("not initialized"), "{refused}");
+    assert!(refused.contains("Initialize"), "{refused}");
+    assert!(desk.leaf_marks.possible_nonces(&account).is_empty());
+    assert_eq!(
+        desk.recovery_left(id),
+        Some(wallet_core::vector::XMSS_RECOVERY_LEAVES)
+    );
+
+    // Initialize is signed by the fee payer alone, so a restored wallet can
+    // be initialized; then Rotate key goes on as for any other.
+    desk.create_again(id);
+    let rotation = signed_online(desk.rotate_online(id));
+    let paid = desk.send_rotation(id, &rotation).unwrap();
+    desk.land(&paid);
+    let receiver = KeypairSigner::new_random().pubkey();
+    let adapted = desk.rebuild(address, vec![transfer(&address, &receiver, SOL / 8)]);
+    let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
+    desk.land(&signed.wire);
+    assert_eq!(phrase_index(&desk, id), (1, false));
+    assert_eq!(desk.chain().balance(&receiver), SOL / 8);
+}
+
 #[test]
 fn an_account_state_that_claims_more_leaves_than_a_key_has_is_not_taken() {
     let mut desk = Desk::new();

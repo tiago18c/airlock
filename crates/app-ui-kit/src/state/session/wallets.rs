@@ -339,6 +339,23 @@ impl Session {
         .map_err(|err| err.to_string())
     }
 
+    /// Rotate key on a device that has just read `id`'s account itself:
+    /// `read` is taken as a scanned state is when this device knows no
+    /// better, then the rotation is signed (see
+    /// `wallet_core::vector::sign_rotation_from_read`).
+    pub fn sign_rotation_from_read(
+        &self,
+        id: WalletId,
+        read: wallet_core::protocol::AccountState,
+    ) -> Result<wallet_core::vector::RotationFromRead, String> {
+        self.command(|core| {
+            core.with_vault_and_marks(|vault, marks| {
+                wallet_core::vector::sign_rotation_from_read(vault, marks, id, &read)
+            })
+        })
+        .map_err(|err| err.to_string())
+    }
+
     /// Take what the online device read of an account whose key is kept
     /// here: where its nonce is, its lowest leaf, and the key it holds,
     /// which for a wallet made from a recovery phrase is found among the
@@ -1037,6 +1054,46 @@ impl Session {
         self.change_seeds("remove_key", |data| data.remove_key(seed, sub, scheme))
     }
 
+    /// The first XMSS key of number `sub` of the account, whose account's
+    /// address its wallet keeps. Made away from the window when the number
+    /// does not keep it yet: an XMSS key takes a moment.
+    pub async fn xmss_first_key(&self, seed: SeedId, sub: u32) -> Result<Vec<u8>, EnrollError> {
+        let data = self
+            .core()
+            .with_vault(|vault| Vault::data(vault).ok().cloned())
+            .ok_or(EnrollError::Locked)?;
+        crate::rt::off_the_window(move || Ok(data.xmss_first_key(seed, sub)?)).await
+    }
+
+    /// Whether the rule alone would add number `sub`'s XMSS wallet restored:
+    /// the account's words were typed in, or its XMSS wallet was added here
+    /// before (`SeedRecord::xmss_comes_restored`). Only then is the chain
+    /// read and the person asked.
+    pub fn xmss_comes_restored(&self, seed: SeedId, sub: u32) -> bool {
+        self.core().with_wallets(|data| {
+            data.and_then(|data| data.seeds.iter().find(|record| record.id == seed))
+                .is_none_or(|record| record.xmss_comes_restored(sub))
+        })
+    }
+
+    /// How number `sub`'s XMSS wallet comes in, from the vault, this
+    /// device's marks and what `chain` says
+    /// (`wallet_core::vector::xmss_arrival`). Nothing changes.
+    pub fn xmss_arrival(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        first_key: &[u8],
+        chain: &wallet_core::vector::XmssChain,
+    ) -> Result<wallet_core::vector::XmssArrival, EnrollError> {
+        self.core().with_vault_and_marks(|vault, marks| {
+            let data = Vault::data(vault).map_err(|_| EnrollError::Locked)?;
+            Ok(wallet_core::vector::xmss_arrival(
+                data, marks, seed, sub, first_key, chain,
+            )?)
+        })
+    }
+
     /// Add the wallet of `kind` at number `sub` of the account, labelled
     /// `label`, and name it in the address book. A Signer and a Vector ·
     /// Ed25519 wallet add the Key first when it is not here. Answers the
@@ -1048,10 +1105,24 @@ impl Session {
         kind: SeedKind,
         label: &str,
     ) -> Result<Vec<WalletId>, EnrollError> {
+        self.open_kind_as(seed, sub, kind, label, None).await
+    }
+
+    /// [`Self::open_kind`], with an XMSS wallet coming in restored or not
+    /// as `restored` says: what the chain or the person answered
+    /// (`VaultData::open_kind_as`). `None` keeps the rule.
+    pub async fn open_kind_as(
+        &self,
+        seed: SeedId,
+        sub: u32,
+        kind: SeedKind,
+        label: &str,
+        restored: Option<bool>,
+    ) -> Result<Vec<WalletId>, EnrollError> {
         let label = label.to_string();
         let open = move |data: &mut VaultData| {
             let known: Vec<WalletId> = data.wallets.iter().map(|wallet| wallet.id).collect();
-            let added = data.open_kind(seed, sub, kind, &label)?;
+            let added = data.open_kind_as(seed, sub, kind, &label, restored)?;
             // A standalone wallet taken into the account keeps its entry.
             let named = data
                 .wallets

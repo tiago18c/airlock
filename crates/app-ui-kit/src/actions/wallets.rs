@@ -4,7 +4,7 @@ use crate::state::forms::{SendAsset, SignLoad, TxSource};
 use crate::state::session::{Session, WalletSummary};
 use solana_pubkey::Pubkey;
 use wallet_core::squads::{Squad, SquadConfig, SquadsProgram};
-use wallet_core::{WalletClass, WalletId, WalletRecord};
+use wallet_core::{SeedId, WalletClass, WalletId, WalletRecord};
 use wallet_flows::squads::Lookup;
 
 /// Wallets that can be a multisig member from this device.
@@ -343,6 +343,108 @@ pub async fn send_rotation(
         .map_err(|err| format!("This rotation cannot be sent: {err}"))?;
     session.open_in_sign(SignLoad::new(made.wire, TxSource::Wallets).with_note(made.note));
     Ok(())
+}
+
+/// Rotate key on a device with a node: read the account of the XMSS wallet
+/// `id` from it, take that read as a state scanned from an online device is
+/// taken when this device knows no better (a wallet restored from its
+/// recovery phrase, or one that has not signed here), sign the move to the
+/// next key, and open it on Review and Sign, paid by the wallet's fee
+/// payer. Nothing is signed, and no leaf is reserved, unless the read
+/// succeeded. `Ok(Some(text))` when the read shows the rotation signed here
+/// landed: the next key is installed, and nothing was signed.
+pub async fn rotate_online(session: Session, id: WalletId) -> Result<Option<String>, String> {
+    let (scheme, key) = vector_key_of(&session, id)?;
+    let rpc = session
+        .rpc()
+        .map_err(|err| format!("The node could not be reached, so nothing was signed: {err}"))?;
+    let read = wallet_flows::vector::read_account_state(rpc.as_ref(), scheme, &key)
+        .await
+        .map_err(|err| match err {
+            wallet_flows::FlowError::Rpc(err) => {
+                format!("The account could not be read from the node, so nothing was signed: {err}")
+            }
+            other => format!("Nothing was signed. {other}"),
+        })?;
+    match session.sign_rotation_from_read(id, read)? {
+        wallet_core::vector::RotationFromRead::Landed { label } => Ok(Some(format!(
+            "The rotation landed: {label} signs with its next key now. Nothing was signed."
+        ))),
+        wallet_core::vector::RotationFromRead::Signed(rotation) => {
+            send_rotation(session, rotation).await.map(|()| None)
+        }
+    }
+}
+
+/// What is known before number `sub`'s XMSS wallet of an account is added:
+/// how it comes in, and the account's state when the chain has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct XmssCheck {
+    pub arrival: wallet_core::vector::XmssArrival,
+    /// What the chain has of the account, taken once the wallet is added
+    /// ([`open_xmss`]). `None` when it is not there or was not read.
+    pub state: Option<wallet_core::protocol::AccountState>,
+}
+
+/// How number `sub`'s XMSS wallet of the account `seed` comes in. Only when
+/// the rule alone would add it restored (the words were typed in, or it was
+/// added here before) is the chain read: a key the chain shows in use comes
+/// in restored with no question, and otherwise the person is asked
+/// (`wallet_core::vector::xmss_arrival`). With no node, or a node that does
+/// not answer, the chain is not checked and the person is asked all the
+/// same. Nothing changes.
+pub async fn check_xmss(session: Session, seed: SeedId, sub: u32) -> Result<XmssCheck, String> {
+    use wallet_core::vector::{XmssArrival, XmssChain};
+    if !session.xmss_comes_restored(seed, sub) {
+        return Ok(XmssCheck {
+            arrival: XmssArrival::Fresh,
+            state: None,
+        });
+    }
+    let first_key = session
+        .xmss_first_key(seed, sub)
+        .await
+        .map_err(crate::actions::sentence)?;
+    let (chain, state) = match session.rpc() {
+        Ok(rpc) => wallet_flows::vector::read_xmss_chain(rpc.as_ref(), &first_key)
+            .await
+            .unwrap_or((XmssChain::Unread, None)),
+        Err(_) => (XmssChain::Unread, None),
+    };
+    let arrival = session
+        .xmss_arrival(seed, sub, &first_key, &chain)
+        .map_err(crate::actions::sentence)?;
+    Ok(XmssCheck { arrival, state })
+}
+
+/// Add number `sub`'s XMSS wallet, labelled `label`, fresh or restored as
+/// `restored` says, then take `state`, what the chain has of its account:
+/// the wallet finds the key the account holds among its keys, however many
+/// times another copy rotated it, and signs from where the account is.
+/// Taking it signs nothing and spends no leaf. Answers the wallets added,
+/// the Key first, and a note when the state could not be taken: the wallet
+/// is added all the same, and Rotate key reads the account again.
+pub async fn open_xmss(
+    session: Session,
+    seed: SeedId,
+    sub: u32,
+    label: &str,
+    restored: bool,
+    state: Option<wallet_core::protocol::AccountState>,
+) -> Result<(Vec<WalletId>, Option<String>), String> {
+    let kind = wallet_core::SeedKind::Vector {
+        scheme: wallet_core::vector::SchemeId::Xmss,
+    };
+    let added = session
+        .open_kind_as(seed, sub, kind, label, Some(restored))
+        .await
+        .map_err(crate::actions::sentence)?;
+    let note = state.and_then(|state| {
+        session.adopt_account_state(state).err().map(|err| {
+            format!("It is added, but where its account is on chain could not be taken: {err}")
+        })
+    });
+    Ok((added, note))
 }
 
 /// Where a Vector wallet stands for closing its account, as the chain and

@@ -65,7 +65,7 @@ Before this work, on 2026-12-12:
 - **Each record holds its own words.** `WalletKind::Seed { mnemonic, passphrase, path }` once per derived account (`NewSigner::from_seed_accounts`), `KeyPhrase { words, index, restored }` in a Vector record. `signer()` runs PBKDF2 each time it builds a seed wallet's key.
 - **The vault has no migrations.** `wallet_vault::Document` has a `FORMAT` number and `open()` refuses any other (`OtherFormat`). `VaultData` is at 3 and does not deny unknown fields. `crates/app-core/tests/integration/old_files.rs` asserts the format 3 fixture is byte-identical after an unlock.
 - **`wallets.json`** is `VaultData::without_secrets()`, read while locked. Its change check compares `wallets` and `selected` only.
-- **Leaf marks already outlive a wallet.** `vector-leaves.json` is keyed by account and key, not wallet, so removing a wallet and adding it again on the same device keeps its floors. The re-added wallet comes in `restored` and signs only a rotation.
+- **Leaf marks already outlive a wallet.** `vector-leaves.json` is keyed by account and key, not wallet, so removing a wallet and adding it again on the same device keeps its floors. The re-added wallet comes in `restored` and signs only a rotation. (As built since 2026-12-14, a wallet of words made here whose marks cover what the chain shows comes in fresh: see below.)
 - **Close exists in the client crate, and nothing uses it.** `vector::instructions::close` is called by one flow test. It runs only in a `Passthrough` that signs as the account itself (flag 0); the app's wrap always signs as the system PDA (flag 1). A closed account strands what its system PDA holds until the account is created again.
 - **Moving everything out exists.** Migrate wallet (`wallet_flows::migrate`) sweeps tokens, stake, nonces and SOL from any wallet with an address. It has no flow test with a Vector source.
 - **Key sharing is per key.** `QrObject::WalletKeys` (kind 5) carries a role, a label and a key each. A 2.4 KB sub-account fits in the 32 KiB limit; nothing carries a grouping.
@@ -173,7 +173,7 @@ F2 keeps the field, C1 sets it, U1 shows the default and changes it from a row's
 - **One seed per account.** Words and passphrase make one seed, and every scheme is made from it. The passphrase now applies to the post-quantum trees too; a Vector wallet made from a phrase before this is an account with an empty passphrase.
 - **The same phrase twice is one account.** Adding words whose mark is already in the vault opens that account. It does not make a second.
 - **Removing a wallet leaves its account.** Removing an account asks about its wallets: remove them too, or keep them as standalone wallets (their records hold their keys). An account with an XMSS wallet is not removed while that wallet stays, since its next keys come from the seed.
-- **XMSS comes in fresh once.** An XMSS kind is added un-restored only when the account was made here (`made_here`) and `opened` does not list it at that sub-account. In every other case it comes in `restored`, as "A recovery phrase written down before" does today, and signs only a rotation. Leaf marks are untouched.
+- **XMSS comes in fresh once, then the chain and the person decide.** An XMSS kind is added un-restored with no question only when the account was made here (`made_here`) and `opened` does not list it at that sub-account. **As built** (2026-12-14): in every other case the chain is read first, and a key it shows in use (a later key, a used leaf this device's marks do not cover, a move) comes in `restored` with no question; otherwise the person is asked whether a copy of the words ever signed with it, and the answer is `KeyPhrase.restored`. A wallet made here and added again whose marks cover the chain comes in fresh. See [signing.md](signing.md#accounts). Leaf marks are untouched.
 - **A closed stateful kind is not offered again** at that sub-account. Use the next sub-account. A sub-account that notes a closed kind is not removed (D25).
 - **A sub-account is removed only when empty** (D25), and the next one added is the lowest number free (D24).
 - **Nothing derives on a publish.** Making a Falcon or XMSS key, or an ML-DSA-44 address, takes a moment. Public keys are made once, when the person adds the key (D16), and kept in `SubAccount`; addresses are computed once per session in the UI. `wallets_view_from` derives nothing.
@@ -224,7 +224,7 @@ Once the account is gone the dialog offers to remove the wallet, and a wallet of
 
 `QrObject` kind 8, `SeedKeys { label, mark: [u8; 16], sub: u32, keys: Vec<WalletKey> }`, with its JSON form. No `VERSION` bump, as for the roles #260 added: an earlier build refuses the unknown kind. The receiving device finds or makes the account by its mark with `secret: None`, and adds the keys as it does today, each with a `source`.
 
-**As built:** on a device that holds the account's seed, a key that arrives is made from the seed (`open_kind`) in place of an offline wallet, so it signs there; an XMSS wallet made so comes in restored. A wallet already at a key's address is taken into the account. The sub-account's own label is not carried.
+**As built:** on a device that holds the account's seed, a key that arrives is made from the seed (`open_kind`) in place of an offline wallet, so it signs there; an XMSS wallet made so comes in restored, with no chain read and no question: the device that sent it has the key. A wallet already at a key's address is taken into the account. The sub-account's own label is not carried.
 
 **As built, K1:** a key with no wallet travels too, as `KeyRole::Key { verifier }` (wincode tag 4, JSON role `"key"`), in kind 8 only: kind 5 refuses it. `exportable_sub` adds one for each added key that no Vector entry already carries, and one for the Ed25519 key when no other entry names it. It arrives as an added key at its number. An earlier build refuses a kind 8 that carries one; an export with no such entry reads as before.
 
@@ -457,7 +457,7 @@ Files more than one package touches, and who goes first:
 | --- | --- | --- |
 | D1 | The sub-account is `wallet'` in the post-quantum trees and the account of `m/44'/501'/n'/0'` for Ed25519. Keys at 0 do not change | 2026-12-12 |
 | D2 | One seed per account: the passphrase applies to every scheme. The vault keeps the 64-byte BIP-39 seed, not the words or the passphrase | 2026-12-12 |
-| D3 | XMSS floors stay in the leaf marks. An XMSS kind comes in fresh only on the device that made the account, the first time | 2026-12-12, refined here |
+| D3 | XMSS floors stay in the leaf marks. An XMSS kind comes in fresh only on the device that made the account, the first time; elsewhere the chain is read, and when it shows no use the person is asked | 2026-12-12, refined here; the chain and the question 2026-12-14 |
 | D4 | A Vector wallet is closed only when empty, and the dialog moves its funds out first with Migrate | 2026-12-12 |
 | D5 | Status is one read per sub-account, public keys are made once and kept, the offline build has none | 2026-12-12 |
 | D6 | Format 4. Format 3 is read and grouped once, each record checked against its own address | 2026-12-12 |
