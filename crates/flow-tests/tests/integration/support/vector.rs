@@ -483,7 +483,12 @@ impl Desk {
         if !wallet_flows::vector::wants_move_proof(state, &self.created_with(wallet)) {
             return None;
         }
-        run(wallet_flows::vector::read_move_proof(&self.node, state)).unwrap()
+        run(wallet_flows::vector::read_move_proof(
+            &self.node,
+            state,
+            &[],
+        ))
+        .unwrap()
     }
 
     pub fn adopt_with(

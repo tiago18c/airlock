@@ -6,6 +6,7 @@
 use crate::error::{FlowError, Prepared};
 use crate::migrate;
 use solana_pubkey::Pubkey;
+use solana_signature::Signature;
 use wallet_core::migrate::NonceHeld;
 use wallet_core::protocol::{AccountState, KeyRotation, MoveProof};
 use wallet_core::relay::{
@@ -20,8 +21,8 @@ use wallet_core::vector::{
     XmssChain, XmssSeen, HEADER_LEN, HEAD_LEN, PROGRAM_ID,
 };
 use wallet_core::{
-    compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
-    SolanaRpc, VaultStore, WalletId, WalletRecord,
+    compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, LandedTx, RouteStep, RpcError,
+    SigningRoute, SolanaRpc, VaultStore, WalletId, WalletRecord,
 };
 
 /// What is known of each Vector account the `Advance` of `tx` lists: what
@@ -289,44 +290,84 @@ pub async fn read_xmss_chain(
     Ok((chain, state))
 }
 
-/// How many of an account's latest transactions are read for the one that
-/// moved it to the key it holds ([`read_move_proof`]). A move is read right
-/// after it lands, when few others have touched the account since; one
-/// further back comes in restored, which costs a rotation, not a key.
-pub const MOVE_SEARCH: usize = 20;
+/// How many of an account's transactions that succeeded are read in full,
+/// newest first, for the one that moved it to the key it holds
+/// ([`read_move_proof`]), when no transaction sent from this device shows
+/// it. Anyone can name the account in a transaction of their own, so more
+/// than this many since the move hide it from the search: the key then
+/// comes in restored, which costs a rotation, never a leaf.
+pub const MOVE_SEARCH: usize = 100;
+
+/// How many of an account's transactions are listed in one request.
+pub const MOVE_PAGE: usize = 50;
+
+/// How many of an account's transactions are listed at most, those that
+/// failed included, before the search gives up.
+pub const MOVE_LISTED: usize = 1000;
 
 /// Which signature moved the XMSS account `state` describes to the key it
 /// holds, as a proof for the device that holds the key
-/// (`wallet_core::vector::moved_by_own_signature`): read from the account's
-/// last [`MOVE_SEARCH`] transactions that succeeded, newest first, for the
-/// one whose `Verify` names that key. `None` when none does, or the key has
-/// signed since it moved, when the proof would show nothing. A node that
-/// cannot list them is an error: nothing is taken from no answer.
+/// (`wallet_core::vector::moved_by_own_signature`). `None` when the key has
+/// signed since it moved, when the proof would show nothing, or when no
+/// transaction read shows the move.
+///
+/// The transactions this device sent that move the account to that key
+/// (`sent_here`, from its history) are read first, each by its signature:
+/// the device that sent the move, or the online companion that sent it for
+/// the device that holds the key, finds it however many transactions came
+/// after it. Then the account's transactions, newest first, in pages of
+/// [`MOVE_PAGE`]: up to [`MOVE_SEARCH`] that succeeded are read in full, of
+/// at most [`MOVE_LISTED`] listed. A node that cannot list or read them is
+/// an error: nothing is taken from no answer.
 pub async fn read_move_proof(
     rpc: &dyn SolanaRpc,
     state: &AccountState,
+    sent_here: &[Signature],
 ) -> Result<Option<MoveProof>, FlowError> {
     if state.leaf_floor != 0 {
         return Ok(None);
     }
-    let account = Pubkey::new_from_array(state.account);
-    let history = rpc
-        .get_address_history(&account, MOVE_SEARCH, None)
-        .await
-        .map_err(FlowError::Rpc)?;
-    for entry in history.iter().filter(|entry| entry.err.is_none()) {
-        let Some(landed) = rpc
-            .get_landed_transaction(&entry.signature)
+    let proof_in = |landed: Option<LandedTx>| {
+        landed
+            .filter(|landed| landed.err.is_none())
+            .and_then(|landed| move_proof(&landed.wire, state))
+    };
+    for signature in sent_here {
+        let landed = rpc
+            .get_landed_transaction(signature)
             .await
-            .map_err(FlowError::Rpc)?
-        else {
-            continue;
-        };
-        if landed.err.is_some() {
-            continue;
-        }
-        if let Some(proof) = move_proof(&landed.wire, state) {
+            .map_err(FlowError::Rpc)?;
+        if let Some(proof) = proof_in(landed) {
             return Ok(Some(proof));
+        }
+    }
+    let account = Pubkey::new_from_array(state.account);
+    let (mut before, mut listed, mut read) = (None::<Signature>, 0, 0);
+    while listed < MOVE_LISTED {
+        let page = rpc
+            .get_address_history(&account, MOVE_PAGE, before.as_ref())
+            .await
+            .map_err(FlowError::Rpc)?;
+        listed += page.len();
+        for entry in &page {
+            before = Some(entry.signature);
+            if entry.err.is_some() || sent_here.contains(&entry.signature) {
+                continue;
+            }
+            if read >= MOVE_SEARCH {
+                return Ok(None);
+            }
+            read += 1;
+            let landed = rpc
+                .get_landed_transaction(&entry.signature)
+                .await
+                .map_err(FlowError::Rpc)?;
+            if let Some(proof) = proof_in(landed) {
+                return Ok(Some(proof));
+            }
+        }
+        if page.len() < MOVE_PAGE {
+            break;
         }
     }
     Ok(None)
@@ -2394,7 +2435,7 @@ mod move_tests {
             .insert(failed, landed(wire.clone(), Some("failed")));
         rpc.landed.insert(the_move, landed(wire.clone(), None));
 
-        let proof = pollster::block_on(read_move_proof(&rpc, &state))
+        let proof = pollster::block_on(read_move_proof(&rpc, &state, &[]))
             .unwrap()
             .unwrap();
         assert_eq!(proof.account, state.account);
@@ -2409,7 +2450,7 @@ mod move_tests {
             ..state.clone()
         };
         assert_eq!(
-            pollster::block_on(read_move_proof(&rpc, &other)).unwrap(),
+            pollster::block_on(read_move_proof(&rpc, &other, &[])).unwrap(),
             None
         );
         // A key that signed since: nothing looked for.
@@ -2419,13 +2460,104 @@ mod move_tests {
         };
         let asked = rpc.landed_asked.lock().unwrap().len();
         assert_eq!(
-            pollster::block_on(read_move_proof(&rpc, &signed)).unwrap(),
+            pollster::block_on(read_move_proof(&rpc, &signed, &[])).unwrap(),
             None
         );
         assert_eq!(rpc.landed_asked.lock().unwrap().len(), asked);
         assert!(!wants_move_proof(&signed, &created));
         assert!(!wants_move_proof(&other, &created));
         assert!(wants_move_proof(&state, &created));
+    }
+
+    /// A signature for the `n`th transaction of a flood.
+    fn flood_signature(n: usize) -> Signature {
+        let mut bytes = [0u8; 64];
+        bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        bytes[63] = 0xf1;
+        Signature::from(bytes)
+    }
+
+    #[test]
+    fn a_flood_of_transactions_after_the_move_hides_it_only_from_a_device_that_did_not_send_it() {
+        let (created, _) = new_xmss_authority();
+        let (next, _) = new_xmss_authority();
+        let signature = vec![7u8; SchemeId::Xmss.signature_len()];
+        let (wire, state) = moved(&created, &next, &signature);
+        let account = Pubkey::new_from_array(state.account);
+        let the_move = Signature::from([1; 64]);
+        // Anyone's transactions naming the account after the move: those
+        // that succeeded, then a run of failed ones, newest first.
+        let (other_created, _) = new_xmss_authority();
+        let (noise, _) = moved(&other_created, &created, &signature);
+        let flood = |succeeded: usize, failed: usize| {
+            let mut rpc = FakeRpc::default();
+            let mut history = Vec::new();
+            for n in 0..succeeded {
+                history.push(listed(flood_signature(n), None));
+                rpc.landed
+                    .insert(flood_signature(n), landed(noise.clone(), None));
+            }
+            for n in succeeded..succeeded + failed {
+                history.push(listed(flood_signature(n), Some("failed")));
+            }
+            history.push(listed(the_move, None));
+            rpc.history.insert(account, history);
+            rpc.landed.insert(the_move, landed(wire.clone(), None));
+            rpc
+        };
+        let read = |rpc: &FakeRpc, sent_here: &[Signature]| {
+            pollster::block_on(read_move_proof(rpc, &state, sent_here)).unwrap()
+        };
+
+        // Failed transactions cost nothing to read past, over pages.
+        let rpc = flood(MOVE_SEARCH - 1, 3 * MOVE_PAGE);
+        assert!(read(&rpc, &[]).is_some());
+        assert_eq!(rpc.landed_asked.lock().unwrap().len(), MOVE_SEARCH);
+
+        // More that succeeded than are read: the scan gives up, having read
+        // no more than its bound.
+        let rpc = flood(MOVE_SEARCH, 0);
+        assert_eq!(read(&rpc, &[]), None);
+        assert_eq!(rpc.landed_asked.lock().unwrap().len(), MOVE_SEARCH);
+        let rpc = flood(0, MOVE_LISTED + MOVE_PAGE);
+        assert_eq!(read(&rpc, &[]), None);
+        assert!(rpc.landed_asked.lock().unwrap().is_empty());
+
+        // The device that sent the move reads it by its signature first,
+        // however many came after it: one read, and no listing.
+        let rpc = flood(3 * MOVE_SEARCH, MOVE_LISTED);
+        let proof = read(&rpc, &[the_move]).unwrap();
+        assert_eq!(proof.signature_sha256, sha256_bytes(&signature));
+        assert_eq!(*rpc.landed_asked.lock().unwrap(), vec![the_move]);
+
+        // A transaction sent here that did not move it, or failed, is passed
+        // over, and the scan goes on to the move behind them: read once each,
+        // the one sent here not read again.
+        let failed_copy = flood_signature(99);
+        let mut rpc = flood(2, 0);
+        rpc.landed
+            .insert(failed_copy, landed(wire.clone(), Some("failed")));
+        let proof = read(&rpc, &[failed_copy, flood_signature(0)]).unwrap();
+        assert_eq!(proof.signature_sha256, sha256_bytes(&signature));
+        assert_eq!(
+            *rpc.landed_asked.lock().unwrap(),
+            vec![
+                failed_copy,
+                flood_signature(0),
+                flood_signature(1),
+                the_move
+            ]
+        );
+        // With the move gone from the history too, nothing is found.
+        let mut rpc = flood(2, 0);
+        rpc.landed
+            .insert(the_move, landed(wire.clone(), Some("failed")));
+        rpc.history.get_mut(&account).unwrap().pop();
+        assert_eq!(read(&rpc, &[the_move, flood_signature(0)]), None);
+        assert_eq!(
+            *rpc.landed_asked.lock().unwrap(),
+            vec![the_move, flood_signature(0), flood_signature(1)]
+        );
     }
 
     #[test]
@@ -2437,7 +2569,7 @@ mod move_tests {
             offline: true,
             ..FakeRpc::default()
         };
-        assert!(pollster::block_on(read_move_proof(&rpc, &state)).is_err());
+        assert!(pollster::block_on(read_move_proof(&rpc, &state, &[])).is_err());
     }
 
     #[test]

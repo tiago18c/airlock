@@ -380,11 +380,42 @@ fn a_key_phrase_with_no_words_writes_none_and_reads_back_empty() {
         words: wallet_vault::SecretString(String::new()),
         index: 3,
         restored: true,
+        recovery_spent: Default::default(),
     };
     let saved = serde_json::to_value(&phrase).unwrap();
     assert_eq!(saved, serde_json::json!({ "index": 3, "restored": true }));
     let loaded: KeyPhrase = serde_json::from_value(saved).unwrap();
     assert_eq!(loaded, phrase);
+}
+
+/// A phrase written before the vault counted recovery leaves reads as none
+/// spent; one that spent some writes them by key number and reads them
+/// back.
+#[test]
+fn recovery_leaves_spent_read_as_none_from_a_phrase_written_before_them() {
+    let before: KeyPhrase =
+        serde_json::from_value(serde_json::json!({ "index": 3, "restored": true })).unwrap();
+    assert!(before.recovery_spent.is_empty());
+    assert_eq!(before.recovery_spent_now(), 0);
+
+    let mut phrase = before;
+    phrase.set_recovery_spent_now(2);
+    phrase.index = 4;
+    phrase.set_recovery_spent_now(1);
+    phrase.index = 3;
+    phrase.set_recovery_spent_now(3);
+    let saved = serde_json::to_value(&phrase).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({
+            "index": 3,
+            "restored": true,
+            "recoverySpent": [{ "key": 3, "spent": 3 }, { "key": 4, "spent": 1 }]
+        })
+    );
+    let loaded: KeyPhrase = serde_json::from_value(saved).unwrap();
+    assert_eq!(loaded, phrase);
+    assert_eq!(loaded.recovery_spent_now(), 3);
 }
 
 /// D29: a record written before the refill tick reads with it off, one

@@ -291,6 +291,71 @@ fn the_last_attempt_too_waits_for_a_yes() {
 }
 
 #[test]
+fn leaf_marks_lost_while_an_attempt_is_out_never_sign_the_last_leaf_again() {
+    let mut device = Device::restored();
+    let first = device.signed(&device.read([4; 32], 0));
+    assert_eq!(leaf_of(&first), XMSS_LEAVES - 1);
+    // The leaf marks are lost: the kept rotation and their count with them.
+    // The vault still counts the attempt, so the next one is asked about,
+    // and signs with the leaf below.
+    device.marks = LeafMarks::open(MemoryStore::new());
+    assert_eq!(device.attempts_left(), Some(XMSS_RECOVERY_LEAVES - 1));
+    let read = device.read([5; 32], 0);
+    let shown = match device.press(&read).unwrap() {
+        RotationFromRead::Another(shown) => shown,
+        other => panic!("signed with no yes: {other:?}"),
+    };
+    assert_eq!(shown.earlier, None);
+    assert_eq!(shown.left, XMSS_RECOVERY_LEAVES - 1);
+    let second = match device.confirm(&read, &shown).unwrap() {
+        RotationFromRead::Signed(rotation) => rotation,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(leaf_of(&second), XMSS_LEAVES - 2);
+    assert_eq!(device.attempts_left(), Some(XMSS_RECOVERY_LEAVES - 2));
+}
+
+#[test]
+fn a_vault_put_back_from_before_an_attempt_leaves_the_count_to_the_marks() {
+    let mut device = Device::restored();
+    let first = device.signed(&device.read([4; 32], 0));
+    assert_eq!(leaf_of(&first), XMSS_LEAVES - 1);
+    assert_eq!(
+        device
+            .record()
+            .vector_phrase()
+            .unwrap()
+            .recovery_spent_now(),
+        1
+    );
+    // The vault comes back from a copy made before the attempt.
+    let wallet = device.wallet;
+    device
+        .vault
+        .change(|data| {
+            let record = data.wallets.iter_mut().find(|w| w.id == wallet).unwrap();
+            record.vector_phrase_mut().unwrap().recovery_spent.clear();
+        })
+        .unwrap();
+    assert_eq!(device.attempts_left(), Some(XMSS_RECOVERY_LEAVES - 1));
+    let second = device.signed_another(&device.read([5; 32], 0));
+    assert_eq!(leaf_of(&second), XMSS_LEAVES - 2);
+    // Both files count it now.
+    assert_eq!(
+        device
+            .record()
+            .vector_phrase()
+            .unwrap()
+            .recovery_spent_now(),
+        2
+    );
+    assert_eq!(
+        device.marks.recovery_used(&device.account, &device.key()),
+        2
+    );
+}
+
+#[test]
 fn once_the_nonce_moved_and_another_attempt_is_confirmed_it_signs_with_the_leaf_below() {
     let mut device = Device::restored();
     let first = device.signed(&device.read([4; 32], 0));
@@ -320,6 +385,86 @@ fn once_its_own_rotation_landed_the_next_key_is_installed_and_nothing_more_is_si
     // The wallet is whole: no leaf kept for recovery is counted any more.
     assert_eq!(device.attempts_left(), None);
     assert_eq!(device.marks.kept_rotation(&device.account), None);
+}
+
+#[test]
+fn a_sign_press_right_after_its_own_move_takes_it_with_the_proof_first() {
+    use super::leaves::{install_landed_rotations, moves_landed_unseen, MoveSeen};
+    use crate::wallets::relay::VectorContext;
+
+    let mut device = Device::fresh_phrase();
+    let rotation = device.signed(&device.read([4; 32], 0));
+    let after = device.landed_at(&rotation, &[4; 32]);
+    let (read, proof) = landed(&device, &rotation, after);
+    let known = [VectorContext {
+        account: device.account,
+        scheme: SchemeId::Xmss,
+        nonce: Some(after),
+        key: Some(rotation.next_key.clone()),
+        leaf_floor: 0,
+        cannot_sign: None,
+    }];
+    // What Review and Sign looks for before it chooses keys.
+    assert_eq!(
+        moves_landed_unseen(&device.vault, &device.marks, &known),
+        [device.wallet]
+    );
+    // The nonce alone is refused, as before.
+    let seen = MoveSeen::Nonce { read_here: true };
+    let refused = install_landed_rotations(&mut device.vault, &mut device.marks, &known, seen);
+    assert!(
+        matches!(
+            refused,
+            Err(LeafError::MoveUnseen {
+                read_here: true,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    // Taken with the proof the node shows, through the one rule.
+    let adopted = adopt_account_state_found(
+        &mut device.vault,
+        &mut device.marks,
+        &read,
+        None,
+        Some(&proof),
+    )
+    .unwrap();
+    assert!(!adopted.restored);
+    assert_eq!(device.key(), rotation.next_key);
+    assert!(moves_landed_unseen(&device.vault, &device.marks, &known).is_empty());
+    install_landed_rotations(&mut device.vault, &mut device.marks, &known, seen).unwrap();
+    assert!(!device.restored_flag());
+}
+
+#[test]
+fn a_move_with_no_proof_found_is_not_taken_fresh_before_signing() {
+    use super::leaves::moves_landed_unseen;
+    use crate::wallets::relay::VectorContext;
+
+    let mut device = Device::fresh_phrase();
+    let rotation = device.signed(&device.read([4; 32], 0));
+    let after = device.landed_at(&rotation, &[4; 32]);
+    let (read, _) = landed(&device, &rotation, after);
+    let known = [VectorContext {
+        account: device.account,
+        scheme: SchemeId::Xmss,
+        nonce: Some(after),
+        key: Some(rotation.next_key.clone()),
+        leaf_floor: 0,
+        cannot_sign: None,
+    }];
+    assert_eq!(
+        moves_landed_unseen(&device.vault, &device.marks, &known),
+        [device.wallet]
+    );
+    // The node listed no move this device made: the same rule takes the
+    // key as a restored copy's, and signing then asks for Rotate key.
+    let adopted =
+        adopt_account_state_found(&mut device.vault, &mut device.marks, &read, None, None).unwrap();
+    assert!(adopted.restored);
+    assert!(device.restored_flag());
 }
 
 #[test]
@@ -357,6 +502,47 @@ fn a_landing_nothing_shows_was_its_own_takes_the_next_key_restored() {
         assert!(!adopted.restored);
         assert!(!device.restored_flag());
     }
+}
+
+#[test]
+fn rotate_key_once_the_proof_is_found_says_the_key_is_its_own_and_signs_nothing() {
+    let mut device = Device::fresh_phrase();
+    let rotation = device.signed(&device.read([4; 32], 0));
+    let after = device.landed_at(&rotation, &[4; 32]);
+    let (read, proof) = landed(&device, &rotation, after);
+    assert!(matches!(
+        device.press(&read).unwrap(),
+        RotationFromRead::TakenRestored {
+            why: MoveUnproven::NotShown,
+            ..
+        }
+    ));
+    assert!(device.restored_flag());
+    // Rotate key again, and this time the node shows the move signed here.
+    assert_eq!(
+        device.press_with(&read, Some(&proof)).unwrap(),
+        RotationFromRead::Yours {
+            label: "Tree".into()
+        }
+    );
+    assert!(!device.restored_flag());
+    assert_eq!(device.key(), rotation.next_key);
+    // Nothing was signed: no leaf kept for recovery, no rotation kept.
+    assert_eq!(device.marks.kept_rotation(&device.account), None);
+    assert_eq!(
+        device.marks.recovery_used(&device.account, &device.key()),
+        0
+    );
+    // Nor by the vault's count, which signing goes by as much as the marks.
+    let phrase = device.record().vector_phrase().unwrap();
+    assert_eq!(phrase.index, 1);
+    assert_eq!(phrase.recovery_spent_now(), 0);
+    assert!(
+        phrase.recovery_spent.is_empty(),
+        "{:?}",
+        phrase.recovery_spent
+    );
+    assert_eq!(device.attempts_left(), None);
 }
 
 #[test]
@@ -737,4 +923,50 @@ fn a_confirmed_attempt_signs_only_at_the_state_the_person_was_shown() {
         device.confirm(&read, &shown).unwrap(),
         RotationFromRead::Signed(_)
     ));
+}
+
+#[test]
+fn the_attempts_left_on_another_key_count_the_vault_as_signing_does() {
+    use crate::wallets::record::RecoverySpent;
+
+    let mut device = Device::restored();
+    device.signed(&device.read([4; 32], 0));
+    // Key number 5 of the phrase spent three recovery leaves by the vault's
+    // count, and none by the marks: lost, or put back from before.
+    let wallet = device.wallet;
+    device
+        .vault
+        .change(|data| {
+            let record = data.wallets.iter_mut().find(|w| w.id == wallet).unwrap();
+            let phrase = record.vector_phrase_mut().unwrap();
+            phrase
+                .recovery_spent
+                .push(RecoverySpent { key: 5, spent: 3 });
+        })
+        .unwrap();
+    let seed = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    let other = tree_key(&seed, SchemeId::Xmss, 0, 5).unwrap().0;
+    let read = AccountState {
+        key: other.clone(),
+        ..device.read([10; 32], 0)
+    };
+    let asked = |found: Option<&KeySearch>, device: &mut Device| match sign_rotation_from_read(
+        &mut device.vault,
+        &mut device.marks,
+        device.wallet,
+        &read,
+        found,
+        None,
+        None,
+    )
+    .unwrap()
+    {
+        RotationFromRead::Another(attempt) => attempt,
+        other => panic!("{other:?}"),
+    };
+    let found = asked(Some(&KeySearch::At(5)), &mut device);
+    assert!(found.other_key);
+    assert_eq!(found.left, XMSS_RECOVERY_LEAVES - 3);
+    // Not found among the phrase's keys: the marks are all there is.
+    assert_eq!(asked(None, &mut device).left, XMSS_RECOVERY_LEAVES);
 }

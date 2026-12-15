@@ -525,7 +525,7 @@ fn a_restored_wallet_takes_the_leaves_kept_for_it_from_the_last_one_down() {
     let mut given = Vec::new();
     for _ in 0..XMSS_RECOVERY_LEAVES {
         let reserved =
-            reserve_recovery_leaf(&device.vault, &mut device.marks, wallet, &key).unwrap();
+            reserve_recovery_leaf(&mut device.vault, &mut device.marks, wallet, &key).unwrap();
         given.push(reserved.leaf);
         // What is counted is on disk before the leaf is given, and a
         // restart does not give it again.
@@ -536,7 +536,7 @@ fn a_restored_wallet_takes_the_leaves_kept_for_it_from_the_last_one_down() {
     assert_eq!(left(&device), Some(0));
     let marks_before = device.marks_file.load().unwrap();
     assert!(matches!(
-        reserve_recovery_leaf(&device.vault, &mut device.marks, wallet, &key),
+        reserve_recovery_leaf(&mut device.vault, &mut device.marks, wallet, &key),
         Err(LeafError::RecoverySpent(label)) if label == "Tree"
     ));
     assert_eq!(device.marks_file.load().unwrap(), marks_before);
@@ -566,7 +566,7 @@ fn a_leaf_kept_for_recovery_is_given_only_above_what_the_chain_has_seen() {
     );
     for expected in [255, 254] {
         let reserved =
-            reserve_recovery_leaf(&device.vault, &mut device.marks, wallet, &key).unwrap();
+            reserve_recovery_leaf(&mut device.vault, &mut device.marks, wallet, &key).unwrap();
         assert_eq!(reserved.leaf, expected);
     }
     assert_eq!(
@@ -574,7 +574,7 @@ fn a_leaf_kept_for_recovery_is_given_only_above_what_the_chain_has_seen() {
         Some(0)
     );
     assert!(matches!(
-        reserve_recovery_leaf(&device.vault, &mut device.marks, wallet, &key),
+        reserve_recovery_leaf(&mut device.vault, &mut device.marks, wallet, &key),
         Err(LeafError::RecoverySpent(_))
     ));
     // A build before this one signed a restored wallet's rotation with the
@@ -587,7 +587,7 @@ fn a_leaf_kept_for_recovery_is_given_only_above_what_the_chain_has_seen() {
         Some(0)
     );
     assert!(matches!(
-        reserve_recovery_leaf(&earlier.vault, &mut earlier.marks, earlier.wallet, &key),
+        reserve_recovery_leaf(&mut earlier.vault, &mut earlier.marks, earlier.wallet, &key),
         Err(LeafError::RecoverySpent(_))
     ));
 }
@@ -601,12 +601,12 @@ fn only_a_restored_wallet_gets_a_leaf_kept_for_recovery() {
     );
     let before = device.marks_file.load().unwrap();
     assert!(matches!(
-        reserve_recovery_leaf(&device.vault, &mut device.marks, device.wallet, &KEY),
+        reserve_recovery_leaf(&mut device.vault, &mut device.marks, device.wallet, &KEY),
         Err(LeafError::NotStateful(_))
     ));
     assert_eq!(device.marks_file.load().unwrap(), before);
     assert!(matches!(
-        reserve_recovery_leaf(&device.vault, &mut device.marks, WalletId::new(), &KEY),
+        reserve_recovery_leaf(&mut device.vault, &mut device.marks, WalletId::new(), &KEY),
         Err(LeafError::NoWallet)
     ));
 }
@@ -615,7 +615,7 @@ fn only_a_restored_wallet_gets_a_leaf_kept_for_recovery() {
 fn what_a_key_used_of_its_recovery_leaves_outlives_its_rotation() {
     let (mut device, key) = restored_device();
     let (wallet, account) = (device.wallet, device.account);
-    reserve_recovery_leaf(&device.vault, &mut device.marks, wallet, &key).unwrap();
+    reserve_recovery_leaf(&mut device.vault, &mut device.marks, wallet, &key).unwrap();
     // The rotation it signed is recorded, kept and then settled, as when a
     // note says it landed. Told later that the account holds this key
     // after all, the leaf it used is still counted.
@@ -638,7 +638,7 @@ fn what_a_key_used_of_its_recovery_leaves_outlives_its_rotation() {
     device.restart();
     assert_eq!(device.marks.recovery_used(&account, &key), 1);
     assert_eq!(
-        reserve_recovery_leaf(&device.vault, &mut device.marks, wallet, &key)
+        reserve_recovery_leaf(&mut device.vault, &mut device.marks, wallet, &key)
             .unwrap()
             .leaf,
         XMSS_LEAVES - 2

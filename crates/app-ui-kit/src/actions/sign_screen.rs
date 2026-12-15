@@ -1097,6 +1097,70 @@ pub fn keep_batch_item(session: Session) {
     }
 }
 
+/// What a press of Sign goes by, on Review and Sign or in a site's
+/// request: the Vector accounts as [`read_known`] reads them, and, when the
+/// node answered and the vault is open, each move to a next key made here
+/// taken first ([`crate::actions::wallets::take_moves_before_signing`]).
+pub struct ReadForSigning {
+    pub known: Vec<wallet_core::relay::VectorContext>,
+    /// The node answered: `known` is the chain's, not what was told.
+    pub current: bool,
+    /// Keys a move was taken to as a restored copy's, with why.
+    pub taken_restored: Vec<crate::actions::wallets::TakenRestored>,
+}
+
+/// [`ReadForSigning`] for `wire`, over what `told` says.
+pub async fn read_for_signing(
+    session: Session,
+    rpc: Option<&dyn wallet_core::SolanaRpc>,
+    wire: &[u8],
+    told: Vec<wallet_core::relay::VectorContext>,
+) -> ReadForSigning {
+    let (known, current) = read_known(rpc, wire, told).await;
+    let vault_open = !session.is_initialized() || session.is_unlocked();
+    let taken_restored = if current && vault_open {
+        crate::actions::wallets::take_moves_before_signing(session, &known).await
+    } else {
+        Vec::new()
+    };
+    ReadForSigning {
+        known,
+        current,
+        taken_restored,
+    }
+}
+
+impl ReadForSigning {
+    /// What to say when signing refused with `err`. A key just taken as a
+    /// restored copy is refused as restored, and the reason it was taken so
+    /// is the one to give, not that a lost copy may have signed.
+    pub fn refusal(&self, err: String) -> String {
+        if self.taken_restored.is_empty() {
+            return err;
+        }
+        let said: Vec<&str> = self
+            .taken_restored
+            .iter()
+            .map(|taken| taken.said.as_str())
+            .collect();
+        let restated = self.taken_restored.iter().any(|taken| {
+            [true, false].into_iter().any(|read_here| {
+                wallet_core::vector::LeafError::RestoredMustRotate {
+                    label: taken.label.clone(),
+                    read_here,
+                }
+                .to_string()
+                    == err
+            })
+        });
+        if restated {
+            format!("{} Nothing was signed.", said.join(" "))
+        } else {
+            format!("{} {err}", said.join(" "))
+        }
+    }
+}
+
 /// The Vector accounts `wire` acts as, as `rpc` has them now, over what
 /// `told` (a rebuild, or a context note) says, and whether the node
 /// answered. Without a node, or when it cannot answer, what `told` says.
@@ -1210,7 +1274,11 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         };
         // Online, what a hash-based key signs is recorded against the
         // accounts as the chain has them now, not as a note said.
-        let (known, known_is_current) = read_known(rpc.as_deref(), &wire, told).await;
+        // A move to the next key made here that landed is taken as the
+        // Wallets line takes it, before keys are chosen.
+        let read = read_for_signing(session, rpc.as_deref(), &wire, told).await;
+        let known_is_current = read.current;
+        let known = read.known.clone();
         // Before a hash-based key spends a leaf on what is no longer on screen.
         if !form.still_on_screen(generation) {
             busy.set(false);
@@ -1233,7 +1301,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
             match session.vector_keys_for_sign(&wire, &signers, &known, floors) {
                 Ok(keys) => keys,
                 Err(err) => {
-                    form.report(generation, sentence(err));
+                    form.report(generation, sentence(read.refusal(err.to_string())));
                     busy.set(false);
                     return;
                 }

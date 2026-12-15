@@ -1459,6 +1459,15 @@ const addWalletScreen = async () => {
 
 // ---- vector-close: a Vector wallet's Settings, and closing it ----
 
+// What Review and Sign says on an instruction whose program it has no IDL
+// for. The app ships Vector's IDLs for devnet only, so on a local validator
+// its rows are explained only when the validator holds the programs'
+// program-metadata IDL accounts, cloned from devnet.
+const NO_IDL = "No IDL for this program";
+const NO_IDL_HELP =
+  `Review and Sign says "${NO_IDL}" on the Vector programs' rows, so the Verify row cannot be found by its name: ` +
+  "start solana-test-validator with --url devnet and a --clone of each Vector program's IDL account, as AGENTS.md lists under vector-close";
+
 // What the scenario reads in Settings, Add wallet, a wallet's Settings and
 // on Sign. The pull requests that change them change this table.
 const VECTOR = {
@@ -1651,7 +1660,7 @@ const vectorCloseScreen = async () => {
   const shotReview = async (name, text, top = null) => {
     const where = await run(`
       ${t}
-      if (!await until(() => [...document.querySelectorAll('.ix-card')].some((c) => c.innerText.includes(${JSON.stringify(text)})), 30000)) return 'no instruction with ' + ${JSON.stringify(text)};
+      if (!await until(() => [...document.querySelectorAll('.ix-card')].some((c) => c.innerText.includes(${JSON.stringify(text)})), 30000)) return document.body.innerText.includes(${JSON.stringify(NO_IDL)}) ? ${JSON.stringify(NO_IDL_HELP)} : 'no instruction with ' + ${JSON.stringify(text)};
       await until(() => !document.body.innerText.includes('Looking for the IDLs'), 30000);
       await w(1500);
       const first = ${JSON.stringify(top)} && document.querySelector(${JSON.stringify(top)});
@@ -3618,11 +3627,19 @@ const xmssRestoredScreen = async () => {
     const outcome = await until(() => {
       const error = document.querySelector('.wallet-dialog .error');
       if (error && visible(error)) return 'error: ' + error.innerText;
-      if ([...document.querySelectorAll('.ix-card')].some((c) => c.innerText.includes(${JSON.stringify(RESTORED.rotateRow)}))) return 'review';
+      const cards = [...document.querySelectorAll('.ix-card')];
+      if (cards.some((c) => c.innerText.includes(${JSON.stringify(RESTORED.rotateRow)}))) return 'review';
+      // Opened, its programs looked up, and not explained: no IDL to name
+      // the row by, which waiting does not change.
+      if (cards.length && !document.body.innerText.includes('Looking for the IDLs') && cards.some((c) => c.innerText.includes(${JSON.stringify(NO_IDL)}))) return 'no idl';
       return null;
     }, 60000);
     return outcome ?? 'nothing happened: ' + buttons();
   `);
+  if (pressed === "no idl") {
+    await shotPage(join(out, `${name}-rotate.png`));
+    await must("Rotate key", NO_IDL_HELP);
+  }
   if (pressed !== "review") {
     // The build before this fix: the dead end, shot where it is said.
     await shotAt(`${name}-rotate`, pressed.replace(/^error: /, "").slice(0, 40));

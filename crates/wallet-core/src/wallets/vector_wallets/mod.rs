@@ -30,9 +30,9 @@ pub use arrival::{
 };
 pub use held::{held_vector_accounts, local_vector_keys};
 pub use leaves::{
-    install_landed_rotations, keys_to_sign_with, local_leaf_floor, recovery_attempts_left, reserve,
-    reserve_leaf, reserve_named_leaf, reserve_recovery_leaf, FloorsFrom, LeafError, LeafFor,
-    LeafMarks, MoveSeen, Reserved, LEAVES_SKIPPED_WITHOUT_MARK,
+    install_landed_rotations, keys_to_sign_with, local_leaf_floor, moves_landed_unseen,
+    recovery_attempts_left, reserve, reserve_leaf, reserve_named_leaf, reserve_recovery_leaf,
+    FloorsFrom, LeafError, LeafFor, LeafMarks, MoveSeen, Reserved, LEAVES_SKIPPED_WITHOUT_MARK,
 };
 pub use moves::{
     fresh_after_move, move_proof, move_signature_sha256, moved_by_own_signature, MoveUnproven,

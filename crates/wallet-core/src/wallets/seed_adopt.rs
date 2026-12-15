@@ -197,6 +197,7 @@ impl Grouping<'_> {
                     words: SecretString(String::new()),
                     index: kept.index,
                     restored: kept.restored,
+                    recovery_spent: kept.recovery_spent,
                 }),
                 SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Mayo2 => {
                     None

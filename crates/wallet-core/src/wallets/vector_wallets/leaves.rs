@@ -634,7 +634,7 @@ pub enum LeafError {
         named: u32,
         floor: u32,
     },
-    #[error("The account of {label} moved to its next key, by the rotation signed here or by another copy of its recovery phrase: every copy signs the same move, and the account ends up the same. This device signs with the new key only once it has seen that the signature that landed was its own, or another copy would sign with the same leaves. {} Nothing was signed.", if *read_here { "Open Wallets: its line there reads which signature moved the account, and moves this device to the new key." } else { "On the online device, open its Settings on Wallets and show its account state, then scan that on Review and Sign here." })]
+    #[error("The account of {label} moved to its next key, by the rotation signed here or by another copy of its recovery phrase: every copy signs the same move, and the account ends up the same. This device signs with the new key only once it has seen that the signature that landed was its own, or another copy would sign with the same leaves. {} Nothing was signed.", if *read_here { "This device could not read from the node which signature moved it. Open Wallets: its line there reads that again, and moves this device to the new key." } else { "On the online device, open its Settings on Wallets and press Show account state, then scan what it shows on Review and Sign here: with the state comes which signature moved the account, when that device runs this version of Airlock or a later one." })]
     MoveUnseen { label: String, read_here: bool },
     #[error("{0}")]
     Rotation(String),
@@ -901,12 +901,29 @@ pub fn recovery_attempts_left<V: VaultStore, M: VaultStore>(
     }
     let account = record.vector_account()?;
     let key = VectorSigner::from_record(&data.wallets, wallet).ok()?.key();
-    let used = marks.recovery_used(&account, &key);
+    let used = recovery_spent(record, marks, &account, &key);
     let floor = own_count(record, marks, &account, &key);
     // Leaves from `floor` up are still good, and those from the top down
     // to `XMSS_LEAVES - used` are spent.
     let good = XMSS_LEAVES.saturating_sub(floor.max(XMSS_RECOVERY_FROM));
     Some(good.saturating_sub(used))
+}
+
+/// How many of the leaves kept for recovery `record`'s XMSS key `key`, the
+/// one it signs with now, has spent here: the higher of what the vault and
+/// the leaf marks say. Either file may be lost, or put back from an older
+/// copy, on its own; the higher count gives fewer attempts, never a leaf
+/// signed again.
+pub(super) fn recovery_spent<M: VaultStore>(
+    record: &WalletRecord,
+    marks: &LeafMarks<M>,
+    account: &Pubkey,
+    key: &[u8],
+) -> u32 {
+    let in_vault = record
+        .vector_phrase()
+        .map_or(0, |phrase| phrase.recovery_spent_now());
+    marks.recovery_used(account, key).max(in_vault)
 }
 
 /// Reserve the next leaf kept for recovery of `wallet`'s XMSS key `key`,
@@ -920,7 +937,7 @@ pub fn recovery_attempts_left<V: VaultStore, M: VaultStore>(
 /// below. A leaf under the lowest one the chain still accepts is not
 /// given, and neither is a fifth.
 pub fn reserve_recovery_leaf<V: VaultStore, M: VaultStore>(
-    vault: &Vault<V>,
+    vault: &mut Vault<V>,
     marks: &mut LeafMarks<M>,
     wallet: WalletId,
     key: &[u8],
@@ -940,7 +957,7 @@ pub fn reserve_recovery_leaf<V: VaultStore, M: VaultStore>(
     let (Some(account), true, true) = (record.vector_account(), restored, xmss) else {
         return Err(LeafError::NotStateful(label));
     };
-    let used = marks.recovery_used(&account, key);
+    let used = recovery_spent(record, marks, &account, key);
     if used >= XMSS_RECOVERY_LEAVES {
         return Err(LeafError::RecoverySpent(label));
     }
@@ -949,9 +966,26 @@ pub fn reserve_recovery_leaf<V: VaultStore, M: VaultStore>(
     if leaf < own_count(record, marks, &account, key) {
         return Err(LeafError::RecoverySpent(label));
     }
-    marks
-        .spend_recovery(&account, key)
-        .map_err(LeafError::Mark)?;
+    // Counted in both files before anything is signed, the vault first. Not
+    // through `Vault::change`, which would put the count back when the save
+    // fails: a count saved in neither stops here, one saved in one of them
+    // costs an attempt.
+    let data = vault.data_mut().map_err(|_| LeafError::Locked)?;
+    if let Some(phrase) = data
+        .wallets
+        .iter_mut()
+        .find(|record| record.id == wallet)
+        .and_then(WalletRecord::vector_phrase_mut)
+    {
+        phrase.set_recovery_spent_now(used + 1);
+    }
+    vault.save().map_err(LeafError::Vault)?;
+    // The marks may count fewer than the vault: bring them up to it.
+    while marks.recovery_used(&account, key) < used + 1 {
+        marks
+            .spend_recovery(&account, key)
+            .map_err(LeafError::Mark)?;
+    }
     Ok(Reserved {
         leaf,
         salt: None,
@@ -1146,6 +1180,36 @@ pub enum MoveSeen<'a> {
         state: &'a AccountState,
         proof: Option<&'a MoveProof>,
     },
+}
+
+/// The wallets [`install_landed_rotations`] would refuse to sign for when
+/// shown only `known`'s nonces: made from a recovery phrase, at the digest
+/// of a rotation signed here, and not holding the key it moved to yet. A
+/// device that reads the chain takes each move first, with what the node
+/// shows of it ([`super::adopt_account_state_found`]), as Rotate key does.
+pub fn moves_landed_unseen<V: VaultStore, M: VaultStore>(
+    vault: &Vault<V>,
+    marks: &LeafMarks<M>,
+    known: &[VectorContext],
+) -> Vec<WalletId> {
+    let Ok(data) = vault.data() else {
+        return Vec::new();
+    };
+    known
+        .iter()
+        .filter_map(|context| {
+            let next_key = marks.rotation_landed(&context.account, &context.nonce?)?;
+            let record = data
+                .wallets
+                .iter()
+                .find(|wallet| wallet.vector_account() == Some(context.account))?;
+            record.vector_phrase()?;
+            let current = VectorSigner::from_record(&data.wallets, record.id)
+                .map(|signer| signer.key())
+                .ok();
+            (current.as_deref() != Some(next_key.as_slice())).then_some(record.id)
+        })
+        .collect()
 }
 
 /// Install the next key of each account of `known` whose nonce is the
