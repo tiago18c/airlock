@@ -714,23 +714,34 @@ async fn a_new_blockhash_lands_with_its_expiry_when_nothing_else_happened() {
     });
 }
 
-/// The transaction that creates an ML-DSA-44 account comes signed by a
-/// scratch account whose key is gone. Moved to a fresh blockhash, that
-/// signature is void, and a key made here takes the scratch account's
-/// place, so this device can sign the whole of it again.
+/// A transaction that creates an account comes signed by the new account's
+/// key, which is gone. Moved to a fresh blockhash, that signature is void,
+/// and a key made here takes the new account's place, so this device can
+/// sign the whole of it again.
 #[tokio::test]
-async fn an_mldsa_creation_on_a_new_blockhash_gets_a_scratch_key_made_here() {
-    use wallet_core::vector::{new_mldsa44_authority, SchemeId};
+async fn a_creation_on_a_new_blockhash_gets_a_one_time_key_made_here() {
     let mut screen = Screen::new().await;
-    let (key, _) = new_mldsa44_authority();
-    let made =
-        wallet_flows::vector::initialize(screen.rpc.as_ref(), screen.key, SchemeId::MlDsa44, &key)
-            .await
-            .unwrap();
-    let before = decode_v1_transaction(&made.wire).unwrap();
-    let scratch = before.signers[1].pubkey;
+    let new_account = wallet_core::KeypairSigner::new_random();
+    let created = solana_system_interface::instruction::create_account(
+        &screen.key,
+        &new_account.pubkey(),
+        1_000_000,
+        80,
+        &pk(9),
+    );
+    let compiled = compile_v1(
+        screen.key,
+        vec![created],
+        None,
+        Some(solana_hash::Hash::new_from_array([3; 32])),
+    )
+    .unwrap();
+    let wire = apply_local_signatures(&compiled.wire, &[&new_account]).unwrap();
+    drop(new_account);
+    let before = decode_v1_transaction(&wire).unwrap();
+    let one_time = before.signers[1].pubkey;
     assert!(before.signers[1].valid);
-    screen.load(&made.wire, TxSource::Wallets);
+    screen.load(&wire, TxSource::Wallets);
     let busy = screen.busy();
     screen.act(|| refresh_loaded(screen.session, busy));
     screen.settle().await;
@@ -739,9 +750,9 @@ async fn an_mldsa_creation_on_a_new_blockhash_gets_a_scratch_key_made_here() {
     screen.act(|| assert_eq!(*form.error.peek(), None));
     let after = decode_v1_transaction(&screen.wire().unwrap()).unwrap();
     let fresh = after.signers[1].pubkey;
-    assert_ne!(fresh, scratch);
+    assert_ne!(fresh, one_time);
     assert!(after.signers.iter().all(|slot| !slot.filled));
-    // The new scratch key signs with this device's.
+    // The new key signs with this device's.
     assert!(screen.session.local_signer_pubkeys().contains(&fresh));
     let note = screen.act(|| form.note.peek().clone().unwrap().plain());
     assert!(note.contains("one-time key"), "{note}");
@@ -1758,4 +1769,53 @@ async fn a_refusal_to_add_what_a_proposal_holds_stays_with_its_message() {
     // Another transaction starts over.
     screen.load(&screen.transfer(2), TxSource::Pasted);
     assert_eq!(screen.act(|| form.checks_refused.peek().clone()), None);
+}
+
+/// What a site's sign request and the Sign button sign by: the Vector
+/// accounts as the node has them now, over what the rebuild was told. An
+/// account moved since is marked so whatever the rebuild said, and signing
+/// refuses it; with no node, or one that cannot answer, what was told.
+#[tokio::test]
+async fn signing_goes_by_the_accounts_as_the_node_has_them_now() {
+    use wallet_core::relay::{CannotSign, VectorContext};
+    use wallet_core::vector::SchemeId;
+    use wallet_flows::testing::{vector_ed25519_account, vector_transfer};
+    let key = wallet_core::KeypairSigner::new_random()
+        .pubkey()
+        .to_bytes()
+        .to_vec();
+    let (wire, account) = vector_transfer(&key);
+    let told = vec![VectorContext {
+        account,
+        scheme: SchemeId::Ed25519,
+        nonce: Some([4; 32]),
+        key: Some(key.clone()),
+        leaf_floor: 0,
+        cannot_sign: None,
+    }];
+
+    let moved = FakeRpc::default().with_account(account, vector_ed25519_account(&key, &[9; 32]));
+    let (read, answered) = read_known(Some(&moved), &wire, told.clone()).await;
+    assert!(answered);
+    assert_eq!(
+        read[0].cannot_sign,
+        Some(CannotSign::Moved {
+            now: Some(SchemeId::Ed25519)
+        })
+    );
+
+    let held = FakeRpc::default().with_account(account, vector_ed25519_account(&key, &key));
+    let (read, answered) = read_known(Some(&held), &wire, told.clone()).await;
+    assert!(answered);
+    assert_eq!(read[0].cannot_sign, None);
+
+    let down = FakeRpc {
+        offline: true,
+        ..FakeRpc::default()
+    };
+    assert_eq!(
+        read_known(Some(&down), &wire, told.clone()).await,
+        (told.clone(), false)
+    );
+    assert_eq!(read_known(None, &wire, told.clone()).await, (told, false));
 }

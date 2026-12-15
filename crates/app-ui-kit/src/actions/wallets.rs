@@ -268,15 +268,14 @@ pub async fn nonce_is_here(session: Session, account: Pubkey, key: Pubkey) -> Op
     }
 }
 
-/// Open the transaction that initializes the Vector wallet `id`, paid by its
-/// fee payer. The account can already hold lamports; initializing keeps them.
-pub async fn initialize_vector(session: Session, id: WalletId) -> Result<(), String> {
+/// The scheme of the Vector wallet `id` and the key it was made from (for
+/// XMSS, its first key): public, so read while the vault is locked too.
+fn vector_key_of(
+    session: &Session,
+    id: WalletId,
+) -> Result<(wallet_core::vector::SchemeId, Vec<u8>), String> {
     use wallet_core::WalletKind;
 
-    let route = session.route_of(id).map_err(|err| err.to_string())?;
-    let Some((_, payer)) = route.fee_payer else {
-        return Err("Pick a hot wallet to pay fees first.".into());
-    };
     let wallet = session
         .wallet_summaries()
         .into_iter()
@@ -287,20 +286,30 @@ pub async fn initialize_vector(session: Session, id: WalletId) -> Result<(), Str
         .as_ref()
         .and_then(WalletKind::vector_settings)
         .ok_or_else(|| "That wallet is not a Vector wallet.".to_string())?;
-    let key = settings.key.to_vec();
-    let scheme = settings.scheme;
-    let account = wallet
-        .contract
-        .as_ref()
-        .and_then(WalletKind::vector_account)
-        .ok_or_else(|| "That Vector wallet's key names no account.".to_string())?;
+    Ok((settings.scheme, settings.key.to_vec()))
+}
+
+/// Open the transaction that initializes the Vector wallet `id`, paid by its
+/// fee payer. The account can already hold lamports; initializing keeps them.
+pub async fn initialize_vector(session: Session, id: WalletId) -> Result<(), String> {
+    let route = session.route_of(id).map_err(|err| err.to_string())?;
+    let Some((_, payer)) = route.fee_payer else {
+        return Err("Pick a hot wallet to pay fees first.".into());
+    };
+    let (scheme, key) = vector_key_of(&session, id)?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    if wallet_flows::vector::read_account(rpc.as_ref(), &account)
+    use wallet_flows::vector::InitializeState;
+    // An account whose `Initialize`s did not all land is finished by the
+    // same transaction.
+    match wallet_flows::vector::initialize_state(rpc.as_ref(), scheme, &key)
         .await
         .map_err(|err| err.to_string())?
-        .is_some()
     {
-        return Err("This Vector wallet is already initialized on this cluster.".into());
+        InitializeState::Absent | InitializeState::Unfinished => {}
+        InitializeState::Created => {
+            return Err("This Vector wallet is already initialized on this cluster.".into())
+        }
+        InitializeState::Unusable(why) => return Err(why),
     }
     let made = wallet_flows::vector::initialize(rpc.as_ref(), payer, scheme, &key)
         .await
@@ -421,8 +430,9 @@ pub async fn vector_close_state(session: Session, id: WalletId) -> Result<Vector
     use wallet_flows::vector::CloseAccount;
 
     let route = session.route_of(id).map_err(|err| err.to_string())?;
+    let (_, key) = vector_key_of(&session, id)?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let ready = wallet_flows::vector::close_ready(rpc.as_ref(), &route)
+    let ready = wallet_flows::vector::close_ready(rpc.as_ref(), &route, &key)
         .await
         .map_err(|err| err.to_string())?;
     if ready.state != CloseAccount::Missing {

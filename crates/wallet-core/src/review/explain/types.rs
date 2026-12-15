@@ -132,6 +132,31 @@ pub fn note_supplies_accounts(
 pub struct IdlField {
     pub label: String,
     pub value: String,
+    /// How many bytes `value` spells, when it is a byte string longer than
+    /// [`LONG_BYTES`]: a signature, a post-quantum key. Nobody reads that
+    /// many digits, so outside Inspect the field shows its length alone
+    /// ([`Self::shown`]); the value stays whole, for Inspect.
+    pub bytes: Option<usize>,
+}
+
+/// The longest byte string a field lists whole outside Inspect: 64 bytes,
+/// an Ed25519 signature. A 32-byte key or hash, which a person may compare,
+/// stays listed; what is longer is no value a person reads, and Inspect
+/// keeps it.
+pub const LONG_BYTES: usize = 64;
+
+impl IdlField {
+    /// The value as the list shows it outside Inspect: the value itself, or
+    /// for a long byte string its length, as "2,420 bytes".
+    pub fn shown(&self) -> String {
+        match self.bytes {
+            Some(bytes) => format!(
+                "{} bytes",
+                crate::units::group_thousands(&bytes.to_string())
+            ),
+            None => self.value.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

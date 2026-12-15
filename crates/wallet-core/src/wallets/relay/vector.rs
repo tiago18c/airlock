@@ -18,8 +18,8 @@ use super::*;
 use crate::transport::handoff::SignatureObject;
 use crate::transport::protocol::ContextAuthorization;
 use crate::wallets::vector::{
-    advance_accounts, advance_message, demoted_writable, identity, must_rotate, read_advance,
-    split_xmss, verify, xmss_next_key, ReadAdvance, SchemeId, VectorError,
+    advance_accounts, advance_message, demoted_writable, must_rotate, read_advance, split_xmss,
+    stored_identity, verify, xmss_next_key, ReadAdvance, SchemeId, VectorError,
 };
 use solana_instruction::Instruction;
 
@@ -39,6 +39,33 @@ pub struct VectorContext {
     /// For a key that signs once per leaf, the lowest leaf the chain still
     /// accepts. Zero otherwise.
     pub leaf_floor: u32,
+    /// Why the chain, as read, takes no signature for the account now,
+    /// whoever holds its key. `None` when nothing was read that says so,
+    /// as from a note.
+    pub cannot_sign: Option<CannotSign>,
+}
+
+/// Why the chain takes no signature for a Vector account now, whoever holds
+/// its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CannotSign {
+    /// The program's `Migrate` moved it, finished or not, to a key its
+    /// address was not made for, of the scheme `now` (`None`: a verifier
+    /// this build does not know).
+    Moved { now: Option<SchemeId> },
+    /// The program has not finished creating it: not every `Initialize` of
+    /// its own key landed.
+    Unfinished,
+}
+
+impl CannotSign {
+    /// What signing for the account says, for a key of `scheme`.
+    pub fn error(self, scheme: SchemeId) -> VectorError {
+        match self {
+            Self::Moved { now } => crate::wallets::vector::moved(scheme, now),
+            Self::Unfinished => VectorError::Unfinished,
+        }
+    }
 }
 
 impl VectorContext {
@@ -62,7 +89,7 @@ impl VectorContext {
         match self.scheme {
             SchemeId::Xmss => xmss_next_key(key, self.leaf_floor).ok(),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
-                identity(self.scheme, key).ok()
+                stored_identity(self.scheme, key).ok()
             }
         }
     }
@@ -94,6 +121,7 @@ impl VectorContext {
             nonce: Some(authorization.nonce),
             key: None,
             leaf_floor: authorization.leaf_floor,
+            cannot_sign: None,
         })
     }
 }

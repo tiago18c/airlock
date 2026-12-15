@@ -1,11 +1,13 @@
 //! Vector: an account controlled by a key of one of several signing schemes
-//! (`github.com/blueshift-gg/vector`, Vector 2.0 with verifier programs, as
-//! our fork pins it).
+//! (`github.com/blueshift-gg/vector` and its verifier repositories, as our
+//! forks pin them: see `docs/vector-fork.md`).
 //!
 //! One program holds every account and checks no signature. A scheme is a
 //! *verifier program*, which checks its keys' signatures. An account is a
-//! program-derived address made from its verifier and the identity it was
-//! created with (its key, in the form the verifier reads). Every signer of
+//! program-derived address made from its verifier and the key it was
+//! created with, in the form the verifier reads (its initial key). What it
+//! stores, its identity, may be longer: the verifier adds to it as the
+//! account is created. Every signer of
 //! a transaction signs one message off chain: the transaction, every
 //! signer's nonce and next key. In that transaction, each signer's `Verify`
 //! checks its signature on that message, the `Advance` right after them
@@ -23,13 +25,14 @@
 //! An XMSS key signs once per leaf, so its `Verify` names what the account
 //! holds next. The message covers it.
 //!
-//! What is here needs no node: the schemes and their sizes, the identity
-//! and address of a key, an account's data, the message of a transaction,
-//! an advance and a `Passthrough` read back from one, the check of a
-//! signature, and whether the app offers Vector wallets at all. The
-//! instructions are built by the program's client crate, `vector-core` of
-//! our fork, which compiles in [`PROGRAM_ID`] and the verifiers' IDs, and a
-//! signature is checked by the verifier programs' own code.
+//! What is here needs no node: the schemes and their sizes, the initial key,
+//! identity and address of a key, an account's data, the message of a
+//! transaction, an advance and a `Passthrough` read back from one, the check
+//! of a signature, and whether the app offers Vector wallets at all. The
+//! program's address and the verifiers' come from the client crates
+//! (`vector-signer` and each scheme's SDK), and a signature is checked by
+//! the code each verifier program links, with the program's own rules
+//! around it written out here (`sign.rs`).
 
 use solana_pubkey::Pubkey;
 
@@ -53,18 +56,21 @@ mod digest_tests;
 mod instruction_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod verify_tests;
 
 pub use crate::error::VectorError;
-pub use account::VectorAccount;
+pub use account::{moved, unfinished_at, VectorAccount, WalletAccount};
 pub use advance::{
     advance_accounts, advance_valid_until, name_message, read_advance, ReadAdvance, ReadSigner,
     VERIFY_KEEPS_KEY, VERIFY_NEXT_KEY,
 };
 pub use digest::{advance_message, demoted_writable, signed_nonce};
 pub use instructions::{
-    account_passthrough, advance, close, initialize, initialize_mldsa44, multi_passthrough,
-    passthrough, passthrough_fits, rotation, rotation_message, verify_data, withdraw, AdvanceEntry,
-    MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS, MAX_PASSTHROUGH_SIGNERS, PENDING_MESSAGE,
+    account_passthrough, advance, close, initialize, multi_passthrough, passthrough,
+    passthrough_fits, rotation, rotation_message, verify_data, withdraw, AdvanceEntry,
+    INITIALIZE_DISCRIMINATOR, MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS,
+    MAX_PASSTHROUGH_SIGNERS, PENDING_MESSAGE,
 };
 pub use keys::{
     new_falcon512_authority, new_held_key, new_mldsa44_authority, new_rotating_key,
@@ -80,10 +86,10 @@ pub use phrase::{
     tree_key, PHRASE_SEARCH_AHEAD,
 };
 pub use scheme::{
-    address, address_of_identity, identity, seed, split_xmss, wallet_address, xmss_next_key,
-    SchemeId, HEADER_LEN, MLDSA44_SCRATCH_LEN, VECTOR_SEED,
+    address, address_of_initial_key, initial_key, seed, split_xmss, stored_identity,
+    wallet_address, xmss_next_key, SchemeId, HEADER_LEN, VECTOR_SEED,
 };
-pub use sign::{signed_message, verify, VectorKey, VectorSigner};
+pub use sign::{signed_message, verifier_check, verify, VectorKey, VectorSigner};
 pub use xmss::{
     leaf_status_note, leaves_left, leaves_used, must_rotate, salt_of_signature, warn_leaves,
     XmssRetry, XmssRetryCache, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES, XMSS_RECOVERY_FROM,
@@ -103,13 +109,13 @@ pub use crate::wallets::vector_wallets::{
 /// Our deployment of the Vector program, on devnet. A wallet's record keeps
 /// the program it was made under, so this is only what a new one is made
 /// under.
-pub const PROGRAM_ID: Pubkey = vector_core::PROGRAM_ID;
+pub const PROGRAM_ID: Pubkey = vector_signer::ID;
 
 /// The first byte of an `Advance`'s data.
-pub const ADVANCE_DISCRIMINATOR: u8 = vector_core::ADVANCE_DISCRIMINATOR;
+pub const ADVANCE_DISCRIMINATOR: u8 = vector_signer::VectorInstruction::Advance as u8;
 
 /// The first byte, and all, of a `Close`'s data.
-pub const CLOSE_DISCRIMINATOR: u8 = vector_core::CLOSE_DISCRIMINATOR;
+pub const CLOSE_DISCRIMINATOR: u8 = vector_signer::VectorInstruction::Close as u8;
 
 /// Bytes of an `Advance`'s data: the discriminator, then `valid_until` (a
 /// slot, u64 little-endian), and nothing else.

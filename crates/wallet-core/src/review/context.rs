@@ -222,6 +222,7 @@ mod tests {
             nonce: Some([4; 32]),
             key: Some(key.to_vec()),
             leaf_floor: 7,
+            cannot_sign: None,
         }];
 
         let context = context_note_for(&store, &tx, &known).unwrap();

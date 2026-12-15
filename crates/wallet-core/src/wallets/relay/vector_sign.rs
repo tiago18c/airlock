@@ -19,7 +19,7 @@
 use super::vector::{message_of, next_key_of, slots, write, AuthContext, VectorContext};
 use super::*;
 use crate::wallets::vector::{
-    read_advance, salt_of_signature, split_xmss, verify, SchemeId, VectorError, VectorKey,
+    moved, read_advance, salt_of_signature, split_xmss, verify, SchemeId, VectorError, VectorKey,
     XmssRetryCache,
 };
 use std::collections::HashMap;
@@ -188,6 +188,35 @@ pub fn refuse_handover(next: &[u8], key: &VectorKey, ctx: &AuthContext) -> Resul
     Ok(())
 }
 
+/// Refuse to sign for `key`'s account when the chain, as `ctx` has it,
+/// takes no signature for it ([`CannotSign`](super::CannotSign)), or when what `ctx` says it
+/// verifies with now is not `key`: the program's `Migrate` moved it to
+/// another scheme, or to another key of a scheme whose key never changes.
+/// Nothing this key signs can land for it then, and the transaction was
+/// built for an account that is no longer there.
+pub(crate) fn refuse_moved(key: &VectorKey, ctx: &AuthContext) -> Result<(), VectorError> {
+    let Some(known) = ctx.of(&key.account) else {
+        return Ok(());
+    };
+    let scheme = key.signer.scheme();
+    // What the chain was read to say, for every scheme: moved, to a scheme
+    // this build may not know, or still being created.
+    if let Some(why) = known.cannot_sign {
+        return Err(why.error(scheme));
+    }
+    if known.scheme != scheme {
+        return Err(moved(scheme, Some(known.scheme)));
+    }
+    let other_key = known
+        .key
+        .as_deref()
+        .is_some_and(|held| held != key.signer.key().as_slice());
+    if !scheme.is_stateful() && other_key {
+        return Err(moved(scheme, Some(scheme)));
+    }
+    Ok(())
+}
+
 /// [`sign_vector_authorizations`], remembering XMSS salts in `cache` so a
 /// retry over the same message reuses the leaf.
 pub fn sign_vector_authorizations_in(
@@ -197,6 +226,20 @@ pub fn sign_vector_authorizations_in(
     mut cache: Option<&mut XmssRetryCache>,
 ) -> Result<Authorized, SignError> {
     let tx = decode(wire)?;
+    // An account the chain says was moved is refused first: it may have no
+    // nonce to sign over, and nothing signed for it can land. Only a key
+    // whose `Verify` is of its scheme: any other is refused below, as not
+    // the transaction's.
+    if let Ok(read) = read_advance(&tx.native_instructions()) {
+        for signer in &read.signers {
+            let ours = keys.iter().find(|key| {
+                key.account == signer.account && signer.scheme == Some(key.signer.scheme())
+            });
+            if let Some(key) = ours {
+                refuse_moved(key, ctx)?;
+            }
+        }
+    }
     let held: Vec<Pubkey> = keys.iter().map(|key| key.account).collect();
     let (now, message) = signing_now(&tx, &held, ctx)?;
     if now.is_empty() {
@@ -334,6 +377,7 @@ pub fn insert_vector_signature(
                     nonce: Some(*nonce),
                     key: None,
                     leaf_floor: 0,
+                    cannot_sign: None,
                 });
             }
         }

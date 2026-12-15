@@ -597,6 +597,48 @@ pub fn transfer(from: Pubkey, to: Pubkey) -> DecodedTx {
     decode_v1_transaction(&wire).unwrap()
 }
 
+/// A transfer out of the wallet of the Ed25519 Vector `key`, wrapped for its
+/// account at nonce `[4; 32]` with `pk(2)` paying, as
+/// [`vector_ed25519_account`] holds it: the wire, and the account.
+pub fn vector_transfer(key: &[u8]) -> (Vec<u8>, Pubkey) {
+    use wallet_core::vector::{address, system_pda, SchemeId, PROGRAM_ID};
+    let account = address(&PROGRAM_ID, SchemeId::Ed25519, key).unwrap();
+    let wire = wallet_core::relay::wrap_for_vector(
+        &transfer(system_pda(&account), pk(5)),
+        &[wallet_core::relay::VectorWrap {
+            account,
+            scheme: SchemeId::Ed25519,
+            key: key.to_vec(),
+            nonce: [4; 32],
+            next_key: None,
+        }],
+        pk(2),
+        Hash::default(),
+        100,
+    )
+    .unwrap();
+    (wire, account)
+}
+
+/// The finished account of the Ed25519 Vector wallet of `key`, at nonce
+/// `[4; 32]`, holding `holds`: `key` itself, or another key it was moved to.
+pub fn vector_ed25519_account(key: &[u8], holds: &[u8]) -> RawAccount {
+    use wallet_core::vector::{seed, SchemeId, HEADER_LEN, PROGRAM_ID};
+    let mut data = vec![0u8; SchemeId::Ed25519.account_len()];
+    data[..32].copy_from_slice(&[4; 32]);
+    data[32..64].copy_from_slice(&seed(SchemeId::Ed25519, key));
+    data[64..96].copy_from_slice(SchemeId::Ed25519.verifier().as_ref());
+    data[96..104].copy_from_slice(&3u64.to_le_bytes());
+    data[HEADER_LEN..].copy_from_slice(holds);
+    RawAccount {
+        lamports: 900,
+        data,
+        owner: PROGRAM_ID,
+        executable: false,
+        rent_epoch: 0,
+    }
+}
+
 /// A legacy transfer of 5 lamports from `from`, which pays, to `to`, laid
 /// out by hand with its one signature slot empty.
 pub fn legacy_transfer(from: Pubkey, to: Pubkey) -> Vec<u8> {

@@ -542,7 +542,9 @@ fn vector_wrapped(
 /// A Vector wrap opens its Passthrough from its bytes alone, pasted or
 /// scanned with no note; what it carries reads the same as explaining those
 /// instructions on their own. The account's `Verify` comes first, then the
-/// `Advance`, whose sentence says until when the authorization holds.
+/// `Advance`, whose sentence says until when the authorization holds. Both
+/// read as the IDLs the programs publish on devnet have them: the account
+/// that authorizes is a field of each, not in a sentence.
 #[test]
 fn a_vector_passthrough_opens_to_what_it_carries() {
     use crate::keys::signer::{KeypairSigner, WalletSigner};
@@ -565,19 +567,16 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
     let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
 
     let explained = explain_transaction(&store, &tx);
-    // The verifier's `Verify` names whose signature it checks, the account
-    // as its one field; the signature itself and the message are not shown.
+    // The verifier's `Verify` names whose signature it checks, the account,
+    // beside the signature and the message.
     assert_eq!(
         explained.instructions[0].program_id,
         SchemeId::Ed25519.verifier()
     );
     let verify = explained.instructions[0].idl.as_ref().unwrap();
-    assert_eq!(verify.intent, "Verify Ed25519 signature");
-    assert_eq!(
-        verify.interpolated_intent.as_deref(),
-        Some(format!("Signature by vector {account}").as_str())
-    );
-    assert_eq!(verify.fields.len(), 1, "{:?}", verify.fields);
+    assert_eq!(verify.intent, "Verify");
+    assert_eq!(verify.interpolated_intent, None);
+    assert_eq!(verify.fields.len(), 3, "{:?}", verify.fields);
     assert_eq!(field(verify, "Vector"), account.to_string());
 
     assert_eq!(explained.instructions[1].program_id, PROGRAM_ID);
@@ -587,18 +586,19 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
         .as_deref()
         .unwrap()
         .replace(',', "");
+    assert_eq!(intent, "Authorize this transaction until slot 10000");
+    // The slot it expires after, then the account and the instructions
+    // sysvar, as the signers it lists.
+    assert_eq!(advance.fields.len(), 3, "{:?}", advance.fields);
+    assert_eq!(field(advance, "Signers #1"), account.to_string());
     assert_eq!(
-        intent,
-        format!("Vector {account} authorizes this transaction until slot 10000")
+        field(advance, "Signers #2"),
+        "Sysvar1nstructions1111111111111111111111111"
     );
-    // The sysvar is not shown; the account and the slot it expires after
-    // are.
-    assert_eq!(advance.fields.len(), 2, "{:?}", advance.fields);
-    assert_eq!(field(advance, "Vector"), account.to_string());
     let expiry = advance
         .fields
         .iter()
-        .find(|field| field.label == "Valid until slot")
+        .find(|field| field.label == "Valid Until")
         .unwrap();
     assert!(
         expiry.value.replace(',', "").contains("10000"),
@@ -818,14 +818,10 @@ fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough(
         .unwrap();
     assert_eq!(
         advance.interpolated_intent.as_deref(),
-        Some(
-            format!(
-                "Vector {account} authorizes this transaction, and the authorization never expires"
-            )
-            .as_str()
-        ),
+        Some("Authorize this transaction, and the authorization never expires"),
         "{scheme:?}"
     );
+    assert_eq!(field(&advance, "Signers #1"), account.to_string());
     let spans = advance.spans.as_ref().unwrap();
     assert!(
         !spans.iter().any(|span| match span {
@@ -834,7 +830,7 @@ fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough(
         }),
         "{spans:?}"
     );
-    assert_eq!(field(&advance, "Valid until slot"), "Never expires");
+    assert_eq!(field(&advance, "Valid Until"), "Never expires");
 }
 
 /// The data of a devnet `swap_v2`, with the pool's bitmap extension and two
@@ -3178,4 +3174,207 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
     let close = crate::wallets::vector::close(SchemeId::Xmss, &key, &receiver).unwrap();
     let carried = explain_instructions(&store, &[close]);
     assert_eq!(crate::review::risks_told_carried(&carried).len(), 1);
+}
+
+/// A Vector signer's `Verify` lists its signature whatever the IDL hides:
+/// outside Inspect it is its length, as an ML-DSA-44 signature is 2,420
+/// numbers long. An XMSS `Verify`'s next key, longer than any 64 bytes, too.
+/// A 32-byte key and a 64-byte signature stay listed.
+/// Only a value its IDL types as bytes (`bytes`, or an array of `u8`) is
+/// shown by its length: a string of hex digits stays a string, and an array
+/// of `u64` stays a list, however small its numbers.
+#[test]
+fn only_a_byte_string_by_its_type_is_shown_by_its_length() {
+    let program = pk(7);
+    let mut store = IdlStore::open(MemoryStore::new(), MemoryBodies::new());
+    let idl = format!(
+        r#"{{
+            "name": "notes",
+            "version": "0.1.0",
+            "metadata": {{ "address": "{program}", "origin": "shank" }},
+            "instructions": [{{
+                "name": "note",
+                "accounts": [{{ "name": "payer", "isMut": true, "isSigner": true }}],
+                "args": [
+                    {{ "name": "text", "type": "string" }},
+                    {{ "name": "amounts", "type": {{ "vec": "u64" }} }},
+                    {{ "name": "blob", "type": "bytes" }},
+                    {{ "name": "raw", "type": {{ "vec": "u8" }} }},
+                    {{ "name": "short", "type": {{ "vec": "u8" }} }}
+                ]
+            }}]
+        }}"#
+    );
+    store.import(idl.as_bytes(), None).unwrap();
+    let text = "ab".repeat(100);
+    let mut data = vec![0u8];
+    data.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    data.extend_from_slice(text.as_bytes());
+    data.extend_from_slice(&70u32.to_le_bytes());
+    for amount in 0..70u64 {
+        data.extend_from_slice(&amount.to_le_bytes());
+    }
+    data.extend_from_slice(&100u32.to_le_bytes());
+    data.extend_from_slice(&[7; 100]);
+    data.extend_from_slice(&70u32.to_le_bytes());
+    data.extend_from_slice(&[8; 70]);
+    data.extend_from_slice(&10u32.to_le_bytes());
+    data.extend_from_slice(&[9; 10]);
+    let tx = message_with(program, data);
+    let explained = explain_transaction(&store, &tx);
+    let idl = explained.instructions[1].idl.clone().unwrap();
+    let of = |label: &str| {
+        idl.fields
+            .iter()
+            .find(|field| field.label == label)
+            .unwrap_or_else(|| panic!("no {label}: {:?}", idl.fields))
+    };
+    assert_eq!(of("Text").bytes, None);
+    assert_eq!(of("Text").shown(), text);
+    assert_eq!(of("Amounts").bytes, None);
+    assert_eq!(of("Amounts").shown().split(", ").count(), 70);
+    assert_eq!(of("Blob").bytes, Some(100));
+    assert_eq!(of("Blob").shown(), "100 bytes");
+    assert_eq!(of("Blob").value, "07".repeat(100));
+    assert_eq!(of("Raw").bytes, Some(70));
+    assert_eq!(of("Raw").shown(), "70 bytes");
+    // Not longer than `LONG_BYTES`: listed.
+    assert_eq!(of("Short").bytes, None);
+    assert_eq!(of("Short").shown(), "9, 9, 9, 9, 9, 9, 9, 9, 9, 9");
+}
+
+#[test]
+fn a_long_byte_string_is_shown_by_its_length_outside_inspect() {
+    use crate::keys::signer::{KeypairSigner, WalletSigner};
+    use crate::wallets::vector::{new_held_key, xmss_next_key, SchemeId, PROGRAM_ID};
+
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let payment = |key: &[u8], scheme| {
+        let account = crate::wallets::vector::address(&PROGRAM_ID, scheme, key).unwrap();
+        transfer(&crate::wallets::vector::system_pda(&account), &pk(2), 1)
+    };
+
+    let (ml_key, _) = new_held_key(SchemeId::MlDsa44);
+    let tx = vector_wrapped(
+        pk(1),
+        SchemeId::MlDsa44,
+        &ml_key,
+        &[],
+        10_000,
+        &[payment(&ml_key, SchemeId::MlDsa44)],
+    );
+    let explained = explain_transaction(&store, &tx);
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    let signature = verify
+        .fields
+        .iter()
+        .find(|field| field.label == "Signature")
+        .unwrap();
+    assert_eq!(signature.bytes, Some(2_420));
+    assert_eq!(signature.shown(), "2,420 bytes");
+    // Inspect keeps it whole.
+    assert_eq!(signature.value.split(", ").count(), 2_420);
+
+    let (xmss_key, _) = new_held_key(SchemeId::Xmss);
+    let next = xmss_next_key(&xmss_key, 1).unwrap();
+    let tx = vector_wrapped(
+        pk(1),
+        SchemeId::Xmss,
+        &xmss_key,
+        &next,
+        u64::MAX,
+        &[payment(&xmss_key, SchemeId::Xmss)],
+    );
+    let explained = explain_transaction(&store, &tx);
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    let long: Vec<_> = verify
+        .fields
+        .iter()
+        .filter_map(|field| Some((field.label.as_str(), field.bytes?)))
+        .collect();
+    assert!(long.contains(&("Signature", 1_037)), "{long:?}");
+
+    // An Ed25519 signature is 64 bytes, and listed.
+    let key = KeypairSigner::new_random();
+    let ed_key = key.pubkey().to_bytes();
+    let tx = vector_wrapped(
+        pk(1),
+        SchemeId::Ed25519,
+        &ed_key,
+        &[],
+        10_000,
+        &[payment(&ed_key, SchemeId::Ed25519)],
+    );
+    let explained = explain_transaction(&store, &tx);
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    assert!(verify.fields.iter().all(|field| field.bytes.is_none()));
+    assert!(verify
+        .fields
+        .iter()
+        .all(|field| field.shown() == field.value));
+}
+
+/// An ML-DSA-44 account is created by three `Initialize`s in one
+/// transaction: the first with the key, the others continuing it. They are
+/// one account, and each says which step it is.
+#[test]
+fn the_initializes_of_one_account_read_as_its_steps() {
+    use crate::wallets::vector::{address, initialize, new_held_key, SchemeId, PROGRAM_ID};
+
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let payer = pk(1);
+    let (key, _) = new_held_key(SchemeId::MlDsa44);
+    let account = address(&PROGRAM_ID, SchemeId::MlDsa44, &key).unwrap();
+    let [instructions]: [Vec<Instruction>; 1] = initialize(&payer, SchemeId::MlDsa44, &key)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let built = compile_v1(
+        payer,
+        instructions,
+        None,
+        Some(Hash::new_from_array([2; 32])),
+    )
+    .unwrap();
+    let tx = decode_v1_transaction(&built.wire).unwrap();
+    let explained = explain_transaction(&store, &tx);
+    assert_eq!(explained.instructions.len(), 3);
+    for (at, ix) in explained.instructions.iter().enumerate() {
+        let idl = ix.idl.as_ref().unwrap();
+        let step = format!("(step {} of 3)", at + 1);
+        assert_eq!(idl.intent, format!("Create vector {step}"));
+        let sentence = idl.interpolated_intent.as_deref().unwrap();
+        assert!(sentence.starts_with("Create vector "), "{sentence}");
+        assert!(
+            sentence.contains(&account.to_string()) || sentence.contains("…"),
+            "{sentence}"
+        );
+        assert!(sentence.ends_with(&step), "{sentence}");
+    }
+    // The first carries the key, 1,312 bytes, shown by its length.
+    let first = explained.instructions[0].idl.as_ref().unwrap();
+    assert!(first
+        .fields
+        .iter()
+        .any(|field| field.bytes == Some(1_312) && field.shown() == "1,312 bytes"));
+
+    // One Initialize alone is not numbered.
+    let (ed, _) = new_held_key(SchemeId::Ed25519);
+    let [instructions]: [Vec<Instruction>; 1] = initialize(&payer, SchemeId::Ed25519, &ed)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let built = compile_v1(
+        payer,
+        instructions,
+        None,
+        Some(Hash::new_from_array([2; 32])),
+    )
+    .unwrap();
+    let tx = decode_v1_transaction(&built.wire).unwrap();
+    let explained = explain_transaction(&store, &tx);
+    assert_eq!(
+        explained.instructions[0].idl.as_ref().unwrap().intent,
+        "Create vector"
+    );
 }

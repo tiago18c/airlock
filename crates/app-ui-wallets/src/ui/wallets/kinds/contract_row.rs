@@ -84,7 +84,15 @@ pub fn ContractWalletRow(
         && vector_account
             .zip(reads)
             .is_some_and(|(account, reads)| reads.uninitialized(&account));
-    let not_set_up = NotSetUp::of(uninitialized, wants_nonce);
+    let moved = is_vector
+        && vector_account
+            .zip(reads)
+            .is_some_and(|(account, reads)| reads.moved(&account));
+    let unusable = is_vector
+        && vector_account
+            .zip(reads)
+            .is_some_and(|(account, reads)| reads.unusable(&account));
+    let not_set_up = NotSetUp::of(uninitialized, moved, unusable, wants_nonce);
     let cannot_send = not_set_up.map(NotSetUp::cannot_send);
     let lamports = lamports.filter(|_| not_set_up.is_none());
     let send_title = "Send SOL or a token from this wallet. Sign rebuilds the transfer around it.";
@@ -228,24 +236,43 @@ pub fn ContractWalletRow(
     }
 }
 
-/// What a wallet still needs on chain before it can act. Its row says it in
-/// one way for both: [`Self::note`] as an icon beside its chips, no
-/// balance, and Send disabled with [`Self::cannot_send`]. The step itself
-/// is in the wallet's Settings.
+/// What a wallet still needs on chain before it can act, or why it can no
+/// longer act. Its row says it in one way for all: [`Self::note`] as an icon
+/// beside its chips, no balance, and Send disabled with
+/// [`Self::cannot_send`]. A step to take is in the wallet's Settings, and
+/// both sentences say so ([`Self::has_step`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum NotSetUp {
     /// A Vector wallet whose account is not initialized on this cluster.
     VectorAccount,
+    /// A Vector wallet whose account the program's `Migrate` moved to
+    /// another scheme or key, which the wallet does not hold. No step of the
+    /// wallet's brings it back.
+    VectorMoved,
+    /// A Vector wallet whose address holds something no `Initialize` makes
+    /// into its account. No step of the wallet's makes it able to act.
+    VectorUnusable,
     /// A programmatic signer with no nonce account.
     SignerNonce,
 }
 
 impl NotSetUp {
     /// `uninitialized`: the chain was read, and has no account for a Vector
-    /// wallet. `wants_nonce`: a signer has no nonce account.
-    pub(in crate::ui) fn of(uninitialized: bool, wants_nonce: bool) -> Option<Self> {
+    /// wallet. `moved`: it has one, moved to a key the wallet does not
+    /// hold. `unusable`: what it has there is no account the wallet can
+    /// use. `wants_nonce`: a signer has no nonce account.
+    pub(in crate::ui) fn of(
+        uninitialized: bool,
+        moved: bool,
+        unusable: bool,
+        wants_nonce: bool,
+    ) -> Option<Self> {
         if uninitialized {
             Some(Self::VectorAccount)
+        } else if unusable {
+            Some(Self::VectorUnusable)
+        } else if moved {
+            Some(Self::VectorMoved)
         } else if wants_nonce {
             Some(Self::SignerNonce)
         } else {
@@ -257,15 +284,32 @@ impl NotSetUp {
     pub(in crate::ui) fn label(self) -> &'static str {
         match self {
             Self::VectorAccount => "Not initialized on this cluster",
+            Self::VectorMoved => "Moved to another key",
+            Self::VectorUnusable => "Account cannot be used",
             Self::SignerNonce => "No nonce account yet",
         }
     }
 
-    /// The note: what is missing, and where to make it.
+    /// There is a step that makes the wallet able to act, in its Settings.
+    #[cfg(test)]
+    fn has_step(self) -> bool {
+        match self {
+            Self::VectorAccount | Self::SignerNonce => true,
+            Self::VectorMoved | Self::VectorUnusable => false,
+        }
+    }
+
+    /// The note: what is missing, and where to make it, or why nothing can.
     pub(in crate::ui) fn note(self) -> &'static str {
         match self {
             Self::VectorAccount => {
                 "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then. Initialize it in this wallet's settings."
+            }
+            Self::VectorMoved => {
+                "Its account now uses another scheme or key, which this wallet does not hold: it was moved on chain. This wallet can no longer act for it, and what its address holds moves only with that key."
+            }
+            Self::VectorUnusable => {
+                "The account at its address is not one this wallet can use, and Initialize cannot make it one. This wallet can no longer act for it on this cluster."
             }
             Self::SignerNonce => {
                 "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings."
@@ -278,6 +322,12 @@ impl NotSetUp {
         match self {
             Self::VectorAccount => {
                 "This Vector wallet cannot send until its account is initialized on this cluster. Initialize it in this wallet's settings."
+            }
+            Self::VectorMoved => {
+                "This Vector wallet cannot send: its account now uses another scheme or key, which this wallet does not hold."
+            }
+            Self::VectorUnusable => {
+                "This Vector wallet cannot send: the account at its address is not one it can use."
             }
             Self::SignerNonce => {
                 "This signer cannot send until it has a nonce account. Create it in this wallet's settings."
@@ -319,17 +369,44 @@ mod tests {
     use super::NotSetUp;
 
     #[test]
-    fn a_wallet_with_no_account_on_chain_yet_says_so_and_sends_to_its_settings() {
-        assert_eq!(NotSetUp::of(false, false), None);
-        assert_eq!(NotSetUp::of(true, false), Some(NotSetUp::VectorAccount));
-        assert_eq!(NotSetUp::of(false, true), Some(NotSetUp::SignerNonce));
-        for missing in [NotSetUp::VectorAccount, NotSetUp::SignerNonce] {
-            // The row has no step of its own: both sentences name Settings.
-            assert!(missing.note().ends_with("in this wallet's settings."));
-            assert!(missing
-                .cannot_send()
-                .ends_with("in this wallet's settings."));
-            assert!(missing.cannot_send().contains("cannot send until"));
+    fn a_wallet_that_cannot_act_says_why_and_where_any_step_is() {
+        assert_eq!(NotSetUp::of(false, false, false, false), None);
+        assert_eq!(
+            NotSetUp::of(true, false, false, false),
+            Some(NotSetUp::VectorAccount)
+        );
+        assert_eq!(
+            NotSetUp::of(false, true, false, false),
+            Some(NotSetUp::VectorMoved)
+        );
+        assert_eq!(
+            NotSetUp::of(false, false, true, false),
+            Some(NotSetUp::VectorUnusable)
+        );
+        assert_eq!(
+            NotSetUp::of(false, false, false, true),
+            Some(NotSetUp::SignerNonce)
+        );
+        for state in [
+            NotSetUp::VectorAccount,
+            NotSetUp::VectorMoved,
+            NotSetUp::VectorUnusable,
+            NotSetUp::SignerNonce,
+        ] {
+            assert!(state.cannot_send().contains("cannot send"), "{state:?}");
+            if state.has_step() {
+                // The row has no step of its own: both sentences name
+                // Settings, where it is.
+                assert!(state.note().ends_with("in this wallet's settings."));
+                assert!(state.cannot_send().ends_with("in this wallet's settings."));
+                assert!(state.cannot_send().contains("cannot send until"));
+            } else {
+                // No step brings it back, so neither sentence sends
+                // anywhere, and the note says the wallet can no longer act.
+                assert!(!state.note().contains("settings"), "{state:?}");
+                assert!(!state.cannot_send().contains("settings"), "{state:?}");
+                assert!(state.note().contains("can no longer act"), "{state:?}");
+            }
         }
     }
 }

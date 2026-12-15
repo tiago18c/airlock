@@ -148,7 +148,11 @@ fn transaction_hash(
 /// The nonce a signer signs over a nonce account of its vector, in place of
 /// the vector's own: `SHA256(nonce account's nonce || vector's nonce)`.
 pub fn signed_nonce(nonce_account_nonce: &[u8; 32], vector_nonce: &[u8; 32]) -> [u8; 32] {
-    vector_core::signed_nonce(nonce_account_nonce, vector_nonce)
+    Sha256::new()
+        .chain_update(nonce_account_nonce)
+        .chain_update(vector_nonce)
+        .finalize()
+        .into()
 }
 
 /// An account the message marks writable that the runtime will not let be

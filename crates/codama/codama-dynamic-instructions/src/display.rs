@@ -27,6 +27,11 @@ use std::str::FromStr;
 pub struct DisplayField {
     pub label: String,
     pub value: String,
+    /// How many bytes the value is, when its type says it is a byte string:
+    /// a `bytes` value (written in hex) or an array of `u8` (written as
+    /// numbers). A reader may show a long one by its length. Not in the
+    /// TypeScript display.
+    pub bytes: Option<usize>,
 }
 
 /// Rendered instruction: a short intent, an optional filled sentence, and the
@@ -387,7 +392,31 @@ fn push_arguments(
         fields.push(DisplayField {
             label,
             value: formatted.text,
+            bytes: byte_len(value, arg.r#type.as_ref(), ctx),
         });
+    }
+}
+
+/// How many bytes `value` of type `ty` is, when the type is a byte string:
+/// `bytes`, or an array of plain `u8`. A string, or an array of wider
+/// numbers, is not one, whatever its text looks like.
+fn byte_len(value: &Value, ty: &TypeNode, ctx: &Ctx<'_>) -> Option<usize> {
+    match value {
+        Value::Option(Some(inner)) => byte_len(inner, ty, ctx),
+        Value::Bytes(bytes) => Some(bytes.len()),
+        Value::Array(items) => {
+            let TypeNode::Array(array) = display_type(ty, ctx.linkables, &ctx.parsed.path) else {
+                return None;
+            };
+            let TypeNode::Number(number) =
+                display_type(array.item.as_ref(), ctx.linkables, &ctx.parsed.path)
+            else {
+                return None;
+            };
+            (number.format == codama_nodes::NumberFormat::U8 && number.display.is_none())
+                .then_some(items.len())
+        }
+        _ => None,
     }
 }
 
@@ -475,6 +504,7 @@ fn push_struct_fields(
         fields.push(DisplayField {
             label,
             value: formatted.text,
+            bytes: byte_len(value, field.r#type.as_ref(), ctx),
         });
     }
 }
@@ -507,6 +537,7 @@ fn push_pubkey_array(
         fields.push(DisplayField {
             label: format!("{label} #{}", i + 1),
             value: pk.to_string(),
+            bytes: None,
         });
     }
     true
@@ -541,6 +572,7 @@ fn push_accounts(
                 account.name.as_str(),
             ),
             value: named_address(pk, ctx.names),
+            bytes: None,
         });
     }
 }
@@ -580,12 +612,14 @@ fn push_remaining(
             fields.push(DisplayField {
                 label,
                 value: named_address(taken[0].pubkey, ctx.names),
+                bytes: None,
             });
         } else {
             for (i, meta) in taken.iter().enumerate() {
                 fields.push(DisplayField {
                     label: format!("{label} #{}", i + 1),
                     value: named_address(meta.pubkey, ctx.names),
+                    bytes: None,
                 });
             }
         }
@@ -1640,6 +1674,60 @@ mod tests {
             remaining_accounts: vec![],
             unread: 0,
         }
+    }
+
+    /// `bytes` is the length of a byte string by its type: a `bytes`
+    /// argument and an array of `u8` have one; a string and an array of
+    /// `u64` do not, however short.
+    #[test]
+    fn a_fields_bytes_go_by_its_type() {
+        use codama_nodes::{ArrayTypeNode, BytesTypeNode, FixedCountNode};
+        let root = RootNode::new(ProgramNode::new("prog", pk(1).to_string()));
+        let instruction = InstructionNode {
+            name: "keep".into(),
+            arguments: vec![
+                InstructionArgumentNode::new("blob", BytesTypeNode::new()),
+                InstructionArgumentNode::new(
+                    "small",
+                    ArrayTypeNode::new(NumberTypeNode::le(U8), FixedCountNode::new(3)),
+                ),
+                InstructionArgumentNode::new("name", StringTypeNode::utf8()),
+                InstructionArgumentNode::new(
+                    "wide",
+                    ArrayTypeNode::new(NumberTypeNode::le(U64), FixedCountNode::new(2)),
+                ),
+            ],
+            ..Default::default()
+        };
+        let parsed = parsed(
+            &root,
+            instruction,
+            Value::struct_from([
+                ("blob".into(), Value::Bytes(vec![1, 2, 3, 4, 5])),
+                (
+                    "small".into(),
+                    Value::Array(vec![1u8.into(), 2u8.into(), 3u8.into()]),
+                ),
+                ("name".into(), Value::String("abcd".into())),
+                ("wide".into(), Value::Array(vec![1u64.into(), 2u64.into()])),
+            ]),
+            vec![],
+        );
+        let display =
+            get_instruction_display(&root, &parsed, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(
+            display
+                .fields
+                .iter()
+                .map(|f| (f.label.as_str(), f.bytes))
+                .collect::<Vec<_>>(),
+            vec![
+                ("Blob", Some(5)),
+                ("Small", Some(3)),
+                ("Name", None),
+                ("Wide", None)
+            ]
+        );
     }
 
     #[test]

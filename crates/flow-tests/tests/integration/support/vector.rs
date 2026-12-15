@@ -496,12 +496,14 @@ pub fn held(key: &KeypairSigner) -> Authority {
     }
 }
 
-/// What a context note carries of the accounts: no keys.
+/// What a context note carries of the accounts: no keys, and nothing of
+/// what the chain refuses.
 pub fn note(context: &[VectorContext]) -> Vec<VectorContext> {
     context
         .iter()
         .map(|known| VectorContext {
             key: None,
+            cannot_sign: None,
             ..known.clone()
         })
         .collect()

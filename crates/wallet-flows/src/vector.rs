@@ -9,58 +9,173 @@ use solana_pubkey::Pubkey;
 use wallet_core::migrate::NonceHeld;
 use wallet_core::protocol::KeyRotation;
 use wallet_core::relay::{
-    vector_accounts, wrap_close, xmss_keep, xmss_rotate, VectorContext, VectorWrap,
+    vector_accounts, wrap_close, xmss_keep, xmss_rotate, CannotSign, VectorContext, VectorWrap,
 };
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
 use wallet_core::vector::{
-    address, initialize as build_initialize, initialize_mldsa44 as build_initialize_mldsa44,
-    local_leaf_floor, must_rotate, rotation as build_rotation, rotation_message, system_pda,
-    verify, xmss_next_key, LeafMarks, SchemeId, VectorAccount, VectorSigner, MLDSA44_SCRATCH_LEN,
-    PROGRAM_ID,
+    address, initialize as build_initialize, local_leaf_floor, moved, must_rotate,
+    rotation as build_rotation, rotation_message, system_pda, unfinished_at, verify, xmss_next_key,
+    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, PROGRAM_ID,
 };
 use wallet_core::{
-    apply_local_signatures, compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx,
-    KeypairSigner, RouteStep, RpcError, SigningRoute, SolanaRpc, VaultStore, WalletId,
-    WalletRecord, WalletSigner,
+    compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
+    SolanaRpc, VaultStore, WalletId, WalletRecord,
 };
 
 /// What is known of each Vector account the `Advance` of `tx` lists: what
 /// the chain says now, over what `known` says.
 ///
 /// The nonce and the key that verifies come from the account. A key the
-/// account does not keep (Falcon-512's) comes from `known`. An account the
-/// node does not have, or that is not a complete Vector account, is as
-/// `known` says, or left out.
+/// account does not keep (Falcon-512's) comes from `known`, when the account
+/// holds it. An account the chain takes no signature for says why
+/// ([`VectorContext::cannot_sign`]): one the program has not finished
+/// creating; one `Migrate` moved, finished or not, to a key its address was
+/// not made for (its seed is not that of the key it holds, under its
+/// verifier now); or one of a verifier this build does not know. Only a
+/// finished account of a verifier this build reads has a nonce. Its scheme
+/// is its verifier's, or else what `known` says, or else its `Verify`'s. An account the node does not have, or that the program
+/// does not own, is as `known` says, or left out.
+///
+/// An XMSS account rotates to keys its seed does not name, so one moved to
+/// another XMSS key is not told apart here; its key refuses to sign
+/// (`NotCurrentKey`).
 pub async fn read_context(
     rpc: &dyn SolanaRpc,
     tx: &DecodedTx,
     known: &[VectorContext],
 ) -> Result<Vec<VectorContext>, RpcError> {
     let listed = vector_accounts(tx);
+    let verifies: Vec<(Pubkey, Option<SchemeId>)> =
+        wallet_core::vector::read_advance(&tx.native_instructions())
+            .map(|read| {
+                read.signers
+                    .iter()
+                    .map(|signer| (signer.account, signer.scheme))
+                    .collect()
+            })
+            .unwrap_or_default();
     let read = rpc.get_accounts(&listed).await?;
     Ok(listed
         .iter()
         .zip(read)
         .filter_map(|(address, raw)| {
             let before = known.iter().find(|context| context.account == *address);
-            let Some(account) = raw.and_then(|raw| VectorAccount::parse(&PROGRAM_ID, &raw).ok())
-            else {
+            let Some(raw) = raw.filter(|raw| raw.owner == PROGRAM_ID) else {
                 return before.cloned();
             };
-            let key = account
-                .current_key()
-                .map(<[u8]>::to_vec)
-                .or_else(|| before.and_then(|context| context.key.clone()));
+            let earlier = before.map(|context| context.scheme).or_else(|| {
+                verifies
+                    .iter()
+                    .find(|(account, _)| account == address)
+                    .and_then(|(_, scheme)| *scheme)
+            });
+            let refused = |scheme: Option<SchemeId>, why: CannotSign| {
+                Some(VectorContext {
+                    account: *address,
+                    scheme: scheme.or(earlier)?,
+                    nonce: None,
+                    key: before.and_then(|context| context.key.clone()),
+                    leaf_floor: 0,
+                    cannot_sign: Some(why),
+                })
+            };
+            if let Some((scheme, own)) = unfinished_at(&PROGRAM_ID, &raw) {
+                let why = if own {
+                    CannotSign::Unfinished
+                } else {
+                    CannotSign::Moved { now: scheme }
+                };
+                return refused(scheme, why);
+            }
+            let account = match VectorAccount::parse(&PROGRAM_ID, &raw) {
+                Ok(account) => account,
+                Err(VectorError::UnknownVerifier(_)) => {
+                    return refused(None, CannotSign::Moved { now: None })
+                }
+                // Not an account the program would have written: as `known`
+                // says, with no nonce to sign over.
+                Err(_) => {
+                    return before.map(|context| VectorContext {
+                        nonce: None,
+                        ..context.clone()
+                    })
+                }
+            };
+            let key = match account.current_key() {
+                Some(key) => Some(key.to_vec()),
+                None => before
+                    .and_then(|context| context.key.as_deref())
+                    .filter(|key| account.holds(key))
+                    .map(<[u8]>::to_vec),
+            };
             Some(VectorContext {
                 account: *address,
                 scheme: account.scheme,
                 nonce: Some(account.nonce),
                 key,
                 leaf_floor: account.next_leaf().unwrap_or(0),
+                cannot_sign: account
+                    .moved_from_its_address()
+                    .then_some(CannotSign::Moved {
+                        now: Some(account.scheme),
+                    }),
             })
         })
         .collect())
+}
+
+/// The first Vector account `tx` acts as that the chain, as `now`
+/// ([`read_context`]) has it, takes no signature for, and why: one moved by
+/// `Migrate` to a key its address was not made for, or to a verifier this
+/// build does not know ([`VectorError::Migrated`]); one still being created
+/// ([`VectorError::Unfinished`]); one whose scheme now is not its
+/// `Verify`'s; or, for a scheme whose key never changes, one holding
+/// another key than `before` (what the transaction was built with) has. The
+/// first three need no key from `before`: a device that signs with no node
+/// cannot tell them, and the device that sends refuses here what would not
+/// land. An XMSS account moved to another XMSS key is not told apart.
+pub fn moved_signer(
+    tx: &DecodedTx,
+    before: &[VectorContext],
+    now: &[VectorContext],
+) -> Option<VectorError> {
+    let instructions = tx.native_instructions();
+    let read = wallet_core::vector::read_advance(&instructions).ok()?;
+    read.signers.iter().find_map(|signer| {
+        let scheme = signer.scheme?;
+        let now = now
+            .iter()
+            .find(|context| context.account == signer.account)?;
+        if let Some(why) = now.cannot_sign {
+            return Some(why.error(scheme));
+        }
+        if now.scheme != scheme {
+            return Some(moved(scheme, Some(now.scheme)));
+        }
+        let built = before
+            .iter()
+            .find(|context| context.account == signer.account)
+            .and_then(|context| context.key.as_deref());
+        let other = matches!((built, now.key.as_deref()), (Some(built), Some(now)) if built != now);
+        (!scheme.is_stateful() && other).then(|| moved(scheme, Some(scheme)))
+    })
+}
+
+/// [`moved_signer`] of `tx` as the node has its accounts now, before it is
+/// sent. A node that cannot answer refuses nothing: sending it asks again.
+pub async fn refuse_moved_signers(
+    rpc: &dyn SolanaRpc,
+    tx: &DecodedTx,
+    before: &[VectorContext],
+) -> Result<(), String> {
+    if vector_accounts(tx).is_empty() {
+        return Ok(());
+    }
+    let Ok(now) = read_context(rpc, tx, before).await else {
+        return Ok(());
+    };
+    moved_signer(tx, before, &now).map_or(Ok(()), |moved| Err(moved.to_string()))
 }
 
 /// The Vector account at `address`, when it is a complete account of our
@@ -76,17 +191,21 @@ pub async fn read_account(
     Ok(VectorAccount::parse(&PROGRAM_ID, &raw).ok())
 }
 
-/// [`read_account`] for each of `addresses`, in the order asked, in one
-/// request per hundred.
-pub async fn read_accounts(
+/// What is at the address of each Vector wallet of `wallets`, given as the
+/// account's address, its scheme and the key it was made from (for XMSS,
+/// the first key), in the order asked: [`WalletAccount::read`] of what the
+/// node has there, in one request per hundred.
+pub async fn read_wallet_accounts(
     rpc: &dyn SolanaRpc,
-    addresses: &[Pubkey],
-) -> Result<Vec<Option<VectorAccount>>, RpcError> {
+    wallets: &[(Pubkey, SchemeId, Vec<u8>)],
+) -> Result<Vec<WalletAccount>, RpcError> {
+    let addresses: Vec<Pubkey> = wallets.iter().map(|(address, ..)| *address).collect();
     Ok(rpc
-        .get_accounts(addresses)
+        .get_accounts(&addresses)
         .await?
         .into_iter()
-        .map(|raw| raw.and_then(|raw| VectorAccount::parse(&PROGRAM_ID, &raw).ok()))
+        .zip(wallets)
+        .map(|(raw, (_, scheme, key))| WalletAccount::read(&PROGRAM_ID, raw.as_ref(), *scheme, key))
         .collect())
 }
 
@@ -96,10 +215,6 @@ pub async fn read_accounts(
 pub struct InitializeCost {
     /// Rent for the complete account, which stays in it.
     pub rent: u64,
-    /// Rent for the scratch account an ML-DSA-44 key is prepared in: held
-    /// while the transaction runs, and returned to the payer when it closes
-    /// the scratch account at its end. `None` for a scheme without one.
-    pub scratch_deposit: Option<u64>,
 }
 
 /// What [`initialize`] for `scheme` costs its payer.
@@ -108,37 +223,60 @@ pub async fn initialize_cost(
     scheme: SchemeId,
 ) -> Result<InitializeCost, RpcError> {
     let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
-    let scratch_deposit = if scheme.needs_scratch() {
-        Some(scratch_rent(rpc).await?)
-    } else {
-        None
-    };
-    Ok(InitializeCost {
-        rent,
-        scratch_deposit,
-    })
+    Ok(InitializeCost { rent })
 }
 
-/// Rent for the scratch account of an ML-DSA-44 `Initialize`.
-async fn scratch_rent(rpc: &dyn SolanaRpc) -> Result<u64, RpcError> {
-    rpc.get_rent_exemption(MLDSA44_SCRATCH_LEN).await
+/// Where the account of a Vector wallet stands, for creating it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InitializeState {
+    /// The program has no account there: [`initialize`] creates it. SOL
+    /// someone sent to the address first stays in it, and the payer funds
+    /// only what the rent still lacks.
+    Absent,
+    /// The program began to create it for this key and scheme and not every
+    /// `Initialize` landed: [`initialize`] finishes it.
+    Unfinished,
+    /// It is a complete account of this wallet: nothing to create.
+    Created,
+    /// Something else is there, and [`initialize`] would fail on it or do
+    /// someone else's work: an account moved to another scheme or key,
+    /// finished or not, or one another program owns. Why, in words for the
+    /// person.
+    Unusable(String),
+}
+
+/// Where the account of the Vector wallet of `key` under `scheme` stands on
+/// the node.
+pub async fn initialize_state(
+    rpc: &dyn SolanaRpc,
+    scheme: SchemeId,
+    key: &[u8],
+) -> Result<InitializeState, FlowError> {
+    let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
+    let raw = rpc.get_account(&account).await?;
+    Ok(
+        match WalletAccount::read(&PROGRAM_ID, raw.as_ref(), scheme, key) {
+            WalletAccount::Absent => InitializeState::Absent,
+            WalletAccount::Unfinished => InitializeState::Unfinished,
+            WalletAccount::Ready(_) => InitializeState::Created,
+            WalletAccount::Moved { now } => {
+                InitializeState::Unusable(moved(scheme, now).to_string())
+            }
+            WalletAccount::Unusable(error) => InitializeState::Unusable(error.to_string()),
+        },
+    )
 }
 
 /// The transaction that creates the Vector account of `key` under `scheme`,
-/// paid by `payer`. The address is derived here so the caller can check it
-/// matches the wallet.
+/// paid by `payer`, or finishes one whose `Initialize`s did not all land.
+/// The address is derived here so the caller can check it matches the
+/// wallet.
 ///
-/// An ML-DSA-44 account is made in one transaction of six instructions
-/// that a fresh scratch account signs along with `payer`: the verifier
-/// expands the key into it, three `Initialize`s copy it into the account,
-/// and the scratch account is closed back to `payer`. Its keypair is made
-/// here, signs the transaction, and is dropped before this returns, so the
-/// transaction comes back with the scratch signature in it and only the fee
-/// payer's to add. Its message does not change on the Sign screen until it
-/// has to move to another blockhash: then the scratch account, which the
-/// chain has never seen, is taken for a one-time key, and a key made on the
-/// device takes its place and signs (`refresh_blockhash` in the app). No
-/// other fee payer can be swapped in, since `CreateAccount` names the payer.
+/// Only `payer` signs. An ML-DSA-44 account is one transaction of three
+/// `Initialize`s: the verifier expands the key as the program asks, and it
+/// takes about 1.1M CU. Every scheme Airlock offers is one transaction; a
+/// scheme of several ([`SchemeId::initialize_transactions`]) is refused
+/// here until the app can send them in turn.
 pub async fn initialize(
     rpc: &dyn SolanaRpc,
     payer: Pubkey,
@@ -146,34 +284,22 @@ pub async fn initialize(
     key: &[u8],
 ) -> Result<Prepared, FlowError> {
     let account = address(&PROGRAM_ID, scheme, key).map_err(FlowError::refused)?;
-    let scratch = scheme.needs_scratch().then(KeypairSigner::new_random);
-    let (instructions, budget) = match &scratch {
-        None => (
-            build_initialize(&payer, scheme, key).map_err(FlowError::refused)?,
-            ComputeBudgetSpec::default(),
-        ),
-        Some(scratch) => {
-            let lamports = scratch_rent(rpc).await?;
-            let instructions = build_initialize_mldsa44(&payer, &scratch.pubkey(), lamports, key)
-                .map_err(FlowError::refused)?;
-            // Expanding the key and copying it three times takes about 1.1M CU.
-            let budget = ComputeBudgetSpec {
-                cu_limit: Some(MLDSA44_INITIALIZE_CU),
-                ..ComputeBudgetSpec::default()
-            };
-            (instructions, budget)
-        }
+    let [instructions]: [Vec<_>; 1] = build_initialize(&payer, scheme, key)
+        .map_err(FlowError::refused)?
+        .try_into()
+        .map_err(|_| {
+            FlowError::refused(format!(
+                "a {} account takes several transactions to create, which this app cannot send yet",
+                scheme.label()
+            ))
+        })?;
+    let budget = ComputeBudgetSpec {
+        cu_limit: scheme.initialize_cu(),
+        ..ComputeBudgetSpec::default()
     };
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
     let compiled = compile_v1_budget(payer, instructions, None, Some(blockhash), budget)
         .map_err(FlowError::refused)?;
-    let wire = match &scratch {
-        None => compiled.wire,
-        Some(scratch) => {
-            apply_local_signatures(&compiled.wire, &[scratch]).map_err(FlowError::refused)?
-        }
-    };
-    drop(scratch);
     let wallet = system_pda(&account);
     let note = wallet_core::Phrase::default()
         .t("This creates the Vector account ")
@@ -181,12 +307,11 @@ pub async fn initialize(
         .t(", which keeps the key and nonce of the wallet at ")
         .a(wallet)
         .t(". The fee payer pays its rent. What the wallet already holds stays where it is.");
-    Ok(Prepared { wire, note })
+    Ok(Prepared {
+        wire: compiled.wire,
+        note,
+    })
 }
-
-/// Compute units the transaction that creates an ML-DSA-44 account asks
-/// for: it uses about 1.1M.
-pub const MLDSA44_INITIALIZE_CU: u32 = 1_400_000;
 
 /// The transaction that moves the Vector account made from `key` under
 /// `scheme` to the key `rotation` names, paid by `payer`. The device that
@@ -208,6 +333,7 @@ pub async fn rotate(
     let held = read_account(rpc, &account)
         .await?
         .ok_or_else(|| FlowError::refused("this account is not initialized on this cluster"))?;
+    held.check_for(scheme, key).map_err(FlowError::refused)?;
     if held.holds(&rotation.next_key) {
         return Err(FlowError::refused(
             "the account already holds this key: the rotation has landed",
@@ -264,10 +390,21 @@ pub enum CloseAccount {
     /// The node has no account there: it was never created on this
     /// cluster, or it is closed.
     Missing,
-    /// Something is there that is not a complete Vector account of the
-    /// wallet's scheme: an ML-DSA-44 account whose key is not all written,
-    /// or an account another program owns.
+    /// The program began to create the account for this wallet and not
+    /// every `Initialize` landed. Initialize finishes it, and then it can be
+    /// closed.
     Unfinished,
+    /// Something is there that is not this wallet's account and never will
+    /// be: an account another program owns, or of another key.
+    Other,
+    /// The program's `Migrate` moved the account, finished or not, to a key
+    /// this wallet does not hold: of the scheme `now` (`None`: one this
+    /// build does not know), which may be the wallet's own scheme.
+    Migrated {
+        /// The wallet's scheme.
+        was: SchemeId,
+        now: Option<SchemeId>,
+    },
     /// Created in the slot the cluster is at. The program refuses to close
     /// it until a later one.
     CreatedNow { slot: u64 },
@@ -326,8 +463,24 @@ impl CloseReady {
             }
             CloseAccount::Unfinished => {
                 return Some(format!(
-                    "{} is not a complete Vector account of this wallet, so it cannot be closed.",
+                    "The Vector account {} is still being created: not every Initialize of it has landed. Initialize it in this wallet's settings, which finishes it, and then it can be closed.",
                     self.account
+                ))
+            }
+            CloseAccount::Other => {
+                return Some(format!(
+                    "{} is not a Vector account of this wallet, so it cannot be closed.",
+                    self.account
+                ))
+            }
+            CloseAccount::Migrated { was, now } => {
+                return Some(format!(
+                    "The Vector account {} was moved to {}, which this wallet does not hold, so it cannot close it.",
+                    self.account,
+                    match now {
+                        Some(now) => now.key_after(was),
+                        None => "a key of a scheme this build does not know".to_string(),
+                    }
                 ))
             }
             CloseAccount::CreatedNow { .. } => Some(
@@ -459,8 +612,14 @@ struct ReadForClose {
 async fn read_for_close(
     rpc: &dyn SolanaRpc,
     route: &SigningRoute,
+    key: &[u8],
 ) -> Result<ReadForClose, FlowError> {
     let (scheme, account) = vector_of(route)?;
+    if address(&PROGRAM_ID, scheme, key).ok() != Some(account) {
+        return Err(FlowError::refused(
+            "That key is not the one this Vector wallet was made from.",
+        ));
+    }
     let read = rpc.get_accounts(&[account, CLOCK_SYSVAR]).await?;
     let mut read = read.into_iter();
     let (raw, clock) = (read.next().flatten(), read.next().flatten());
@@ -475,15 +634,24 @@ async fn read_for_close(
         });
     let (slot, unix_time) =
         clock.ok_or_else(|| FlowError::refused("The node did not say which slot it is at."))?;
-    let held = raw
-        .as_ref()
-        .and_then(|raw| VectorAccount::parse(&PROGRAM_ID, raw).ok())
-        .filter(|held| held.scheme == scheme);
-    let state = match (&raw, &held) {
-        (None, _) => CloseAccount::Missing,
-        (Some(_), None) => CloseAccount::Unfinished,
-        (Some(_), Some(held)) if held.created >= slot => CloseAccount::CreatedNow { slot },
-        (Some(raw), Some(_)) => CloseAccount::Open { rent: raw.lamports },
+    // The address is the program's PDA of the seed the wallet's key makes,
+    // so an account there that holds another verifier or key is this one,
+    // moved. SOL sent to the address before the account was created is no
+    // account to close.
+    let (state, held) = match WalletAccount::read(&PROGRAM_ID, raw.as_ref(), scheme, key) {
+        WalletAccount::Absent => (CloseAccount::Missing, None),
+        WalletAccount::Unfinished => (CloseAccount::Unfinished, None),
+        WalletAccount::Moved { now } => (CloseAccount::Migrated { was: scheme, now }, None),
+        WalletAccount::Unusable(_) => (CloseAccount::Other, None),
+        WalletAccount::Ready(held) if held.created >= slot => {
+            (CloseAccount::CreatedNow { slot }, Some(held))
+        }
+        WalletAccount::Ready(held) => (
+            CloseAccount::Open {
+                rent: raw.as_ref().map_or(0, |raw| raw.lamports),
+            },
+            Some(held),
+        ),
     };
     // What Migrate reads of the wallet, with itself as the destination: no
     // token account of it is needed, only what the wallet holds.
@@ -502,13 +670,15 @@ async fn read_for_close(
     Ok(ReadForClose { ready, held, slot })
 }
 
-/// What still has to happen before the Vector wallet of `route` can be
-/// closed, as the chain says now. Nothing is built.
+/// What still has to happen before the Vector wallet of `route`, made from
+/// `key` (for XMSS, its first key), can be closed, as the chain says now.
+/// Nothing is built.
 pub async fn close_ready(
     rpc: &dyn SolanaRpc,
     route: &SigningRoute,
+    key: &[u8],
 ) -> Result<CloseReady, FlowError> {
-    Ok(read_for_close(rpc, route).await?.ready)
+    Ok(read_for_close(rpc, route, key).await?.ready)
 }
 
 /// The transaction that closes the Vector account of the wallet of `route`
@@ -538,20 +708,17 @@ pub async fn close(
             "The rent cannot go to the wallet's own address or to its account: both are gone or stuck once the account is closed. Choose another address to receive it.",
         ));
     }
-    let read = read_for_close(rpc, route).await?;
+    let read = read_for_close(rpc, route, &keys.key).await?;
     if let Some(why) = read.ready.refusal() {
         return Err(FlowError::Refused(why));
     }
+    // Read for this wallet's key: complete, of its scheme, and holding the
+    // key when the scheme's never changes.
     let (Some(held), CloseAccount::Open { rent }) = (read.held, read.ready.state) else {
         return Err(FlowError::refused(
             "This account cannot be closed now. Read it again.",
         ));
     };
-    if !held.created_with(&keys.key) {
-        return Err(FlowError::refused(
-            "The account on chain was not created with this wallet's key.",
-        ));
-    }
     let next_key = close_next_key(scheme, &held, keys)?;
     let wrap = VectorWrap {
         account,
@@ -646,37 +813,259 @@ mod tests {
     }
 
     #[test]
-    fn an_mldsa_account_comes_signed_by_its_scratch_account_with_the_payers_left() {
+    fn an_mldsa_account_is_three_initializes_signed_by_the_payer_alone() {
         let rpc = FakeRpc::default();
         let payer = pk(2);
         let (key, _) = wallet_core::vector::new_mldsa44_authority();
         let made = pollster::block_on(initialize(&rpc, payer, SchemeId::MlDsa44, &key)).unwrap();
         let tx = decode_v1_transaction(&made.wire).unwrap();
         assert_eq!(tx.fee_payer(), Some(payer));
-        assert_eq!(tx.signers.len(), 2);
+        assert_eq!(tx.signers.len(), 1);
         assert!(!tx.signers[0].filled);
-        assert!(tx.signers[1].valid);
-        assert_eq!(tx.instructions.len(), 6);
-        assert_eq!(tx.budget.compute_unit_limit, Some(MLDSA44_INITIALIZE_CU));
-        // A fresh scratch account each time.
-        let again = pollster::block_on(initialize(&rpc, payer, SchemeId::MlDsa44, &key)).unwrap();
-        let other = decode_v1_transaction(&again.wire).unwrap();
-        assert_ne!(other.signers[1].pubkey, tx.signers[1].pubkey);
+        assert_eq!(tx.instructions.len(), 3);
+        assert!(tx.instructions.iter().all(|ix| ix.program_id == PROGRAM_ID));
+        assert_eq!(tx.budget.compute_unit_limit, Some(1_400_000));
+        // The others are one `Initialize`, under the limit any transaction
+        // gets.
+        for scheme in [SchemeId::Ed25519, SchemeId::Falcon512, SchemeId::Xmss] {
+            let (key, _) = wallet_core::vector::new_held_key(scheme);
+            let made = pollster::block_on(initialize(&rpc, payer, scheme, &key)).unwrap();
+            let tx = decode_v1_transaction(&made.wire).unwrap();
+            assert_eq!(tx.signers.len(), 1, "{scheme:?}");
+            assert_eq!(tx.instructions.len(), 1, "{scheme:?}");
+            assert_eq!(tx.budget.compute_unit_limit, Some(200_000), "{scheme:?}");
+        }
     }
 
     #[test]
-    fn only_an_mldsa_account_holds_a_scratch_deposit_besides_its_rent() {
+    fn creating_an_account_costs_its_rent_alone() {
         let rpc = FakeRpc::default();
-        let rent = 2_282_880;
         for scheme in SchemeId::ALL {
             let cost = pollster::block_on(initialize_cost(&rpc, scheme)).unwrap();
-            assert_eq!(cost.rent, rent);
-            assert_eq!(
-                cost.scratch_deposit,
-                scheme.needs_scratch().then_some(rent),
-                "{scheme:?}"
+            assert_eq!(cost, InitializeCost { rent: 2_282_880 }, "{scheme:?}");
+        }
+    }
+
+    #[test]
+    fn an_account_is_created_finished_or_refused_as_the_chain_has_it() {
+        let key = KeypairSigner::new_random().pubkey().to_bytes().to_vec();
+        let account = address(&PROGRAM_ID, SchemeId::Ed25519, &key).unwrap();
+        let state = |raw: Option<RawAccount>| {
+            let rpc = match raw {
+                Some(raw) => FakeRpc::default().with_account(account, raw),
+                None => FakeRpc::default(),
+            };
+            pollster::block_on(initialize_state(&rpc, SchemeId::Ed25519, &key)).unwrap()
+        };
+        assert_eq!(state(None), InitializeState::Absent);
+        assert_eq!(
+            state(Some(ed25519_account(&key, 3, 900))),
+            InitializeState::Created
+        );
+        // Its first `Initialize` landed and its nonce is not written yet.
+        let mut unfinished = ed25519_account(&key, 3, 900);
+        unfinished.data[..32].fill(0);
+        assert_eq!(state(Some(unfinished.clone())), InitializeState::Unfinished);
+        // SOL sent to the address before the account exists: the System
+        // program's, with no data. The program creates the account all the
+        // same, funding only what the rent lacks.
+        let funded = RawAccount {
+            lamports: 5_000_000,
+            data: Vec::new(),
+            owner: wallet_core::SYSTEM_PROGRAM_ID,
+            executable: false,
+            rent_epoch: 0,
+        };
+        assert_eq!(state(Some(funded.clone())), InitializeState::Absent);
+        // Another key's, another program's, or the System program's with
+        // data.
+        let other = ed25519_account(&[9; 32], 3, 900);
+        let mut owner = ed25519_account(&key, 3, 900);
+        owner.owner = pk(5);
+        let mut with_data = funded;
+        with_data.data = vec![1; 8];
+        for raw in [other, owner, with_data] {
+            assert!(matches!(state(Some(raw)), InitializeState::Unusable(_)));
+        }
+        // Moved by `Migrate`, finished or not: to another verifier, or to
+        // another Ed25519 key, which an Ed25519 account takes only so.
+        // Finishing it would finish that move.
+        let mut verifier = unfinished.clone();
+        verifier.data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+        let mut moving = unfinished;
+        moving.data[112..144].copy_from_slice(&[9; 32]);
+        let mut moved_key = ed25519_account(&key, 3, 900);
+        moved_key.data[112..144].copy_from_slice(&[9; 32]);
+        for (raw, words) in [
+            (verifier, "now uses another scheme, XMSS"),
+            (moving, "moved to another Ed25519 key"),
+            (moved_key, "moved to another Ed25519 key"),
+        ] {
+            assert!(
+                matches!(state(Some(raw)), InitializeState::Unusable(ref why) if why.contains(words)),
+                "{words}"
             );
         }
+    }
+
+    #[test]
+    fn an_account_moved_to_another_scheme_is_neither_rotated_nor_closed() {
+        let closing = closing();
+        let mut moved = ed25519_account(&closing.key, 3, 900);
+        moved.data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+        moved.data.resize(SchemeId::Xmss.account_len(), 0);
+        let rpc = node(&closing, None).with_account(closing.account, moved);
+        let ready = pollster::block_on(close_ready(&rpc, &closing.route, &closing.key)).unwrap();
+        assert_eq!(
+            ready.state,
+            CloseAccount::Migrated {
+                was: SchemeId::Ed25519,
+                now: Some(SchemeId::Xmss)
+            }
+        );
+        assert!(ready.refusal().unwrap().contains("moved to an XMSS key"));
+        assert!(matches!(
+            pollster::block_on(initialize_state(&rpc, SchemeId::Ed25519, &closing.key)).unwrap(),
+            InitializeState::Unusable(why) if why.contains("now uses another scheme")
+        ));
+    }
+
+    /// An Ed25519 account moved to another Ed25519 key holds a key this
+    /// wallet does not: no close is built, which could not land, and the
+    /// wallet is told so.
+    #[test]
+    fn an_account_moved_to_another_key_of_its_scheme_is_not_closed() {
+        let closing = closing();
+        let mut moved = ed25519_account(&closing.key, 3, 900);
+        moved.data[112..144].copy_from_slice(&[9; 32]);
+        let rpc = node(&closing, None).with_account(closing.account, moved);
+        let ready = pollster::block_on(close_ready(&rpc, &closing.route, &closing.key)).unwrap();
+        assert_eq!(
+            ready.state,
+            CloseAccount::Migrated {
+                was: SchemeId::Ed25519,
+                now: Some(SchemeId::Ed25519)
+            }
+        );
+        assert!(ready
+            .refusal()
+            .unwrap()
+            .contains("moved to another Ed25519 key"));
+        let keys = CloseKeys {
+            key: closing.key.clone(),
+            next_key: None,
+            own_floor: None,
+        };
+        let refused = pollster::block_on(close(&rpc, &closing.route, &keys, pk(4))).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("was moved to another Ed25519 key"),
+            "{refused}"
+        );
+        assert!(matches!(
+            pollster::block_on(initialize_state(&rpc, SchemeId::Ed25519, &closing.key)).unwrap(),
+            InitializeState::Unusable(why) if why.contains("moved to another Ed25519 key")
+        ));
+    }
+
+    /// A transfer out of the wallet of the Ed25519 `key`, wrapped for its
+    /// account at nonce `[4; 32]`, as `ed25519_account` holds it.
+    fn wrapped_for(key: &[u8]) -> DecodedTx {
+        let account = address(&PROGRAM_ID, SchemeId::Ed25519, key).unwrap();
+        let site = crate::testing::transfer(system_pda(&account), pk(5));
+        let wire = wallet_core::relay::wrap_for_vector(
+            &site,
+            &[wallet_core::relay::VectorWrap {
+                account,
+                scheme: SchemeId::Ed25519,
+                key: key.to_vec(),
+                nonce: [4; 32],
+                next_key: None,
+            }],
+            pk(2),
+            solana_hash::Hash::default(),
+            100,
+        )
+        .unwrap();
+        decode_v1_transaction(&wire).unwrap()
+    }
+
+    /// What the chain takes no signature for is read so from the account
+    /// alone, with no key from the build: what a device that sends has after
+    /// scanning back a transaction an offline device signed. Moved to
+    /// another key of the scheme (the key held does not give the seed), to
+    /// a verifier this build does not know, or still being created; the
+    /// wallet's own account, finished, is not refused.
+    #[test]
+    fn what_the_chain_takes_no_signature_for_is_read_from_the_account_alone() {
+        let key = KeypairSigner::new_random().pubkey().to_bytes().to_vec();
+        let account = address(&PROGRAM_ID, SchemeId::Ed25519, &key).unwrap();
+        let tx = wrapped_for(&key);
+        let read = |raw: RawAccount, before: &[VectorContext]| {
+            let rpc = FakeRpc::default().with_account(account, raw);
+            let now = pollster::block_on(read_context(&rpc, &tx, before)).unwrap();
+            let refused = pollster::block_on(refuse_moved_signers(&rpc, &tx, before));
+            (now, refused)
+        };
+        let note = [VectorContext {
+            account,
+            scheme: SchemeId::Ed25519,
+            nonce: Some([4; 32]),
+            key: None,
+            leaf_floor: 0,
+            cannot_sign: None,
+        }];
+
+        let (now, refused) = read(ed25519_account(&key, 3, 900), &[]);
+        assert_eq!(now[0].cannot_sign, None);
+        assert_eq!(now[0].nonce, Some([4; 32]));
+        assert_eq!(refused, Ok(()));
+
+        let mut moved = ed25519_account(&key, 3, 900);
+        moved.data[112..144].copy_from_slice(&[9; 32]);
+        for before in [&[][..], &note[..]] {
+            let (now, refused) = read(moved.clone(), before);
+            assert_eq!(
+                now[0].cannot_sign,
+                Some(CannotSign::Moved {
+                    now: Some(SchemeId::Ed25519)
+                })
+            );
+            // Finished: its nonce is the chain's, for the other signers.
+            assert_eq!(now[0].nonce, Some([4; 32]));
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|why| why.contains("moved to another Ed25519 key")),
+                "{refused:?}"
+            );
+        }
+
+        let mut unknown = ed25519_account(&key, 3, 900);
+        unknown.data[64..96].copy_from_slice(pk(8).as_ref());
+        for before in [&[][..], &note[..]] {
+            let (now, refused) = read(unknown.clone(), before);
+            assert_eq!(now[0].cannot_sign, Some(CannotSign::Moved { now: None }));
+            assert_eq!(now[0].scheme, SchemeId::Ed25519);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|why| why.contains("one this build does not know")),
+                "{refused:?}"
+            );
+        }
+
+        let mut creating = ed25519_account(&key, 3, 900);
+        creating.data[..32].copy_from_slice(&[0; 32]);
+        let (now, refused) = read(creating, &note);
+        assert_eq!(now[0].cannot_sign, Some(CannotSign::Unfinished));
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|why| why.contains("still being created")),
+            "{refused:?}"
+        );
     }
 
     #[test]
@@ -776,7 +1165,7 @@ mod tests {
     fn an_emptied_wallet_is_ready_and_its_close_signs_as_the_account_for_the_payer() {
         let closing = closing();
         let rpc = node(&closing, Some(3));
-        let ready = pollster::block_on(close_ready(&rpc, &closing.route)).unwrap();
+        let ready = pollster::block_on(close_ready(&rpc, &closing.route, &closing.key)).unwrap();
         assert_eq!(ready.state, CloseAccount::Open { rent: 900 });
         assert!(ready.is_empty());
         assert_eq!(ready.refusal(), None);
@@ -837,7 +1226,7 @@ mod tests {
                 vec![(stake, stake_account(owner, pk(40), 2))],
             )
             .with_program_accounts(owner, 8, vec![(nonce, nonce_account(owner).0)]);
-        let ready = pollster::block_on(close_ready(&rpc, &closing.route)).unwrap();
+        let ready = pollster::block_on(close_ready(&rpc, &closing.route, &closing.key)).unwrap();
         assert_eq!(ready.state, CloseAccount::Open { rent: 900 });
         assert_eq!(ready.lamports, 5_000);
         assert_eq!(ready.tokens.len(), 1);
@@ -859,13 +1248,17 @@ mod tests {
     #[test]
     fn an_account_not_there_or_made_in_this_slot_is_not_ready() {
         let closing = closing();
-        let missing =
-            pollster::block_on(close_ready(&node(&closing, None), &closing.route)).unwrap();
+        let missing = pollster::block_on(close_ready(
+            &node(&closing, None),
+            &closing.route,
+            &closing.key,
+        ))
+        .unwrap();
         assert_eq!(missing.state, CloseAccount::Missing);
         assert!(missing.refusal().unwrap().contains("not on this cluster"));
 
         let fresh = node(&closing, Some(10));
-        let ready = pollster::block_on(close_ready(&fresh, &closing.route)).unwrap();
+        let ready = pollster::block_on(close_ready(&fresh, &closing.route, &closing.key)).unwrap();
         assert_eq!(ready.state, CloseAccount::CreatedNow { slot: 10 });
         // Nothing is left at the address, and still it waits for the slot.
         assert!(ready.is_empty());
@@ -878,9 +1271,9 @@ mod tests {
     fn an_account_that_is_not_a_complete_vector_account_is_unfinished() {
         let closing = closing();
         let mut raw = ed25519_account(&closing.key, 3, 900);
-        raw.data[64..96].fill(0);
+        raw.data[..32].fill(0);
         let rpc = node(&closing, None).with_account(closing.account, raw);
-        let ready = pollster::block_on(close_ready(&rpc, &closing.route)).unwrap();
+        let ready = pollster::block_on(close_ready(&rpc, &closing.route, &closing.key)).unwrap();
         assert_eq!(ready.state, CloseAccount::Unfinished);
         assert!(ready.refusal().is_some());
     }
@@ -889,7 +1282,7 @@ mod tests {
     fn stake_accounts_that_cannot_be_listed_refuse_but_nonce_accounts_do_not() {
         let closing = closing();
         let rpc = node(&closing, Some(3)).failing_program_accounts(closing.route.address);
-        let ready = pollster::block_on(close_ready(&rpc, &closing.route)).unwrap();
+        let ready = pollster::block_on(close_ready(&rpc, &closing.route, &closing.key)).unwrap();
         assert!(ready.stakes_unread.is_some());
         assert!(ready.nonces_unread.is_some());
         assert!(!ready.is_empty());
@@ -920,7 +1313,7 @@ mod tests {
         let closing = closing();
         let rpc =
             FakeRpc::default().with_account(closing.account, ed25519_account(&closing.key, 3, 900));
-        let refused = pollster::block_on(close_ready(&rpc, &closing.route));
+        let refused = pollster::block_on(close_ready(&rpc, &closing.route, &closing.key));
         assert!(matches!(refused, Err(FlowError::Refused(words)) if words.contains("slot")));
     }
 
@@ -929,7 +1322,7 @@ mod tests {
         let fees = WalletRecord::from_keypair_seed("Fees", [7; 32]);
         let id = fees.id;
         let route = wallet_core::signing_route(&[fees], id).unwrap();
-        let refused = pollster::block_on(close_ready(&FakeRpc::default(), &route));
+        let refused = pollster::block_on(close_ready(&FakeRpc::default(), &route, &[1; 32]));
         assert!(
             matches!(refused, Err(FlowError::Refused(words)) if words.contains("not a Vector wallet"))
         );

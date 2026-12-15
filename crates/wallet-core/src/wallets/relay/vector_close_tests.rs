@@ -1,5 +1,5 @@
 //! The transaction that closes a Vector account: what it holds, byte for
-//! byte against the client crate's builders, what it refuses, and that the
+//! byte against the client crate's `prepare`, what it refuses, and that the
 //! signing path signs it with the account's key into a signature the
 //! verifier's own check accepts. That it lands is proven in `flow-tests`.
 
@@ -10,9 +10,9 @@ use crate::keys::signer::KeypairSigner;
 use crate::tx::builder::{compile_message, compile_v1};
 use crate::tx::decode::TxBudget;
 use crate::wallets::vector::{
-    address, advance_message, identity, new_held_key, parse_passthrough, read_advance, system_pda,
-    valid_until, verify, xmss_from_seed, PassthroughSigner, SchemeId, VectorError, VectorKey,
-    VectorSigner, AUTHORIZATION_SLOTS, NEVER_EXPIRES, PENDING_MESSAGE, PROGRAM_ID,
+    address, advance_message, new_held_key, parse_passthrough, read_advance, stored_identity,
+    system_pda, valid_until, verify, xmss_from_seed, PassthroughSigner, SchemeId, VectorError,
+    VectorKey, VectorSigner, AUTHORIZATION_SLOTS, NEVER_EXPIRES, PROGRAM_ID,
 };
 use solana_instruction::{AccountMeta, Instruction};
 
@@ -78,40 +78,57 @@ impl Holder {
             nonce: Some(NONCE),
             key: Some(self.key.clone()),
             leaf_floor: 0,
+            cannot_sign: None,
         }
     }
 }
 
 /// What the client crate builds for the same close, compiled the same way:
-/// the `Verify` and `Advance` of `vector_core::create_advance_instructions`
-/// and its `Passthrough` signing as the account around its `Close`.
-fn built_by_vector_core(holder: &Holder, receiver: &Pubkey, payer: &Pubkey) -> Vec<u8> {
-    let verifier = holder.scheme.verifier();
-    let identity = identity(holder.scheme, &holder.key).unwrap();
-    let zeros = vec![0; holder.scheme.signature_len()];
-    let next_key = holder.next_key.clone().unwrap_or_default();
-    let signer = vector_core::AdvanceSigner {
-        next_key: &next_key,
-        ..vector_core::AdvanceSigner::new(&verifier, &identity)
+/// `vector_signer::prepare` of the account's `Close`, which it runs as the
+/// account.
+fn built_by_vector_signer(holder: &Holder, receiver: &Pubkey, payer: &Pubkey) -> Vec<u8> {
+    let key = holder.key.as_slice();
+    let next = holder.next_key.clone().unwrap_or_default();
+    let mut signer = match holder.scheme {
+        SchemeId::Ed25519 => {
+            vector_ed25519::signer(key.try_into().unwrap(), |_| Err("not here".into()))
+        }
+        SchemeId::Falcon512 => {
+            vector_falcon512::signer(key.try_into().unwrap(), |_| Err("not here".into())).unwrap()
+        }
+        SchemeId::MlDsa44 => {
+            vector_mldsa44::signer(key.try_into().unwrap(), |_| Err("not here".into()))
+        }
+        SchemeId::Xmss => vector_xmss::signer(
+            key.try_into().unwrap(),
+            next.as_slice().try_into().unwrap(),
+            |_| Err("not here".into()),
+        ),
     };
     let expiry = valid_until(SLOT, [holder.scheme]);
-    let expiry = (expiry != NEVER_EXPIRES).then_some(expiry);
-    let close = vector_core::create_close_subinstruction(&verifier, &identity, receiver);
-    let passthrough = vector_core::create_passthrough_instruction(
-        &[vector_core::PassthroughSigner::vector(&verifier, &identity)],
+    let close = vector_signer::create_close_instruction(&holder.account, receiver);
+    let prepared = vector_signer::prepare(
+        &[signer.at(NONCE)],
+        payer,
         &[close],
+        &vector_signer::Options {
+            valid_until: (expiry != NEVER_EXPIRES).then_some(expiry),
+            ..vector_signer::Options::default()
+        },
+    )
+    .unwrap();
+    let message = prepared.message;
+    let instructions = prepared
+        .finish(&[vec![0; holder.scheme.signature_len()]])
+        .unwrap();
+    assert_eq!(
+        advance_message(&instructions, payer, &[NONCE]).unwrap(),
+        message
     );
-    let build = |message: &[u8; 32]| {
-        let mut instructions =
-            vector_core::create_advance_instructions(message, &[(signer, &zeros)], expiry);
-        instructions.push(passthrough.clone());
-        instructions
-    };
-    let message = advance_message(&build(&PENDING_MESSAGE), payer, &[NONCE]).unwrap();
     let limit = CLOSE_CU + holder.scheme.advance_cu() + PASSTHROUGH_CU;
     compile_message(
         payer,
-        &build(&message),
+        &instructions,
         blockhash(2),
         TxBudget::default().rebuilt_config(limit),
     )
@@ -129,7 +146,7 @@ fn a_close_is_what_the_client_crate_builds_signing_as_the_account() {
         let wire = wrap_close(&holder.wrap(), receiver, pk(1), blockhash(2), SLOT).unwrap();
         assert_eq!(
             wire,
-            built_by_vector_core(&holder, &receiver, &pk(1)),
+            built_by_vector_signer(&holder, &receiver, &pk(1)),
             "{scheme:?}"
         );
 
@@ -222,7 +239,7 @@ fn a_close_signed_here_verifies_with_the_accounts_key() {
         let signer = &read.signers[0];
         verify(
             scheme,
-            &identity(scheme, &holder.key).unwrap(),
+            &stored_identity(scheme, &holder.key).unwrap(),
             &message,
             signer.next_key.as_deref().unwrap_or_default(),
             &signer.signature,

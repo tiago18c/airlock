@@ -192,6 +192,7 @@ fn a_filled_advance_refuses_a_swap_to_a_payer_an_instruction_names() {
         nonce: Some([1; 32]),
         key: Some(key.pubkey().to_bytes().to_vec()),
         leaf_floor: 0,
+        cannot_sign: None,
     }];
     let keys = [VectorKey {
         leaf: None,

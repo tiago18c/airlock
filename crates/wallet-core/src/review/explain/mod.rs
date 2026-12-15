@@ -18,8 +18,8 @@ use crate::wallets::programmatic::{
 };
 use crate::wallets::squads::{ProposalCheck, StoredTransaction, SyncExecution};
 use crate::wallets::vector::{
-    advance_valid_until, parse_passthrough, read_advance, split_xmss, NEVER_EXPIRES,
-    PASSTHROUGH_DISCRIMINATOR, PROGRAM_ID,
+    advance_valid_until, parse_passthrough, read_advance, split_xmss, INITIALIZE_DISCRIMINATOR,
+    NEVER_EXPIRES, PASSTHROUGH_DISCRIMINATOR, PROGRAM_ID,
 };
 use codama_dynamic_client::{
     get_instruction_display, required_accounts_for_display, IntentBody, IntentSpan, ProgramClient,
@@ -214,10 +214,11 @@ pub fn explain_with_note(
     let programs = programs_of(store, tx, note);
     let mut clients = Clients::new();
     let changes = key_changes(tx);
-    let instructions = native
+    let mut instructions: Vec<ExplainedIx> = native
         .iter()
         .map(|instruction| explain_nested(store, &mut clients, instruction, note, &changes, 0))
         .collect();
+    number_initialize_steps(&mut instructions);
     ExplainedTx {
         programs,
         instructions,
@@ -443,10 +444,24 @@ fn explain_one(
         fields: display
             .fields
             .into_iter()
-            .map(|field| IdlField {
-                value: grouped_field(&field.value),
-                label: field.label,
-            })
+            // A byte string longer than `LONG_BYTES`, as its IDL type says
+            // (`bytes`, or an array of `u8`): whatever the IDL forgot to
+            // hide, a signature or a key thousands of digits long does not
+            // fill the list.
+            .map(
+                |field| match field.bytes.filter(|bytes| *bytes > LONG_BYTES) {
+                    Some(bytes) => IdlField {
+                        bytes: Some(bytes),
+                        value: field.value,
+                        label: field.label,
+                    },
+                    None => IdlField {
+                        value: grouped_field(&field.value),
+                        label: field.label,
+                        bytes: None,
+                    },
+                },
+            )
             .collect(),
         accounts_needed: required_accounts_for_display(client.root(), &parsed),
         accounts,
@@ -455,6 +470,43 @@ fn explain_one(
         say_never_expires(&mut explanation);
     }
     Some(explanation)
+}
+
+/// Several Vector `Initialize`s of one account in a transaction are the
+/// steps of one creation: an ML-DSA-44 account takes three, the first with
+/// the key and the others continuing it. Each says which step it is, after
+/// its IDL's words, so they do not read as three accounts.
+fn number_initialize_steps(instructions: &mut [ExplainedIx]) {
+    let vector_of = |ix: &ExplainedIx| {
+        (ix.program_id == PROGRAM_ID && ix.data.first() == Some(&INITIALIZE_DISCRIMINATOR))
+            .then(|| ix.accounts.get(1).copied())
+            .flatten()
+    };
+    let accounts: Vec<Option<Pubkey>> = instructions.iter().map(vector_of).collect();
+    for (at, ix) in instructions.iter_mut().enumerate() {
+        let Some(account) = accounts[at] else {
+            continue;
+        };
+        let steps = accounts.iter().filter(|it| **it == Some(account)).count();
+        if steps < 2 {
+            continue;
+        }
+        let step = accounts[..=at]
+            .iter()
+            .filter(|it| **it == Some(account))
+            .count();
+        let Some(idl) = ix.idl.as_mut() else {
+            continue;
+        };
+        let words = format!(" (step {step} of {steps})");
+        idl.intent.push_str(&words);
+        if let Some(sentence) = idl.interpolated_intent.as_mut() {
+            sentence.push_str(&words);
+        }
+        if let Some(spans) = idl.spans.as_mut() {
+            spans.push(IntentSpan::Text(words));
+        }
+    }
 }
 
 /// A Vector `Advance` whose `valid_until` is [`NEVER_EXPIRES`]: the one an

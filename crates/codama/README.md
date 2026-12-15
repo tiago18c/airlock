@@ -228,3 +228,5 @@ Display never changes signed bytes. Codecs walk the type tree and ignore display
 **`serde_json` errors are not `DynamicError` directly.** `ProgramClient::from_json` maps them through `codama_errors::CodamaError`, which `DynamicError` then wraps. `?` does not chain two `From` impls.
 
 **Do not re-run a blind rename of `PdaValue`.** An earlier edit turned `N::PdaValue` into `N::PdaValuePda`. The node enum variant is `PdaValue`; `PdaValuePda` and `PdaValueProgramId` are the inner program-id and PDA choices.
+
+**`DisplayField::bytes` is not in the TypeScript display.** A field whose type is `bytes`, or an array of plain `u8`, carries its length, so a reader can show a long one by it (Review and Sign does, past 64 bytes). It is set from the type, never from the text: a string of hex digits or an array of wider numbers has none.

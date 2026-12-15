@@ -33,8 +33,8 @@ use crate::keys::signer::WalletSigner;
 use crate::transport::protocol::{KeyRotation, RotationSignature, MAX_ROTATION_NONCES};
 use crate::wallets::record::{Authority, Protocol, WalletKind, WalletRecord};
 use crate::wallets::relay::{
-    refuse_handover, sign_authorizations_in, to_sign_now, xmss_leaf_named, AuthContext,
-    VectorContext,
+    refuse_handover, refuse_moved, sign_authorizations_in, to_sign_now, xmss_leaf_named,
+    AuthContext, VectorContext,
 };
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
@@ -957,7 +957,10 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
             return Err(LeafError::RestoredMustRotate(record.label.clone()));
         }
         // What signing would refuse is refused before anything is recorded,
-        // so no leaf is spent on it.
+        // so no leaf is spent on it: an account moved to another scheme
+        // too.
+        refuse_moved(key, &AuthContext { vector: known })
+            .map_err(|err| LeafError::Rotation(err.to_string()))?;
         refuse_handover(&to_sign.next_key, key, &AuthContext { vector: known })
             .map_err(|err| LeafError::Rotation(err.to_string()))?;
         // Only an XMSS `Verify` names the key that signs now, to keep it.

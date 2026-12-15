@@ -24,7 +24,7 @@ fn held_ed25519(key: &KeypairSigner) -> Authority {
 fn verifies(scheme: SchemeId, key: &[u8], message: &[u8; 32], next_key: &[u8], signature: &[u8]) {
     verify(
         scheme,
-        &identity(scheme, key).unwrap(),
+        &stored_identity(scheme, key).unwrap(),
         message,
         next_key,
         signature,
@@ -135,7 +135,7 @@ fn an_xmss_seed_stream_is_pinned_and_signs_a_leaf() {
     let same = xmss_next_key(&public, 0).unwrap();
     assert!(verify(
         SchemeId::Xmss,
-        &identity(SchemeId::Xmss, &public).unwrap(),
+        &stored_identity(SchemeId::Xmss, &public).unwrap(),
         &digest,
         &same,
         &signature

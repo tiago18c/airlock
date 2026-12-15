@@ -1,21 +1,27 @@
-//! The signing schemes, their sizes, the identity an account is made with,
-//! and its address.
+//! The signing schemes, their sizes, what an account is created with and
+//! what it stores, and its address.
 //!
 //! A scheme is a verifier program: the account names it in its header and
 //! in its address, and its `Verify` checks the account's signatures. A key
 //! is taken here as its holder has it (an Ed25519 key, Falcon-512's 897-byte
-//! wire key, ML-DSA-44's 1,312-byte key, an XMSS key of 41 bytes). What the account stores is its *identity*, which this module
-//! derives from the key:
+//! wire key, ML-DSA-44's 1,312-byte key, an XMSS key of 41 bytes). From it
+//! this module derives two things:
 //!
-//! | Scheme     | Key   | Identity                                   |
-//! |------------|-------|--------------------------------------------|
-//! | Ed25519    | 32    | the key                                    |
-//! | Falcon-512 | 897   | 1,024: the key prepared (its NTT done)     |
-//! | ML-DSA-44  | 1,312 | 20,544: the key expanded                   |
-//! | XMSS       | 41    | 45: the key, then the lowest leaf that may sign (u32 LE) |
+//! - its *initial key* ([`initial_key`]): what `Initialize` is given, and
+//!   what the account's seed and address are made from;
+//! - its *identity* ([`stored_identity`]): what a complete account stores
+//!   after its header, and what its verifier reads. `Initialize` writes the
+//!   initial key, then appends whatever the verifier's `Expand` returns.
 //!
-//! The address is made from the identity the account is created with, so
-//! for XMSS from the first key, at leaf 0, for good.
+//! | Scheme     | Key   | Initial key                      | Identity                                |
+//! |------------|-------|----------------------------------|-----------------------------------------|
+//! | Ed25519    | 32    | the key                          | the same                                |
+//! | Falcon-512 | 897   | 1,024: the key prepared (its NTT done) | the same                          |
+//! | ML-DSA-44  | 1,312 | the key                          | 21,856: the key, then 20,544 of it expanded |
+//! | XMSS       | 41    | 45: the key at leaf 0            | 45: the key, then the lowest leaf that may sign (u32 LE) |
+//!
+//! The address is made from the initial key, so for XMSS from the first key,
+//! at leaf 0, for good.
 
 use super::VectorError;
 use serde::{Deserialize, Serialize};
@@ -27,7 +33,7 @@ pub const VECTOR_SEED: &[u8] = b"vector";
 
 /// Bytes of the header every Vector account starts with. Its identity
 /// follows it.
-pub const HEADER_LEN: usize = 112;
+pub const HEADER_LEN: usize = vector_interface::IDENTITY;
 
 /// Where the header keeps the verifier: after the nonce and the seed.
 pub(super) const VERIFIER_OFFSET: usize = 64;
@@ -35,11 +41,13 @@ pub(super) const VERIFIER_OFFSET: usize = 64;
 pub(super) const CREATED_OFFSET: usize = 96;
 /// Where the header keeps the account's bump, then its system PDA's.
 pub(super) const BUMP_OFFSET: usize = 104;
+/// Where the header keeps the length of the key the account was given (u16
+/// LE): zero in an account made before the program kept it.
+pub(super) const KEY_LEN_OFFSET: usize = vector_interface::KEY_LEN;
 
-/// Bytes of the scratch account an ML-DSA-44 account is created through:
-/// its prepared key. It holds rent for these bytes until the transaction
-/// that creates the account closes it.
-pub const MLDSA44_SCRATCH_LEN: usize = vector_core::MLDSA44_IDENTITY_LEN;
+/// The most bytes an account grows by in one instruction: what the runtime
+/// allows (`MAX_PERMITTED_DATA_INCREASE`).
+const GROWTH_PER_INSTRUCTION: usize = 10_240;
 
 /// The eight Ed25519 points of order dividing 8, in their canonical
 /// encodings. An account of one could never sign, or for a non-canonical
@@ -101,10 +109,10 @@ impl SchemeId {
     /// its header and its address, and the program of its `Verify`.
     pub const fn verifier(self) -> Pubkey {
         match self {
-            Self::Ed25519 => vector_core::ED25519,
-            Self::Falcon512 => vector_core::FALCON512,
-            Self::MlDsa44 => vector_core::MLDSA44,
-            Self::Xmss => vector_core::XMSS,
+            Self::Ed25519 => vector_ed25519::ID,
+            Self::Falcon512 => vector_falcon512::ID,
+            Self::MlDsa44 => vector_mldsa44::ID,
+            Self::Xmss => vector_xmss::ID,
         }
     }
 
@@ -124,24 +132,54 @@ impl SchemeId {
         }
     }
 
+    /// The article [`Self::label`] is said with: "an Ed25519 key", "a
+    /// Falcon-512 key".
+    pub const fn article(self) -> &'static str {
+        match self {
+            Self::Ed25519 | Self::MlDsa44 | Self::Xmss => "an",
+            Self::Falcon512 => "a",
+        }
+    }
+
+    /// A key of this scheme other than `was`'s, in words: "another Ed25519
+    /// key" when `was` is this scheme, "an ML-DSA-44 key" otherwise.
+    pub fn key_after(self, was: SchemeId) -> String {
+        if self == was {
+            format!("another {} key", self.label())
+        } else {
+            format!("{} {} key", self.article(), self.label())
+        }
+    }
+
     /// Bytes of a key as its holder has it: what a wallet record keeps,
     /// what a person pastes, and what [`address`] and the builders take.
     pub const fn key_len(self) -> usize {
         match self {
             Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
-            Self::Falcon512 => vector_core::FALCON512_PUBLIC_KEY_LEN,
-            Self::MlDsa44 => vector_core::MLDSA44_PUBLIC_KEY_LEN,
-            Self::Xmss => vector_core::XMSS_PUBLIC_KEY_LEN,
+            Self::Falcon512 => vector_falcon512::PUBLIC_KEY_LEN,
+            Self::MlDsa44 => vector_mldsa44::PUBLIC_KEY_LEN,
+            Self::Xmss => vector_xmss::PUBLIC_KEY_LEN,
         }
     }
 
-    /// Bytes of the identity: what an account of this scheme stores after
-    /// its header, and what its verifier reads.
+    /// Bytes of the initial key: what `Initialize` is given and the address
+    /// is made from ([`initial_key`]). The header keeps this length.
+    pub const fn initial_key_len(self) -> usize {
+        match self {
+            Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
+            Self::Falcon512 => vector_falcon512::IDENTITY_LEN,
+            Self::MlDsa44 => vector_mldsa44::PUBLIC_KEY_LEN,
+            Self::Xmss => vector_xmss::IDENTITY_LEN,
+        }
+    }
+
+    /// Bytes of the identity: what a complete account of this scheme stores
+    /// after its header, and what its verifier reads ([`stored_identity`]).
     pub const fn identity_len(self) -> usize {
         match self {
             Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
             Self::Falcon512 => vector_falcon512::IDENTITY_LEN,
-            Self::MlDsa44 => vector_core::MLDSA44_IDENTITY_LEN,
+            Self::MlDsa44 => vector_mldsa44::IDENTITY_LEN,
             Self::Xmss => vector_xmss::IDENTITY_LEN,
         }
     }
@@ -149,10 +187,10 @@ impl SchemeId {
     /// Bytes of one signature in a `Verify`.
     pub const fn signature_len(self) -> usize {
         match self {
-            Self::Ed25519 => 64,
+            Self::Ed25519 => vector_ed25519::SIGNATURE_LEN,
             Self::Falcon512 => vector_falcon512::SIGNATURE_LEN,
-            Self::MlDsa44 => 2420,
-            Self::Xmss => 1037,
+            Self::MlDsa44 => vector_mldsa44::SIGNATURE_LEN,
+            Self::Xmss => vector_xmss::SIGNATURE_LEN,
         }
     }
 
@@ -195,11 +233,53 @@ impl SchemeId {
         HEADER_LEN + self.identity_len()
     }
 
-    /// An account of this scheme is created through a scratch account that
-    /// signs the transaction ([`initialize_mldsa44`](super::initialize_mldsa44)):
-    /// its identity is too long for a transaction.
-    pub const fn needs_scratch(self) -> bool {
-        matches!(self, Self::MlDsa44)
+    /// How many `Initialize`s create an account of this scheme, the first
+    /// with the initial key and the rest without, as the program counts
+    /// them: each appends what the verifier's `Expand` returns, 1,024 bytes
+    /// a call, while the account can still grow by that much in the one
+    /// instruction (10,240 bytes). One for every scheme but ML-DSA-44,
+    /// whose identity grows by 20,544 bytes: three.
+    pub const fn initialize_count(self) -> usize {
+        let whole = self.account_len();
+        let mut len = HEADER_LEN + self.initial_key_len();
+        let mut limit = GROWTH_PER_INSTRUCTION;
+        let mut count = 1;
+        loop {
+            while len + vector_interface::EXPAND_LEN <= limit {
+                if len == whole {
+                    return count;
+                }
+                len = if len + vector_interface::EXPAND_LEN < whole {
+                    len + vector_interface::EXPAND_LEN
+                } else {
+                    whole
+                };
+            }
+            limit = len + GROWTH_PER_INSTRUCTION;
+            count += 1;
+        }
+    }
+
+    /// How the `Initialize`s of [`Self::initialize_count`] go into
+    /// transactions: how many in each, in order. All of them fit one for
+    /// every scheme today, ML-DSA-44's three included. A scheme whose
+    /// initial key or expansion does not fit one would list more, and every
+    /// one after the first carries no key, so anyone may send it.
+    pub const fn initialize_transactions(self) -> &'static [usize] {
+        match self {
+            Self::Ed25519 | Self::Falcon512 | Self::Xmss => &[1],
+            Self::MlDsa44 => &[3],
+        }
+    }
+
+    /// Compute units the transaction of [`Self::initialize_transactions`]
+    /// asks for, with margin. `None` for the default, which every scheme but
+    /// ML-DSA-44 fits: its three `Initialize`s expand the key, about 1.1M.
+    pub const fn initialize_cu(self) -> Option<u32> {
+        match self {
+            Self::MlDsa44 => Some(1_400_000),
+            Self::Ed25519 | Self::Falcon512 | Self::Xmss => None,
+        }
     }
 
     /// A key of this scheme signs a limited number of times, and a device
@@ -262,15 +342,22 @@ impl SchemeId {
         match self {
             Self::Ed25519 => {
                 let key: [u8; 32] = key.try_into().map_err(|_| self.wrong_key(key))?;
+                // Each point of small order with either sign: the list has
+                // both of a point whose x is not zero, and the other sign of
+                // one whose x is zero is negative zero, an encoding the
+                // verifier refuses.
+                let mut unsigned = key;
+                unsigned[31] &= 0x7f;
                 if !Pubkey::new_from_array(key).is_on_curve()
                     || ed25519_y_not_reduced(&key)
                     || ED25519_SMALL_ORDER.contains(&key)
+                    || ED25519_SMALL_ORDER.contains(&unsigned)
                 {
                     return Err(refused);
                 }
             }
             Self::Falcon512 => {
-                identity(self, key).map_err(|_| refused)?;
+                initial_key(self, key).map_err(|_| refused)?;
             }
             Self::MlDsa44 | Self::Xmss => {}
         }
@@ -320,27 +407,43 @@ impl SchemeId {
     }
 }
 
-/// The identity an account of `scheme` is created with for `key`, as its
-/// holder has it: the key itself for Ed25519, the prepared
-/// key for Falcon-512 and ML-DSA-44, and for XMSS the key at leaf 0.
+/// What the account of `key` under `scheme` is created with: what
+/// `Initialize` is given, and what its seed and address are made from. The
+/// key itself for Ed25519 and ML-DSA-44, the prepared key for Falcon-512,
+/// and for XMSS the key at leaf 0.
 ///
-/// ML-DSA-44's is 20 KB and takes a moment to expand. Falcon-512's fails
-/// for bytes that are no key.
-pub fn identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
+/// Falcon-512's fails for bytes that are no key.
+pub fn initial_key(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
     scheme.check_key(key)?;
     let wrong = || scheme.wrong_key(key);
     Ok(match scheme {
-        SchemeId::Ed25519 => key.to_vec(),
-        SchemeId::Falcon512 => {
-            vector_core::falcon512_identity(key.try_into().map_err(|_| wrong())?)
-                .map_err(|_| VectorError::KeyRefused {
-                    scheme: scheme.label(),
-                })?
-                .to_vec()
-        }
-        SchemeId::MlDsa44 => vector_core::mldsa44_identity(key.try_into().map_err(|_| wrong())?),
-        SchemeId::Xmss => vector_core::xmss_identity(key.try_into().map_err(|_| wrong())?).to_vec(),
+        SchemeId::Ed25519 | SchemeId::MlDsa44 => key.to_vec(),
+        SchemeId::Falcon512 => vector_falcon512::prepare(key.try_into().map_err(|_| wrong())?)
+            .map_err(|_| VectorError::KeyRefused {
+                scheme: scheme.label(),
+            })?
+            .to_vec(),
+        SchemeId::Xmss => vector_xmss::identity(key.try_into().map_err(|_| wrong())?, 0).to_vec(),
     })
+}
+
+/// What the account of `key` under `scheme` stores once `Initialize` has
+/// finished: its [`initial_key`], and what the verifier's `Expand` added to
+/// it. ML-DSA-44's adds the key prepared for verifying, 20,544 bytes, which
+/// takes a moment to compute; no other scheme adds anything. For XMSS this
+/// is the key at leaf 0, which every `Advance` moves on.
+pub fn stored_identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
+    let mut identity = initial_key(scheme, key)?;
+    if scheme == SchemeId::MlDsa44 {
+        let key: &[u8; vector_mldsa44::PUBLIC_KEY_LEN] =
+            key.try_into().map_err(|_| scheme.wrong_key(key))?;
+        // What the verifier's `Expand` returns, a polynomial at a time and
+        // then the key's hash, is this, in this order.
+        let prepared =
+            Box::new(solana_ml_dsa::ml_dsa_44::VerifyingKey::<false>::from_bytes(key).prepare());
+        identity.extend_from_slice(prepared.as_bytes());
+    }
+    Ok(identity)
 }
 
 /// What an XMSS account holds once a `Verify` naming it lands: `key`, and
@@ -348,9 +451,9 @@ pub fn identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
 /// leaf `n` that keeps the key names `n + 1`; one that moves to another key
 /// names that key at 0.
 pub fn xmss_next_key(key: &[u8], next_leaf: u32) -> Result<Vec<u8>, VectorError> {
-    let key: &[u8; vector_core::XMSS_PUBLIC_KEY_LEN] =
+    let key: &[u8; vector_xmss::PUBLIC_KEY_LEN] =
         key.try_into().map_err(|_| SchemeId::Xmss.wrong_key(key))?;
-    Ok(vector_core::xmss_next_key(key, next_leaf).to_vec())
+    Ok(vector_xmss::identity(key, next_leaf).to_vec())
 }
 
 /// An XMSS identity read back into its key and the lowest leaf that may
@@ -364,34 +467,39 @@ pub fn split_xmss(identity: &[u8]) -> Option<(&[u8], u32)> {
 }
 
 /// What names an account for life: the SHA-256 of its verifier and the
-/// identity it was created with. It is in the account's header and in its
-/// address.
-pub fn seed(scheme: SchemeId, identity: &[u8]) -> [u8; 32] {
-    vector_core::vector_seed(&scheme.verifier(), identity)
+/// key it was created with ([`initial_key`]). It is in the account's header
+/// and in its address, and stays when the account moves to another key.
+pub fn seed(scheme: SchemeId, initial_key: &[u8]) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(scheme.verifier())
+        .chain_update(initial_key)
+        .finalize()
+        .into()
 }
 
 /// The account of `key` under `scheme`, in the Vector program at `program`.
 /// `key` is as its holder has it. For XMSS that is the first
 /// key, also after the account has moved on to another.
 pub fn address(program: &Pubkey, scheme: SchemeId, key: &[u8]) -> Result<Pubkey, VectorError> {
-    address_of_identity(program, scheme, &identity(scheme, key)?)
+    address_of_initial_key(program, scheme, &initial_key(scheme, key)?)
 }
 
-/// The account created with `identity` under `scheme`, in the Vector
-/// program at `program`: [`address`] for one who has the identity already.
-pub fn address_of_identity(
+/// The account created with `initial_key` under `scheme`, in the Vector
+/// program at `program`: [`address`] for one who has the initial key
+/// already.
+pub fn address_of_initial_key(
     program: &Pubkey,
     scheme: SchemeId,
-    identity: &[u8],
+    initial_key: &[u8],
 ) -> Result<Pubkey, VectorError> {
-    if identity.len() != scheme.identity_len() {
+    if initial_key.len() != scheme.initial_key_len() {
         return Err(VectorError::KeyLength {
             scheme: scheme.label(),
-            expected: scheme.identity_len(),
-            found: identity.len(),
+            expected: scheme.initial_key_len(),
+            found: initial_key.len(),
         });
     }
-    Pubkey::try_find_program_address(&[VECTOR_SEED, &seed(scheme, identity)], program)
+    Pubkey::try_find_program_address(&[VECTOR_SEED, &seed(scheme, initial_key)], program)
         .map(|(address, _)| address)
         .ok_or(VectorError::NoAddress)
 }

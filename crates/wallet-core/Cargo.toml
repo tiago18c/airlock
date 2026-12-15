@@ -20,8 +20,8 @@ idl-pack.workspace = true
 # Vector ML-DSA-44 and Falcon-512 authorities (D3: falcon-rust, desktop/airgap).
 fips204 = { version = "0.4.6", default-features = false, features = ["ml-dsa-44", "default-rng"] }
 falcon-rust = "0.3.1"
-# Vector XMSS: the version vector-core uses; `sign` is host-only.
-solana-xmss = { version = "0.1.0", features = ["sign"] }
+# Vector XMSS: the version the XMSS verifier links; `sign` is host-only.
+solana-xmss = { version = "=0.1.0", features = ["sign"] }
 # Stream that expands the 32-byte XMSS seed into chain starts (see sign.rs).
 chacha20 = "0.9"
 rand.workspace = true
@@ -53,17 +53,26 @@ solana-instructions-sysvar = "3.0"
 thiserror.workspace = true
 # Templates on Build are TOML files. The version idl-pack and program-watch use.
 toml = "0.8"
-# The Vector program's client crate, from our fork, which compiles our program
-# ID in. Pinned by commit. See docs/vector-fork.md.
-vector-core = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
-# The verifier programs of the schemes the app signs with, as libraries: each
-# one's `verify` is what checks a signature off chain, the same code the
-# chain runs. Same repository and revision as vector-core.
-vector-verifier = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94" }
-vector-ed25519 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
-vector-falcon512 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
-vector-mldsa44 = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
-vector-xmss = { git = "https://github.com/tiago18c/vector", rev = "c196ab85e296180a0ad8463bbe049ccf5a4b8e94", features = ["no-entrypoint"] }
+# Vector, from our forks of the repositories upstream splits it into: the
+# core (vector-signer, the client of the program, and vector-interface, the
+# contract with a verifier) and one repository per scheme, whose SDK crate
+# names its verifier's address and lengths. Each is pinned by commit, the
+# commit devnet runs. See docs/vector-fork.md.
+vector-signer = { git = "https://github.com/tiago18c/vector", rev = "01b3bc812a6c7eb6981893fdf170a048140949e3" }
+vector-interface = { git = "https://github.com/tiago18c/vector", rev = "01b3bc812a6c7eb6981893fdf170a048140949e3" }
+vector-ed25519 = { git = "https://github.com/tiago18c/vector-ed25519", rev = "2f4d7c81a902008c68625f3797e07bcd88fd7a8f" }
+vector-falcon512 = { git = "https://github.com/tiago18c/vector-falcon512", rev = "fcf4dec00bf54bb2959f95533cdca57b57fe1e25" }
+vector-mldsa44 = { git = "https://github.com/tiago18c/vector-mldsa44", rev = "dd1b3d39eaf16ada09f0a081e9eea73b844a2e4d" }
+vector-xmss = { git = "https://github.com/tiago18c/vector-xmss", rev = "2f3fcf1c50a551b7b2a11795b4619411c2f93677" }
+# What each verifier program links to check a signature, at the version its
+# lockfile resolves: `wallets::vector::verify` puts the program's own few
+# rules around the same code. The program crates themselves cannot be linked
+# (each defines `entrypoint`). solana-xmss is above, solana-ml-dsa 0.2 comes
+# by the root `[patch.crates-io]`.
+brine-ed25519 = "=1.0.0"
+solana-falcon512 = "=0.2.1"
+solana-ml-dsa = "=0.2.0"
+solana-nostd-sha256 = "=0.2.0"
 # The error a verifier's `verify` returns, read for what it refused.
 solana-program-error = "3.0"
 wincode = { workspace = true, features = ["derive"] }

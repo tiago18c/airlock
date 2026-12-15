@@ -29,6 +29,22 @@ fn missing_signature(wires: &[(Vec<u8>, FlowId)]) -> Option<String> {
     })
 }
 
+/// Why `wires` would not land, as the node has their Vector accounts now: an
+/// account moved by `Migrate`, or still being created, since the request
+/// was signed (`refuse_moved_signers`). A node that cannot answer refuses
+/// nothing: sending asks it again.
+async fn moved_in(rpc: &dyn wallet_core::SolanaRpc, wires: &[(Vec<u8>, FlowId)]) -> Option<String> {
+    for (wire, _) in wires {
+        let Ok(tx) = wallet_core::decode_v1_transaction(wire) else {
+            continue;
+        };
+        if let Err(why) = wallet_flows::vector::refuse_moved_signers(rpc, &tx, &[]).await {
+            return Some(why);
+        }
+    }
+    None
+}
+
 /// What the site hears about one transaction.
 fn site_result(result: Result<Signature, SendFailure>) -> Result<[u8; 64], SendError> {
     match result {
@@ -82,6 +98,16 @@ pub fn send_for_site(
     let label = format!("Sent for {origin}");
     let session = *session;
     spawn_app_task(async move {
+        // Nothing goes out when one would not land: the site hears why for
+        // each.
+        if let Some(why) = moved_in(rpc.as_ref(), &items).await {
+            let results = items
+                .iter()
+                .map(|_| Err(SendError::Failed(why.clone())))
+                .collect();
+            session.command(|core| core.bridge_send_finished(sending, results));
+            return;
+        }
         let results = send_each(
             plan,
             &commitments,
@@ -132,6 +158,31 @@ mod tests {
                 why: "it may still land".into(),
             })),
             Err(SendError::Unknown("It may still land.".into()))
+        );
+    }
+
+    /// A site's transaction whose Ed25519 Vector account was moved to
+    /// another key since it was signed is not sent, with nothing told of it
+    /// but the transaction: its account's own seed says so. The same
+    /// account, not moved, goes out.
+    #[tokio::test]
+    async fn a_transaction_of_a_moved_vector_account_is_not_sent() {
+        use wallet_flows::testing::{vector_ed25519_account, vector_transfer, FakeRpc};
+        let key = wallet_core::KeypairSigner::new_random()
+            .pubkey()
+            .to_bytes()
+            .to_vec();
+        let (wire, account) = vector_transfer(&key);
+        let items = [(wire, 1)];
+
+        let rpc = FakeRpc::default().with_account(account, vector_ed25519_account(&key, &key));
+        assert_eq!(moved_in(&rpc, &items).await, None);
+
+        let rpc = FakeRpc::default().with_account(account, vector_ed25519_account(&key, &[9; 32]));
+        let refused = moved_in(&rpc, &items).await.expect("moved");
+        assert!(
+            refused.contains("moved to another Ed25519 key"),
+            "{refused}"
         );
     }
 

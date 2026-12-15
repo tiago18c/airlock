@@ -286,6 +286,7 @@ fn a_vector_authority_row_names_the_key_then_the_account() {
         nonce: Some([3; 32]),
         key: Some(authority.pubkey().to_bytes().to_vec()),
         leaf_floor: 0,
+        cannot_sign: None,
     }];
     let status = signing_status_in(
         &tx,

@@ -1,34 +1,24 @@
 {
   "kind": "rootNode",
   "standard": "codama",
-  "version": "1.3.0",
+  "version": "1.8.0",
   "program": {
     "kind": "programNode",
     "name": "vectorXmss",
     "publicKey": "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp",
-    "version": "2.0.0",
-    "docs": [
-      "The DKKW25 XMSS verifier for Vector accounts.",
-      "Identity: the 41-byte key, then the lowest leaf that may sign next (u32 LE). Every Verify carries the next identity: the same key at the leaf after the one that signed, or another key at leaf 0. Signs SHA256(\"vector:\" || message)."
-    ],
-    "accounts": [],
+    "version": "0.1.0",
     "instructions": [
       {
         "kind": "instructionNode",
         "name": "verify",
-        "docs": [
-          "Check that the vector account's XMSS key signed the message: the address of the second account. Writes nothing; the Advance after it checks that the message is this transaction's."
-        ],
-        "optionalAccountStrategy": "programId",
         "accounts": [
           {
             "kind": "instructionAccountNode",
             "name": "vector",
             "isWritable": false,
             "isSigner": false,
-            "isOptional": false,
             "docs": [
-              "The vector account whose identity (at offset 112) signed."
+              "The vector account, which stores the key"
             ]
           },
           {
@@ -36,33 +26,25 @@
             "name": "message",
             "isWritable": false,
             "isSigner": false,
-            "isOptional": false,
             "docs": [
-              "Not an account: its address is the 32-byte message every signer signs."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
+              "The message, as an address: no account is there"
+            ]
           }
         ],
         "arguments": [
           {
             "kind": "instructionArgumentNode",
-            "name": "hasNextKey",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
             },
-            "docs": [
-              "1: a next key follows; every signature replaces the key."
-            ],
             "defaultValue": {
               "kind": "numberValueNode",
               "number": 1
             },
-            "defaultValueStrategy": "omitted",
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
@@ -72,70 +54,57 @@
             "kind": "instructionArgumentNode",
             "name": "nextKey",
             "type": {
-              "kind": "fixedSizeTypeNode",
-              "size": 45,
-              "type": {
-                "kind": "bytesTypeNode"
+              "kind": "arrayTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "count": {
+                "kind": "fixedCountNode",
+                "value": 45
               }
-            },
-            "docs": [
-              "What the identity becomes. The message covers it."
-            ],
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
             }
           },
           {
             "kind": "instructionArgumentNode",
             "name": "signature",
             "type": {
-              "kind": "fixedSizeTypeNode",
-              "size": 1037,
-              "type": {
-                "kind": "bytesTypeNode"
+              "kind": "arrayTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "count": {
+                "kind": "fixedCountNode",
+                "value": 1037
               }
-            },
-            "docs": [
-              "The XMSS signature."
-            ],
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
             }
           }
         ],
         "discriminators": [
           {
-            "kind": "sizeDiscriminatorNode",
-            "size": 1083
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
           }
-        ],
-        "display": {
-          "kind": "instructionDisplayNode",
-          "intent": "Verify XMSS signature",
-          "interpolatedIntent": "Signature by vector ${accounts.vector}"
-        }
+        ]
       }
     ],
-    "definedTypes": [],
-    "pdas": [],
     "errors": [
       {
         "kind": "errorNode",
         "name": "leafUsed",
         "code": 0,
-        "message": "The signature's leaf has signed before.",
-        "docs": []
+        "message": "The signature's leaf has signed before"
       },
       {
         "kind": "errorNode",
         "name": "treeExhausted",
         "code": 1,
-        "message": "The tree's last leaf signed, and the key was not replaced.",
-        "docs": []
+        "message": "The tree's last leaf signed, and the key was not replaced"
       }
     ]
-  },
-  "additionalPrograms": []
+  }
 }

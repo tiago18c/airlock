@@ -7,16 +7,27 @@ use crate::ui::transfer::send::PayloadShare;
 use std::collections::HashMap;
 use wallet_core::protocol::QrObject;
 use wallet_core::vector::{
-    account_state, leaf_status_note, warn_leaves, SchemeId, VectorAccount, XMSS_LEAVES,
-    XMSS_RECOVERY_LEAVES,
+    account_state, leaf_status_note, moved, warn_leaves, SchemeId, VectorAccount, WalletAccount,
+    XMSS_LEAVES, XMSS_RECOVERY_LEAVES,
 };
 
 /// What the chain says of a Vector wallet's account.
 #[derive(Clone, PartialEq, Eq)]
 enum VectorChain {
     Loading,
-    /// No account, or one that is not a complete Vector account yet.
+    /// No account, or one that is not a complete Vector account yet:
+    /// Initialize creates or finishes it.
     Uninitialized,
+    /// The program's `Migrate` moved the account, finished or not, to a key
+    /// the wallet does not hold, of the scheme `now` (`None`: one this build
+    /// does not know). The wallet can no longer act for it.
+    Moved {
+        now: Option<SchemeId>,
+    },
+    /// Something at the address that no `Initialize` makes into the
+    /// wallet's account, and why: another owner's, or one whose key or data
+    /// length the program would not have written.
+    Unusable(String),
     Ready {
         nonce: String,
         leaves_left: Option<u32>,
@@ -24,8 +35,9 @@ enum VectorChain {
     Failed(String),
 }
 
-/// Each Vector account read, by address, or why the read failed.
-type ReadAccounts = Result<HashMap<Pubkey, Option<VectorAccount>>, String>;
+/// What is at each Vector wallet's account, by address, or why the read
+/// failed.
+type ReadAccounts = Result<HashMap<Pubkey, WalletAccount>, String>;
 
 /// What the chain says of every Vector wallet's account, read for all of
 /// them in one request when the Wallets pane opens, and again after one is
@@ -45,11 +57,15 @@ impl VectorReads {
             Some(Err(problem)) => VectorChain::Failed(problem.clone()),
             Some(Ok(accounts)) => match accounts.get(address) {
                 None => VectorChain::Loading,
-                Some(None) => VectorChain::Uninitialized,
-                Some(Some(account)) => VectorChain::Ready {
+                Some(WalletAccount::Ready(account)) => VectorChain::Ready {
                     nonce: SchemeId::show_nonce(&account.nonce),
                     leaves_left: leaves_left(account),
                 },
+                Some(WalletAccount::Moved { now }) => VectorChain::Moved { now: *now },
+                Some(WalletAccount::Unusable(why)) => VectorChain::Unusable(why.to_string()),
+                Some(WalletAccount::Absent | WalletAccount::Unfinished) => {
+                    VectorChain::Uninitialized
+                }
             },
         }
     }
@@ -61,9 +77,26 @@ impl VectorReads {
         self.chain(address) == VectorChain::Uninitialized
     }
 
+    /// The program's `Migrate` moved the account at `address` to another
+    /// scheme or key, which the wallet does not hold: it can no longer act
+    /// for it. False while reading, or when the read failed.
+    pub(super) fn moved(&self, address: &Pubkey) -> bool {
+        matches!(self.chain(address), VectorChain::Moved { .. })
+    }
+
+    /// What is at `address` is not an account the wallet can use, and no
+    /// `Initialize` makes it one. False while reading, or when the read
+    /// failed.
+    pub(super) fn unusable(&self, address: &Pubkey) -> bool {
+        matches!(self.chain(address), VectorChain::Unusable(_))
+    }
+
     fn account(&self, address: &Pubkey) -> Option<VectorAccount> {
         match &*self.read.read() {
-            Some(Ok(accounts)) => accounts.get(address).cloned().flatten(),
+            Some(Ok(accounts)) => match accounts.get(address) {
+                Some(WalletAccount::Ready(account)) => Some(account.clone()),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -77,25 +110,28 @@ impl VectorReads {
 pub fn use_vector_reads(wallets: &[WalletSummary]) {
     let network = crate::state::use_network();
     let online = network.is_some();
-    let addresses: Vec<Pubkey> = wallets
+    // Each account, with the scheme and key the wallet was made from: what
+    // tells a moved account from the wallet's own.
+    let accounts: Vec<(Pubkey, SchemeId, Vec<u8>)> = wallets
         .iter()
-        .filter(|wallet| {
-            wallet
-                .contract
-                .as_ref()
-                .and_then(WalletKind::vector_settings)
-                .is_some()
+        .filter_map(|wallet| {
+            let kind = wallet.contract.as_ref()?;
+            let settings = kind.vector_settings()?;
+            Some((
+                kind.vector_account()?,
+                settings.scheme,
+                settings.key.to_vec(),
+            ))
         })
-        .filter_map(|wallet| wallet.contract.as_ref()?.vector_account())
         .collect();
     let mut read = use_signal(|| None);
     let turn = use_signal(|| 0u32);
     // Bumped by each read, so an older answer is dropped.
     let mut generation = use_signal(|| 0u32);
     use_context_provider(|| VectorReads { read, turn });
-    use_effect(use_reactive!(|(addresses, online)| {
+    use_effect(use_reactive!(|(accounts, online)| {
         let _ = turn();
-        let Some(network) = network.filter(|_| online && !addresses.is_empty()) else {
+        let Some(network) = network.filter(|_| online && !accounts.is_empty()) else {
             return;
         };
         let mine = *generation.peek() + 1;
@@ -104,9 +140,15 @@ pub fn use_vector_reads(wallets: &[WalletSummary]) {
         spawn(async move {
             let found = match network.rpc() {
                 Err(err) => Err(err.to_string()),
-                Ok(rpc) => wallet_flows::vector::read_accounts(rpc.as_ref(), &addresses)
+                Ok(rpc) => wallet_flows::vector::read_wallet_accounts(rpc.as_ref(), &accounts)
                     .await
-                    .map(|accounts| addresses.iter().copied().zip(accounts).collect())
+                    .map(|read| {
+                        accounts
+                            .iter()
+                            .map(|(address, ..)| *address)
+                            .zip(read)
+                            .collect()
+                    })
                     .map_err(|err| err.to_string()),
             };
             if *generation.peek() == mine {
@@ -350,6 +392,23 @@ pub(super) fn VectorFacts(
                     button { disabled: busy(), onclick: initialize,
                         if busy() { "Preparing…" } else { "Initialize" }
                     }
+                }
+            },
+            // On a wallet's row its note says so (`NotSetUp::VectorMoved`),
+            // and there is no step to take: said once, here in Settings.
+            VectorChain::Moved { .. } | VectorChain::Unusable(_) if !state_only => rsx! {},
+            VectorChain::Unusable(why) => rsx! {
+                p { class: "warn",
+                    "The account at this wallet's address is not one it can use, and Initialize cannot make it one: {why}"
+                }
+            },
+            // The address is the program's PDA of the seed this wallet's
+            // key makes, so an account there that holds another verifier or
+            // key is this one, moved to a key the wallet does not hold.
+            VectorChain::Moved { now } => {
+                let moved = moved(scheme, now);
+                rsx! {
+                    p { class: "warn", "{moved}" }
                 }
             },
             VectorChain::Ready { nonce, leaves_left } => {

@@ -161,7 +161,7 @@ pub enum VectorError {
     ForeignOwner { owner: Pubkey, program: Pubkey },
     #[error("This account is too short to be a Vector account.")]
     Truncated,
-    #[error("This account's Initialize has not finished: it names no verifier, so it is not a Vector account yet.")]
+    #[error("This account is still being created: not every Initialize of it has landed, so it is not a Vector account yet.")]
     Unfinished,
     #[error("This Vector account is checked by the verifier program {0}, which this build does not know.")]
     UnknownVerifier(Pubkey),
@@ -171,8 +171,22 @@ pub enum VectorError {
         expected: usize,
         found: usize,
     },
-    #[error("An ML-DSA-44 account cannot be created by one instruction: a scratch account that signs the transaction has to hold the key while it is prepared. Create it from the Wallets screen.")]
-    NeedsScratch,
+    #[error("This {scheme} account says its key is {found} bytes, which is not the length of a {scheme} key.")]
+    BadKeyLen { scheme: &'static str, found: usize },
+    /// The program's `Migrate` moved the account to a key this wallet does
+    /// not hold: of another scheme, or (`was` and `now` the same) another
+    /// key of its own, which an Ed25519, Falcon-512 or ML-DSA-44 account
+    /// never takes otherwise. Finished or not, the wallet can no longer act
+    /// for it.
+    #[error("{}", moved_words(.was, .article, .now))]
+    Migrated {
+        was: &'static str,
+        /// "a" or "an", as `was` is read aloud.
+        article: &'static str,
+        now: &'static str,
+    },
+    #[error("This Vector account was made for another key than this wallet's.")]
+    OtherAccount,
     #[error("A {scheme} account keeps its key, so its Verify names no next one.")]
     KeepsItsKey { scheme: &'static str },
     #[error("A {scheme} account names what it holds next in every Verify.")]
@@ -255,4 +269,13 @@ pub enum VectorError {
     NotPassthrough,
     #[error("This Passthrough instruction is malformed: {0}.")]
     MalformedPassthrough(&'static str),
+}
+
+/// What [`VectorError::Migrated`] says.
+fn moved_words(was: &str, article: &str, now: &str) -> String {
+    if was == now {
+        format!("This {was} account was moved to another {now} key, which this wallet does not hold. This wallet can no longer act for it.")
+    } else {
+        format!("This account was made as {article} {was} account and now uses another scheme, {now}: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it.")
+    }
 }

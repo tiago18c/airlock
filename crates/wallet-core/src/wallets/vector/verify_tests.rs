@@ -1,0 +1,463 @@
+//! The check of a signature ([`verifier_check`]) held to what each verifier
+//! program answers, by the cases the verifier repositories' own tests give
+//! the deployed programs (`program/tests/verify.rs` in each, at the pinned
+//! revision): the same input, and the same `ProgramError` those tests
+//! expect. `digest_tests` runs the core repository's published vectors
+//! through it, and `flow-tests` gives it and the deployed programs the same
+//! `Verify` on LiteSVM.
+
+use super::*;
+use crate::keys::KeypairSigner;
+use fips204::traits::{KeyGen, SerDes, Signer as _};
+use solana_program_error::ProgramError;
+
+/// The message these advances sign.
+const MESSAGE: [u8; 32] = [0x5a; 32];
+
+/// A `Verify`'s data that keeps the key.
+fn keeps(signature: &[u8]) -> Vec<u8> {
+    verify_data(&[], signature)
+}
+
+fn check(scheme: SchemeId, identity: &[u8], data: &[u8]) -> Result<(), ProgramError> {
+    verifier_check(scheme, identity, &MESSAGE, data)
+}
+
+const REFUSED: Result<(), ProgramError> = Err(ProgramError::MissingRequiredSignature);
+const BAD_DATA: Result<(), ProgramError> = Err(ProgramError::InvalidInstructionData);
+const BAD_IDENTITY: Result<(), ProgramError> = Err(ProgramError::InvalidAccountData);
+
+fn ed25519(seed: u8) -> (Vec<u8>, VectorSigner) {
+    let signer = KeypairSigner::from_seed(&[seed; 32]).unwrap();
+    let key = crate::keys::WalletSigner::pubkey(&signer)
+        .to_bytes()
+        .to_vec();
+    (key, VectorSigner::Ed25519(signer))
+}
+
+#[test]
+fn ed25519_takes_its_keys_signature_and_nothing_else() {
+    let (key, signer) = ed25519(1);
+    let signature = signer.sign(&MESSAGE).unwrap();
+    assert_eq!(check(SchemeId::Ed25519, &key, &keeps(&signature)), Ok(()));
+    // Over another message, or by another key.
+    let other = signer.sign(&[1; 32]).unwrap();
+    assert_eq!(check(SchemeId::Ed25519, &key, &keeps(&other)), REFUSED);
+    let (_, someone) = ed25519(2);
+    let theirs = someone.sign(&MESSAGE).unwrap();
+    assert_eq!(check(SchemeId::Ed25519, &key, &keeps(&theirs)), REFUSED);
+    // The key never changes: a next key is refused, signed or not.
+    let named = verify_data(&ed25519(2).0, &signature);
+    assert_eq!(check(SchemeId::Ed25519, &key, &named), BAD_DATA);
+    // A byte more or less is no signature; a flag other than 0 or 1 no
+    // `Verify`; an identity of another length no key.
+    assert_eq!(
+        check(SchemeId::Ed25519, &key, &keeps(&signature[..63])),
+        BAD_DATA
+    );
+    assert_eq!(
+        check(
+            SchemeId::Ed25519,
+            &key,
+            &[&keeps(&signature)[..], &[0]].concat()
+        ),
+        BAD_DATA
+    );
+    let mut flag = keeps(&signature);
+    flag[0] = 2;
+    assert_eq!(check(SchemeId::Ed25519, &key, &flag), BAD_DATA);
+    assert_eq!(
+        check(SchemeId::Ed25519, &key[..31], &keeps(&signature)),
+        BAD_IDENTITY
+    );
+}
+
+/// `a_small_order_key_never_verifies` and
+/// `verify_refuses_small_order_non_canonical_and_off_curve_keys`: the eight
+/// points of small order, second encodings (y at least p) and bytes that are
+/// no point, with the forgery `R` = identity, `s` = 0 and with a real key's
+/// signature.
+#[test]
+fn ed25519_refuses_a_key_of_small_order_a_second_encoding_or_no_point() {
+    const SMALL_ORDER: [&str; 8] = [
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+    ];
+    let mut weak: Vec<[u8; 32]> = SMALL_ORDER
+        .iter()
+        .map(|hex| hex::decode(hex).unwrap().try_into().unwrap())
+        .collect();
+    for (low, high) in [(0xedu8, 0x7fu8), (0xee, 0x7f), (0xef, 0x7f)] {
+        for sign in [0u8, 0x80] {
+            let mut key = [0xff; 32];
+            key[0] = low;
+            key[31] = high | sign;
+            weak.push(key);
+        }
+    }
+    let off_curve = (2u8..)
+        .map(|byte| [byte; 32])
+        .find(|key| !Pubkey::new_from_array(*key).is_on_curve())
+        .unwrap();
+    weak.push(off_curve);
+
+    let mut forgery = [0u8; 64];
+    forgery[0] = 1;
+    let (_, signer) = ed25519(1);
+    let real = signer.sign(&MESSAGE).unwrap();
+    for key in weak {
+        for signature in [&forgery[..], &real] {
+            assert_eq!(
+                check(SchemeId::Ed25519, &key, &keeps(signature)),
+                REFUSED,
+                "{}",
+                hex::encode(key)
+            );
+        }
+    }
+}
+
+fn falcon() -> (Vec<u8>, VectorSigner) {
+    let (key, secret) = new_falcon512_authority();
+    let secret = falcon_rust::falcon512::SecretKey::from_bytes(&secret).unwrap();
+    (
+        initial_key(SchemeId::Falcon512, &key).unwrap(),
+        VectorSigner::Falcon512(Box::new(secret)),
+    )
+}
+
+#[test]
+fn falcon512_takes_its_keys_signature_and_nothing_else() {
+    let (identity, signer) = falcon();
+    let signature = signer.sign(&MESSAGE).unwrap();
+    assert_eq!(
+        check(SchemeId::Falcon512, &identity, &keeps(&signature)),
+        Ok(())
+    );
+    // `verify_refuses_a_signature_of_another_key`, `…_an_all_zero_signature`.
+    let (_, other) = falcon();
+    let theirs = other.sign(&MESSAGE).unwrap();
+    assert_eq!(
+        check(SchemeId::Falcon512, &identity, &keeps(&theirs)),
+        REFUSED
+    );
+    assert_eq!(
+        check(SchemeId::Falcon512, &identity, &keeps(&[0; 666])),
+        REFUSED
+    );
+    // `…_a_signature_of_another_length`.
+    let longer = [&keeps(&signature)[..], &[0]].concat();
+    let shorter = &keeps(&signature)[..666];
+    assert_eq!(check(SchemeId::Falcon512, &identity, &longer), BAD_DATA);
+    assert_eq!(check(SchemeId::Falcon512, &identity, shorter), BAD_DATA);
+    // `…_a_next_key`.
+    let (next, _) = falcon();
+    let named = verify_data(&next, &signature);
+    assert_eq!(check(SchemeId::Falcon512, &identity, &named), BAD_DATA);
+    // `…_an_account_whose_key_is_not_a_key`: a coefficient out of range.
+    let mut not_a_key = identity.clone();
+    let last = not_a_key.len() - 2;
+    not_a_key[last..].copy_from_slice(&u16::MAX.to_le_bytes());
+    assert_eq!(
+        check(SchemeId::Falcon512, &not_a_key, &keeps(&signature)),
+        BAD_IDENTITY
+    );
+}
+
+/// An ML-DSA-44 key, its account's identity, and its secret.
+fn mldsa(seed: u8) -> (Vec<u8>, Vec<u8>, fips204::ml_dsa_44::PrivateKey) {
+    let (public, secret) = fips204::ml_dsa_44::KG::keygen_from_seed(&[seed; 32]);
+    let key = public.into_bytes().to_vec();
+    let identity = stored_identity(SchemeId::MlDsa44, &key).unwrap();
+    (key, identity, secret)
+}
+
+fn mldsa_sign(secret: &fips204::ml_dsa_44::PrivateKey, message: &[u8; 32]) -> Vec<u8> {
+    VectorSigner::MlDsa44(Box::new(secret.clone()))
+        .sign(message)
+        .unwrap()
+}
+
+/// Where the parts of an ML-DSA-44 signature start: `c~` (32 bytes), `z`,
+/// the hint indices, and the hints' four cumulative counts.
+const Z_START: usize = 32;
+const HINT_START: usize = 2336;
+const HINT_COUNTS: usize = 2416;
+
+#[test]
+fn mldsa44_takes_its_keys_signature_and_nothing_else() {
+    let (_, identity, secret) = mldsa(1);
+    let signature = mldsa_sign(&secret, &MESSAGE);
+    assert_eq!(
+        check(SchemeId::MlDsa44, &identity, &keeps(&signature)),
+        Ok(())
+    );
+    // `advance_signature_over_another_message_fails`,
+    // `advance_signature_of_another_key_fails`.
+    let other = mldsa_sign(&secret, &[7; 32]);
+    assert_eq!(check(SchemeId::MlDsa44, &identity, &keeps(&other)), REFUSED);
+    let (_, _, someone) = mldsa(2);
+    let theirs = mldsa_sign(&someone, &MESSAGE);
+    assert_eq!(
+        check(SchemeId::MlDsa44, &identity, &keeps(&theirs)),
+        REFUSED
+    );
+    // `a_replay_and_another_context_are_refused`: a context other than the
+    // empty one.
+    let context = secret
+        .try_sign(&signed_message(&MESSAGE), b"airlock")
+        .unwrap();
+    assert_eq!(
+        check(SchemeId::MlDsa44, &identity, &keeps(&context)),
+        REFUSED
+    );
+    // `advance_signature_of_another_length_fails`.
+    assert_eq!(
+        check(SchemeId::MlDsa44, &identity, &keeps(&signature[..2419])),
+        BAD_DATA
+    );
+    assert_eq!(
+        check(
+            SchemeId::MlDsa44,
+            &identity,
+            &[&keeps(&signature)[..], &[0]].concat()
+        ),
+        BAD_DATA
+    );
+    // The key never changes.
+    let named = verify_data(&identity, &signature);
+    assert_eq!(check(SchemeId::MlDsa44, &identity, &named), BAD_DATA);
+    // `verify_refuses_an_identity_of_another_length`: anything but a whole
+    // prepared key after the public key.
+    for len in [identity.len() - 4, identity.len() + 4] {
+        let mut other = identity.clone();
+        other.resize(len, 0);
+        assert_eq!(
+            check(SchemeId::MlDsa44, &other, &keeps(&signature)),
+            BAD_IDENTITY
+        );
+    }
+    // The public key alone, as an account made before the program kept it
+    // would read.
+    assert_eq!(
+        check(SchemeId::MlDsa44, &identity[1312..], &keeps(&signature)),
+        BAD_IDENTITY
+    );
+    // `verify_refuses_the_account_of_another_key`: the account stores
+    // another key's prepared key, which then is what signs.
+    let (_, theirs_stored, _) = mldsa(2);
+    let mut swapped = identity.clone();
+    swapped[1312..].copy_from_slice(&theirs_stored[1312..]);
+    assert_eq!(
+        check(SchemeId::MlDsa44, &swapped, &keeps(&signature)),
+        REFUSED
+    );
+    assert_eq!(check(SchemeId::MlDsa44, &swapped, &keeps(&theirs)), Ok(()));
+}
+
+#[test]
+fn mldsa44_refuses_a_signature_changed_anywhere() {
+    let (_, identity, secret) = mldsa(3);
+    // `advance_flipped_bit_in_each_region_fails`.
+    for at in [
+        0,
+        31,
+        Z_START,
+        1000,
+        HINT_START - 1,
+        HINT_START,
+        HINT_COUNTS,
+        2419,
+    ] {
+        for bit in [0, 7] {
+            let mut signature = mldsa_sign(&secret, &MESSAGE);
+            signature[at] ^= 1 << bit;
+            assert_eq!(
+                check(SchemeId::MlDsa44, &identity, &keeps(&signature)),
+                REFUSED,
+                "byte {at}, bit {bit}"
+            );
+        }
+    }
+    // `advance_hint_count_above_omega_fails`.
+    for count in [81, 255] {
+        let mut signature = mldsa_sign(&secret, &MESSAGE);
+        signature[HINT_COUNTS + 3] = count;
+        assert_eq!(
+            check(SchemeId::MlDsa44, &identity, &keeps(&signature)),
+            REFUSED
+        );
+    }
+    // A signature whose hints leave an index slot free, as
+    // `sign_with_room` finds one. Signing is hedged, so the message is kept
+    // with the signature found for it.
+    let (message, roomy) = (0u8..=u8::MAX)
+        .map(|at| ([at; 32], mldsa_sign(&secret, &[at; 32])))
+        .find(|(_, signature)| signature[HINT_COUNTS + 3] < 80)
+        .unwrap();
+    let at = |signature: &[u8]| {
+        verifier_check(SchemeId::MlDsa44, &identity, &message, &keeps(signature))
+    };
+    assert_eq!(at(&roomy), Ok(()));
+    // `advance_decreasing_hint_counts_fail`.
+    let mut decreasing = roomy.clone();
+    decreasing[HINT_COUNTS + 2] = decreasing[HINT_COUNTS + 3] + 1;
+    assert_eq!(at(&decreasing), REFUSED);
+    // `advance_nonzero_hint_padding_fails`.
+    let mut padded = roomy.clone();
+    let free = HINT_START + padded[HINT_COUNTS + 3] as usize;
+    padded[free] = 1;
+    assert_eq!(at(&padded), REFUSED);
+    padded[free] = 0;
+    padded[HINT_COUNTS - 1] = 1;
+    assert_eq!(at(&padded), REFUSED);
+}
+
+fn xmss(seed: u8) -> (Vec<u8>, VectorSigner) {
+    let secret = xmss_from_seed(&[seed; 32]).unwrap();
+    let signer = VectorSigner::Xmss(Box::new(secret));
+    (signer.key(), signer)
+}
+
+/// XMSS's `Verify` of a signature with `leaf`, naming `next`, for the
+/// account that holds `key` at `next_leaf`.
+fn xmss_check(
+    key: &[u8],
+    signer: &VectorSigner,
+    next_leaf: u32,
+    leaf: u32,
+    next: &[u8],
+) -> Result<(), ProgramError> {
+    let signature = signer.sign_leaf(leaf, &MESSAGE).unwrap();
+    check(
+        SchemeId::Xmss,
+        &xmss_next_key(key, next_leaf).unwrap(),
+        &verify_data(next, &signature),
+    )
+}
+
+/// `a_leaf_signs_once_and_the_last_leaf_must_rotate`.
+#[test]
+fn xmss_holds_every_leaf_to_its_rules() {
+    let (key, signer) = xmss(1);
+    let (other, _) = xmss(2);
+    let at = |leaf| xmss_next_key(&key, leaf).unwrap();
+    let leaf_used = Err(vector_xmss::XmssError::LeafUsed.into());
+    let exhausted = Err(vector_xmss::XmssError::TreeExhausted.into());
+    // A leaf below the counter has signed already.
+    assert_eq!(xmss_check(&key, &signer, 5, 4, &at(5)), leaf_used);
+    // Keeping the key moves the counter past the leaf, and nowhere else.
+    for next_leaf in [5, 7] {
+        assert_eq!(xmss_check(&key, &signer, 5, 5, &at(next_leaf)), BAD_DATA);
+    }
+    assert_eq!(xmss_check(&key, &signer, 5, 5, &at(6)), Ok(()));
+    // Skipped leaves may sign, never a lower one.
+    assert_eq!(xmss_check(&key, &signer, 5, 9, &at(10)), Ok(()));
+    // After the last leaf the key must be replaced, by another at leaf 0.
+    let last = XMSS_LEAVES - 1;
+    assert_eq!(
+        xmss_check(&key, &signer, last, last, &at(last + 1)),
+        exhausted
+    );
+    let next = |leaf| xmss_next_key(&other, leaf).unwrap();
+    assert_eq!(xmss_check(&key, &signer, last, last, &next(1)), BAD_DATA);
+    assert_eq!(xmss_check(&key, &signer, last, last, &next(0)), Ok(()));
+}
+
+/// `a_verify_without_a_next_key_is_refused`,
+/// `wrong_length_next_key_or_signature_is_invalid_instruction_data`,
+/// `an_account_of_a_key_of_another_length_never_signs`, and a signature of
+/// another key or message.
+#[test]
+fn xmss_refuses_a_verify_without_its_next_key_or_of_other_lengths() {
+    let (key, signer) = xmss(3);
+    let identity = xmss_next_key(&key, 0).unwrap();
+    let next = xmss_next_key(&key, 1).unwrap();
+    let signature = signer.sign_leaf(0, &MESSAGE).unwrap();
+    assert_eq!(
+        check(SchemeId::Xmss, &identity, &verify_data(&next, &signature)),
+        Ok(())
+    );
+    assert_eq!(
+        check(SchemeId::Xmss, &identity, &keeps(&signature)),
+        BAD_DATA
+    );
+    let valid = verify_data(&next, &signature);
+    let key_end = 1 + next.len();
+    for edit in 0..4 {
+        let mut invalid = valid.clone();
+        match edit {
+            0 => drop(invalid.remove(key_end - 1)),
+            1 => invalid.insert(key_end, 0),
+            2 => drop(invalid.pop()),
+            _ => invalid.push(0),
+        }
+        assert_eq!(
+            check(SchemeId::Xmss, &identity, &invalid),
+            BAD_DATA,
+            "{edit}"
+        );
+    }
+    for len in [44, 46] {
+        let identity = vec![0; len];
+        let data = verify_data(&vec![0; len], &[0; 1037]);
+        assert_eq!(check(SchemeId::Xmss, &identity, &data), BAD_IDENTITY);
+    }
+    let other = signer.sign_leaf(0, &[1; 32]).unwrap();
+    assert_eq!(
+        check(SchemeId::Xmss, &identity, &verify_data(&next, &other)),
+        REFUSED
+    );
+    let (_, someone) = xmss(4);
+    let theirs = someone.sign_leaf(0, &MESSAGE).unwrap();
+    assert_eq!(
+        check(SchemeId::Xmss, &identity, &verify_data(&next, &theirs)),
+        REFUSED
+    );
+}
+
+#[test]
+fn what_a_verifier_refuses_reads_as_the_apps_reason() {
+    let (key, signer) = xmss(5);
+    let signature = signer.sign_leaf(3, &MESSAGE).unwrap();
+    let identity = |leaf| xmss_next_key(&key, leaf).unwrap();
+    assert_eq!(
+        verify(
+            SchemeId::Xmss,
+            &identity(4),
+            &MESSAGE,
+            &identity(4),
+            &signature
+        ),
+        Err(VectorError::LeafUsed)
+    );
+    assert_eq!(
+        verify(
+            SchemeId::Xmss,
+            &identity(0),
+            &MESSAGE,
+            &identity(5),
+            &signature
+        ),
+        Err(VectorError::BadNextKey { scheme: "XMSS" })
+    );
+    let (_, stored, secret) = mldsa(4);
+    assert_eq!(
+        verify(
+            SchemeId::MlDsa44,
+            &stored,
+            &[1; 32],
+            &[],
+            &mldsa_sign(&secret, &MESSAGE)
+        ),
+        Err(VectorError::DoesNotVerify {
+            scheme: "ML-DSA-44"
+        })
+    );
+}

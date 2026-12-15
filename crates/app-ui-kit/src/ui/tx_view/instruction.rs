@@ -51,10 +51,19 @@ pub fn IdlInstruction(idl: IdlExplanation, data: Vec<u8>, inspect: bool) -> Elem
         if let Some(spans) = spans {
             IntentSentence { spans }
         }
+        // A long byte string, a signature or a post-quantum key, is its
+        // length outside Inspect: nobody reads thousands of digits, and the
+        // IDL may have forgotten to hide it. Inspect has it whole.
         if (inspect || !has_sentence) && !fields.is_empty() {
             ul { class: "idl-lines",
                 for field in fields {
-                    li { key: "{field.label}", "{field.label} · {field.value}" }
+                    li { key: "{field.label}",
+                        if inspect {
+                            "{field.label} · {field.value}"
+                        } else {
+                            "{field.label} · {field.shown()}"
+                        }
+                    }
                 }
             }
         }

@@ -1,23 +1,162 @@
 //! A Vector account's data.
 //!
 //! ```text
-//!   0..32   nonce        what the next signature has to be made over
-//!  32..64   seed         sha256(verifier || identity it was created with)
-//!  64..96   verifier     the program that checks its signatures; zero until
-//!                        Initialize has written the whole identity
-//!  96..104  created      the slot it was created in (u64 LE)
+//!   0..32   nonce        what the next signature has to be made over; zero
+//!                        until Initialize has written the whole identity
+//!  32..64   seed         sha256(verifier || key it was created with)
+//!  64..96   verifier     the program that checks its signatures
+//!  96..104  created      the slot it was created in, or last moved to
+//!                        another key in (u64 LE)
 //! 104       bump
 //! 105       system bump  of the account's system PDA
-//! 106..112  pad
+//! 106..108  key length   of the key it was given (u16 LE); zero in an
+//!                        account made before the program kept it
+//! 108..112  pad
 //! 112..     identity     what its verifier reads (see `scheme`)
 //! ```
+//!
+//! An account can be moved to another key, of its scheme or another, by the
+//! program's `Migrate`: it keeps its address and seed, takes the new
+//! verifier, key and key length, and has its nonce cleared until the new
+//! identity is complete, as a new account's is. The app makes no such move,
+//! and reads an account moved elsewhere, finished or not, as one it can no
+//! longer act for ([`WalletAccount::read`], [`VectorAccount::check_for`]).
+//! Only an XMSS account takes another key of its scheme otherwise, by
+//! rotating, so for the other schemes another key is a move.
 
 use super::scheme::{
-    identity, seed, split_xmss, SchemeId, BUMP_OFFSET, CREATED_OFFSET, HEADER_LEN, VERIFIER_OFFSET,
+    initial_key, seed, split_xmss, stored_identity, SchemeId, BUMP_OFFSET, CREATED_OFFSET,
+    HEADER_LEN, KEY_LEN_OFFSET, VERIFIER_OFFSET,
 };
 use super::VectorError;
 use crate::chain::RawAccount;
+use crate::ids::SYSTEM_PROGRAM_ID;
 use solana_pubkey::Pubkey;
+
+/// What is at the address of the Vector wallet of a scheme and key, as it
+/// bears on that wallet: whether `Initialize` creates or finishes its
+/// account, and whether the wallet can act for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WalletAccount {
+    /// No account the program owns: nothing, or SOL someone sent to the
+    /// address before the account was created, which the System program
+    /// holds with no data. `Initialize` creates the account either way: it
+    /// funds only what the rent still lacks.
+    Absent,
+    /// The program began to create the account for this key and scheme, and
+    /// not every `Initialize` landed. The same `Initialize`s finish it.
+    Unfinished,
+    /// The program's `Migrate` moved the account to a key the wallet does
+    /// not hold, of the scheme `now` (`None`: a verifier this build does not
+    /// know), whether or not the move has finished.
+    Moved { now: Option<SchemeId> },
+    /// The wallet's account, complete, holding the wallet's key (for XMSS,
+    /// created with it).
+    Ready(VectorAccount),
+    /// Something else, which no `Initialize` makes into the wallet's
+    /// account, and why.
+    Unusable(VectorError),
+}
+
+impl WalletAccount {
+    /// Read `account`, what the node has at the address of the Vector
+    /// wallet of `scheme` made from `key` (for XMSS, its first key), under
+    /// the Vector program at `program`.
+    pub fn read(
+        program: &Pubkey,
+        account: Option<&RawAccount>,
+        scheme: SchemeId,
+        key: &[u8],
+    ) -> Self {
+        let Some(account) = account else {
+            return Self::Absent;
+        };
+        if account.owner == SYSTEM_PROGRAM_ID && account.data.is_empty() {
+            return Self::Absent;
+        }
+        let initial = match initial_key(scheme, key) {
+            Ok(initial) => initial,
+            Err(error) => return Self::Unusable(error),
+        };
+        let header = match header(program, account) {
+            Ok(header) => header,
+            Err(error) => return Self::Unusable(error),
+        };
+        // The address is the program's PDA of this seed, so the program
+        // wrote it there, and kept it through any move.
+        if header[32..64] != seed(scheme, &initial) {
+            return Self::Unusable(VectorError::OtherAccount);
+        }
+        let verifier = Pubkey::new_from_array(
+            header[VERIFIER_OFFSET..VERIFIER_OFFSET + 32]
+                .try_into()
+                .expect("32 bytes"),
+        );
+        if verifier != scheme.verifier() {
+            return Self::Moved {
+                now: SchemeId::from_verifier(&verifier),
+            };
+        }
+        // Another key of the same verifier. An XMSS account takes one when
+        // it rotates, so only a key that never changes, or an account not
+        // finished yet, tells a move apart: `Migrate` writes the new key
+        // where the first one was.
+        let holds_first = account.data[HEADER_LEN..].starts_with(&initial);
+        let unfinished = header[..32] == [0; 32];
+        if !holds_first && (unfinished || !scheme.is_stateful()) {
+            return Self::Moved { now: Some(scheme) };
+        }
+        if unfinished {
+            return Self::Unfinished;
+        }
+        match VectorAccount::parse(program, account).and_then(|held| {
+            held.check_for(scheme, key)?;
+            Ok(held)
+        }) {
+            Ok(held) => Self::Ready(held),
+            Err(VectorError::Migrated { now, .. }) => Self::Moved {
+                now: SchemeId::ALL.into_iter().find(|it| it.label() == now),
+            },
+            Err(error) => Self::Unusable(error),
+        }
+    }
+}
+
+/// What an account the Vector program at `program` owns, and has not
+/// finished, is being given: the scheme of its verifier (`None`: one this
+/// build does not know), and whether the key written so far is the one its
+/// address was made for, under that verifier, so that this is its own
+/// creation and not a move. `None` when the program does not own `account`
+/// or its nonce is set: a finished account is [`VectorAccount::parse`]'s.
+/// Its nonce is cleared while the program creates it or moves it to another
+/// key with `Migrate`, and nothing can sign for it until it is finished.
+pub fn unfinished_at(program: &Pubkey, account: &RawAccount) -> Option<(Option<SchemeId>, bool)> {
+    let header = header(program, account).ok()?;
+    if header[..32] != [0; 32] {
+        return None;
+    }
+    let verifier = Pubkey::new_from_array(
+        header[VERIFIER_OFFSET..VERIFIER_OFFSET + 32]
+            .try_into()
+            .expect("32 bytes"),
+    );
+    let scheme = SchemeId::from_verifier(&verifier);
+    let own = scheme.is_some_and(|scheme| {
+        account.data[HEADER_LEN..]
+            .get(..scheme.initial_key_len())
+            .is_some_and(|key| seed(scheme, key) == header[32..64])
+    });
+    Some((scheme, own))
+}
+
+/// [`VectorError::Migrated`], for an account of `was` moved to `now`.
+pub fn moved(was: SchemeId, now: Option<SchemeId>) -> VectorError {
+    VectorError::Migrated {
+        was: was.label(),
+        article: was.article(),
+        now: now.map_or("one this build does not know", SchemeId::label),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VectorAccount {
@@ -40,29 +179,21 @@ pub struct VectorAccount {
 
 impl VectorAccount {
     /// Read an account that belongs to the Vector program at `program` and
-    /// is complete. One whose verifier is zero is not a Vector account yet
-    /// ([`VectorError::Unfinished`]): its `Initialize` has not written the
-    /// whole identity, or it is zeros someone assigned to the program. One
-    /// whose verifier this build does not know is
-    /// [`VectorError::UnknownVerifier`].
+    /// is complete. One whose nonce is zero is not a Vector account yet
+    /// ([`VectorError::Unfinished`]): its `Initialize`s have not all landed,
+    /// or it is zeros someone assigned to the program
+    /// ([`Self::finishes_with`] tells the first apart). One whose verifier
+    /// this build does not know is [`VectorError::UnknownVerifier`].
     pub fn parse(program: &Pubkey, account: &RawAccount) -> Result<Self, VectorError> {
-        if account.owner != *program {
-            return Err(VectorError::ForeignOwner {
-                owner: account.owner,
-                program: *program,
-            });
-        }
-        let (header, identity) = account
-            .data
-            .split_at_checked(HEADER_LEN)
-            .ok_or(VectorError::Truncated)?;
+        let header = header(program, account)?;
         let field = |start: usize| -> [u8; 32] {
             let mut out = [0u8; 32];
             out.copy_from_slice(&header[start..start + 32]);
             out
         };
+        let nonce = field(0);
         let verifier = Pubkey::new_from_array(field(VERIFIER_OFFSET));
-        if verifier == Pubkey::default() {
+        if nonce == [0; 32] || verifier == Pubkey::default() {
             return Err(VectorError::Unfinished);
         }
         let scheme =
@@ -74,23 +205,77 @@ impl VectorAccount {
                 found: account.data.len(),
             });
         }
+        // The program writes the key's length from its first `Initialize`
+        // on; an account made before it did holds zero.
+        let key_len = u16::from_le_bytes([header[KEY_LEN_OFFSET], header[KEY_LEN_OFFSET + 1]]);
+        if key_len != 0 && usize::from(key_len) != scheme.initial_key_len() {
+            return Err(VectorError::BadKeyLen {
+                scheme: scheme.label(),
+                found: key_len.into(),
+            });
+        }
         let mut created = [0u8; 8];
         created.copy_from_slice(&header[CREATED_OFFSET..CREATED_OFFSET + 8]);
         Ok(Self {
             scheme,
-            nonce: field(0),
+            nonce,
             seed: field(32),
             created: u64::from_le_bytes(created),
             bump: header[BUMP_OFFSET],
             system_bump: header[BUMP_OFFSET + 1],
-            identity: identity.to_vec(),
+            identity: account.data[HEADER_LEN..].to_vec(),
         })
     }
 
+    /// `account` is one the Vector program at `program` began to create for
+    /// `key` under `scheme` and has not finished: its first `Initialize`
+    /// landed and a later one did not. The same `Initialize`s finish it
+    /// ([`initialize`](super::initialize)): the program checks the key
+    /// against the seed again and appends the rest. An account the
+    /// program's `Migrate` is moving to another key does not count, though
+    /// its nonce is cleared and its seed is this key's: it holds another
+    /// verifier or another key, and finishing it would finish that move
+    /// ([`WalletAccount::Moved`]).
+    pub fn finishes_with(
+        program: &Pubkey,
+        account: &RawAccount,
+        scheme: SchemeId,
+        key: &[u8],
+    ) -> bool {
+        WalletAccount::read(program, Some(account), scheme, key) == WalletAccount::Unfinished
+    }
+
     /// This is the account that was created with `key`, as its holder has
-    /// it (for XMSS, the first key).
+    /// it (for XMSS, the first key), under the scheme it has now.
     pub fn created_with(&self, key: &[u8]) -> bool {
-        identity(self.scheme, key).is_ok_and(|identity| self.seed == seed(self.scheme, &identity))
+        self.created_by(self.scheme, key)
+    }
+
+    /// This is the account that was created with `key` under `scheme`,
+    /// whatever scheme it has now.
+    pub fn created_by(&self, scheme: SchemeId, key: &[u8]) -> bool {
+        initial_key(scheme, key).is_ok_and(|initial| self.seed == seed(scheme, &initial))
+    }
+
+    /// This is the account of a wallet of `scheme` made from `key`, still of
+    /// that scheme and, for a scheme whose key never changes, still holding
+    /// that key: what has to hold before the app builds or signs for it.
+    /// One the program's `Migrate` moved to another scheme, or to another
+    /// key of a scheme whose key never changes, is [`VectorError::Migrated`]:
+    /// its key is not the wallet's. Any other is another key's account
+    /// ([`VectorError::OtherAccount`]). An XMSS account that holds another
+    /// key rotated to it, which is the holder's to check ([`Self::holds`]).
+    pub fn check_for(&self, scheme: SchemeId, key: &[u8]) -> Result<(), VectorError> {
+        if !self.created_by(scheme, key) {
+            return Err(VectorError::OtherAccount);
+        }
+        if self.scheme != scheme {
+            return Err(moved(scheme, Some(self.scheme)));
+        }
+        if !scheme.is_stateful() && !self.holds(key) {
+            return Err(moved(scheme, Some(scheme)));
+        }
+        Ok(())
     }
 
     /// What the account stores after its header, as its verifier reads it:
@@ -100,23 +285,39 @@ impl VectorAccount {
     }
 
     /// The key that verifies the account's next signature, as its holder
-    /// has it, where the account keeps it. Falcon-512 and ML-DSA-44 keep
-    /// only a prepared key, so that one has to come from whoever holds the
-    /// key: [`Self::holds`] checks it.
+    /// has it, where the account keeps it. Falcon-512 keeps only a prepared
+    /// key, so that one has to come from whoever holds the key:
+    /// [`Self::holds`] checks it.
     pub fn current_key(&self) -> Option<&[u8]> {
         match self.scheme {
             SchemeId::Ed25519 => Some(&self.identity),
+            SchemeId::MlDsa44 => self.identity.get(..SchemeId::MlDsa44.key_len()),
             SchemeId::Xmss => split_xmss(&self.identity).map(|(key, _)| key),
-            SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+            SchemeId::Falcon512 => None,
         }
+    }
+
+    /// The program's `Migrate` moved the account to a key its address was
+    /// not made for: the key it holds, under its verifier now, does not give
+    /// the seed it keeps. Told only for a scheme whose key never changes:
+    /// an XMSS account rotates to keys its seed does not name, so for it
+    /// this is always false.
+    pub fn moved_from_its_address(&self) -> bool {
+        !self.scheme.is_stateful()
+            && self
+                .identity
+                .get(..self.scheme.initial_key_len())
+                .is_none_or(|key| seed(self.scheme, key) != self.seed)
     }
 
     /// The account's next signature is `key`'s, as its holder has it.
     pub fn holds(&self, key: &[u8]) -> bool {
         match self.scheme {
-            SchemeId::Ed25519 | SchemeId::Xmss => self.current_key() == Some(key),
-            SchemeId::Falcon512 | SchemeId::MlDsa44 => {
-                identity(self.scheme, key).is_ok_and(|identity| identity == self.identity)
+            SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Xmss => {
+                self.current_key() == Some(key)
+            }
+            SchemeId::Falcon512 => {
+                stored_identity(self.scheme, key).is_ok_and(|identity| identity == self.identity)
             }
         }
     }
@@ -129,4 +330,16 @@ impl VectorAccount {
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
         }
     }
+}
+
+/// The header of `account`, when the Vector program at `program` owns it
+/// and it is long enough to have one.
+fn header<'a>(program: &Pubkey, account: &'a RawAccount) -> Result<&'a [u8], VectorError> {
+    if account.owner != *program {
+        return Err(VectorError::ForeignOwner {
+            owner: account.owner,
+            program: *program,
+        });
+    }
+    account.data.get(..HEADER_LEN).ok_or(VectorError::Truncated)
 }

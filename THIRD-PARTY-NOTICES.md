@@ -27,10 +27,10 @@ These files are not under Airlock's MIT licence. Each remains under its source's
 | `system.json` | System | [solana-program/system](https://github.com/solana-program/system) (no commit recorded) | Apache-2.0 |
 | `token-2022.json` | Token-2022 (and the associated token account program) | [solana-program/token-2022](https://github.com/solana-program/token-2022) (no commit recorded) | Apache-2.0 |
 | `token.json` | Token (and the associated token account program) | [solana-program/token](https://github.com/solana-program/token) (no commit recorded) | Apache-2.0 |
-| `vector-ed25519.json` | Vector Ed25519 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
-| `vector-falcon512.json` | Vector Falcon-512 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
-| `vector-mldsa44.json` | Vector ML-DSA-44 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
-| `vector-xmss.json` | Vector XMSS verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
+| `vector-ed25519.json` | Vector Ed25519 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector-ed25519](https://github.com/tiago18c/vector-ed25519): MIT |
+| `vector-falcon512.json` | Vector Falcon-512 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector-falcon512](https://github.com/tiago18c/vector-falcon512): MIT |
+| `vector-mldsa44.json` | Vector ML-DSA-44 verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector-mldsa44](https://github.com/tiago18c/vector-mldsa44): MIT |
+| `vector-xmss.json` | Vector XMSS verifier | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector-xmss](https://github.com/tiago18c/vector-xmss): MIT |
 | `vector.json` | Vector | Published on chain by the program's author, in its program-metadata account on devnet | On chain: none stated. Program's repository, [tiago18c/vector](https://github.com/tiago18c/vector): MIT |
 
 ### The IDL pack

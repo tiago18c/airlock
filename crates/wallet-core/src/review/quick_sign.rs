@@ -487,6 +487,7 @@ mod tests {
             nonce: Some([3; 32]),
             key: Some(authority.pubkey().to_bytes().to_vec()),
             leaf_floor: 0,
+            cannot_sign: None,
         }];
         let note = DisplayNote::default().with_vector_schemes(&known);
         let explained = explain_with_note(&catalog(), &tx, &note);

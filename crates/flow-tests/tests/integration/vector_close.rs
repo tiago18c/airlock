@@ -95,7 +95,8 @@ fn close_of(
 
 fn ready_of(desk: &Desk, wallet: WalletId) -> wallet_flows::vector::CloseReady {
     let route = signing_route(&desk.wallets, wallet).unwrap();
-    run(close_ready(&desk.node, &route)).unwrap()
+    let keys = CloseKeys::of(&desk.wallets, &desk.leaf_marks, wallet).unwrap();
+    run(close_ready(&desk.node, &route, &keys.key)).unwrap()
 }
 
 fn refusal(result: Result<wallet_flows::Prepared, FlowError>) -> String {

@@ -1,22 +1,16 @@
 {
   "kind": "rootNode",
   "standard": "codama",
-  "version": "1.3.0",
+  "version": "1.8.0",
   "program": {
     "kind": "programNode",
     "name": "vector",
     "publicKey": "DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib",
-    "version": "2.0.0",
-    "docs": [
-      "Vector: one program for every signing scheme, and no cryptography. Each account names a verifier program that checks its key's signatures."
-    ],
+    "version": "0.2.0-rc.1",
     "accounts": [
       {
         "kind": "accountNode",
         "name": "vectorAccount",
-        "docs": [
-          "112-byte header, then the identity: the key, as its verifier reads it."
-        ],
         "data": {
           "kind": "structTypeNode",
           "fields": [
@@ -24,39 +18,40 @@
               "kind": "structFieldTypeNode",
               "name": "nonce",
               "type": {
-                "kind": "fixedSizeTypeNode",
-                "size": 32,
-                "type": {
-                  "kind": "bytesTypeNode"
+                "kind": "arrayTypeNode",
+                "item": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                },
+                "count": {
+                  "kind": "fixedCountNode",
+                  "value": 32
                 }
-              },
-              "docs": [
-                "What the next signature must be made over."
-              ]
+              }
             },
             {
               "kind": "structFieldTypeNode",
               "name": "seed",
               "type": {
-                "kind": "fixedSizeTypeNode",
-                "size": 32,
-                "type": {
-                  "kind": "bytesTypeNode"
+                "kind": "arrayTypeNode",
+                "item": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                },
+                "count": {
+                  "kind": "fixedCountNode",
+                  "value": 32
                 }
-              },
-              "docs": [
-                "sha256(verifier || first identity): the address's seed."
-              ]
+              }
             },
             {
               "kind": "structFieldTypeNode",
               "name": "verifier",
               "type": {
                 "kind": "publicKeyTypeNode"
-              },
-              "docs": [
-                "The verifier program that checks its signatures. Zero until the identity is whole."
-              ]
+              }
             },
             {
               "kind": "structFieldTypeNode",
@@ -65,10 +60,7 @@
                 "kind": "numberTypeNode",
                 "format": "u64",
                 "endian": "le"
-              },
-              "docs": [
-                "The slot it was created in. Close refuses it in that slot."
-              ]
+              }
             },
             {
               "kind": "structFieldTypeNode",
@@ -77,10 +69,7 @@
                 "kind": "numberTypeNode",
                 "format": "u8",
                 "endian": "le"
-              },
-              "docs": [
-                "PDA bump seed."
-              ]
+              }
             },
             {
               "kind": "structFieldTypeNode",
@@ -89,49 +78,50 @@
                 "kind": "numberTypeNode",
                 "format": "u8",
                 "endian": "le"
-              },
-              "docs": [
-                "Bump of the account's system PDA, [vector address, system_bump]."
-              ]
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "keyLen",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u16",
+                "endian": "le"
+              }
             },
             {
               "kind": "structFieldTypeNode",
               "name": "padding",
               "type": {
-                "kind": "fixedSizeTypeNode",
-                "size": 6,
-                "type": {
-                  "kind": "bytesTypeNode"
+                "kind": "arrayTypeNode",
+                "item": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                },
+                "count": {
+                  "kind": "fixedCountNode",
+                  "value": 4
                 }
-              },
-              "docs": [
-                "Keeps the identity at offset 112, a multiple of 8."
-              ]
+              }
             },
             {
               "kind": "structFieldTypeNode",
               "name": "identity",
               "type": {
                 "kind": "bytesTypeNode"
-              },
-              "docs": [
-                "The key, as its verifier reads it."
-              ]
+              }
             }
           ]
         },
         "pda": {
           "kind": "pdaLinkNode",
-          "name": "vector"
-        },
-        "discriminators": []
+          "name": "vectorAccount"
+        }
       },
       {
         "kind": "accountNode",
         "name": "nonceAccount",
-        "docs": [
-          "A nonce of a vector kept apart from it: 72 bytes, a keypair account owned by the program. A signature over it is over SHA256(its nonce || the vector's own nonce), and moves only it."
-        ],
         "data": {
           "kind": "structTypeNode",
           "fields": [
@@ -139,25 +129,24 @@
               "kind": "structFieldTypeNode",
               "name": "nonce",
               "type": {
-                "kind": "fixedSizeTypeNode",
-                "size": 32,
-                "type": {
-                  "kind": "bytesTypeNode"
+                "kind": "arrayTypeNode",
+                "item": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                },
+                "count": {
+                  "kind": "fixedCountNode",
+                  "value": 32
                 }
-              },
-              "docs": [
-                "The current nonce."
-              ]
+              }
             },
             {
               "kind": "structFieldTypeNode",
               "name": "vector",
               "type": {
                 "kind": "publicKeyTypeNode"
-              },
-              "docs": [
-                "The vector account whose key signs over it."
-              ]
+              }
             },
             {
               "kind": "structFieldTypeNode",
@@ -166,14 +155,10 @@
                 "kind": "numberTypeNode",
                 "format": "u64",
                 "endian": "le"
-              },
-              "docs": [
-                "The slot it was created in. It neither signs nor closes in that slot."
-              ]
+              }
             }
           ]
         },
-        "size": 72,
         "discriminators": [
           {
             "kind": "sizeDiscriminatorNode",
@@ -186,68 +171,20 @@
       {
         "kind": "instructionNode",
         "name": "advance",
-        "docs": [
-          "Check that every listed vector signed this transaction, and move each to its next nonce. It checks no signature itself and runs no CPI: pair it with Passthrough.",
-          "The instructions right before it are the signers' Verify instructions, one per signer, in order, each of the verifier its account names, on that account, and naming the same message as its second account. Advance recomputes the message: SHA256 of the transaction without those Verify instructions, then for each signer SHA256(m || its nonce || its Verify data without the signature). The message becomes every signer's next nonce, and a next key in a Verify replaces that account's identity.",
-          "Accounts: one writable vector per signer, each optionally followed by one of its nonce accounts (writable), then the instructions sysvar; for more than one signer, insert the extra vectors before the sysvar. A vector is listed once."
-        ],
-        "optionalAccountStrategy": "omitted",
-        "accounts": [
-          {
-            "kind": "instructionAccountNode",
-            "name": "vector",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": []
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "nonce",
-            "isWritable": true,
-            "isSigner": false,
-            "isOptional": true,
-            "docs": [
-              "A nonce account of the vector, to sign over and move instead of the vector's own nonce: the signer signs over SHA256(its nonce || the vector's nonce). It must be past the slot it was created in."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "instructionsSysvar",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [],
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "Sysvar1nstructions1111111111111111111111111",
-              "identifier": "sysvarInstructions"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          }
-        ],
         "arguments": [
           {
             "kind": "instructionArgumentNode",
             "name": "discriminator",
+            "defaultValueStrategy": "omitted",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
             },
-            "docs": [],
             "defaultValue": {
               "kind": "numberValueNode",
               "number": 0
             },
-            "defaultValueStrategy": "omitted",
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
@@ -256,17 +193,30 @@
           {
             "kind": "instructionArgumentNode",
             "name": "validUntil",
+            "docs": [
+              "The last slot the transaction may land in; u64::MAX for none"
+            ],
             "type": {
               "kind": "numberTypeNode",
               "format": "u64",
               "endian": "le"
-            },
+            }
+          }
+        ],
+        "remainingAccounts": [
+          {
+            "kind": "instructionRemainingAccountsNode",
+            "isWritable": true,
             "docs": [
-              "The last slot the transaction may land in, for every signer; u64::MAX for none. Past it, Advance fails with Expired. The message covers it."
+              "Each signer's vector account, then its nonce account if any; last, the instructions sysvar, read-only"
             ],
+            "value": {
+              "kind": "argumentValueNode",
+              "name": "signers"
+            },
             "display": {
-              "kind": "structFieldDisplayNode",
-              "label": "Valid until slot"
+              "kind": "instructionAccountDisplayNode",
+              "label": "Signers"
             }
           }
         ],
@@ -280,29 +230,21 @@
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Authorize vector",
-          "interpolatedIntent": "Vector ${accounts.vector} authorizes this transaction until slot ${data.validUntil}"
+          "interpolatedIntent": "Authorize this transaction until slot ${data.validUntil}"
         }
       },
       {
         "kind": "instructionNode",
         "name": "passthrough",
-        "docs": [
-          "Invoke instructions as one or more vectors (at most 16), each signing as itself or as its system PDA. Requires the transaction's first Advance to come earlier and list every signer.",
-          "Remaining accounts: one vector per signer, then for each instruction its program and its accounts."
-        ],
-        "optionalAccountStrategy": "programId",
         "accounts": [
           {
             "kind": "instructionAccountNode",
             "name": "instructionsSysvar",
             "isWritable": false,
             "isSigner": false,
-            "isOptional": false,
-            "docs": [],
             "defaultValue": {
               "kind": "publicKeyValueNode",
-              "publicKey": "Sysvar1nstructions1111111111111111111111111",
-              "identifier": "sysvarInstructions"
+              "publicKey": "Sysvar1nstructions1111111111111111111111111"
             },
             "display": {
               "kind": "instructionAccountDisplayNode",
@@ -314,17 +256,16 @@
           {
             "kind": "instructionArgumentNode",
             "name": "discriminator",
+            "defaultValueStrategy": "omitted",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
             },
-            "docs": [],
             "defaultValue": {
               "kind": "numberValueNode",
               "number": 1
             },
-            "defaultValueStrategy": "omitted",
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
@@ -332,15 +273,87 @@
           },
           {
             "kind": "instructionArgumentNode",
-            "name": "data",
-            "type": {
-              "kind": "bytesTypeNode"
-            },
+            "name": "signers",
             "docs": [
-              "num_signers: u8, then for each signer what it signs as (0 the vector, 1 its system PDA), then num_instructions: u8, then for each instruction num_accounts: u8, data_len: u16 LE, data."
+              "How each signer signs: 0 as its vector account, 1 as its system PDA"
             ],
+            "type": {
+              "kind": "arrayTypeNode",
+              "item": {
+                "kind": "booleanTypeNode",
+                "size": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              },
+              "count": {
+                "kind": "prefixedCountNode",
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              }
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "instructions",
+            "type": {
+              "kind": "arrayTypeNode",
+              "item": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "accountCount",
+                    "type": {
+                      "kind": "numberTypeNode",
+                      "format": "u8",
+                      "endian": "le"
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "data",
+                    "type": {
+                      "kind": "sizePrefixTypeNode",
+                      "type": {
+                        "kind": "bytesTypeNode"
+                      },
+                      "prefix": {
+                        "kind": "numberTypeNode",
+                        "format": "u16",
+                        "endian": "le"
+                      }
+                    }
+                  }
+                ]
+              },
+              "count": {
+                "kind": "prefixedCountNode",
+                "prefix": {
+                  "kind": "numberTypeNode",
+                  "format": "u8",
+                  "endian": "le"
+                }
+              }
+            }
+          }
+        ],
+        "remainingAccounts": [
+          {
+            "kind": "instructionRemainingAccountsNode",
+            "docs": [
+              "Each signer's vector account; then for each instruction, its program and its accounts"
+            ],
+            "value": {
+              "kind": "argumentValueNode",
+              "name": "accounts"
+            },
             "display": {
-              "kind": "structFieldDisplayNode",
+              "kind": "instructionAccountDisplayNode",
               "skip": "always"
             }
           }
@@ -352,42 +365,6 @@
             "offset": 0
           }
         ],
-        "remainingAccounts": [
-          {
-            "kind": "instructionRemainingAccountsNode",
-            "value": {
-              "kind": "argumentValueNode",
-              "name": "signerAccounts"
-            },
-            "isOptional": false,
-            "isSigner": false,
-            "isWritable": false,
-            "docs": [
-              "One vector per signer, in the order of the signer flags."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          },
-          {
-            "kind": "instructionRemainingAccountsNode",
-            "value": {
-              "kind": "argumentValueNode",
-              "name": "instructionAccounts"
-            },
-            "isOptional": false,
-            "isSigner": false,
-            "isWritable": false,
-            "docs": [
-              "For each instruction: its program, then its accounts."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
-          }
-        ],
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Run instructions as vector"
@@ -396,19 +373,15 @@
       {
         "kind": "instructionNode",
         "name": "initialize",
-        "docs": [
-          "Create the vector account for an identity and the verifier that checks its signatures, at [\"vector\", sha256(verifier || identity)]. Anyone can, for any key: only the key's owner can use it afterwards.",
-          "An identity too long for a transaction (ML-DSA-44) is the data of a source account instead, which the verifier fills; the account grows 10,240 bytes an instruction, so it takes this instruction again, with the same source, until it holds the whole identity."
-        ],
-        "optionalAccountStrategy": "omitted",
         "accounts": [
           {
             "kind": "instructionAccountNode",
             "name": "payer",
             "isWritable": true,
             "isSigner": true,
-            "isOptional": false,
-            "docs": [],
+            "defaultValue": {
+              "kind": "payerValueNode"
+            },
             "display": {
               "kind": "instructionAccountDisplayNode",
               "label": "Payer"
@@ -418,23 +391,16 @@
             "kind": "instructionAccountNode",
             "name": "vector",
             "isWritable": true,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "PDA [\"vector\", sha256(verifier || identity)]."
-            ]
+            "isSigner": false
           },
           {
             "kind": "instructionAccountNode",
             "name": "systemProgram",
             "isWritable": false,
             "isSigner": false,
-            "isOptional": false,
-            "docs": [],
             "defaultValue": {
               "kind": "publicKeyValueNode",
-              "publicKey": "11111111111111111111111111111111",
-              "identifier": "splSystem"
+              "publicKey": "11111111111111111111111111111111"
             },
             "display": {
               "kind": "instructionAccountDisplayNode",
@@ -446,27 +412,12 @@
             "name": "verifier",
             "isWritable": false,
             "isSigner": false,
-            "isOptional": false,
             "docs": [
-              "The verifier program that checks the key's signatures. The address commits to it."
+              "The program that checks the key's signatures"
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
               "label": "Verifier"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "source",
-            "isWritable": false,
-            "isSigner": false,
-            "isOptional": true,
-            "docs": [
-              "An account whose data is the identity, for one too long for a transaction. The identity argument is then empty."
-            ],
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
             }
           }
         ],
@@ -474,17 +425,16 @@
           {
             "kind": "instructionArgumentNode",
             "name": "discriminator",
+            "defaultValueStrategy": "omitted",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
             },
-            "docs": [],
             "defaultValue": {
               "kind": "numberValueNode",
               "number": 2
             },
-            "defaultValueStrategy": "omitted",
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
@@ -492,16 +442,12 @@
           },
           {
             "kind": "instructionArgumentNode",
-            "name": "identity",
+            "name": "key",
+            "docs": [
+              "What the account is created with; empty to continue an account"
+            ],
             "type": {
               "kind": "bytesTypeNode"
-            },
-            "docs": [
-              "The key, as the verifier reads it; empty with a source."
-            ],
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
             }
           }
         ],
@@ -521,26 +467,18 @@
       {
         "kind": "instructionNode",
         "name": "withdraw",
-        "docs": [
-          "Send lamports from the vector to the receiver, but not all of them: only Close empties a vector, and the runtime refuses to leave it with less than rent-exemption. Only runs inside a Passthrough, which makes the vector a signer."
-        ],
-        "optionalAccountStrategy": "programId",
         "accounts": [
           {
             "kind": "instructionAccountNode",
             "name": "vector",
             "isWritable": true,
-            "isSigner": true,
-            "isOptional": false,
-            "docs": []
+            "isSigner": true
           },
           {
             "kind": "instructionAccountNode",
             "name": "receiver",
             "isWritable": true,
             "isSigner": false,
-            "isOptional": false,
-            "docs": [],
             "display": {
               "kind": "instructionAccountDisplayNode",
               "label": "Recipient"
@@ -551,17 +489,16 @@
           {
             "kind": "instructionArgumentNode",
             "name": "discriminator",
+            "defaultValueStrategy": "omitted",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
             },
-            "docs": [],
             "defaultValue": {
               "kind": "numberValueNode",
               "number": 3
             },
-            "defaultValueStrategy": "omitted",
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
@@ -573,23 +510,7 @@
             "type": {
               "kind": "numberTypeNode",
               "format": "u64",
-              "endian": "le",
-              "display": {
-                "kind": "amountNumberDisplayNode",
-                "decimals": {
-                  "kind": "numberValueNode",
-                  "number": 9
-                },
-                "unit": {
-                  "kind": "stringValueNode",
-                  "string": "SOL"
-                }
-              }
-            },
-            "docs": [],
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "label": "Amount"
+              "endian": "le"
             }
           }
         ],
@@ -603,32 +524,24 @@
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Withdraw from vector",
-          "interpolatedIntent": "Withdraw ${data.lamports} from vector ${accounts.vector} to ${accounts.receiver}"
+          "interpolatedIntent": "Withdraw ${data.lamports} lamports from vector ${accounts.vector} to ${accounts.receiver}"
         }
       },
       {
         "kind": "instructionNode",
         "name": "close",
-        "docs": [
-          "Send all of the vector's lamports to the receiver, which removes it. Only runs inside a Passthrough, which makes the vector a signer. Refused in the slot the vector was created in (FreshVector)."
-        ],
-        "optionalAccountStrategy": "programId",
         "accounts": [
           {
             "kind": "instructionAccountNode",
             "name": "vector",
             "isWritable": true,
-            "isSigner": true,
-            "isOptional": false,
-            "docs": []
+            "isSigner": true
           },
           {
             "kind": "instructionAccountNode",
             "name": "receiver",
             "isWritable": true,
             "isSigner": false,
-            "isOptional": false,
-            "docs": [],
             "display": {
               "kind": "instructionAccountDisplayNode",
               "label": "Recipient"
@@ -639,17 +552,16 @@
           {
             "kind": "instructionArgumentNode",
             "name": "discriminator",
+            "defaultValueStrategy": "omitted",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
             },
-            "docs": [],
             "defaultValue": {
               "kind": "numberValueNode",
               "number": 4
             },
-            "defaultValueStrategy": "omitted",
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
@@ -672,20 +584,12 @@
       {
         "kind": "instructionNode",
         "name": "initializeNonce",
-        "docs": [
-          "Make an account a nonce account of a vector. The caller creates it first with the System program, 72 bytes and assigned to this program; the nonce account signs both. Its first nonce is SHA256(\"nonce\" || address || latest slot hash)."
-        ],
-        "optionalAccountStrategy": "programId",
         "accounts": [
           {
             "kind": "instructionAccountNode",
-            "name": "nonce",
+            "name": "nonceAccount",
             "isWritable": true,
             "isSigner": true,
-            "isOptional": false,
-            "docs": [
-              "The new nonce account."
-            ],
             "display": {
               "kind": "instructionAccountDisplayNode",
               "label": "Nonce account"
@@ -695,28 +599,23 @@
             "kind": "instructionAccountNode",
             "name": "vector",
             "isWritable": false,
-            "isSigner": false,
-            "isOptional": false,
-            "docs": [
-              "The vector whose key signs over it."
-            ]
+            "isSigner": false
           }
         ],
         "arguments": [
           {
             "kind": "instructionArgumentNode",
             "name": "discriminator",
+            "defaultValueStrategy": "omitted",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
             },
-            "docs": [],
             "defaultValue": {
               "kind": "numberValueNode",
               "number": 5
             },
-            "defaultValueStrategy": "omitted",
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
@@ -733,32 +632,24 @@
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Create vector nonce account",
-          "interpolatedIntent": "Make ${accounts.nonce} a nonce account of vector ${accounts.vector}"
+          "interpolatedIntent": "Make ${accounts.nonceAccount} a nonce account of vector ${accounts.vector}"
         }
       },
       {
         "kind": "instructionNode",
         "name": "closeNonce",
-        "docs": [
-          "Send all the lamports of a nonce account of the vector to the receiver, which removes it. Only runs inside a Passthrough, which makes the vector a signer. Refused in the slot the nonce account was created in (FreshNonce)."
-        ],
-        "optionalAccountStrategy": "programId",
         "accounts": [
           {
             "kind": "instructionAccountNode",
             "name": "vector",
             "isWritable": false,
-            "isSigner": true,
-            "isOptional": false,
-            "docs": []
+            "isSigner": true
           },
           {
             "kind": "instructionAccountNode",
-            "name": "nonce",
+            "name": "nonceAccount",
             "isWritable": true,
             "isSigner": false,
-            "isOptional": false,
-            "docs": [],
             "display": {
               "kind": "instructionAccountDisplayNode",
               "label": "Nonce account"
@@ -769,8 +660,6 @@
             "name": "receiver",
             "isWritable": true,
             "isSigner": false,
-            "isOptional": false,
-            "docs": [],
             "display": {
               "kind": "instructionAccountDisplayNode",
               "label": "Recipient"
@@ -781,17 +670,16 @@
           {
             "kind": "instructionArgumentNode",
             "name": "discriminator",
+            "defaultValueStrategy": "omitted",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
             },
-            "docs": [],
             "defaultValue": {
               "kind": "numberValueNode",
               "number": 6
             },
-            "defaultValueStrategy": "omitted",
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
@@ -808,59 +696,126 @@
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Close vector nonce account",
-          "interpolatedIntent": "Close nonce account ${accounts.nonce} of vector ${accounts.vector} and send its balance to ${accounts.receiver}"
+          "interpolatedIntent": "Close nonce account ${accounts.nonceAccount} of vector ${accounts.vector} and send its balance to ${accounts.receiver}"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "migrate",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "payer",
+            "isWritable": true,
+            "isSigner": true,
+            "defaultValue": {
+              "kind": "payerValueNode"
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Payer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vector",
+            "isWritable": true,
+            "isSigner": true
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "defaultValue": {
+              "kind": "publicKeyValueNode",
+              "publicKey": "11111111111111111111111111111111"
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "verifier",
+            "isWritable": false,
+            "isSigner": false,
+            "docs": [
+              "The program that checks the new key's signatures"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Verifier"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 7
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "key",
+            "type": {
+              "kind": "bytesTypeNode"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Migrate vector",
+          "interpolatedIntent": "Give vector ${accounts.vector} a new key checked by ${accounts.verifier}, paid by ${accounts.payer}"
         }
       }
     ],
-    "definedTypes": [],
     "pdas": [
       {
         "kind": "pdaNode",
-        "name": "vector",
-        "docs": [
-          "The vector account."
-        ],
+        "name": "vectorAccount",
         "seeds": [
           {
             "kind": "constantPdaSeedNode",
             "type": {
-              "kind": "bytesTypeNode"
+              "kind": "stringTypeNode",
+              "encoding": "utf8"
             },
             "value": {
-              "kind": "bytesValueNode",
-              "data": "vector",
-              "encoding": "utf8"
+              "kind": "stringValueNode",
+              "string": "vector"
             }
           },
           {
             "kind": "variablePdaSeedNode",
             "name": "seed",
-            "docs": [
-              "sha256(verifier || identity), the header's seed."
-            ],
             "type": {
               "kind": "fixedSizeTypeNode",
               "size": 32,
               "type": {
                 "kind": "bytesTypeNode"
               }
-            }
-          }
-        ]
-      },
-      {
-        "kind": "pdaNode",
-        "name": "system",
-        "docs": [
-          "The vector's system PDA, owned by the System program. Passthrough can sign as it."
-        ],
-        "seeds": [
-          {
-            "kind": "variablePdaSeedNode",
-            "name": "vector",
-            "docs": [],
-            "type": {
-              "kind": "publicKeyTypeNode"
             }
           }
         ]
@@ -871,52 +826,44 @@
         "kind": "errorNode",
         "name": "notTopLevel",
         "code": 0,
-        "message": "Advance or Passthrough ran inside another instruction.",
-        "docs": []
+        "message": "Advance or Passthrough ran inside another instruction"
       },
       {
         "kind": "errorNode",
         "name": "notAdvanced",
         "code": 1,
-        "message": "Passthrough: no Advance comes earlier, or the first one does not list a signer.",
-        "docs": []
+        "message": "No earlier Advance lists this signer"
       },
       {
         "kind": "errorNode",
         "name": "foreignNonce",
         "code": 2,
-        "message": "The nonce account belongs to another vector.",
-        "docs": []
+        "message": "The nonce account belongs to another vector account"
       },
       {
         "kind": "errorNode",
         "name": "freshNonce",
         "code": 3,
-        "message": "The nonce account was created in this slot.",
-        "docs": []
+        "message": "The nonce account was created in this slot"
       },
       {
         "kind": "errorNode",
         "name": "freshVector",
         "code": 4,
-        "message": "The vector account was created in this slot.",
-        "docs": []
+        "message": "The vector account was created or migrated in this slot"
       },
       {
         "kind": "errorNode",
         "name": "expired",
         "code": 5,
-        "message": "The transaction's valid_until slot has passed.",
-        "docs": []
+        "message": "The slot the transaction was valid until has passed"
       },
       {
         "kind": "errorNode",
         "name": "listedTwice",
         "code": 6,
-        "message": "Advance: an account is listed twice.",
-        "docs": []
+        "message": "An account is listed twice"
       }
     ]
-  },
-  "additionalPrograms": []
+  }
 }
