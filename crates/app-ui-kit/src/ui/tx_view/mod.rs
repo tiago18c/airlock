@@ -7,7 +7,9 @@
 use crate::actions::programs::check_many;
 use crate::state::forms::SimState;
 use crate::state::session::Session;
-use crate::ui::{format_sol, short_checksum, Address, AddressRow, BalanceDeltas, CopyButton};
+use crate::ui::{
+    format_sol, short_checksum, Address, AddressRow, BalanceDeltas, CopyButton, NamedTogether,
+};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use std::collections::{HashMap, HashSet};
@@ -121,6 +123,15 @@ pub fn TxView(
         _ => Vec::new(),
     };
     let last = unnamed.len().saturating_sub(1);
+    // A Vector account and the address it signs as are one wallet: each is
+    // shown by the name of the other when only one of them has a name.
+    let instructions = explained.instructions.clone();
+    let pairs = use_memo(use_reactive!(|(instructions)| {
+        let mut pairs = HashMap::new();
+        vector_pairs(&instructions, &mut pairs);
+        pairs
+    }));
+    use_context_provider(|| NamedTogether(pairs));
     // What InstructionList leaves out of Summary at the top level.
     let left_out = match on_inspect {
         Some(on_inspect) if !inspect && !waiting => {
@@ -193,6 +204,22 @@ pub fn TxView(
             AccountList { tx: shown.clone() }
             ProgramList { explained_programs: explained.programs.clone() }
         }
+    }
+}
+
+/// The Vector accounts the `Passthrough`s of `instructions` run as, each
+/// with the system address it signs as, and that address with its account.
+fn vector_pairs(instructions: &[ExplainedIx], pairs: &mut HashMap<Pubkey, (Pubkey, &'static str)>) {
+    for inner in instructions.iter().filter_map(|ix| ix.inner.as_ref()) {
+        if let InnerKind::Passthrough { signers } = &inner.kind {
+            for signer in signers {
+                if let Some(system) = signer.system {
+                    pairs.insert(signer.account, (system, "Vector account"));
+                    pairs.insert(system, (signer.account, "signing address"));
+                }
+            }
+        }
+        vector_pairs(&inner.instructions, pairs);
     }
 }
 
@@ -316,14 +343,19 @@ fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Ele
     let change = (!inspect)
         .then(|| wallet_core::squads::stored_change_actions(&ix.program_id, &ix.data))
         .flatten();
-    // A Vector Passthrough says what it is as any instruction does, by its
-    // IDL's intent, before the wallets it runs as and what it carries.
-    let passthrough_title = match (&ix.idl, ix.inner.as_ref().map(|inner| &inner.kind)) {
-        (Some(idl), Some(InnerKind::Passthrough { .. })) if !inspect => Some(idl.intent.clone()),
+    // A Vector Passthrough and a programmatic signer's Execute say what they
+    // are as any instruction does, by their IDL's intent, before who they
+    // run as and what they carry.
+    let envelope_title = match (&ix.idl, ix.inner.as_ref().map(|inner| &inner.kind)) {
+        (Some(idl), Some(InnerKind::Passthrough { .. } | InnerKind::Authorization { .. }))
+            if !inspect =>
+        {
+            Some(idl.intent.clone())
+        }
         _ => None,
     };
     rsx! {
-        if let Some(intent) = passthrough_title {
+        if let Some(intent) = envelope_title {
             p { class: "ix-title", "{intent}" }
         }
         if inspect || !envelope {

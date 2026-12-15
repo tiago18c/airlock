@@ -21,7 +21,7 @@ mod wallet_picker;
 
 pub use address::{
     category_class, category_glyph, Address, AddressCard, AddressHeader, AddressRow, AddressSelect,
-    BalanceDeltas, CategoryIcon, CopyAddress, PhraseView,
+    BalanceDeltas, CategoryIcon, CopyAddress, NamedTogether, PhraseView,
 };
 pub use address_picker::AddressPicker;
 pub use device::DeviceDialog;
