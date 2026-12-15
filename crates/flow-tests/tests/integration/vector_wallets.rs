@@ -504,7 +504,12 @@ fn an_mldsa44_vector_wallet_signs_a_transfer_that_lands() {
 
 #[test]
 fn a_key_that_never_moves_made_from_a_phrase_signs_and_signs_again_once_restored() {
-    for scheme in [SchemeId::Ed25519, SchemeId::MlDsa44, SchemeId::Falcon512] {
+    for scheme in [
+        SchemeId::Ed25519,
+        SchemeId::MlDsa44,
+        SchemeId::Falcon512,
+        SchemeId::Mayo2,
+    ] {
         let mut desk = Desk::new();
         let account = desk.add_phrase("Words", scheme, PHRASE);
         let receiver = KeypairSigner::new_random().pubkey();
@@ -525,6 +530,103 @@ fn a_key_that_never_moves_made_from_a_phrase_signs_and_signs_again_once_restored
         send(&mut desk);
         assert_eq!(desk.chain().balance(&receiver), SOL / 4, "{scheme:?}");
     }
+}
+
+#[test]
+fn a_mayo2_vector_wallet_signs_a_transfer_that_lands() {
+    let mut desk = Desk::new();
+    let account = desk.add_mayo2("MAYO");
+    let receiver = KeypairSigner::new_random().pubkey();
+    let before = nonce_of(&desk, &account.account);
+
+    let adapted = desk.rebuild(
+        account.address,
+        vec![transfer(&account.address, &receiver, SOL / 4)],
+    );
+    let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
+    assert_eq!((signed.authorizations, signed.signatures), (1, 1));
+    let landed = desk.land(&signed.wire);
+    println!(
+        "MAYO-2 transfer, rebuilt: {} CU, {} bytes",
+        landed.compute_units, landed.size
+    );
+    let added = SchemeId::Mayo2.advance_cu() + PASSTHROUGH_CU;
+    assert!(landed.compute_units < u64::from(added), "{landed:?}");
+    assert_eq!(desk.chain().balance(&receiver), SOL / 4);
+    assert_ne!(nonce_of(&desk, &account.account), before);
+}
+
+#[test]
+fn a_mayo2_and_a_falcon_and_an_ed25519_account_sign_one_advance_together() {
+    let mut desk = Desk::new();
+    let mayo = desk.add_mayo2("MAYO");
+    let falcon = desk.add_falcon("Falcon");
+    let ed = desk.add_vector("Ed", true);
+    let receiver = KeypairSigner::new_random().pubkey();
+
+    let adapted = desk.rebuild(
+        desk.payer.pubkey(),
+        vec![
+            transfer(&mayo.address, &receiver, SOL / 8),
+            transfer(&falcon.address, &receiver, SOL / 8),
+            transfer(&ed.address, &receiver, SOL / 8),
+        ],
+    );
+    let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
+    assert_eq!(signed.authorizations, 3);
+    let landed = desk.land(&signed.wire);
+    println!(
+        "MAYO-2+Falcon-512+Ed25519 Advance: {} CU, {} bytes",
+        landed.compute_units, landed.size
+    );
+    let added = SchemeId::Mayo2.advance_cu()
+        + SchemeId::Falcon512.advance_cu()
+        + SchemeId::Ed25519.advance_cu()
+        + PASSTHROUGH_CU;
+    assert!(landed.compute_units < u64::from(added), "{landed:?}");
+    assert_eq!(desk.chain().balance(&receiver), 3 * SOL / 8);
+    for held in [&mayo.account, &falcon.account, &ed.account] {
+        assert_eq!(
+            nonce_of(&desk, held),
+            nonce_of(&desk, &mayo.account),
+            "one message for all"
+        );
+    }
+}
+
+/// Three MAYO-2 accounts sign one advance, which lands under the cluster's
+/// maximum: the app does not refuse them, though their margined budgets
+/// (3 × 515,000) pass it. What they take is what `signature_cu` counts.
+#[test]
+fn three_mayo2_accounts_sign_one_advance_that_lands() {
+    let mut desk = Desk::new();
+    let held = [
+        desk.add_mayo2("MAYO 1"),
+        desk.add_mayo2("MAYO 2"),
+        desk.add_mayo2("MAYO 3"),
+    ];
+    let receiver = KeypairSigner::new_random().pubkey();
+
+    let adapted = desk.rebuild(
+        desk.payer.pubkey(),
+        held.iter()
+            .map(|one| transfer(&one.address, &receiver, SOL / 8))
+            .collect(),
+    );
+    let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
+    assert_eq!(signed.authorizations, 3);
+    let landed = desk.land(&signed.wire);
+    println!(
+        "3 × MAYO-2 Advance: {} CU, {} bytes",
+        landed.compute_units, landed.size
+    );
+    let counted = 3 * SchemeId::Mayo2.signature_cu() + PASSTHROUGH_CU;
+    assert!(
+        landed.compute_units < u64::from(counted),
+        "{landed:?} over the {counted} counted"
+    );
+    assert!(3 * SchemeId::Mayo2.advance_cu() > 1_400_000);
+    assert_eq!(desk.chain().balance(&receiver), 3 * SOL / 8);
 }
 
 #[test]

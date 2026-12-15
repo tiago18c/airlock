@@ -472,33 +472,64 @@ fn explain_one(
     Some(explanation)
 }
 
-/// Several Vector `Initialize`s of one account in a transaction are the
-/// steps of one creation: an ML-DSA-44 account takes three, the first with
-/// the key and the others continuing it. Each says which step it is, after
-/// its IDL's words, so they do not read as three accounts.
+/// The Vector `Initialize`s of an account in a transaction are steps of
+/// one creation, and each says which, after its IDL's words, so they do not
+/// read as several accounts, and no step reads as the creation's last when
+/// it is not. Only what the instructions carry is used, so a transaction
+/// pasted or scanned with no plan in hand reads the same:
+///
+/// - A transaction whose first `Initialize` of the account carries the key
+///   starts the creation, so its calls are its first: "step 2 of 13" for a
+///   MAYO-2 account, "step 3 of 3" for an ML-DSA-44 one, as the verifier
+///   the call names says how many create one. A scheme created by one call
+///   says nothing.
+/// - One that carries no key goes on with a creation begun before, from a
+///   length the instructions do not say: its calls are counted within this
+///   transaction ("call 2 of 3 in this transaction"), and a lone one "goes on
+///   with its creation". No total of the creation is claimed.
+/// - One with more calls for the account than create one, which no plan
+///   makes, is counted within the transaction too: no step past the last.
 fn number_initialize_steps(instructions: &mut [ExplainedIx]) {
-    let vector_of = |ix: &ExplainedIx| {
+    let initialize_of = |ix: &ExplainedIx| {
         (ix.program_id == PROGRAM_ID && ix.data.first() == Some(&INITIALIZE_DISCRIMINATOR))
-            .then(|| ix.accounts.get(1).copied())
+            .then(|| {
+                let account = ix.accounts.get(1).copied()?;
+                let scheme = ix
+                    .accounts
+                    .get(3)
+                    .and_then(crate::wallets::vector::SchemeId::from_verifier);
+                Some((account, scheme, ix.data.len() > 1))
+            })
             .flatten()
     };
-    let accounts: Vec<Option<Pubkey>> = instructions.iter().map(vector_of).collect();
+    let calls: Vec<_> = instructions.iter().map(initialize_of).collect();
     for (at, ix) in instructions.iter_mut().enumerate() {
-        let Some(account) = accounts[at] else {
+        let Some((account, scheme, _)) = calls[at] else {
             continue;
         };
-        let steps = accounts.iter().filter(|it| **it == Some(account)).count();
-        if steps < 2 {
-            continue;
-        }
-        let step = accounts[..=at]
+        let mine: Vec<usize> = calls
             .iter()
-            .filter(|it| **it == Some(account))
-            .count();
+            .enumerate()
+            .filter(|(_, call)| call.is_some_and(|(of, _, _)| of == account))
+            .map(|(index, _)| index)
+            .collect();
+        let count = mine.len();
+        let place = mine.iter().position(|index| *index == at).unwrap_or(0) + 1;
+        let starts = calls[mine[0]].is_some_and(|(_, _, key)| key);
+        let whole = scheme.map(crate::wallets::vector::SchemeId::initialize_count);
+        // A transaction with more calls than create one (made by hand) is
+        // not numbered against the creation: no step past its last.
+        let words = match (starts, whole) {
+            (true, Some(whole)) if whole > 1 && count <= whole => {
+                format!(" (step {place} of {whole})")
+            }
+            (_, _) if count > 1 => format!(" (call {place} of {count} in this transaction)"),
+            (false, _) => " (goes on with its creation)".to_string(),
+            (true, _) => continue,
+        };
         let Some(idl) = ix.idl.as_mut() else {
             continue;
         };
-        let words = format!(" (step {step} of {steps})");
         idl.intent.push_str(&words);
         if let Some(sentence) = idl.interpolated_intent.as_mut() {
             sentence.push_str(&words);

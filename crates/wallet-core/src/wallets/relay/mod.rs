@@ -313,6 +313,11 @@ pub enum WrapError {
     VectorInsideSubmit { instruction: usize, account: Pubkey },
     #[error("A Vector account cannot close to {0}: it is the account, or the wallet's own address. Choose another address to receive its rent.")]
     CloseToItself(Pubkey),
+    /// The transaction, with the signatures of the Vector wallets that
+    /// sign it, takes more compute than one transaction may use.
+    /// [`Self::for_site`] says it for a site's request.
+    #[error("With {schemes} Vector wallets signing it, this transaction takes about {} compute units, more than the {} one transaction can use. Sign it with fewer of them, in more than one transaction.", crate::units::group_thousands(&units.to_string()), crate::units::group_thousands(&MAX_CU_LIMIT.to_string()))]
+    TooMuchCompute { schemes: String, units: u32 },
     #[error(transparent)]
     Vector(#[from] crate::wallets::vector::VectorError),
     #[error(transparent)]
@@ -321,6 +326,23 @@ pub enum WrapError {
     Build(#[from] BuildError),
     #[error("{0}")]
     Message(String),
+}
+
+impl WrapError {
+    /// What to tell of this for a site's request, which the person cannot
+    /// split into several transactions: the same, but for
+    /// [`Self::TooMuchCompute`], which says the site's transaction cannot be
+    /// signed as it is.
+    pub fn for_site(&self) -> String {
+        match self {
+            Self::TooMuchCompute { schemes, units } => format!(
+                "This site's transaction needs more compute than one transaction allows with {schemes} Vector wallets signing it: about {} compute units, and one transaction can use {}. It cannot be signed as it is.",
+                crate::units::group_thousands(&units.to_string()),
+                crate::units::group_thousands(&MAX_CU_LIMIT.to_string())
+            ),
+            other => other.to_string(),
+        }
+    }
 }
 
 fn decode(wire: &[u8]) -> Result<DecodedTx, SignError> {

@@ -248,6 +248,29 @@ pub trait SolanaRpc: Send + Sync {
         }
         Ok(out)
     }
+    /// The first `len` bytes of each account's data, in the order asked,
+    /// with how long its data is, and `None` for one that does not exist:
+    /// what a screen that needs only the start of large accounts reads. An
+    /// implementation that cannot leave the rest out reads it all and cuts
+    /// it.
+    async fn get_account_heads(
+        &self,
+        pubkeys: &[Pubkey],
+        len: usize,
+    ) -> Result<Vec<Option<(RawAccount, usize)>>, RpcError> {
+        Ok(self
+            .get_accounts(pubkeys)
+            .await?
+            .into_iter()
+            .map(|account| {
+                account.map(|mut account| {
+                    let whole = account.data.len();
+                    account.data.truncate(len);
+                    (account, whole)
+                })
+            })
+            .collect())
+    }
     /// The balance of each account, in the order asked, with `None` for one
     /// that does not exist. An implementation that can leave the data out does.
     async fn get_lamports(&self, pubkeys: &[Pubkey]) -> Result<Vec<Option<u64>>, RpcError> {

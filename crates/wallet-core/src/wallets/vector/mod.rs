@@ -67,14 +67,14 @@ pub use advance::{
 };
 pub use digest::{advance_message, demoted_writable, signed_nonce};
 pub use instructions::{
-    account_passthrough, advance, close, initialize, multi_passthrough, passthrough,
-    passthrough_fits, rotation, rotation_message, verify_data, withdraw, AdvanceEntry,
-    INITIALIZE_DISCRIMINATOR, MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS,
+    account_passthrough, advance, close, initialize, initialize_from, initialize_from_of,
+    multi_passthrough, passthrough, passthrough_fits, rotation, rotation_message, verify_data,
+    withdraw, AdvanceEntry, INITIALIZE_DISCRIMINATOR, MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS,
     MAX_PASSTHROUGH_SIGNERS, PENDING_MESSAGE,
 };
 pub use keys::{
-    new_falcon512_authority, new_held_key, new_mldsa44_authority, new_rotating_key,
-    new_xmss_authority, parse_public_key, xmss_from_seed,
+    new_falcon512_authority, new_held_key, new_mayo2_authority, new_mldsa44_authority,
+    new_rotating_key, new_xmss_authority, parse_public_key, xmss_from_seed,
 };
 pub use offer::{scheme_offered, signs_here};
 pub use passthrough::{
@@ -87,7 +87,8 @@ pub use phrase::{
 };
 pub use scheme::{
     address, address_of_initial_key, initial_key, seed, split_xmss, stored_identity,
-    wallet_address, xmss_next_key, SchemeId, HEADER_LEN, VECTOR_SEED,
+    stored_identity_shared, wallet_address, xmss_next_key, SchemeId, HEADER_LEN, HEAD_LEN,
+    VECTOR_SEED,
 };
 pub use sign::{signed_message, verifier_check, verify, VectorKey, VectorSigner};
 pub use xmss::{

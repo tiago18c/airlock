@@ -88,7 +88,7 @@ pub async fn prepare_request(
             &wallets_here,
         );
         let (wire, adapted, last_valid_height) =
-            rebuild_for_wallets_flow(session, wire, flow).await?;
+            rebuild_for_wallets_flow(session, wire, flow, site_signs).await?;
         let rebuilt = wire.clone();
         let (wire, last_valid_height) =
             onto_offline_nonce(session, wire, adapted.as_ref(), last_valid_height, flow).await;
@@ -155,7 +155,7 @@ pub async fn prepare_request(
     // transaction voids every signature made before it.
     session.keep_made_here(one_time.pairs());
     let (wire, adapted, last_valid_height) =
-        rebuild_for_wallets_flow(session, converted.wire.clone(), flow).await?;
+        rebuild_for_wallets_flow(session, converted.wire.clone(), flow, site_signs).await?;
     let rebuilt = wire.clone();
     let (wire, last_valid_height) =
         onto_offline_nonce(session, wire, adapted.as_ref(), last_valid_height, flow).await;
@@ -248,16 +248,22 @@ pub async fn rebuild_for_wallets(
     wire: Vec<u8>,
 ) -> Result<(Vec<u8>, Option<Adapted>, Option<u64>), String> {
     let flow = session.forms.sign.flow.peek().unwrap_or_else(next_flow_id);
-    rebuild_for_wallets_flow(session, wire, flow).await
+    let from_site = matches!(
+        *session.forms.sign.source.peek(),
+        Some(crate::state::forms::TxSource::Browser { .. })
+    );
+    rebuild_for_wallets_flow(session, wire, flow, from_site).await
 }
 
+/// `from_site`: a site's request, whose refusals are said as the site's.
 async fn rebuild_for_wallets_flow(
     session: Session,
     wire: Vec<u8>,
     flow: u64,
+    from_site: bool,
 ) -> Result<(Vec<u8>, Option<Adapted>, Option<u64>), String> {
     let from_message = message_hash(&wire);
-    let (wire, adapted, last_valid_height) = rebuild_quietly(session, wire).await?;
+    let (wire, adapted, last_valid_height) = rebuild_quietly(session, wire, from_site).await?;
     if let Some(adapted) = &adapted {
         log_rebuild(session, flow, adapted, &from_message);
     }
@@ -269,15 +275,19 @@ async fn rebuild_for_wallets_flow(
 async fn rebuild_quietly(
     session: Session,
     wire: Vec<u8>,
+    from_site: bool,
 ) -> Result<(Vec<u8>, Option<Adapted>, Option<u64>), String> {
     let tx = decode_v1_transaction(&wire).map_err(sentence)?;
     let Some(plan) = session.plan_rebuild(&tx).map_err(sentence)? else {
         return Ok((wire, None, None));
     };
     let rpc = session.rpc().map_err(sentence)?;
-    let (adapted, last_valid_height) = wallet_flows::adapt::rebuild(rpc.as_ref(), &tx, &plan)
-        .await
-        .map_err(sentence)?;
+    let rebuilt = if from_site {
+        wallet_flows::adapt::rebuild_for_site(rpc.as_ref(), &tx, &plan).await
+    } else {
+        wallet_flows::adapt::rebuild(rpc.as_ref(), &tx, &plan).await
+    };
+    let (adapted, last_valid_height) = rebuilt.map_err(sentence)?;
     Ok((adapted.wire.clone(), Some(adapted), Some(last_valid_height)))
 }
 
@@ -372,7 +382,7 @@ pub async fn offer_paid_here(session: Session, wire: Vec<u8>, flow: u64) -> Opti
     let swap = session.plan_payer_swap(&tx)?;
     let rpc = session.rpc().ok()?;
     let swapped = wallet_flows::adapt::swap_payer_if_it_works(rpc.as_ref(), &tx, &swap).await?;
-    let (wire, adapted, _) = rebuild_quietly(session, swapped.clone()).await.ok()?;
+    let (wire, adapted, _) = rebuild_quietly(session, swapped.clone(), true).await.ok()?;
     Some(PaidHere {
         from: swap.from,
         to: swap.to,

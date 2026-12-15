@@ -45,7 +45,8 @@ pub const PENDING_MESSAGE: [u8; 32] = [0; 32];
 /// the account's initial key; the program creates the account with it, and
 /// it and each one after it append what the verifier's `Expand` returns,
 /// until the account is complete. One transaction of one for every scheme
-/// but ML-DSA-44, whose identity takes three.
+/// but ML-DSA-44, whose identity takes three, and MAYO-2, whose thirteen
+/// take six transactions.
 ///
 /// Anyone may send them, and only `payer` signs: it pays the rent, each
 /// `Initialize` topping it up as the account grows. They also finish an
@@ -55,6 +56,38 @@ pub fn initialize(
     payer: &Pubkey,
     scheme: SchemeId,
     key: &[u8],
+) -> Result<Vec<Vec<Instruction>>, VectorError> {
+    initialize_from(payer, scheme, key, None)
+}
+
+/// [`initialize`], for the account of `key` as it is now: `len` bytes of it
+/// created and not finished, or `None` when there is none yet. Only the
+/// `Initialize`s still to come, with no key: the program continues the
+/// account from its length, whoever sends them.
+pub fn initialize_from(
+    payer: &Pubkey,
+    scheme: SchemeId,
+    key: &[u8],
+    len: Option<usize>,
+) -> Result<Vec<Vec<Instruction>>, VectorError> {
+    initialize_from_of(
+        payer,
+        scheme,
+        key,
+        len,
+        scheme.initializes_per_transaction(),
+    )
+}
+
+/// [`initialize_from`], with at most `per` `Initialize`s a transaction
+/// ([`SchemeId::initialize_transactions_of`]): one, when two no longer fit
+/// in one transaction's compute.
+pub fn initialize_from_of(
+    payer: &Pubkey,
+    scheme: SchemeId,
+    key: &[u8],
+    len: Option<usize>,
+    per: usize,
 ) -> Result<Vec<Vec<Instruction>>, VectorError> {
     scheme.check_creatable(key)?;
     let initial = initial_key(scheme, key)?;
@@ -70,10 +103,12 @@ pub fn initialize(
         data: vec![INITIALIZE_DISCRIMINATOR],
     };
     let mut first = continued.clone();
-    first.data.extend_from_slice(&initial);
+    if len.is_none() {
+        first.data.extend_from_slice(&initial);
+    }
     let mut all = std::iter::once(first).chain(std::iter::repeat(continued));
     Ok(scheme
-        .initialize_transactions()
+        .initialize_transactions_of(len, per)
         .iter()
         .map(|&count| all.by_ref().take(count).collect())
         .collect())

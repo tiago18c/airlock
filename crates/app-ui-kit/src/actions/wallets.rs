@@ -270,7 +270,7 @@ pub async fn nonce_is_here(session: Session, account: Pubkey, key: Pubkey) -> Op
 
 /// The scheme of the Vector wallet `id` and the key it was made from (for
 /// XMSS, its first key): public, so read while the vault is locked too.
-fn vector_key_of(
+pub(crate) fn vector_key_of(
     session: &Session,
     id: WalletId,
 ) -> Result<(wallet_core::vector::SchemeId, Vec<u8>), String> {
@@ -289,33 +289,12 @@ fn vector_key_of(
     Ok((settings.scheme, settings.key.to_vec()))
 }
 
-/// Open the transaction that initializes the Vector wallet `id`, paid by its
-/// fee payer. The account can already hold lamports; initializing keeps them.
+/// Open the next transaction that creates the Vector wallet `id`'s account,
+/// paid by its fee payer, as the chain has the account now: the first, or
+/// the one after those that landed, for an account that takes several. The
+/// address can already hold lamports; creating the account keeps them.
 pub async fn initialize_vector(session: Session, id: WalletId) -> Result<(), String> {
-    let route = session.route_of(id).map_err(|err| err.to_string())?;
-    let Some((_, payer)) = route.fee_payer else {
-        return Err("Pick a hot wallet to pay fees first.".into());
-    };
-    let (scheme, key) = vector_key_of(&session, id)?;
-    let rpc = session.rpc().map_err(|err| err.to_string())?;
-    use wallet_flows::vector::InitializeState;
-    // An account whose `Initialize`s did not all land is finished by the
-    // same transaction.
-    match wallet_flows::vector::initialize_state(rpc.as_ref(), scheme, &key)
-        .await
-        .map_err(|err| err.to_string())?
-    {
-        InitializeState::Absent | InitializeState::Unfinished => {}
-        InitializeState::Created => {
-            return Err("This Vector wallet is already initialized on this cluster.".into())
-        }
-        InitializeState::Unusable(why) => return Err(why),
-    }
-    let made = wallet_flows::vector::initialize(rpc.as_ref(), payer, scheme, &key)
-        .await
-        .map_err(|err| err.to_string())?;
-    session.open_in_sign(SignLoad::new(made.wire, TxSource::Wallets).with_note(made.note));
-    Ok(())
+    crate::actions::vector_create::start(session, id).await
 }
 
 /// Open the transaction that moves a Vector wallet's account to the key

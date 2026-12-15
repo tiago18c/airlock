@@ -115,6 +115,27 @@ impl Desk {
         }
     }
 
+    /// A MAYO-2 Vector wallet with its secret (the 24-byte seed) kept here,
+    /// its account created by all its transactions.
+    pub fn add_mayo2(&mut self, label: &str) -> HeldAccount {
+        let (public, secret) = wallet_core::vector::new_mayo2_authority();
+        let (account, address) = self.init_vector(SchemeId::Mayo2, &public);
+        let id = self.push_vector(
+            label,
+            SchemeId::Mayo2,
+            public,
+            Authority::Held {
+                secret: SecretBytes(secret),
+                next_leaf: 0,
+            },
+        );
+        HeldAccount {
+            address,
+            account,
+            wallet: id,
+        }
+    }
+
     /// A Falcon-512 Vector wallet with its secret kept here.
     pub fn add_falcon(&mut self, label: &str) -> HeldAccount {
         let (public, secret) = wallet_core::vector::new_falcon512_authority();
@@ -263,19 +284,25 @@ impl Desk {
     fn init_vector(&self, scheme: SchemeId, key: &[u8]) -> (Pubkey, Pubkey) {
         let account = address(&PROGRAM_ID, scheme, key).unwrap();
         let address = wallet_core::vector::system_pda(&account);
-        let made = run(wallet_flows::vector::initialize(
+        // One transaction for most schemes; each of a MAYO-2 account's six
+        // read from the chain as the one before left it.
+        while let Some(step) = run(wallet_flows::vector::initialize_step(
             &self.node,
             self.payer.pubkey(),
             scheme,
             key,
+            None,
         ))
-        .unwrap_or_else(|err| panic!("initialize: {err}"));
-        let wire = apply_local_signatures(&made.wire, &[&self.payer as &dyn WalletSigner]).unwrap();
-        let mut chain = self.chain();
-        chain
-            .send_wire(&wire)
-            .unwrap_or_else(|failure| panic!("initialize: {}", logs(&failure)));
-        chain.fund(&address, SOL);
+        .unwrap_or_else(|err| panic!("initialize: {err}"))
+        {
+            let wire =
+                apply_local_signatures(&step.prepared.wire, &[&self.payer as &dyn WalletSigner])
+                    .unwrap();
+            self.chain()
+                .send_wire(&wire)
+                .unwrap_or_else(|failure| panic!("initialize: {}", logs(&failure)));
+        }
+        self.chain().fund(&address, SOL);
         (account, address)
     }
 

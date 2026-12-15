@@ -153,3 +153,7 @@ debug = "line-tables-only"
 # the code the program links. See docs/vector-fork.md.
 [patch.crates-io]
 solana-ml-dsa = { git = "https://github.com/blueshift-gg/solana-ml-dsa", rev = "5a9aec2807e35b76722894cb6c93c11a219c6d3a" }
+# solana-mayo2 0.0.1 on crates.io lacks `prepare_range_into`, which the MAYO-2
+# verifier program links: its workspace patches it in from this commit
+# (blueshift-gg/solana-mayo2#3), and so does this one, for the same reason.
+solana-mayo2 = { git = "https://github.com/blueshift-gg/solana-mayo2", rev = "ac8a344e7c774af4ce2ae5c6d722e7d41171a037" }

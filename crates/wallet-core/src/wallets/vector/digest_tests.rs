@@ -172,7 +172,9 @@ impl Fixture {
                 let scheme = SchemeId::from_verifier(&Self::key(&signer["verifier"]))?;
                 let initial = Self::hex(&signer["identity"]);
                 let identity = match scheme {
-                    SchemeId::MlDsa44 => stored_identity(scheme, &initial).unwrap(),
+                    SchemeId::MlDsa44 | SchemeId::Mayo2 => {
+                        stored_identity(scheme, &initial).unwrap()
+                    }
                     SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::Xmss => initial,
                 };
                 Some((scheme, identity, signer))
@@ -180,6 +182,15 @@ impl Fixture {
             .collect()
     }
 }
+
+/// The schemes the core repository's vectors sign with: every one of this
+/// app's but MAYO-2.
+const IN_THE_VECTORS: [SchemeId; 4] = [
+    SchemeId::Ed25519,
+    SchemeId::Falcon512,
+    SchemeId::MlDsa44,
+    SchemeId::Xmss,
+];
 
 #[test]
 fn the_message_of_the_forks_vectors_is_the_one_they_publish() {
@@ -250,13 +261,15 @@ fn the_forks_vectors_read_back_into_their_signers() {
     assert!(read.signers[1..]
         .iter()
         .all(|signer| signer.nonce_account.is_none()));
-    // secp256k1 and EIP-191 are the fork's, not this app's.
+    // secp256k1 and EIP-191 are the fork's, not this app's. The core's
+    // vectors have no MAYO-2 signer: its verifier is a repository of its
+    // own, and `verify_tests` and the flow tests check it.
     let known: Vec<_> = read
         .signers
         .iter()
         .filter_map(|signer| signer.scheme)
         .collect();
-    assert_eq!(known, SchemeId::ALL.to_vec());
+    assert_eq!(known, IN_THE_VECTORS.to_vec());
     assert_eq!(
         read.accounts(),
         advance_accounts(&fixture.instructions()).unwrap()
@@ -268,7 +281,7 @@ fn every_signature_of_the_forks_vectors_verifies_by_its_verifiers_code() {
     let fixture = Fixture::load();
     let message = fixture.message();
     let known = fixture.known();
-    assert_eq!(known.len(), SchemeId::ALL.len());
+    assert_eq!(known.len(), IN_THE_VECTORS.len());
     for (scheme, identity, signer) in known {
         let next_key = Fixture::hex(&signer["nextKey"]);
         let signature = Fixture::hex(&signer["signature"]);
@@ -321,7 +334,7 @@ fn a_hash_based_verifier_holds_the_next_key_to_its_rules() {
                 let at_five = xmss_next_key(key, 5).unwrap();
                 verify(scheme, &at_five, &message, &next_key, &signature).unwrap();
             }
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
                 assert_eq!(
                     verify(scheme, &identity, &message, &[1; 41], &signature),
                     Err(VectorError::KeepsItsKey {

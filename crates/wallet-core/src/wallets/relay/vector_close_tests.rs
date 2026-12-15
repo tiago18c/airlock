@@ -38,7 +38,7 @@ impl Holder {
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
         let next_key = match scheme {
             SchemeId::Xmss => Some(xmss_keep(&key, 0).unwrap()),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         Self {
             scheme,
@@ -68,6 +68,9 @@ impl Holder {
             )),
             SchemeId::Xmss => VectorSigner::Xmss(Box::new(xmss_from_seed(&seed()).unwrap())),
             SchemeId::MlDsa44 => panic!("no test signer for ML-DSA-44"),
+            SchemeId::Mayo2 => VectorSigner::Mayo2(Box::new(mayo2::keypair_from_seed(
+                self.secret.as_slice().try_into().unwrap(),
+            ))),
         }
     }
 
@@ -98,6 +101,9 @@ fn built_by_vector_signer(holder: &Holder, receiver: &Pubkey, payer: &Pubkey) ->
         }
         SchemeId::MlDsa44 => {
             vector_mldsa44::signer(key.try_into().unwrap(), |_| Err("not here".into()))
+        }
+        SchemeId::Mayo2 => {
+            vector_mayo2::signer(key.try_into().unwrap(), |_| Err("not here".into()))
         }
         SchemeId::Xmss => vector_xmss::signer(
             key.try_into().unwrap(),

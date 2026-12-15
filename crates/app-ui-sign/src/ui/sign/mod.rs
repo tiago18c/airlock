@@ -597,6 +597,15 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
             RebuildBanner { plan, online }
         }
 
+        // A creation in several transactions: which this is, before it is
+        // signed. Its rows number its `Initialize`s, not the transactions.
+        if let Some(line) = crate::actions::vector_create::creation_line(&session) {
+            p { class: "note creation-step", role: "status",
+                Icon { glyph: Glyph::Info }
+                span { "{line}" }
+            }
+        }
+
         // No node takes a transaction larger than its format allows: said
         // first, with what can be done, and Sign is not offered.
         if let Some(note) = tx.too_large_note(from_browser) {

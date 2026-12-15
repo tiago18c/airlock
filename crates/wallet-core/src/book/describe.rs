@@ -508,6 +508,7 @@ const PROGRAM_DISPLAY_NAMES: &[(Pubkey, &str)] = &[
         "Vector ML-DSA-44 Verifier Program",
     ),
     (SchemeId::Xmss.verifier(), "Vector XMSS Verifier Program"),
+    (SchemeId::Mayo2.verifier(), "Vector MAYO-2 Verifier Program"),
     // The three memo programs read the same data. The shipped files declare
     // v1 and v4 for the `Memo1…` and `Memo4…` addresses; the code calls the
     // one in between, the one the app writes memos with, both v2 and v3, so

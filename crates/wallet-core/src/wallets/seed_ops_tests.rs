@@ -139,6 +139,7 @@ fn a_key_is_added_by_itself_with_no_wallet() {
     // Each scheme an account makes, in any order.
     data.add_key(id, 1, SchemeId::Xmss).unwrap();
     data.add_key(id, 1, SchemeId::Falcon512).unwrap();
+    data.add_key(id, 1, SchemeId::Mayo2).unwrap();
     for scheme in SEED_SCHEMES {
         assert_eq!(
             data.seeds[0].sub(1).unwrap().key(scheme),
@@ -326,7 +327,7 @@ fn each_kind_signs_for_its_own_address() {
         let held = VectorSigner::from_record(&data.wallets, wallet_id).unwrap();
         let expected = match scheme {
             SchemeId::Ed25519 => ed25519.to_bytes().to_vec(),
-            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
                 vector::tree_key(&seed(), scheme, sub, 0).unwrap().0
             }
         };
@@ -343,7 +344,7 @@ fn each_kind_signs_for_its_own_address() {
                 assert_eq!(authority, &Authority::Wallet { wallet: key });
                 assert_eq!(wallet.vector_phrase(), None);
             }
-            SchemeId::MlDsa44 | SchemeId::Falcon512 => {
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Mayo2 => {
                 assert!(matches!(authority, Authority::Held { next_leaf: 0, .. }));
                 assert_eq!(wallet.vector_phrase(), None);
             }

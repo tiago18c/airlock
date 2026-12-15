@@ -20,6 +20,9 @@ idl-pack.workspace = true
 # Vector ML-DSA-44 and Falcon-512 authorities (D3: falcon-rust, desktop/airgap).
 fips204 = { version = "0.4.6", default-features = false, features = ["ml-dsa-44", "default-rng"] }
 falcon-rust = "0.3.1"
+# Vector MAYO-2 keys: the signer the MAYO-2 verifier is tested with, byte for
+# byte MAYO-C's round-3 MAYO_2. Unaudited, no constant-time audit.
+mayo2 = "=0.0.1"
 # Vector XMSS: the version the XMSS verifier links; `sign` is host-only.
 solana-xmss = { version = "=0.1.0", features = ["sign"] }
 # Stream that expands the 32-byte XMSS seed into chain starts (see sign.rs).
@@ -64,14 +67,16 @@ vector-ed25519 = { git = "https://github.com/tiago18c/vector-ed25519", rev = "2f
 vector-falcon512 = { git = "https://github.com/tiago18c/vector-falcon512", rev = "fcf4dec00bf54bb2959f95533cdca57b57fe1e25" }
 vector-mldsa44 = { git = "https://github.com/tiago18c/vector-mldsa44", rev = "dd1b3d39eaf16ada09f0a081e9eea73b844a2e4d" }
 vector-xmss = { git = "https://github.com/tiago18c/vector-xmss", rev = "2f3fcf1c50a551b7b2a11795b4619411c2f93677" }
+vector-mayo2 = { git = "https://github.com/tiago18c/vector-mayo2", rev = "d8ff37c2c5eb120bd2b5d9133a9bdce94469c412" }
 # What each verifier program links to check a signature, at the version its
 # lockfile resolves: `wallets::vector::verify` puts the program's own few
 # rules around the same code. The program crates themselves cannot be linked
 # (each defines `entrypoint`). solana-xmss is above, solana-ml-dsa 0.2 comes
-# by the root `[patch.crates-io]`.
+# by the root `[patch.crates-io]`, and so does solana-mayo2's revision.
 brine-ed25519 = "=1.0.0"
 solana-falcon512 = "=0.2.1"
 solana-ml-dsa = "=0.2.0"
+solana-mayo2 = "=0.0.1"
 solana-nostd-sha256 = "=0.2.0"
 # The error a verifier's `verify` returns, read for what it refused.
 solana-program-error = "3.0"

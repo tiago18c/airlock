@@ -151,6 +151,53 @@ impl Backend {
             .map_err(client_error)
     }
 
+    /// The first `len` bytes of at most 100 accounts, in the order asked,
+    /// and how long each account's data is. `None` for one that does not
+    /// exist, and `Some(None)` for one whose length the node did not give.
+    pub async fn account_heads(
+        &self,
+        pubkeys: &[Pubkey],
+        len: usize,
+    ) -> Result<Vec<Option<Option<(RawAccount, usize)>>>, RpcError> {
+        let config = RpcAccountInfoConfig {
+            encoding: Some(UiAccountEncoding::Base64),
+            data_slice: Some(UiDataSliceConfig {
+                offset: 0,
+                length: len,
+            }),
+            commitment: Some(self.client.commitment()),
+            min_context_slot: None,
+        };
+        let answer = self
+            .client
+            .get_multiple_ui_accounts_with_config(pubkeys, config)
+            .await
+            .map_err(client_error)?;
+        Ok(answer
+            .value
+            .into_iter()
+            .map(|account| {
+                let account = account?;
+                let head = (|| {
+                    let whole = usize::try_from(account.space?).ok()?;
+                    let data = account.data.decode()?;
+                    let owner = account.owner.parse().ok()?;
+                    Some((
+                        RawAccount {
+                            lamports: account.lamports,
+                            data,
+                            owner,
+                            executable: account.executable,
+                            rent_epoch: account.rent_epoch,
+                        },
+                        whole,
+                    ))
+                })();
+                Some(head)
+            })
+            .collect())
+    }
+
     /// The balance of at most 100 accounts, in the order asked, without
     /// their data, and the slot the node answered at. `None` for one that
     /// does not exist. A `min_slot` above zero is one the node must have seen.
@@ -517,6 +564,115 @@ mod tests {
     }
 
     const LONG: Duration = Duration::from_secs(20);
+
+    /// Reads one HTTP request, and gives its body.
+    fn read_body(stream: &mut TcpStream) -> String {
+        let mut seen = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let read = stream.read(&mut chunk).unwrap_or(0);
+            if read == 0 {
+                return String::new();
+            }
+            seen.extend_from_slice(&chunk[..read]);
+            let text = String::from_utf8_lossy(&seen).to_string();
+            let Some(head) = text.find("\r\n\r\n") else {
+                continue;
+            };
+            let length = text
+                .to_ascii_lowercase()
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:").map(str::to_owned))
+                .and_then(|length| length.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if seen.len() >= head + 4 + length {
+                return String::from_utf8_lossy(&seen[head + 4..head + 4 + length]).to_string();
+            }
+        }
+    }
+
+    /// The Vector accounts' heads are read with a `dataSlice` of what is
+    /// asked, and the node's `space` gives each one's whole length. An
+    /// account the node gives no length for is read again whole and cut:
+    /// its length is then its data's. One that does not exist is `None`.
+    #[tokio::test]
+    async fn account_heads_are_read_by_a_data_slice_with_the_whole_length_beside() {
+        use base64::Engine;
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let seen = asked.clone();
+        let account = |data: &[u8], space: Option<usize>| {
+            let mut value = serde_json::json!({
+                "data": [base64::engine::general_purpose::STANDARD.encode(data), "base64"],
+                "executable": false,
+                "lamports": 1_000u64,
+                "owner": SYSTEM_PROGRAM_ID.to_string(),
+                "rentEpoch": 0u64,
+            });
+            if let Some(space) = space {
+                value["space"] = space.into();
+            }
+            value
+        };
+        let head = vec![7u8; 3_040];
+        let whole = vec![9u8; 4_000];
+        let url = local_node(move |mut stream| {
+            let body: serde_json::Value =
+                serde_json::from_str(&read_body(&mut stream)).unwrap_or_default();
+            let sliced = body["params"][1]["dataSlice"].is_object();
+            seen.lock().unwrap().push(body.clone());
+            let value = if sliced {
+                serde_json::json!([
+                    account(&head, Some(122_752)),
+                    null,
+                    account(&head[..100], None)
+                ])
+            } else {
+                serde_json::json!([account(&whole, None)])
+            };
+            let reply = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": { "context": { "slot": 1 }, "value": value },
+            })
+            .to_string();
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .as_bytes(),
+            );
+        });
+        let rpc = crate::Rpc::connect(&url);
+        let keys = [
+            KeypairSigner::new_random().pubkey(),
+            KeypairSigner::new_random().pubkey(),
+            KeypairSigner::new_random().pubkey(),
+        ];
+        let read = wallet_core::SolanaRpc::get_account_heads(&rpc, &keys, 3_040)
+            .await
+            .unwrap();
+        let (first, len) = read[0].clone().expect("a head");
+        assert_eq!((first.data.len(), len), (3_040, 122_752));
+        assert_eq!(first.owner, SYSTEM_PROGRAM_ID);
+        assert!(read[1].is_none());
+        // No `space`: read whole, then cut to what was asked.
+        let (third, len) = read[2].clone().expect("read whole");
+        assert_eq!((third.data.len(), len), (3_040, 4_000));
+
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(asked[0]["method"], "getMultipleAccounts");
+        assert_eq!(
+            asked[0]["params"][1]["dataSlice"],
+            serde_json::json!({ "offset": 0, "length": 3_040 })
+        );
+        assert_eq!(
+            asked[1]["params"][0],
+            serde_json::json!([keys[2].to_string()])
+        );
+        assert!(!asked[1]["params"][1]["dataSlice"].is_object());
+    }
 
     #[tokio::test]
     async fn a_node_that_is_asked_too_often_says_so_and_a_send_it_refused_did_not_go_out() {

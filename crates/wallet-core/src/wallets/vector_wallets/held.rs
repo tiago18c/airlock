@@ -64,6 +64,12 @@ impl VectorSigner {
                 let key = xmss_from_seed(&seed).map_err(|_| bad_held())?;
                 Self::Xmss(Box::new(key))
             }
+            (SchemeId::Mayo2, Authority::Held { secret, .. }) => {
+                let seed: &[u8; mayo2::SECRET_KEY_BYTES] =
+                    secret.0.as_slice().try_into().map_err(|_| bad_held())?;
+                let (secret, public) = mayo2::keypair_from_seed(seed);
+                Self::Mayo2(Box::new((secret, public)))
+            }
             (_, Authority::Outside) => {
                 return Err(VectorError::SignedElsewhere(wallet.label.clone()))
             }

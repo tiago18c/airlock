@@ -45,6 +45,12 @@ use solana_instruction::Instruction;
 /// What runs inside is counted in the stated limit.
 pub const PASSTHROUGH_CU: u32 = 5_000;
 
+/// Compute units an advance takes besides its signers' and its
+/// `Passthrough`s': the `Advance` itself and the compute budget
+/// instructions. Counted only to refuse what cannot fit
+/// ([`refuse_compute`]).
+const ADVANCE_BASE_CU: u32 = 5_000;
+
 /// Compute units a close asks for besides its signature's and its
 /// `Passthrough`'s: what the program's `Close` takes to empty the account
 /// into the receiver. A whole close was measured on the deployed programs
@@ -218,8 +224,15 @@ pub fn wrap_for_vector(
             .position(|other| other.account == wrap.account)
     });
 
+    let passthroughs = u32::try_from(
+        runs.iter()
+            .filter(|(signers, _)| !signers.is_empty())
+            .count(),
+    )
+    .unwrap_or(u32::MAX);
+    refuse_compute(&used, passthroughs)?;
+
     let mut body = Vec::new();
-    let mut passthroughs = 0u32;
     for (signers, run) in runs {
         if signers.is_empty() {
             body.extend(run);
@@ -230,7 +243,6 @@ pub fn wrap_for_vector(
             .map(|wrap| (wrap.scheme, wrap.key.as_slice()))
             .collect();
         body.push(multi_passthrough(&keys, &run)?);
-        passthroughs += 1;
     }
     let instructions = authorize(&used, body, relay_payer, slot)?;
     let limit = compute_limit(tx.stated_cu_limit(), &used, passthroughs);
@@ -331,6 +343,52 @@ fn authorize(
     let message = advance_message(&instructions, &relay_payer, &nonces)?;
     name_message(&mut instructions, &message)?;
     Ok(instructions)
+}
+
+/// Refuse an advance that takes more than a transaction may use, naming
+/// the schemes: the chain would stop it part way, after its fee was paid.
+/// What it takes is what was measured, with no margin: each signer's
+/// [`SchemeId::signature_cu`], each `Passthrough`'s [`PASSTHROUGH_CU`] and
+/// the `Advance`'s own. What the wrapped instructions take is not counted:
+/// the compute limit a transaction states is a ceiling, not what it uses (a
+/// v1 transaction states 200,000 an instruction when its maker says
+/// nothing), and counting it would refuse transactions that land. The
+/// rebuild's simulation measures it. The margin goes only on the limit the
+/// transaction asks for ([`compute_limit`]), which the cluster's maximum
+/// caps.
+fn refuse_compute(used: &[&VectorWrap], passthroughs: u32) -> Result<(), WrapError> {
+    let units = used
+        .iter()
+        .map(|wrap| wrap.scheme.signature_cu())
+        .fold(0, u32::saturating_add)
+        .saturating_add(passthroughs.saturating_mul(PASSTHROUGH_CU))
+        .saturating_add(ADVANCE_BASE_CU);
+    if units <= MAX_CU_LIMIT {
+        return Ok(());
+    }
+    let mut counted: Vec<(SchemeId, usize)> = Vec::new();
+    for wrap in used {
+        match counted
+            .iter_mut()
+            .find(|(scheme, _)| *scheme == wrap.scheme)
+        {
+            Some((_, count)) => *count += 1,
+            None => counted.push((wrap.scheme, 1)),
+        }
+    }
+    let schemes: Vec<String> = counted
+        .into_iter()
+        .map(|(scheme, count)| match count {
+            1 => format!("one {}", scheme.label()),
+            _ => format!("{count} {}", scheme.label()),
+        })
+        .collect();
+    let schemes = match schemes.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    Err(WrapError::TooMuchCompute { schemes, units })
 }
 
 /// `base`, what the wrapped instructions take, plus each signature's and

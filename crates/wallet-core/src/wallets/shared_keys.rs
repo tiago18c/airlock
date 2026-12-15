@@ -840,7 +840,7 @@ fn read_seed_key(at: usize, key: &WalletKey, label: &str) -> Result<SeedKey, Ros
         SeedKind::Signer => as_address(),
         SeedKind::Vector { scheme } => match scheme {
             SchemeId::Ed25519 => as_address(),
-            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => None,
+            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => None,
         },
     };
     Ok(SeedKey {

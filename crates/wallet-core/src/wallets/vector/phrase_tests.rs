@@ -39,7 +39,7 @@ fn the_seed_is_the_nodes_key_through_slip_0174s_key_generation_step() {
         "ed626d6c3921e6f9d30fa3b3ae7e826bf21fca1c2e449cf66c76776bfe084a5e"
     );
     let seed = phrase_seed(PHRASE, SchemeId::Xmss, 0).unwrap();
-    assert_eq!(*seed, key_seed(&key));
+    assert_eq!(seed, key_seed(&key, 32));
     assert_ne!(*seed, key);
 }
 
@@ -150,7 +150,7 @@ fn the_tree_and_the_key_seed_are_slip_0174s() {
         let (key, chain) = node_of_seed(b"ML-DSA-44 seed", seed, path);
         assert_eq!(key, unhex(private), "private key at {path:?}");
         assert_eq!(chain, unhex(chain_code), "chain code at {path:?}");
-        let z = key_seed(&key);
+        let z: [u8; 32] = key_seed(&key, 32).as_slice().try_into().unwrap();
         assert_eq!(z, unhex(seed_of_key), "key seed at {path:?}");
         // The key itself, as FIPS 204's ML-DSA.KeyGen_internal makes it of
         // the key seed.
@@ -375,4 +375,48 @@ fn a_key_of_a_sub_account_is_found_again_by_its_number() {
         find_tree_key(&seed, SchemeId::Falcon512, 3, &falcon, 0),
         Ok(0)
     );
+}
+
+/// The public test phrase of the drive script and the docs: `abandon` 23
+/// times, then `art`.
+const TEST_PHRASE_24: &str = "abandon abandon abandon abandon abandon abandon abandon abandon \
+    abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+    abandon abandon abandon abandon art";
+
+#[test]
+fn a_mayo2_key_is_made_of_24_bytes_under_its_own_magic_string() {
+    // Our extension of SLIP-0174, which names no MAYO: the magic string in
+    // the draft's form, the path of ML-DSA-44 and Falcon-512, and the key
+    // pair step's KDF for 24 bytes (L = 192), which is not the first 24 of
+    // the 32 bytes the other schemes take. Computed apart from this code, by
+    // a re-implementation in Python of the derivation, and checked here.
+    let (node_key, _) = node(b"MAYO-2 seed", TEST_PHRASE_24, &[0, 0, 0]).unwrap();
+    let seed = phrase_seed(TEST_PHRASE_24, SchemeId::Mayo2, 0).unwrap();
+    assert_eq!(
+        hex::encode(&*seed),
+        "3c0994cebdb629def9816e57ce1734d9d0d48ef66c93378d"
+    );
+    assert_eq!(*seed, *key_seed(&node_key, 24));
+    assert_ne!(seed[..], key_seed(&node_key, 32)[..24]);
+    // The seed is the compact secret key the record keeps, and the key is
+    // `mayo2`'s of it.
+    let (public, secret) = phrase_key(TEST_PHRASE_24, SchemeId::Mayo2, 0).unwrap();
+    assert_eq!(*secret, *seed);
+    assert_eq!(public.len(), SchemeId::Mayo2.key_len());
+    assert_eq!(
+        hex::encode(Sha256::digest(&public)),
+        "225c3ac65efa99b218fb8811d89e7fb489ce69c495db80f47297028bcbfefe55"
+    );
+    // Its tree shares no node with the other schemes' under the same words.
+    for other in [SchemeId::MlDsa44, SchemeId::Falcon512, SchemeId::Xmss] {
+        assert_ne!(
+            phrase_seed(TEST_PHRASE_24, other, 0).unwrap()[..24],
+            seed[..],
+            "{other:?}"
+        );
+    }
+    // Sub-account 1 is another key.
+    let bip39 = Bip39Seed::from_phrase(TEST_PHRASE_24, "").unwrap();
+    assert_ne!(tree_key(&bip39, SchemeId::Mayo2, 1, 0).unwrap().0, public);
+    assert_eq!(tree_key(&bip39, SchemeId::Mayo2, 0, 0).unwrap().0, public);
 }

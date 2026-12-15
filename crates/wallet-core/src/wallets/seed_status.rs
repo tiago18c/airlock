@@ -10,7 +10,7 @@ use crate::wallets::vector::{address, scheme_offered, system_pda_under, SchemeId
 use solana_pubkey::Pubkey;
 
 /// One kind a sub-account can have, and where it would be.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub kind: SeedKind,
     /// The wallet's address: where its funds are.
@@ -18,6 +18,10 @@ pub struct Candidate {
     /// A Vector kind's account, which has to be initialized before the
     /// wallet signs. `None` for the Key and the Signer.
     pub account: Option<Pubkey>,
+    /// The public key a Vector kind's account was made from, which tells
+    /// the wallet's own account from one moved to another key. Empty for
+    /// the Key and the Signer.
+    pub key: Vec<u8>,
 }
 
 /// Every kind sub-account `sub` can have under the Vector program at
@@ -39,11 +43,13 @@ pub fn candidates(sub: &SubAccount, program: &Pubkey) -> Result<Vec<Candidate>, 
             kind: SeedKind::Key,
             address: sub.ed25519,
             account: None,
+            key: Vec::new(),
         },
         Candidate {
             kind: SeedKind::Signer,
             address: programmatic_signer_address(&sub.ed25519),
             account: None,
+            key: Vec::new(),
         },
     ];
     for scheme in SchemeId::ALL {
@@ -52,7 +58,7 @@ pub fn candidates(sub: &SubAccount, program: &Pubkey) -> Result<Vec<Candidate>, 
         }
         let key = match scheme {
             SchemeId::Ed25519 => Some(sub.ed25519.as_ref()),
-            SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => sub
+            SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => sub
                 .keys
                 .iter()
                 .find(|kept| kept.scheme == scheme)
@@ -66,6 +72,7 @@ pub fn candidates(sub: &SubAccount, program: &Pubkey) -> Result<Vec<Candidate>, 
             kind: SeedKind::Vector { scheme },
             address: system_pda_under(program, &account),
             account: Some(account),
+            key: key.to_vec(),
         });
     }
     Ok(out)
@@ -93,7 +100,7 @@ mod tests {
         for scheme in SchemeId::ALL {
             match scheme {
                 SchemeId::Ed25519 => {}
-                SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => {
+                SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => {
                     keys.push((scheme, tree_key(&seed, scheme, n, 0).unwrap().0))
                 }
             }
@@ -130,11 +137,13 @@ mod tests {
                     kind: SeedKind::Key,
                     address: sub.ed25519,
                     account: None,
+                    key: Vec::new(),
                 },
                 Candidate {
                     kind: SeedKind::Signer,
                     address: programmatic_signer_address(&sub.ed25519),
                     account: None,
+                    key: Vec::new(),
                 },
             ];
             for (scheme, key) in &keys {
@@ -142,6 +151,7 @@ mod tests {
                     kind: SeedKind::Vector { scheme: *scheme },
                     address: wallet_address(&PROGRAM_ID, *scheme, key).unwrap(),
                     account: Some(address(&PROGRAM_ID, *scheme, key).unwrap()),
+                    key: key.to_vec(),
                 });
             }
             assert_eq!(candidates(&sub, &PROGRAM_ID).unwrap(), expected, "sub {n}");
@@ -179,6 +189,9 @@ mod tests {
                 SeedKind::Vector {
                     scheme: SchemeId::Xmss
                 },
+                SeedKind::Vector {
+                    scheme: SchemeId::Mayo2
+                },
             ]
         );
     }
@@ -205,6 +218,9 @@ mod tests {
                 },
                 SeedKind::Vector {
                     scheme: SchemeId::Xmss
+                },
+                SeedKind::Vector {
+                    scheme: SchemeId::Mayo2
                 },
             ]
         );

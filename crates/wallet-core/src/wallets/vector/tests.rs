@@ -56,6 +56,7 @@ fn every_scheme_has_the_sizes_its_verifier_gives_it() {
         (SchemeId::Falcon512, 897, 1024, 1024, 666, 667, 1136),
         (SchemeId::MlDsa44, 1312, 1312, 21_856, 2420, 2421, 21_968),
         (SchemeId::Xmss, 41, 45, 45, 1037, 1083, 157),
+        (SchemeId::Mayo2, 2928, 2928, 122_640, 239, 240, 122_752),
     ];
     assert_eq!(reference.len(), SchemeId::ALL.len());
     for (scheme, key, initial, identity, signature, verify, account) in reference {
@@ -98,6 +99,10 @@ fn an_address_is_this_builds_under_our_program_and_verifiers() {
         (
             SchemeId::Xmss,
             "BSADqmnzzk7QNHMGMYcKAfxeYHrykvXghA13Fi9xHYBB",
+        ),
+        (
+            SchemeId::Mayo2,
+            "G4XcETT2Mjp3KM9SqC5qrUq7KxMjSDDK7hVWu9vMeMrp",
         ),
     ];
     for (scheme, at) in reference {
@@ -161,18 +166,45 @@ fn an_account_is_read_for_its_nonce_its_key_and_its_next_leaf() {
         assert_eq!(read.nonce, [5; 32]);
         assert_eq!(read.created, 42);
         assert_eq!((read.bump, read.system_bump), (254, 253));
-        assert_eq!(read.identity(), identity.as_slice());
+        assert_eq!(read.identity(), Some(identity.as_slice()));
         assert!(read.created_with(&key), "{scheme:?}");
         assert!(!read.created_with(&[9; 32]), "{scheme:?}");
         assert!(read.holds(&key), "{scheme:?}");
         assert!(read.check_for(scheme, &key).is_ok(), "{scheme:?}");
         match scheme {
             SchemeId::Falcon512 => assert_eq!(read.current_key(), None),
-            SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Xmss => {
+            SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => {
                 assert_eq!(read.current_key(), Some(key.as_slice()), "{scheme:?}")
             }
         }
         assert_eq!(read.next_leaf(), (scheme == SchemeId::Xmss).then_some(0));
+
+        // Its head alone, as a page of wallets reads it, says the same but
+        // for what a verifier added to the key.
+        let whole = account(scheme, &key);
+        let mut head = whole.clone();
+        head.data.truncate(HEAD_LEN);
+        let from_head = VectorAccount::parse_head(&PROGRAM_ID, &head, whole.data.len()).unwrap();
+        assert_eq!(
+            (from_head.nonce, from_head.seed, from_head.created),
+            (read.nonce, read.seed, read.created),
+            "{scheme:?}"
+        );
+        assert_eq!(from_head.current_key(), read.current_key(), "{scheme:?}");
+        assert!(from_head.holds(&key), "{scheme:?}");
+        assert!(from_head.check_for(scheme, &key).is_ok(), "{scheme:?}");
+        let cut = matches!(scheme, SchemeId::MlDsa44 | SchemeId::Mayo2);
+        assert_eq!(from_head.identity().is_none(), cut, "{scheme:?}");
+        assert_eq!(
+            WalletAccount::read_head(&PROGRAM_ID, Some((&head, whole.data.len())), scheme, &key),
+            WalletAccount::Ready(from_head),
+            "{scheme:?}"
+        );
+        // A length that is not the scheme's is no complete account.
+        assert!(
+            VectorAccount::parse_head(&PROGRAM_ID, &head, whole.data.len() + 1).is_err(),
+            "{scheme:?}"
+        );
     }
 
     // XMSS: the key that signs now is not the one that named the account,
@@ -448,6 +480,12 @@ fn every_key_this_app_makes_signs_what_its_verifier_checks() {
                     xmss_next_key(&key, 4).unwrap(),
                 )
             }
+            SchemeId::Mayo2 => {
+                let seed: [u8; 24] = secret.try_into().unwrap();
+                let signer = VectorSigner::Mayo2(Box::new(mayo2::keypair_from_seed(&seed)));
+                assert_eq!(signer.key(), key);
+                (signer.sign(&message).unwrap(), vec![])
+            }
         };
         verify(scheme, &identity, &message, &next_key, &signature)
             .unwrap_or_else(|error| panic!("{scheme:?}: {error}"));
@@ -471,7 +509,7 @@ fn only_the_hash_based_schemes_and_falcon_depend_on_the_build() {
     for scheme in SchemeId::ALL {
         let expected = match scheme {
             SchemeId::Falcon512 | SchemeId::Xmss => !cfg!(target_arch = "wasm32"),
-            SchemeId::Ed25519 | SchemeId::MlDsa44 => true,
+            SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Mayo2 => true,
         };
         assert_eq!(signs_here(scheme), expected, "{}", scheme.label());
         assert!(scheme_offered(scheme), "{}", scheme.label());
@@ -671,7 +709,10 @@ fn what_is_at_a_wallets_address_is_read_as_absent_unfinished_moved_or_ready() {
     let mut partial = complete.clone();
     partial.data[..32].fill(0);
     partial.data.truncate(9_616);
-    assert_eq!(read(Some(&partial), ml, &key), WalletAccount::Unfinished);
+    assert_eq!(
+        read(Some(&partial), ml, &key),
+        WalletAccount::Unfinished { len: 9_616 }
+    );
     assert!(VectorAccount::finishes_with(
         &PROGRAM_ID,
         &partial,
@@ -736,6 +777,11 @@ fn what_is_at_a_wallets_address_is_read_as_absent_unfinished_moved_or_ready() {
         moved(ed, None).to_string(),
         "This account was made as an Ed25519 account and now uses another scheme, one this build does not know: it was moved to another key, which this wallet does not hold. This wallet can no longer act for it."
     );
+    // "a MAYO-2", as it is read aloud.
+    assert!(moved(SchemeId::Mayo2, Some(ed))
+        .to_string()
+        .contains("made as a MAYO-2 account"));
+    assert_eq!(SchemeId::Mayo2.key_after(ed), "a MAYO-2 key");
 
     // An XMSS account that rotated to another key is still the wallet's.
     let xmss = SchemeId::Xmss;
@@ -783,4 +829,33 @@ fn a_restored_xmss_wallets_account_reads_as_its_own_whatever_key_it_rotated_to()
     let mut moving = moved.clone();
     moving.data[..32].copy_from_slice(&[0; 32]);
     assert_eq!(read(&moving), WalletAccount::Moved { now: Some(xmss) });
+}
+
+/// An ML-DSA-44 or MAYO-2 identity is made once for its key and shared:
+/// the same bytes [`stored_identity`] makes, the same allocation when asked
+/// again, and only the last few kept. Other tests ask for identities at the
+/// same time, so the second ask is tried more than once before the shared
+/// one is required.
+#[test]
+fn an_identity_that_takes_a_moment_is_made_once_and_shared() {
+    for scheme in [SchemeId::MlDsa44, SchemeId::Mayo2] {
+        let (key, _) = new_held_key(scheme);
+        let first = stored_identity_shared(scheme, &key).unwrap();
+        assert_eq!(&first[..], &stored_identity(scheme, &key).unwrap()[..]);
+        let shared = (0..3).any(|_| {
+            let again = stored_identity_shared(scheme, &key).unwrap();
+            std::sync::Arc::ptr_eq(&first, &again)
+        });
+        assert!(shared, "{scheme:?} was made again");
+    }
+    // Many keys later, the first is made again, the same bytes.
+    let (key, _) = new_held_key(SchemeId::MlDsa44);
+    let first = stored_identity_shared(SchemeId::MlDsa44, &key).unwrap();
+    for _ in 0..12 {
+        let (other, _) = new_held_key(SchemeId::MlDsa44);
+        stored_identity_shared(SchemeId::MlDsa44, &other).unwrap();
+    }
+    let again = stored_identity_shared(SchemeId::MlDsa44, &key).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&first, &again));
+    assert_eq!(first, again);
 }

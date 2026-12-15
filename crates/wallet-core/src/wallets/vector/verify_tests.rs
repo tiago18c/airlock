@@ -319,6 +319,135 @@ fn mldsa44_refuses_a_signature_changed_anywhere() {
     assert_eq!(at(&padded), REFUSED);
 }
 
+/// A MAYO-2 key of `seed`, the identity its account stores, and its
+/// signer, as the verifier's tests make one.
+fn mayo(seed: u8) -> (Vec<u8>, Vec<u8>, VectorSigner) {
+    let (secret, public) = mayo2::keypair_from_seed(&[seed; mayo2::SECRET_KEY_BYTES]);
+    let key = public.as_bytes().to_vec();
+    let identity = stored_identity(SchemeId::Mayo2, &key).unwrap();
+    (
+        key,
+        identity,
+        VectorSigner::Mayo2(Box::new((secret, public))),
+    )
+}
+
+/// What the verifier's tests sign with: a fixed salt randomizer, so a
+/// signature is the same each run.
+fn mayo_sign(signer: &VectorSigner, bytes: &[u8]) -> Vec<u8> {
+    let VectorSigner::Mayo2(key) = signer else {
+        panic!("a MAYO-2 signer");
+    };
+    mayo2::sign_with_randomness(&key.0, bytes, &[9; mayo2::R_BYTES])
+        .as_bytes()
+        .to_vec()
+}
+
+#[test]
+fn mayo2_takes_its_keys_signature_and_nothing_else() {
+    let (_, identity, signer) = mayo(1);
+    // The app's own signatures, with a salt from the OS.
+    let signature = signer.sign(&MESSAGE).unwrap();
+    assert_eq!(signature.len(), 239);
+    assert_eq!(
+        check(SchemeId::Mayo2, &identity, &keeps(&signature)),
+        Ok(())
+    );
+    assert_ne!(signer.sign(&MESSAGE).unwrap(), signature);
+    let fixed = mayo_sign(&signer, &signed_message(&MESSAGE));
+    assert_eq!(check(SchemeId::Mayo2, &identity, &keeps(&fixed)), Ok(()));
+    // `a_signature_of_another_message_or_key_is_refused`.
+    let (_, _, someone) = mayo(2);
+    for refused in [
+        mayo_sign(&signer, &signed_message(&[7; 32])),
+        mayo_sign(&someone, &signed_message(&MESSAGE)),
+        vec![0; 239],
+    ] {
+        assert_eq!(check(SchemeId::Mayo2, &identity, &keeps(&refused)), REFUSED);
+    }
+    // `a_signature_of_the_bare_message_is_refused`: the key signs the prefix
+    // and the message, never the message alone.
+    let bare = mayo_sign(&signer, &MESSAGE);
+    assert_eq!(check(SchemeId::Mayo2, &identity, &keeps(&bare)), REFUSED);
+    // `a_signature_of_another_length_is_refused`.
+    for wrong in [
+        Vec::new(),
+        fixed[..238].to_vec(),
+        [&fixed[..], &[0]].concat(),
+    ] {
+        assert_eq!(check(SchemeId::Mayo2, &identity, &keeps(&wrong)), BAD_DATA);
+    }
+    // `a_next_key_is_refused`: the key never changes, and a next key, validly
+    // signed, is refused.
+    let named = verify_data(&identity, &fixed);
+    assert_eq!(check(SchemeId::Mayo2, &identity, &named), BAD_DATA);
+    // `an_identity_of_another_length_is_refused`: anything but a whole
+    // prepared key after the public key.
+    for len in [0, 2928, identity.len() - 8, identity.len() + 8] {
+        let mut other = identity.clone();
+        other.resize(len, 0);
+        assert_eq!(
+            check(SchemeId::Mayo2, &other, &keeps(&fixed)),
+            BAD_IDENTITY,
+            "{len}"
+        );
+    }
+    // The prepared key is what verifies, read after the public key: an
+    // account that stored another key's prepared key verifies that key.
+    let (_, theirs_stored, _) = mayo(2);
+    let mut swapped = identity.clone();
+    swapped[2928..].copy_from_slice(&theirs_stored[2928..]);
+    assert_eq!(check(SchemeId::Mayo2, &swapped, &keeps(&fixed)), REFUSED);
+    let theirs = mayo_sign(&someone, &signed_message(&MESSAGE));
+    assert_eq!(check(SchemeId::Mayo2, &swapped, &keeps(&theirs)), Ok(()));
+}
+
+/// `a_flipped_bit_anywhere_is_refused`: every byte of a signature counts.
+#[test]
+fn mayo2_refuses_a_signature_changed_anywhere() {
+    let (_, identity, signer) = mayo(3);
+    let signature = mayo_sign(&signer, &signed_message(&MESSAGE));
+    for at in 0..signature.len() {
+        for bit in [0, 7] {
+            let mut changed = signature.clone();
+            changed[at] ^= 1 << bit;
+            assert_eq!(
+                check(SchemeId::Mayo2, &identity, &keeps(&changed)),
+                REFUSED,
+                "byte {at}, bit {bit}"
+            );
+        }
+    }
+}
+
+/// `mayo2::verify`, which checks against the public key alone, answers as the
+/// check here does, which reads the prepared key: the signer and the
+/// verifier's library agree on the key, the signature and what is signed.
+#[test]
+fn mayo2_verify_against_the_key_alone_agrees() {
+    for seed in [4, 5, 6] {
+        let (key, identity, signer) = mayo(seed);
+        let public = mayo2::PublicKey::try_from(key.as_slice()).unwrap();
+        for message in [MESSAGE, [seed; 32]] {
+            let signature = signer.sign(&message).unwrap();
+            let parsed = mayo2::Signature::try_from(signature.as_slice()).unwrap();
+            assert!(mayo2::verify(&public, &signed_message(&message), &parsed));
+            assert_eq!(
+                verifier_check(SchemeId::Mayo2, &identity, &message, &keeps(&signature)),
+                Ok(())
+            );
+            let mut changed = signature.clone();
+            changed[seed as usize] ^= 1;
+            let parsed = mayo2::Signature::try_from(changed.as_slice()).unwrap();
+            assert!(!mayo2::verify(&public, &signed_message(&message), &parsed));
+            assert_eq!(
+                verifier_check(SchemeId::Mayo2, &identity, &message, &keeps(&changed)),
+                REFUSED
+            );
+        }
+    }
+}
+
 fn xmss(seed: u8) -> (Vec<u8>, VectorSigner) {
     let secret = xmss_from_seed(&[seed; 32]).unwrap();
     let signer = VectorSigner::Xmss(Box::new(secret));
@@ -459,5 +588,25 @@ fn what_a_verifier_refuses_reads_as_the_apps_reason() {
         Err(VectorError::DoesNotVerify {
             scheme: "ML-DSA-44"
         })
+    );
+    let (key, stored, signer) = mayo(7);
+    let signature = signer.sign(&MESSAGE).unwrap();
+    assert_eq!(
+        verify(SchemeId::Mayo2, &stored, &[1; 32], &[], &signature),
+        Err(VectorError::DoesNotVerify { scheme: "MAYO-2" })
+    );
+    // A next key is the app's own refusal, before the verifier's.
+    assert_eq!(
+        verify(SchemeId::Mayo2, &stored, &MESSAGE, &key, &signature),
+        Err(VectorError::KeepsItsKey { scheme: "MAYO-2" })
+    );
+    // The key alone is no identity: the prepared key has to follow it.
+    assert!(matches!(
+        verify(SchemeId::Mayo2, &key, &MESSAGE, &[], &signature),
+        Err(VectorError::KeyLength { .. })
+    ));
+    assert_eq!(
+        verify(SchemeId::Mayo2, &stored, &MESSAGE, &[], &signature),
+        Ok(())
     );
 }

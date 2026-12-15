@@ -256,7 +256,7 @@ impl NumberView {
                     .collect();
                 let public = match scheme {
                     SchemeId::Ed25519 => None,
-                    SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
+                    SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
                         self.key(scheme).map(<[u8]>::to_vec)
                     }
                 };
@@ -380,7 +380,7 @@ impl NumberView {
                 SeedKind::Signer => true,
                 SeedKind::Vector { scheme } => match scheme {
                     SchemeId::Ed25519 => true,
-                    SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
+                    SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
                         self.key(scheme).is_some()
                     }
                 },
@@ -744,6 +744,7 @@ fn kind_rank(kind: SeedKind) -> u8 {
             SchemeId::MlDsa44 => 3,
             SchemeId::Falcon512 => 4,
             SchemeId::Xmss => 5,
+            SchemeId::Mayo2 => 6,
         },
     }
 }
@@ -1154,12 +1155,26 @@ pub(in crate::ui) fn status_words(
             }
             (words, false, None)
         }
+        Some(VectorState::PartWay { left, .. }) => (
+            format!("part way · at least {left} left"),
+            true,
+            Some(part_way_words(*left)),
+        ),
         Some(VectorState::Unusable(err)) => ("unusable".into(), true, Some(err.to_string())),
         Some(VectorState::Absent) | None => match balance {
             Some(balance) => (balance, false, None),
             None => ("nothing on chain".into(), false, None),
         },
     })
+}
+
+/// An account part way through its creation, `left` transactions to go as
+/// planned now, in a sentence.
+pub(in crate::ui) fn part_way_words(left: usize) -> String {
+    format!(
+        "Its account was begun, here or on another device, and {}. Initialize goes on with it.",
+        crate::ui::wallets::kinds::still_to_come(left)
+    )
 }
 
 /// The items of a menu on a row of the list: a menu under three dots on a

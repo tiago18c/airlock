@@ -47,6 +47,13 @@ pub fn new_xmss_authority() -> (Vec<u8>, Vec<u8>) {
     (key.verifying_key().to_bytes().to_vec(), seed.to_vec())
 }
 
+/// A new MAYO-2 key for a Held Vector authority: public key, then the
+/// 24-byte compact secret key the record keeps, from the OS.
+pub fn new_mayo2_authority() -> (Vec<u8>, Vec<u8>) {
+    let (secret, public) = mayo2::keypair(rand::rngs::OsRng);
+    (public.as_bytes().to_vec(), secret.as_bytes().to_vec())
+}
+
 /// Rebuild the XMSS hazmat key from the vault's 32-byte seed.
 pub fn xmss_from_seed(seed: &[u8; 32]) -> Result<XmssSecret, VectorError> {
     XmssSecret::generate(hash_seed_fill(seed)).map_err(|_| VectorError::SigningFailed {
@@ -73,7 +80,7 @@ fn hash_seed_fill(
 pub fn new_rotating_key(scheme: SchemeId) -> Option<(Vec<u8>, Vec<u8>)> {
     match scheme {
         SchemeId::Xmss => Some(new_xmss_authority()),
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
     }
 }
 
@@ -88,6 +95,7 @@ pub fn new_held_key(scheme: SchemeId) -> (Vec<u8>, Vec<u8>) {
         SchemeId::MlDsa44 => new_mldsa44_authority(),
         SchemeId::Falcon512 => new_falcon512_authority(),
         SchemeId::Xmss => new_xmss_authority(),
+        SchemeId::Mayo2 => new_mayo2_authority(),
     }
 }
 
@@ -106,7 +114,7 @@ pub fn parse_public_key(scheme: SchemeId, text: &str) -> Result<Vec<u8>, VectorE
             .map_err(|_| bad())?
             .to_bytes()
             .to_vec(),
-        SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => {
+        SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => {
             let hex = text
                 .strip_prefix("0x")
                 .or_else(|| text.strip_prefix("0X"))

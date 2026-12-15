@@ -263,6 +263,101 @@ fn two_mldsa44_signatures_do_not_fit_in_a_v1_transaction() {
     );
 }
 
+/// What decides whether Vector signers fit in one transaction is what they
+/// were measured to take, with no margin, plus each `Passthrough`, the
+/// `Advance`: not the compute limit the site states, which is a ceiling.
+/// Three MAYO-2 signers (1,299,330 measured with a transfer) fit; a
+/// Falcon-512 more does not. The refusal names the schemes, and says for a
+/// site that its transaction cannot be signed as it is.
+#[test]
+fn signers_whose_signatures_take_more_than_a_transaction_may_are_refused_by_name() {
+    let wrap = |scheme: SchemeId| {
+        let (key, _) = crate::wallets::vector::new_held_key(scheme);
+        VectorWrap {
+            account: address(&PROGRAM_ID, scheme, &key).unwrap(),
+            scheme,
+            key,
+            nonce: NONCE,
+            next_key: None,
+        }
+    };
+    let site = |wraps: &[VectorWrap], stated: Option<u32>| {
+        let instructions = wraps
+            .iter()
+            .enumerate()
+            .map(|(n, wrap)| transfer(wrap.address(), pk(5), n as u64 + 1))
+            .collect();
+        let budget = crate::ComputeBudgetSpec {
+            cu_limit: stated,
+            ..Default::default()
+        };
+        let wire = crate::compile_v1_budget(pk(1), instructions, None, Some(blockhash(1)), budget)
+            .unwrap()
+            .wire;
+        decode_v1_transaction(&wire).unwrap()
+    };
+    let wrapped = |wraps: &[VectorWrap], stated: Option<u32>| {
+        wrap_for_vector(&site(wraps, stated), wraps, pk(1), blockhash(2), 1_000)
+    };
+    let refused = |result: Result<Vec<u8>, WrapError>| match result {
+        Err(err @ WrapError::TooMuchCompute { .. }) => Some(err),
+        _ => None,
+    };
+    let mayo2 = [
+        wrap(SchemeId::Mayo2),
+        wrap(SchemeId::Mayo2),
+        wrap(SchemeId::Mayo2),
+    ];
+    // 3 × 433,000, one `Passthrough` and the `Advance`: 1,309,000. It asks
+    // for the cluster's maximum, which the margin passes.
+    let wire = wrapped(&mayo2, None).expect("three MAYO-2 signers fit");
+    let tx = decode_v1_transaction(&wire).unwrap();
+    assert_eq!(tx.budget.compute_unit_limit, Some(MAX_CU_LIMIT));
+    // So do two MAYO-2 and two Falcon-512, which their margins did not.
+    let mixed = [
+        wrap(SchemeId::Mayo2),
+        wrap(SchemeId::Falcon512),
+        wrap(SchemeId::Mayo2),
+        wrap(SchemeId::Falcon512),
+    ];
+    assert_eq!(refused(wrapped(&mixed, None)), None);
+
+    // A Falcon-512 more: 1,491,000.
+    let more = [mayo2.to_vec(), vec![wrap(SchemeId::Falcon512)]].concat();
+    let err = refused(wrapped(&more, None)).expect("refused");
+    assert_eq!(
+        err,
+        WrapError::TooMuchCompute {
+            schemes: "3 MAYO-2 and one Falcon-512".into(),
+            units: 1_491_000
+        }
+    );
+    let message = err.to_string();
+    assert!(
+        message.contains("1,491,000") && message.contains("1,400,000"),
+        "{message}"
+    );
+    assert!(
+        message.contains("in more than one transaction"),
+        "{message}"
+    );
+    let for_site = err.for_site();
+    assert!(
+        for_site.contains("This site's transaction needs more compute")
+            && for_site.contains("It cannot be signed as it is.")
+            && !for_site.contains("more than one transaction"),
+        "{for_site}"
+    );
+
+    // What the site states its instructions may take is a ceiling, not what
+    // they take: the same three, with the 200,000 an instruction a v1
+    // transaction states by default, still fit.
+    assert_eq!(refused(wrapped(&mayo2, Some(600_000))), None);
+    // Four MAYO-2: 1,742,000.
+    let four = [mayo2.to_vec(), vec![wrap(SchemeId::Mayo2)]].concat();
+    assert!(refused(wrapped(&four, None)).is_some());
+}
+
 #[test]
 fn a_signature_goes_where_its_verify_says_whatever_the_context() {
     use crate::wallets::vector::{advance, xmss_next_key, AdvanceEntry};

@@ -20,6 +20,7 @@ pub mod squads;
 pub mod template;
 pub mod template_browser;
 pub mod template_text;
+pub mod vector_create;
 pub mod wallets;
 
 /// Run `fut` for the whole life of the app. It runs in `App`'s scope, which

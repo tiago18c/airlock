@@ -21,7 +21,7 @@ fn creatable_key(scheme: SchemeId) -> Vec<u8> {
     match scheme {
         SchemeId::Ed25519 => ED25519_BASE.to_vec(),
         SchemeId::Falcon512 => new_falcon512_authority().0,
-        SchemeId::MlDsa44 | SchemeId::Xmss => key_of(scheme),
+        SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => key_of(scheme),
     }
 }
 
@@ -110,10 +110,7 @@ fn an_account_is_initialized_with_its_initial_key_and_its_verifier() {
     for scheme in SchemeId::ALL {
         let key = creatable_key(scheme);
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
-        let made = initialize(&pk(1), scheme, &key).unwrap();
-        let [made] = made.as_slice() else {
-            panic!("{scheme:?}: one transaction");
-        };
+        let made = initialize(&pk(1), scheme, &key).unwrap().concat();
         assert_eq!(made.len(), scheme.initialize_count(), "{scheme:?}");
         let (first, later) = made.split_first().unwrap();
         assert_eq!(first.data[0], INITIALIZE_DISCRIMINATOR);
@@ -145,6 +142,57 @@ fn an_account_is_initialized_with_its_initial_key_and_its_verifier() {
             );
         }
     }
+}
+
+#[test]
+fn a_mayo2_account_is_created_by_thirteen_initializes_in_six_transactions() {
+    let scheme = SchemeId::Mayo2;
+    let key = key_of(scheme);
+    // The first creates the account with the key and appends 7 pieces of
+    // 1,024 bytes; the next ten append 10 each; the twelfth the last 9 and
+    // 928 bytes; the thirteenth gets nothing back and writes the nonce.
+    let mut appends = vec![7 * 1024];
+    appends.extend([10 * 1024; 10]);
+    appends.extend([9 * 1024 + 928, 0]);
+    assert_eq!(scheme.initialize_appends(None), appends);
+    assert_eq!(
+        appends.iter().sum::<usize>(),
+        scheme.identity_len() - scheme.key_len()
+    );
+    // Two a transaction, and the last with the two before it.
+    assert_eq!(scheme.initialize_transactions(None), [2, 2, 2, 2, 2, 3]);
+    let made = initialize(&pk(1), scheme, &key).unwrap();
+    assert_eq!(made.len(), 6);
+    assert_eq!(made[0][0].data.len(), 1 + 2928);
+    assert!(made.concat()[1..]
+        .iter()
+        .all(|ix| ix.data == [INITIALIZE_DISCRIMINATOR]));
+    assert_eq!(scheme.initialize_cu(), Some(1_400_000));
+
+    // Stopped after its second transaction: four left, none with the key.
+    let after_two = HEADER_LEN + 2928 + 7 * 1024 + 3 * 10 * 1024;
+    assert_eq!(
+        scheme.initialize_transactions(Some(after_two)),
+        [2, 2, 2, 3]
+    );
+    let left = initialize_from(&pk(1), scheme, &key, Some(after_two)).unwrap();
+    assert_eq!(left.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2, 3]);
+    assert!(left
+        .concat()
+        .iter()
+        .all(|ix| ix.data == [INITIALIZE_DISCRIMINATOR]));
+    // Stopped after its first `Initialize`, in a transaction of someone
+    // else's: twelve left, the last three together.
+    let after_one = HEADER_LEN + 2928 + 7 * 1024;
+    assert_eq!(
+        scheme.initialize_transactions(Some(after_one)),
+        [2, 2, 2, 2, 2, 2]
+    );
+    // Whole, waiting only for its nonce: the one `Initialize` that writes it.
+    assert_eq!(
+        scheme.initialize_transactions(Some(scheme.account_len())),
+        [1]
+    );
 }
 
 #[test]

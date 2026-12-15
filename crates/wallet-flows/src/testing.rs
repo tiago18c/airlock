@@ -164,6 +164,9 @@ pub struct FakeRpc {
     /// The slot each read that can ask for one asked for.
     pub since: Mutex<Vec<u64>>,
     pub asked: AtomicUsize,
+    /// How many requests read whole accounts' data: every account read but
+    /// [`SolanaRpc::get_account_heads`].
+    pub whole_reads: AtomicUsize,
     /// What a send ends in, when not the signature.
     pub send_fails: Mutex<Option<RpcError>>,
     /// Held, it keeps back simulations and new blockhashes.
@@ -236,6 +239,11 @@ impl FakeRpc {
         self.asked.load(Ordering::Relaxed)
     }
 
+    /// How many requests read whole accounts.
+    pub fn whole_reads(&self) -> usize {
+        self.whole_reads.load(Ordering::Relaxed)
+    }
+
     fn count(&self) -> Result<(), RpcError> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         if self.offline {
@@ -275,6 +283,7 @@ impl SolanaRpc for FakeRpc {
 
     async fn get_account(&self, pubkey: &Pubkey) -> Result<Option<RawAccount>, RpcError> {
         self.count()?;
+        self.whole_reads.fetch_add(1, Ordering::Relaxed);
         Ok(self.accounts.get(pubkey).cloned())
     }
 
@@ -285,10 +294,35 @@ impl SolanaRpc for FakeRpc {
             return Ok(Vec::new());
         }
         self.count()?;
+        self.whole_reads.fetch_add(1, Ordering::Relaxed);
         self.gate.pass().await;
         Ok(pubkeys
             .iter()
             .map(|pubkey| self.accounts.get(pubkey).cloned())
+            .collect())
+    }
+
+    /// One request, as [`Self::get_accounts`], that is not a whole read.
+    async fn get_account_heads(
+        &self,
+        pubkeys: &[Pubkey],
+        len: usize,
+    ) -> Result<Vec<Option<(RawAccount, usize)>>, RpcError> {
+        if pubkeys.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.count()?;
+        self.gate.pass().await;
+        Ok(pubkeys
+            .iter()
+            .map(|pubkey| {
+                self.accounts.get(pubkey).map(|account| {
+                    let mut account = account.clone();
+                    let whole = account.data.len();
+                    account.data.truncate(len);
+                    (account, whole)
+                })
+            })
             .collect())
     }
 

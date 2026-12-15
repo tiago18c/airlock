@@ -978,7 +978,7 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
         // An XMSS `Verify` that keeps the key names the leaf it signs with.
         let named = match key.signer.scheme() {
             SchemeId::Xmss => xmss_leaf_named(&key.signer.key(), &to_sign.next_key),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         if floors == FloorsFrom::Note && key.signer.scheme() == SchemeId::Xmss && named.is_none() {
             let own = own_count(record, marks, &key.account, &key.signer.key());

@@ -617,7 +617,7 @@ fn VectorCloseSection(
         .and_then(WalletKind::vector_settings);
     let stateful = settings.is_some_and(|settings| match settings.scheme {
         SchemeId::Xmss => true,
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => false,
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => false,
     });
     let held_here =
         settings.is_some_and(|settings| matches!(settings.authority, Authority::Held { .. }));

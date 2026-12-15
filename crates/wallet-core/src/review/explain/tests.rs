@@ -539,6 +539,38 @@ fn vector_wrapped(
     decode_v1_transaction(&built.wire).unwrap()
 }
 
+/// A MAYO-2 account's `Verify` reads as its verifier's IDL has it, as every
+/// other scheme's: "Verify", with the account, the message and the 239-byte
+/// signature as fields, and the `Advance` after it lists the account.
+#[test]
+fn a_mayo2_verify_reads_as_its_verifiers_idl() {
+    use crate::wallets::vector::{address, new_held_key, SchemeId, PROGRAM_ID};
+
+    let (key, _) = new_held_key(SchemeId::Mayo2);
+    let account = address(&PROGRAM_ID, SchemeId::Mayo2, &key).unwrap();
+    let wallet = crate::wallets::vector::system_pda(&account);
+    let tx = vector_wrapped(
+        pk(1),
+        SchemeId::Mayo2,
+        &key,
+        &[],
+        10_000,
+        &[transfer(&wallet, &pk(2), 1_000)],
+    );
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let explained = explain_transaction(&store, &tx);
+    assert_eq!(
+        explained.instructions[0].program_id,
+        SchemeId::Mayo2.verifier()
+    );
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    assert_eq!(verify.intent, "Verify");
+    assert_eq!(verify.fields.len(), 3, "{:?}", verify.fields);
+    assert_eq!(field(verify, "Vector"), account.to_string());
+    let advance = explained.instructions[1].idl.as_ref().unwrap();
+    assert_eq!(field(advance, "Signers #1"), account.to_string());
+}
+
 /// A Vector wrap opens its Passthrough from its bytes alone, pasted or
 /// scanned with no note; what it carries reads the same as explaining those
 /// instructions on their own. The account's `Verify` comes first, then the
@@ -3122,7 +3154,7 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
         let next_key = match scheme {
             SchemeId::Xmss => Some(xmss_keep(&key, 0).unwrap()),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         let wrap = VectorWrap {
             account,
@@ -3377,4 +3409,89 @@ fn the_initializes_of_one_account_read_as_its_steps() {
         explained.instructions[0].idl.as_ref().unwrap().intent,
         "Create vector"
     );
+}
+
+/// A MAYO-2 account takes thirteen `Initialize`s over six transactions,
+/// and each reads from what its instructions carry, as one pasted with no
+/// plan would: the first transaction, which carries the key, as the
+/// creation's steps 1 and 2 of 13; one that goes on with it as calls within
+/// itself, never "step 2 of 2", which would read as the creation's end; and
+/// a lone call as going on with its creation.
+#[test]
+fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() {
+    use crate::wallets::vector::{initialize_from_of, new_held_key, SchemeId};
+
+    let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
+    let payer = pk(1);
+    let scheme = SchemeId::Mayo2;
+    let (key, _) = new_held_key(scheme);
+    let intents = |instructions: Vec<Instruction>| -> Vec<String> {
+        let built = compile_v1(
+            payer,
+            instructions,
+            None,
+            Some(Hash::new_from_array([2; 32])),
+        )
+        .unwrap();
+        let tx = decode_v1_transaction(&built.wire).unwrap();
+        explain_transaction(&store, &tx)
+            .instructions
+            .iter()
+            .map(|ix| ix.idl.as_ref().unwrap().intent.clone())
+            .collect()
+    };
+    let plan = |len: Option<usize>, per: usize| {
+        initialize_from_of(&payer, scheme, &key, len, per).unwrap()
+    };
+
+    let first = plan(None, 2).remove(0);
+    assert_eq!(
+        intents(first),
+        [
+            "Create vector (step 1 of 13)",
+            "Create vector (step 2 of 13)"
+        ]
+    );
+    // The third, from the length two transactions leave.
+    let after_two = 112 + 2928 + 7 * 1024 + 3 * 10 * 1024;
+    let third = plan(Some(after_two), 2).remove(0);
+    assert_eq!(
+        intents(third),
+        [
+            "Create vector (call 1 of 2 in this transaction)",
+            "Create vector (call 2 of 2 in this transaction)"
+        ]
+    );
+    // The last, three calls, the last of which only writes the nonce.
+    let last = plan(Some(scheme.account_len()), 2).pop().unwrap();
+    let before_last = plan(Some(after_two), 2).pop().unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(before_last.len(), 3);
+    assert_eq!(
+        intents(before_last),
+        [
+            "Create vector (call 1 of 3 in this transaction)",
+            "Create vector (call 2 of 3 in this transaction)",
+            "Create vector (call 3 of 3 in this transaction)"
+        ]
+    );
+    assert_eq!(intents(last), ["Create vector (goes on with its creation)"]);
+    // One a transaction, as when two no longer fit: the first is still the
+    // creation's first step.
+    let alone = plan(None, 1).remove(0);
+    assert_eq!(intents(alone), ["Create vector (step 1 of 13)"]);
+    // A transaction made by hand with more calls than create one: the
+    // first with the key, then fourteen more. No step past the thirteenth
+    // is claimed: each is counted within the transaction.
+    let mut crafted = plan(None, 2).remove(0);
+    let more = crafted[1].clone();
+    crafted.extend(std::iter::repeat_n(more, 13));
+    let said = intents(crafted);
+    assert_eq!(said.len(), 15);
+    assert_eq!(said[0], "Create vector (call 1 of 15 in this transaction)");
+    assert_eq!(
+        said[14],
+        "Create vector (call 15 of 15 in this transaction)"
+    );
+    assert!(said.iter().all(|it| !it.contains(" of 13")), "{said:?}");
 }

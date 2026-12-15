@@ -115,6 +115,7 @@ fn a_vector_wallet_of_each_scheme_is_emptied_closed_and_its_rent_arrives() {
         desk.add_mldsa("ML-DSA-44"),
         desk.add_falcon("Falcon-512"),
         desk.add_xmss("XMSS"),
+        desk.add_mayo2("MAYO-2"),
     ];
     for held in &wallets {
         give_tokens(&desk, &held.address);

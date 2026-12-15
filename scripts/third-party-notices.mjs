@@ -87,6 +87,7 @@ export const LICENCES = {
   "tiago18c/vector": "MIT",
   "tiago18c/vector-ed25519": "MIT",
   "tiago18c/vector-falcon512": "MIT",
+  "tiago18c/vector-mayo2": "MIT",
   "tiago18c/vector-mldsa44": "MIT",
   "tiago18c/vector-xmss": "MIT",
   "velocity-exchange/velocity-v1": "Apache-2.0",
@@ -124,6 +125,7 @@ export const FILES = {
   "vector.json": { program: "Vector", project: "tiago18c/vector" },
   "vector-ed25519.json": { program: "Vector Ed25519 verifier", project: "tiago18c/vector-ed25519" },
   "vector-falcon512.json": { program: "Vector Falcon-512 verifier", project: "tiago18c/vector-falcon512" },
+  "vector-mayo2.json": { program: "Vector MAYO-2 verifier", project: "tiago18c/vector-mayo2" },
   "vector-mldsa44.json": { program: "Vector ML-DSA-44 verifier", project: "tiago18c/vector-mldsa44" },
   "vector-xmss.json": { program: "Vector XMSS verifier", project: "tiago18c/vector-xmss" },
 

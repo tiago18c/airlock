@@ -93,13 +93,24 @@ const SOLANA_PURPOSE: u32 = 44;
 const SOLANA_COIN: u32 = 501;
 
 /// The magic string of `scheme`'s master node: SLIP-0174's where it names
-/// the scheme, and ours for XMSS.
+/// the scheme, and ours for XMSS and MAYO-2, which the draft does not name.
+/// MAYO-2's is in the draft's form (`"<algorithm> seed"`).
 fn magic(scheme: SchemeId) -> &'static [u8] {
     match scheme {
         SchemeId::Ed25519 => b"ed25519 seed",
         SchemeId::MlDsa44 => b"ML-DSA-44 seed",
         SchemeId::Falcon512 => b"Falcon-512 seed",
         SchemeId::Xmss => b"Vector XMSS seed",
+        SchemeId::Mayo2 => b"MAYO-2 seed",
+    }
+}
+
+/// Bytes of the seed a key of `scheme` is generated from: 32, but for
+/// MAYO-2, whose compact secret key is its 24-byte seed.
+const fn seed_len(scheme: SchemeId) -> usize {
+    match scheme {
+        SchemeId::Mayo2 => mayo2::SECRET_KEY_BYTES,
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => 32,
     }
 }
 
@@ -129,7 +140,9 @@ pub fn normalize_key_phrase(phrase: &str) -> Result<String, VectorError> {
 fn phrase_position(scheme: SchemeId, index: u32) -> (u32, u32) {
     match scheme {
         SchemeId::Ed25519 => (index, 0),
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => (WALLET, index),
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
+            (WALLET, index)
+        }
     }
 }
 
@@ -139,14 +152,15 @@ fn phrase_bip39_seed(phrase: &str) -> Result<Bip39Seed, VectorError> {
     Bip39Seed::from_phrase(phrase, "").map_err(|_| VectorError::BadPhrase)
 }
 
-/// The 32 bytes key number `index` of `scheme` is generated from, made from
+/// The bytes key number `index` of `scheme` is generated from, made from
 /// `phrase`: the Ed25519 private key, and SLIP-0174's key seed for the
-/// others. See [`phrase_position`] for what `index` is.
+/// others, 32 bytes, or 24 for MAYO-2. See [`phrase_position`] for what
+/// `index` is.
 pub fn phrase_seed(
     phrase: &str,
     scheme: SchemeId,
     index: u32,
-) -> Result<Zeroizing<[u8; 32]>, VectorError> {
+) -> Result<Zeroizing<Vec<u8>>, VectorError> {
     let seed = phrase_bip39_seed(phrase)?;
     let (sub, index) = phrase_position(scheme, index);
     tree_seed(&seed, scheme, sub, index)
@@ -159,28 +173,31 @@ pub fn phrase_seed(
 fn tree_path(scheme: SchemeId, sub: u32, index: u32) -> Vec<u32> {
     match scheme {
         SchemeId::Ed25519 => vec![SOLANA_PURPOSE, SOLANA_COIN, sub, index],
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => vec![sub, PARENT, index],
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
+            vec![sub, PARENT, index]
+        }
     }
 }
 
-/// The 32 bytes key `index` of sub-account `sub` of `scheme` is generated
-/// from, made from `seed`.
+/// The bytes key `index` of sub-account `sub` of `scheme` is generated
+/// from, made from `seed`: [`seed_len`] of them.
 fn tree_seed(
     seed: &Bip39Seed,
     scheme: SchemeId,
     sub: u32,
     index: u32,
-) -> Result<Zeroizing<[u8; 32]>, VectorError> {
+) -> Result<Zeroizing<Vec<u8>>, VectorError> {
     let magic = magic(scheme);
     let (key, mut chain) = node_of_seed(magic, seed.as_bytes(), &tree_path(scheme, sub, index));
     let key = Zeroizing::new(key);
     chain.zeroize();
-    let out = match scheme {
+    Ok(match scheme {
         // An elliptic curve's private key is the node's key, as in SLIP-0010.
-        SchemeId::Ed25519 => *key,
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => key_seed(&key),
-    };
-    Ok(Zeroizing::new(out))
+        SchemeId::Ed25519 => Zeroizing::new(key.to_vec()),
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
+            key_seed(&key, seed_len(scheme))
+        }
+    })
 }
 
 /// The node at the hardened `path` under the master node of `magic`, as
@@ -205,15 +222,17 @@ fn node_of_seed(magic: &[u8], seed: &[u8], path: &[u32]) -> ([u8; 32], [u8; 32])
     (key, chain)
 }
 
-/// SLIP-0174's key generation seed of a node's `key`, 32 bytes long: the
-/// counter mode KDF of NIST SP 800-108 with HMAC-SHA512 and an empty label
-/// and context. 32 bytes fit in its first block, so the counter is 1:
-/// `HMAC-SHA512(key, ser32(1) || 0x00 || ser32(256))`, cut to 32 bytes.
-fn key_seed(key: &[u8; 32]) -> [u8; 32] {
-    const BITS: u32 = 256;
-    let mut block = hmac(key, &[&1u32.to_be_bytes(), &[0u8], &BITS.to_be_bytes()]);
-    let mut seed = [0u8; 32];
-    seed.copy_from_slice(&block[..32]);
+/// SLIP-0174's key generation seed of a node's `key`, `len` bytes long:
+/// the counter mode KDF of NIST SP 800-108 with HMAC-SHA512 and an empty
+/// label and context, of `L = 8 * len` bits. Up to 64 bytes fit in its first
+/// block, so the counter is 1: `HMAC-SHA512(key, ser32(1) || 0x00 ||
+/// ser32(L))`, cut to `len` bytes. The length is in the block, so 24 bytes
+/// are not the first 24 of 32.
+fn key_seed(key: &[u8; 32], len: usize) -> Zeroizing<Vec<u8>> {
+    debug_assert!(len <= 64);
+    let bits = (8 * len) as u32;
+    let mut block = hmac(key, &[&1u32.to_be_bytes(), &[0u8], &bits.to_be_bytes()]);
+    let seed = Zeroizing::new(block[..len].to_vec());
     block.zeroize();
     seed
 }
@@ -242,31 +261,41 @@ pub fn tree_key(
     index: u32,
 ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), VectorError> {
     let seed = tree_seed(seed, scheme, sub, index)?;
+    let wrong = || VectorError::CannotSign {
+        scheme: scheme.label(),
+    };
     let (public, secret) = match scheme {
         SchemeId::Ed25519 => {
-            let key = KeypairSigner::from_seed(&*seed).map_err(|_| VectorError::CannotSign {
-                scheme: scheme.label(),
-            })?;
-            (
-                key.pubkey().to_bytes().to_vec(),
-                Zeroizing::new(seed.to_vec()),
-            )
+            let key = KeypairSigner::from_seed(&seed).map_err(|_| wrong())?;
+            (key.pubkey().to_bytes().to_vec(), seed)
         }
         SchemeId::MlDsa44 => {
-            let (public, secret) = ml_dsa_44::KG::keygen_from_seed(&seed);
+            let seed: &[u8; 32] = seed.as_slice().try_into().map_err(|_| wrong())?;
+            let (public, secret) = ml_dsa_44::KG::keygen_from_seed(seed);
             (
                 public.into_bytes().to_vec(),
                 Zeroizing::new(secret.into_bytes().to_vec()),
             )
         }
         SchemeId::Falcon512 => {
-            let (secret, public) = falcon512::keygen(*seed);
+            let seed: [u8; 32] = seed.as_slice().try_into().map_err(|_| wrong())?;
+            let (secret, public) = falcon512::keygen(seed);
             (public.to_bytes(), Zeroizing::new(secret.to_bytes()))
         }
-        SchemeId::Xmss => (
-            xmss_from_seed(&seed)?.verifying_key().to_bytes().to_vec(),
-            Zeroizing::new(seed.to_vec()),
-        ),
+        SchemeId::Xmss => {
+            let seed32: &[u8; 32] = seed.as_slice().try_into().map_err(|_| wrong())?;
+            (
+                xmss_from_seed(seed32)?.verifying_key().to_bytes().to_vec(),
+                seed,
+            )
+        }
+        // The seed is MAYO-2's compact secret key: the record keeps it.
+        SchemeId::Mayo2 => {
+            let seed24: &[u8; mayo2::SECRET_KEY_BYTES] =
+                seed.as_slice().try_into().map_err(|_| wrong())?;
+            let (_, public) = mayo2::keypair_from_seed(seed24);
+            (public.as_bytes().to_vec(), seed)
+        }
     };
     Ok((public, secret))
 }
