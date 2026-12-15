@@ -7,17 +7,17 @@ use crate::error::{FlowError, Prepared};
 use crate::migrate;
 use solana_pubkey::Pubkey;
 use wallet_core::migrate::NonceHeld;
-use wallet_core::protocol::{AccountState, KeyRotation};
+use wallet_core::protocol::{AccountState, KeyRotation, MoveProof};
 use wallet_core::relay::{
     vector_accounts, wrap_close, xmss_keep, xmss_rotate, CannotSign, VectorContext, VectorWrap,
 };
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
 use wallet_core::vector::{
-    account_state, address, initialize_from_of, local_leaf_floor, moved, must_rotate,
+    account_state, address, initialize_from_of, local_leaf_floor, move_proof, moved, must_rotate,
     rotation as build_rotation, rotation_message, system_pda, unfinished_at, verify, xmss_next_key,
-    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, XmssChain,
-    HEADER_LEN, HEAD_LEN, PROGRAM_ID,
+    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, XmssArrival,
+    XmssChain, XmssSeen, HEADER_LEN, HEAD_LEN, PROGRAM_ID,
 };
 use wallet_core::{
     compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, RouteStep, RpcError, SigningRoute,
@@ -280,11 +280,147 @@ pub async fn read_xmss_chain(
         Some(read.as_ref().unwrap_or(&WalletAccount::Absent)),
         first_key,
     );
-    let state = match &read {
-        Some(WalletAccount::Ready(found)) => Some(account_state(&account, found, first_key)),
+    let state = match (&chain, &read) {
+        (XmssChain::Holds { .. }, Some(WalletAccount::Ready(found))) => {
+            Some(account_state(&account, found, first_key))
+        }
         _ => None,
     };
     Ok((chain, state))
+}
+
+/// How many of an account's latest transactions are read for the one that
+/// moved it to the key it holds ([`read_move_proof`]). A move is read right
+/// after it lands, when few others have touched the account since; one
+/// further back comes in restored, which costs a rotation, not a key.
+pub const MOVE_SEARCH: usize = 20;
+
+/// Which signature moved the XMSS account `state` describes to the key it
+/// holds, as a proof for the device that holds the key
+/// (`wallet_core::vector::moved_by_own_signature`): read from the account's
+/// last [`MOVE_SEARCH`] transactions that succeeded, newest first, for the
+/// one whose `Verify` names that key. `None` when none does, or the key has
+/// signed since it moved, when the proof would show nothing. A node that
+/// cannot list them is an error: nothing is taken from no answer.
+pub async fn read_move_proof(
+    rpc: &dyn SolanaRpc,
+    state: &AccountState,
+) -> Result<Option<MoveProof>, FlowError> {
+    if state.leaf_floor != 0 {
+        return Ok(None);
+    }
+    let account = Pubkey::new_from_array(state.account);
+    let history = rpc
+        .get_address_history(&account, MOVE_SEARCH, None)
+        .await
+        .map_err(FlowError::Rpc)?;
+    for entry in history.iter().filter(|entry| entry.err.is_none()) {
+        let Some(landed) = rpc
+            .get_landed_transaction(&entry.signature)
+            .await
+            .map_err(FlowError::Rpc)?
+        else {
+            continue;
+        };
+        if landed.err.is_some() {
+            continue;
+        }
+        if let Some(proof) = move_proof(&landed.wire, state) {
+            return Ok(Some(proof));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the device that holds the key of an account whose state is
+/// `state` needs a proof of the move that left it there: the account moved
+/// from `created_with`, the key it was made with, and its key has not
+/// signed since.
+pub fn wants_move_proof(state: &AccountState, created_with: &[u8]) -> bool {
+    state.leaf_floor == 0 && state.key != created_with
+}
+
+/// How an account's XMSS wallet comes in, once the chain was read and the
+/// person asked, if they were: whether it is restored, with what to tell
+/// them. `first` is how it came in before any question
+/// (`wallet_core::vector::xmss_arrival`); `answer` theirs, `Some(true)`
+/// for Yes, or not sure, and `None` when they were not asked; `again` the
+/// chain read again as they answered, which a key in use since overrides;
+/// `node` when this device has a node at all.
+///
+/// Nothing comes in fresh but on their No, and that only when the chain
+/// read again could be read, or there is no node to read it: a node that
+/// did not answer refuses it, nothing added.
+pub fn xmss_answered(
+    first: XmssArrival,
+    answer: Option<bool>,
+    again: Option<XmssArrival>,
+    node: bool,
+) -> Result<(bool, Option<String>), String> {
+    let Some(restored) = answer else {
+        return match first {
+            XmssArrival::Restored(_) => Ok((true, None)),
+            XmssArrival::Ask(_) => {
+                Err("Answer whether another copy holds this wallet first.".into())
+            }
+        };
+    };
+    match again.unwrap_or(first) {
+        XmssArrival::Restored(_) if !restored => Ok((
+            true,
+            Some(
+                "What the chain shows of this account changed while you answered: another copy of its key used it, or set it up. So it comes in restored, and moves on to its next key before it signs anything else."
+                    .to_string(),
+            ),
+        )),
+        XmssArrival::Ask(XmssSeen::Unread) if !restored && node => Err(
+            "The node did not answer, so the chain could not be checked again. Nothing was added: try again."
+                .into(),
+        ),
+        _ => Ok((restored, None)),
+    }
+}
+
+/// [`read_account_state`] twice, `pause` apart, for a signature that would
+/// spend what cannot be had back: a leaf of an XMSS key kept for
+/// recovering it. Refused unless both reads agree on the nonce, the key and
+/// the leaves used, since an account that changes as it is read, or a node
+/// that answers one thing then another, would have it signed at a state
+/// that does not hold.
+pub async fn read_account_state_steady(
+    rpc: &dyn SolanaRpc,
+    scheme: SchemeId,
+    key: &[u8],
+    pause: impl std::future::Future<Output = ()>,
+) -> Result<AccountState, FlowError> {
+    let first = read_account_state(rpc, scheme, key).await?;
+    pause.await;
+    let second = read_account_state(rpc, scheme, key).await?;
+    if first != second {
+        return Err(FlowError::refused(unsteady(&first, &second)));
+    }
+    Ok(first)
+}
+
+/// Why two reads of an account a moment apart are not taken.
+fn unsteady(first: &AccountState, second: &AccountState) -> String {
+    let mut differ = Vec::new();
+    if first.nonce != second.nonce {
+        differ.push("its nonce");
+    }
+    if first.key != second.key {
+        differ.push("its key");
+    }
+    if first.leaf_floor != second.leaf_floor {
+        differ.push("the leaves used");
+    }
+    if differ.is_empty() {
+        differ.push("what it holds");
+    }
+    format!(
+        "The node gave two different answers for this account a moment apart ({}). Either a transaction of it is landing now, or the node cannot be relied on. Nothing was signed: wait a little and try again, and if it keeps happening, use a node you trust.",
+        differ.join(", ")
+    )
 }
 
 /// What creating an account of a scheme costs its payer, in lamports, as the
@@ -2158,6 +2294,183 @@ mod tests {
         let refused = pollster::block_on(close_ready(&FakeRpc::default(), &route, &[1; 32]));
         assert!(
             matches!(refused, Err(FlowError::Refused(words)) if words.contains("not a Vector wallet"))
+        );
+    }
+}
+
+/// Which signature moved an account, read from its history, and what an
+/// answer to the XMSS question does.
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+    use crate::testing::{pk, FakeRpc};
+    use solana_hash::Hash;
+    use solana_signature::Signature;
+    use wallet_core::idl::sha256_bytes;
+    use wallet_core::vector::{new_xmss_authority, XmssUse};
+    use wallet_core::{AddressSignature, LandedTx};
+
+    fn landed(wire: Vec<u8>, err: Option<&str>) -> LandedTx {
+        LandedTx {
+            slot: 1,
+            block_time: None,
+            wire,
+            err: err.map(str::to_string),
+            fee: 5_000,
+            loaded_writable: Vec::new(),
+            loaded_readonly: Vec::new(),
+            pre_balances: Vec::new(),
+            post_balances: Vec::new(),
+            token_balances: Vec::new(),
+            logs: Vec::new(),
+        }
+    }
+
+    fn listed(signature: Signature, err: Option<&str>) -> AddressSignature {
+        AddressSignature {
+            signature,
+            slot: 1,
+            block_time: None,
+            err: err.map(str::to_string),
+        }
+    }
+
+    /// An XMSS account made with `created`, moved to `next` by a rotation
+    /// whose signature is `signature`: the rotation's wire, and the state
+    /// it leaves.
+    fn moved(created: &[u8], next: &[u8], signature: &[u8]) -> (Vec<u8>, AccountState) {
+        let account = address(&PROGRAM_ID, SchemeId::Xmss, created).unwrap();
+        let named = xmss_next_key(next, 0).unwrap();
+        let message = rotation_message(SchemeId::Xmss, created, &named, &[1; 32]).unwrap();
+        let instructions =
+            build_rotation(SchemeId::Xmss, created, &named, &message, signature).unwrap();
+        let wire = compile_v1_budget(
+            pk(1),
+            instructions,
+            None,
+            Some(Hash::new_from_array([4; 32])),
+            ComputeBudgetSpec::default(),
+        )
+        .unwrap()
+        .wire;
+        let state = AccountState {
+            account: account.to_bytes(),
+            verifier: SchemeId::Xmss.verifier().to_bytes(),
+            nonce: message,
+            leaf_floor: 0,
+            key: next.to_vec(),
+        };
+        (wire, state)
+    }
+
+    #[test]
+    fn the_move_is_found_among_the_account_s_latest_transactions() {
+        let (created, _) = new_xmss_authority();
+        let (next, _) = new_xmss_authority();
+        let signature = vec![7u8; SchemeId::Xmss.signature_len()];
+        let (wire, state) = moved(&created, &next, &signature);
+        let account = Pubkey::new_from_array(state.account);
+        let (the_move, after, failed) = (
+            Signature::from([1; 64]),
+            Signature::from([2; 64]),
+            Signature::from([3; 64]),
+        );
+        let mut rpc = FakeRpc::default();
+        // Newest first: a transfer to the account, a failed one, the move.
+        rpc.history.insert(
+            account,
+            vec![
+                listed(after, None),
+                listed(failed, Some("failed")),
+                listed(the_move, None),
+            ],
+        );
+        // Newer than the move: another account's rotation, which names
+        // another key.
+        let (other_created, _) = new_xmss_authority();
+        let (elsewhere, _) = moved(&other_created, &created, &signature);
+        rpc.landed.insert(after, landed(elsewhere, None));
+        rpc.landed
+            .insert(failed, landed(wire.clone(), Some("failed")));
+        rpc.landed.insert(the_move, landed(wire.clone(), None));
+
+        let proof = pollster::block_on(read_move_proof(&rpc, &state))
+            .unwrap()
+            .unwrap();
+        assert_eq!(proof.account, state.account);
+        assert_eq!(proof.nonce, state.nonce);
+        assert_eq!(proof.signature_sha256, sha256_bytes(&signature));
+        // The failed one was never read.
+        assert_eq!(*rpc.landed_asked.lock().unwrap(), vec![after, the_move]);
+
+        // A key the move did not name: nothing found.
+        let other = AccountState {
+            key: created.clone(),
+            ..state.clone()
+        };
+        assert_eq!(
+            pollster::block_on(read_move_proof(&rpc, &other)).unwrap(),
+            None
+        );
+        // A key that signed since: nothing looked for.
+        let signed = AccountState {
+            leaf_floor: 1,
+            ..state.clone()
+        };
+        let asked = rpc.landed_asked.lock().unwrap().len();
+        assert_eq!(
+            pollster::block_on(read_move_proof(&rpc, &signed)).unwrap(),
+            None
+        );
+        assert_eq!(rpc.landed_asked.lock().unwrap().len(), asked);
+        assert!(!wants_move_proof(&signed, &created));
+        assert!(!wants_move_proof(&other, &created));
+        assert!(wants_move_proof(&state, &created));
+    }
+
+    #[test]
+    fn a_node_that_cannot_list_the_history_is_an_error_not_a_missing_proof() {
+        let (created, _) = new_xmss_authority();
+        let (next, _) = new_xmss_authority();
+        let (_, state) = moved(&created, &next, &vec![7u8; SchemeId::Xmss.signature_len()]);
+        let rpc = FakeRpc {
+            offline: true,
+            ..FakeRpc::default()
+        };
+        assert!(pollster::block_on(read_move_proof(&rpc, &state)).is_err());
+    }
+
+    #[test]
+    fn only_a_no_makes_an_xmss_wallet_fresh_and_only_with_the_chain_read_again() {
+        let ask = XmssArrival::Ask(XmssSeen::NoAccount);
+        let unread = XmssArrival::Ask(XmssSeen::Unread);
+        let used = XmssArrival::Restored(XmssUse::SetUpElsewhere);
+        // Not asked: restored when the chain said so, refused when it asks.
+        assert_eq!(xmss_answered(used, None, None, true), Ok((true, None)));
+        assert!(xmss_answered(ask, None, None, true).is_err());
+        // Yes: restored, whatever the chain says now.
+        for again in [ask, unread, used] {
+            assert_eq!(
+                xmss_answered(ask, Some(true), Some(again), true),
+                Ok((true, None))
+            );
+        }
+        // No: fresh, when the chain read again still shows no use.
+        assert_eq!(
+            xmss_answered(ask, Some(false), Some(ask), true),
+            Ok((false, None))
+        );
+        // No, and the chain moved while they read: restored, and told.
+        let (restored, note) = xmss_answered(ask, Some(false), Some(used), true).unwrap();
+        assert!(restored);
+        assert!(note.unwrap().contains("changed while you answered"));
+        // No, with a node that did not answer the second read: refused.
+        let refused = xmss_answered(ask, Some(false), Some(unread), true).unwrap_err();
+        assert!(refused.contains("Nothing was added"), "{refused}");
+        // No, on a device with no node at all: only the person can tell.
+        assert_eq!(
+            xmss_answered(unread, Some(false), Some(unread), false),
+            Ok((false, None))
         );
     }
 }

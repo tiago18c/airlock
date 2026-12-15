@@ -47,8 +47,10 @@
 // creates the accounts, and shoots the section with SOL left, emptied, with
 // Close opened, and once the close landed. Then it does the same for a
 // Vector · Ed25519 wallet of an account of the public test phrase and a
-// Vector · XMSS wallet of an account made from new words, emptied with Move
-// everything out first, and fails unless the section says each is closed as
+// Vector · XMSS wallet of an account made from new words (asked before it
+// is added, as every account's XMSS wallet is, and answered No, only this
+// device; the public phrase's XMSS wallet is answered Yes, or not sure),
+// emptied with Move everything out first, and fails unless the section says each is closed as
 // Settings opens, in the same session (`vector-close-account-*.png`). Last,
 // a Vector · ML-DSA-44 wallet of the account of the public test phrase:
 // its creation shot on Review and Sign (`vector-mldsa44-review-create.png`),
@@ -82,8 +84,8 @@
 //
 // `init-ask` adds an account of the public test phrase with Vector wallets on,
 // then its EPS from the +, a Falcon-512 key and its Vector wallet from the
-// key's line, an XMSS key and its Vector wallet from the dialog that asks,
-// a MAYO-2 key and its Vector wallet the same way, whose dialog says its six
+// key's line, an XMSS key and its Vector wallet from the dialog that asks
+// (the question about other copies answered Yes, or not sure), a MAYO-2 key and its Vector wallet the same way, whose dialog says its six
 // transactions and its rent, and Vector · Ed25519 from the +, and shoots each right after it is added:
 // on a build with D30 the dialog that asks to set it up, at desktop width and
 // at a phone's (`init-ask-*.png`, `init-ask-*-phone.png`). Each is answered
@@ -100,9 +102,10 @@
 // `vector_xmss.so`), it initializes it, shoots its line and Settings, presses
 // Rotate key with nothing scanned and shoots the rotation on Review and Sign,
 // or the error a build that cannot rotate it there gives, and fails then.
-// It sends the rotation, shoots the line and Settings once it landed, and
-// fails unless the wallet's key then signs a send that lands. Last it types
-// in an account of PHRASE_2, answers No, never for its XMSS wallet, and shoots
+// It sends the rotation, shoots the line and Settings once it landed (the
+// line takes the next key once the node shows its own signature moved the
+// account), and fails unless the wallet's key then signs a send that lands. Last it types
+// in an account of PHRASE_2, answers No, only this device for its XMSS wallet, and shoots
 // its line and Settings, which must not say restored (`xmss-restored-*.png`).
 //
 // For before and after screenshots, build `main`, run this into one folder,
@@ -1782,8 +1785,23 @@ const vectorCloseScreen = async () => {
    * post-quantum Vector wallet is of a key: where the + offers no such
    * wallet, its key is added from the + first, and the wallet from the
    * dialog that asks for it. */
+  // An account's XMSS wallet is asked about before it is added, on every
+  // device: the account of words made here (FRESH) answers No, only this
+  // device, so its key signs from its first leaf; the account of the public
+  // phrase answers Yes, or not sure, and comes in restored.
   const addKind = (name, of = ACCOUNT) => run(`
     const t = ${JSON.stringify(WALLETS)};
+    const answer = ${JSON.stringify(of === FRESH ? RESTORED.no : RESTORED.yes)};
+    // Added, once the question asked before an XMSS wallet is answered.
+    const added = async (had) => {
+      const outcome = await until(() => rows() > had ? 'added' : document.querySelector(${JSON.stringify(RESTORED.ask)}) ? 'asked' : null, 60000);
+      if (outcome !== 'asked') return outcome === 'added';
+      const ask = document.querySelector(${JSON.stringify(RESTORED.ask)});
+      const pick = await until(() => { const b = button(answer, ask); return b && !b.disabled && b; });
+      if (!pick) return false;
+      pick.click();
+      return !!await until(() => rows() > had, 60000);
+    };
     const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify(of)}));
     if (!account()) return 'no account ${of}';
     // The account's rows of that kind: one more once it is added.
@@ -1810,14 +1828,14 @@ const vectorCloseScreen = async () => {
       const ask = await until(() => document.querySelector(t.ask), 60000);
       if (!ask) return 'no dialog after the key: ' + (account().querySelector('.error')?.innerText ?? '');
       button(t.addVector, ask).click();
-      if (!await until(() => rows() > had, 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+      if (!await added(had)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
       await notNowInit();
       await w(1000);
       return 'ok';
     }
     if (!kind) return 'no ${name} to add';
     kind.click();
-    if (!await until(() => rows() > had, 60000)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
+    if (!await added(had)) return '${name} was not added: ' + (account().querySelector('.error')?.innerText ?? '');
     await notNowInit();
     await w(1000);
     return 'ok';
@@ -3256,7 +3274,14 @@ const initAskScreen = async () => {
     if (!ask) return 'no key dialog';
     button(t.addVector, ask).click();
     if (!await until(() => !document.querySelector(t.ask))) return 'key dialog stayed open';
-    return await until(() => document.querySelector(t.initAsk), 90000) ? 'asked' : 'not asked: ' + (account().querySelector('.error')?.innerText ?? '');
+    // An XMSS wallet is asked about first: another copy of the public
+    // phrase may hold it, so Yes, or not sure.
+    const next = await until(() => document.querySelector(t.initAsk) ? 'init' : document.querySelector(${JSON.stringify(RESTORED.ask)}) ? 'xmss' : null, 90000);
+    if (next === 'xmss') {
+      button(${JSON.stringify(RESTORED.yes)}, document.querySelector(${JSON.stringify(RESTORED.ask)})).click();
+      return await until(() => document.querySelector(t.initAsk), 90000) ? 'asked after Yes' : 'not asked after Yes: ' + (account().querySelector('.error')?.innerText ?? '');
+    }
+    return next ? 'asked' : 'not asked: ' + (account().querySelector('.error')?.innerText ?? '');
   `);
   console.log(`init-ask: Vector · ${INIT.xmss} from the key's dialog: ${fromDialog}`);
   await shoot("init-ask-xmss", `Vector · ${INIT.xmss}`);
@@ -3317,14 +3342,15 @@ const RESTORED = {
   // What a restored wallet's key refuses to sign until it has rotated.
   refused: "restored from its recovery phrase",
   moved: "The account moved to its next key", // the note once the row installs it
-  // The question asked before an account's XMSS wallet is added, when a
-  // copy of its words may have signed and the chain shows no use, and its
-  // answers: restored, and fresh.
+  // The question asked before an account's XMSS wallet is added, on every
+  // device, the one that made the words included, unless the chain shows
+  // another copy, and its answers: restored, and fresh (left out when the
+  // node did not answer). `vector-close` and `init-ask` answer it too.
   ask: ".modal.xmss-ask",
   yes: "Yes, or not sure",
-  no: "No, never",
+  no: "No, only this device",
   // A second account typed in (the BIP-39 test vector PHRASE_2), whose XMSS
-  // wallet is answered No, never.
+  // wallet is answered No, only this device.
   fresh: "Drive fresh",
 };
 
@@ -3438,8 +3464,9 @@ const xmssRestoredScreen = async () => {
   if (rpcUrl && !(await airdrop(b58encode(payer), 5))) await must("airdrop", `none from ${rpcUrl}`);
   // Its XMSS key, then its Vector wallet from the dialog that asks. The
   // chain shows no use of a key never initialized, so the app asks whether
-  // a copy signed (a build before that adds it restored, unasked): Yes, or
-  // not sure. Not now to setting it up, which is done from its Settings.
+  // another copy holds it or signed (a build before that adds it restored,
+  // unasked): Yes, or not sure. Not now to setting it up, which is done
+  // from its Settings.
   const asked = await addXmss(ACCOUNT);
   if (asked === "asked") {
     await sleep(800);
@@ -3498,7 +3525,8 @@ const xmssRestoredScreen = async () => {
   const readDialog = () => run(`return document.querySelector('.wallet-dialog')?.innerText.replace(/\\s+/g, ' ') ?? 'no dialog';`);
 
   /** The other answer: an account of PHRASE_2 typed in, its XMSS wallet
-   * answered No, never. Its line and Settings have no restored note. */
+   * answered No, only this device. Its line and Settings have no restored
+   * note. */
   const freshAnswer = async () => {
     await must("fresh account", (await addAccount(RESTORED.fresh, PHRASE_2)) ? "ok" : "no account");
     const outcome = await addXmss(RESTORED.fresh);

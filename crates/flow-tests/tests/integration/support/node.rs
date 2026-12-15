@@ -17,8 +17,9 @@ use wallet_core::{
 /// It answers what a node reads from accounts, and simulates as a node does,
 /// without checking signatures. What a node keeps an index for, token
 /// accounts by owner and a program's accounts, it answers by going through
-/// every account it has; the transactions it has seen it does not keep, and
-/// makes up the history of an address from whether it has an account.
+/// every account it has. It keeps the transactions that landed, for the
+/// history of an address and a landed transaction; the signatures of an
+/// address alone it makes up from whether it has an account.
 pub struct Node(pub Mutex<Chain>);
 
 impl Node {
@@ -176,6 +177,59 @@ impl SolanaRpc for Node {
             Some(_) => vec![Signature::default(); limit.min(1)],
             None => Vec::new(),
         })
+    }
+
+    /// The transactions that landed naming `address`, newest first, as a
+    /// node lists them.
+    async fn get_address_history(
+        &self,
+        address: &Pubkey,
+        limit: usize,
+        before: Option<&Signature>,
+    ) -> Result<Vec<wallet_core::AddressSignature>, RpcError> {
+        let chain = self.chain();
+        let newest_first = chain.landed.iter().enumerate().rev();
+        let mut listed: Vec<wallet_core::AddressSignature> = newest_first
+            .filter(|(_, (_, _, named))| named.contains(address))
+            .map(|(slot, (signature, _, _))| wallet_core::AddressSignature {
+                signature: *signature,
+                slot: slot as u64,
+                block_time: None,
+                err: None,
+            })
+            .collect();
+        if let Some(before) = before {
+            let at = listed.iter().position(|entry| entry.signature == *before);
+            listed.drain(..at.map_or(listed.len(), |at| at + 1));
+        }
+        listed.truncate(limit);
+        Ok(listed)
+    }
+
+    /// A transaction that landed, as a node keeps it.
+    async fn get_landed_transaction(
+        &self,
+        signature: &Signature,
+    ) -> Result<Option<wallet_core::LandedTx>, RpcError> {
+        let chain = self.chain();
+        Ok(chain
+            .landed
+            .iter()
+            .enumerate()
+            .find(|(_, (landed, _, _))| landed == signature)
+            .map(|(slot, (_, wire, _))| wallet_core::LandedTx {
+                slot: slot as u64,
+                block_time: None,
+                wire: wire.clone(),
+                err: None,
+                fee: 5_000,
+                loaded_writable: Vec::new(),
+                loaded_readonly: Vec::new(),
+                pre_balances: Vec::new(),
+                post_balances: Vec::new(),
+                token_balances: Vec::new(),
+                logs: Vec::new(),
+            }))
     }
 
     /// As a node does with `sigVerify` off: a blockhash it is told to replace

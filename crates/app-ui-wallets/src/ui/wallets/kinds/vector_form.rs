@@ -33,7 +33,7 @@ fn first_key(words: &str, scheme: SchemeId) -> Option<Vec<u8>> {
     phrase_key(&words, scheme, 0).ok().map(|(key, _)| key)
 }
 
-/// An account's XMSS wallet whose words may have signed elsewhere, asked
+/// An account's XMSS wallet another copy of whose words may hold, asked
 /// about before it is added ([`XmssQuestionModal`]).
 #[derive(Clone, Debug, PartialEq)]
 struct FormXmss {
@@ -42,22 +42,33 @@ struct FormXmss {
     /// Its label.
     name: String,
     payer: Option<WalletId>,
-    /// The chain was read and showed no use.
-    checked: bool,
-    state: Option<wallet_core::protocol::AccountState>,
+    /// What the chain was read before asking, and what it showed.
+    check: crate::actions::wallets::XmssCheck,
+}
+
+impl FormXmss {
+    fn seen(&self) -> wallet_core::vector::XmssSeen {
+        match self.check.arrival {
+            wallet_core::vector::XmssArrival::Ask(seen) => seen,
+            _ => wallet_core::vector::XmssSeen::Unread,
+        }
+    }
 }
 
 /// Once a wallet of an account is added from the form (`added`, its Key
-/// first), give it its fee payer, act as it and close; or say why not.
+/// first, with a note to show), give it its fee payer, act as it and close;
+/// or say why not. With a note the form stays open on it (`added_note`)
+/// until the person closes it.
 fn added_from_account(
     session: Session,
     on_done: EventHandler<()>,
     mut error: Signal<Option<String>>,
+    mut added_note: Signal<Option<String>>,
     payer: Option<WalletId>,
-    added: Result<Vec<WalletId>, String>,
+    added: Result<(Vec<WalletId>, Option<String>), String>,
 ) {
     match added {
-        Ok(ids) => {
+        Ok((ids, note)) => {
             // The Vector wallet is added last, after its Key.
             if let Some(id) = ids.last().copied() {
                 if payer.is_some() {
@@ -65,8 +76,11 @@ fn added_from_account(
                 }
                 let _ = session.select_wallet(id);
             }
-            on_done.call(());
             crate::actions::network::start_refresh(session);
+            match note {
+                Some(note) => added_note.set(Some(note)),
+                None => on_done.call(()),
+            }
         }
         Err(err) => error.set(Some(err)),
     }
@@ -116,6 +130,9 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let mut busy = use_signal(|| false);
     // An account's XMSS wallet asked about before it is added.
     let mut question = use_signal(|| None::<FormXmss>);
+    // Added, with something to say first: what the chain showed changed, or
+    // the account's state could not be taken.
+    let added_note = use_signal(|| None::<String>);
     // An account makes a key of every scheme, and offers those this build
     // keeps the key of.
     let from_account = signs_here;
@@ -225,42 +242,35 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                 use wallet_core::vector::XmssArrival;
                 let added = if chosen == SchemeId::Xmss {
                     // Checked first: asked about when a copy of the words
-                    // may have signed and the chain shows no use.
+                    // may hold the wallet and the chain shows no use.
                     match crate::actions::wallets::check_xmss(session, pick.seed, pick.sub).await {
                         Err(err) => Err(err),
-                        Ok(check) => match check.arrival {
-                            XmssArrival::Ask { checked } => {
-                                busy.set(false);
-                                question.set(Some(FormXmss {
-                                    seed: pick.seed,
-                                    sub: pick.sub,
-                                    name,
-                                    payer,
-                                    checked,
-                                    state: check.state,
-                                }));
-                                return;
-                            }
-                            arrival => crate::actions::wallets::open_xmss(
-                                session,
-                                pick.seed,
-                                pick.sub,
-                                &name,
-                                arrival != XmssArrival::Fresh,
-                                check.state,
-                            )
-                            .await
-                            .map(|(ids, _)| ids),
-                        },
+                        Ok(check) if matches!(check.arrival, XmssArrival::Ask(_)) => {
+                            busy.set(false);
+                            question.set(Some(FormXmss {
+                                seed: pick.seed,
+                                sub: pick.sub,
+                                name,
+                                payer,
+                                check,
+                            }));
+                            return;
+                        }
+                        Ok(check) => crate::actions::wallets::open_xmss(
+                            session, pick.seed, pick.sub, &name, check, None,
+                        )
+                        .await
+                        .map(|opened| (opened.added, opened.note)),
                     }
                 } else {
                     session
                         .open_kind(pick.seed, pick.sub, kind, &name)
                         .await
+                        .map(|ids| (ids, None))
                         .map_err(|err| err.to_string())
                 };
                 busy.set(false);
-                added_from_account(session, on_done, error, payer, added);
+                added_from_account(session, on_done, error, added_note, payer, added);
             });
             return;
         }
@@ -510,13 +520,13 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                             "Its key is added too, as the hot wallet {pick.default_label(SeedKind::Key)}. It signs for this account."
                         }
                     }
-                    if scheme() == SchemeId::Xmss && pick.xmss_restored {
+                    if scheme() == SchemeId::Xmss {
                         p { class: "note",
-                            "This account's words were not made on this device, or its XMSS wallet was added here before, so a copy may have signed with its key. "
+                            "An XMSS key signs from one device only, and this account's words may be on another device: typed in there, or made there. "
                             if network.is_some() {
-                                "Adding it reads the chain first: a key in use there comes in restored, and otherwise you are asked whether a copy ever signed. Restored, it signs nothing until it has moved to its next key: press Rotate key in its Settings once it is added. An account not on this cluster yet is initialized first."
+                                "Adding it reads the chain first: a key in use there, or an account another device set up, comes in restored, and otherwise you are asked whether another device or copy holds it or ever signed. Restored, it signs nothing until it has moved to its next key: press Rotate key in its Settings once it is added. An account not on this cluster yet is initialized first."
                             } else {
-                                "This device has no node to check the chain, so you are asked whether a copy ever signed. Restored, it signs nothing until it has moved to its next key: scan the account's state from the online device on Review and Sign, then press Rotate key."
+                                "This device has no node to check the chain, so you are asked whether another device or copy holds it or ever signed. Restored, it signs nothing until it has moved to its next key: scan the account's state from the online device on Review and Sign, then press Rotate key."
                             }
                         }
                     }
@@ -623,7 +633,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         if let Some(asked) = question() {
             XmssQuestionModal {
                 name: asked.name.clone(),
-                checked: asked.checked,
+                seen: asked.seen(),
                 on_answer: move |answer: Option<bool>| {
                     question.set(None);
                     let Some(restored) = answer else {
@@ -637,17 +647,30 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                             asked.seed,
                             asked.sub,
                             &asked.name,
-                            restored,
-                            asked.state,
+                            asked.check,
+                            Some(restored),
                         )
                         .await
-                        .map(|(ids, _)| ids);
+                        .map(|opened| (opened.added, opened.note));
                         busy.set(false);
-                        added_from_account(session, on_done, error, asked.payer, added);
+                        added_from_account(
+                            session,
+                            on_done,
+                            error,
+                            added_note,
+                            asked.payer,
+                            added,
+                        );
                     });
                 },
             }
         }
+        if let Some(said) = added_note() {
+            p { class: "note vector-added-note", "{said}" }
+            div { class: "btn-row",
+                button { class: "primary", onclick: move |_| on_done.call(()), "Close" }
+            }
+        } else {
         div { class: "btn-row",
             button { class: "ghost", disabled: busy(), onclick: move |_| on_done.call(()), "Cancel" }
             button { class: "primary", onclick: save,
@@ -660,6 +683,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                     "Add Vector wallet"
                 }
             }
+        }
         }
     }
 }

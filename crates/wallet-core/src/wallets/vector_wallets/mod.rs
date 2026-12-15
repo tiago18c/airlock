@@ -7,6 +7,7 @@
 mod arrival;
 mod held;
 mod leaves;
+mod moves;
 mod rotate;
 mod rotation;
 
@@ -24,19 +25,23 @@ mod rotate_tests;
 mod rotation_tests;
 
 pub use arrival::{
-    decide_xmss_arrival, xmss_account, xmss_arrival, XmssArrival, XmssChain, XmssFacts, XmssUse,
+    decide_xmss_arrival, xmss_account, xmss_arrival, XmssArrival, XmssChain, XmssFacts, XmssSeen,
+    XmssUse,
 };
 pub use held::{held_vector_accounts, local_vector_keys};
 pub use leaves::{
     install_landed_rotations, keys_to_sign_with, local_leaf_floor, recovery_attempts_left, reserve,
     reserve_leaf, reserve_named_leaf, reserve_recovery_leaf, FloorsFrom, LeafError, LeafFor,
-    LeafMarks, Reserved, LEAVES_SKIPPED_WITHOUT_MARK,
+    LeafMarks, MoveSeen, Reserved, LEAVES_SKIPPED_WITHOUT_MARK,
+};
+pub use moves::{
+    fresh_after_move, move_proof, move_signature_sha256, moved_by_own_signature, MoveUnproven,
 };
 pub use rotate::{
-    account_state, adopt_account_state, sign_rotation, sign_rotation_from_read, Adopted,
-    RotationFromRead,
+    account_state, adopt_account_state, adopt_account_state_found, sign_rotation,
+    sign_rotation_from_read, Adopted, AnotherAttempt, RotationFromRead,
 };
-pub use rotation::{next_key_target, RotationError};
+pub use rotation::{next_key_target, KeySearch, RotationError};
 
 use crate::book::workspace::Workspace;
 

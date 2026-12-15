@@ -125,6 +125,21 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# An XMSS key is some 70,000 Keccak-256 hashes. Unoptimized, making one takes
+# seconds, and finding which of an account's keys a chain names takes one per
+# key tried, in the debug app and in every test that adds an XMSS wallet.
+[profile.dev.package.keccak]
+opt-level = 3
+
+[profile.dev.package.sha3]
+opt-level = 3
+
+[profile.dev.package.solana-winternitz]
+opt-level = 3
+
+[profile.dev.package.solana-xmss]
+opt-level = 3
+
 # Amounts, counts and sizes read from a node or a site must not wrap
 # silently in a release build and print or sign something else: arithmetic
 # that overflows panics there as it does in a debug build.

@@ -156,6 +156,17 @@ impl VectorSigner {
         leaf: u32,
         digest: &[u8; 32],
     ) -> Result<[u8; XMSS_SALT_LEN], VectorError> {
+        self.accepted_salt_signed(leaf, digest)
+            .map(|(salt, _)| salt)
+    }
+
+    /// [`Self::accepted_salt`], with the signature it makes: the one
+    /// [`Self::sign_leaf_with_salt`] makes again with that salt.
+    pub fn accepted_salt_signed(
+        &self,
+        leaf: u32,
+        digest: &[u8; 32],
+    ) -> Result<([u8; XMSS_SALT_LEN], Vec<u8>), VectorError> {
         if !self.scheme().is_stateful() {
             return Err(VectorError::SigningFailed {
                 scheme: self.scheme().label(),
@@ -164,8 +175,8 @@ impl VectorSigner {
         for _ in 0..SALT_TRIALS {
             let mut salt = [0u8; XMSS_SALT_LEN];
             rand::rngs::OsRng.fill_bytes(&mut salt);
-            if self.sign_leaf_with_salt(leaf, digest, &salt).is_ok() {
-                return Ok(salt);
+            if let Ok(signature) = self.sign_leaf_with_salt(leaf, digest, &salt) {
+                return Ok((salt, signature));
             }
         }
         Err(VectorError::SigningFailed {

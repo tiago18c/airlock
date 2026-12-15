@@ -40,7 +40,7 @@ fn held_secret(wallet: &WalletRecord) -> (Vec<u8>, u32) {
 fn the_next_key_is_installed_only_once_the_account_holds_it() {
     let mut wallet = held(SchemeId::Xmss);
     assert_eq!(
-        wallet.install_vector_next_secret(&[0; 41]),
+        wallet.install_vector_next_secret(&[0; 41], true),
         Err(RotationError::NothingPending("Here".into()))
     );
     wallet.prepare_vector_next_key(&[]).unwrap();
@@ -54,12 +54,12 @@ fn the_next_key_is_installed_only_once_the_account_holds_it() {
     // account stays.
     let before = held_secret(&wallet);
     assert_eq!(
-        wallet.install_vector_next_secret(&[5; 41]),
+        wallet.install_vector_next_secret(&[5; 41], true),
         Err(RotationError::NotLanded("Here".into()))
     );
     assert_eq!(held_secret(&wallet), before);
 
-    wallet.install_vector_next_secret(&next).unwrap();
+    wallet.install_vector_next_secret(&next, true).unwrap();
     let (secret, next_leaf) = held_secret(&wallet);
     assert_ne!(secret, before.0);
     assert_eq!(next_leaf, 0);
@@ -143,13 +143,26 @@ fn an_account_on_a_key_this_device_did_not_move_it_to_counts_as_restored() {
     };
     let key = |index| phrase_key(PHRASE, SchemeId::Xmss, index).unwrap().0;
 
-    // The next key it made itself, once the account holds it: expected.
+    // The next key it made itself, once the account holds it by a move
+    // this device signed: expected.
+    let mut wallet = made();
+    wallet.prepare_vector_next_key(&[]).unwrap();
+    assert_eq!(
+        wallet.adopt_vector_key_found(&[], &key(1), 3, None, true),
+        Ok(Some(1))
+    );
+    assert_eq!(
+        wallet.vector_phrase().map(|p| (p.index, p.restored)),
+        Some((1, false))
+    );
+    // The same key, reached by a move nothing shows was this device's:
+    // every copy that rotated at that nonce made the same next key.
     let mut wallet = made();
     wallet.prepare_vector_next_key(&[]).unwrap();
     assert_eq!(wallet.adopt_vector_key(&[], &key(1), 3), Ok(Some(1)));
     assert_eq!(
         wallet.vector_phrase().map(|p| (p.index, p.restored)),
-        Some((1, false))
+        Some((1, true))
     );
 
     // A key further on, or one it moved past: another copy may have used
@@ -159,7 +172,7 @@ fn an_account_on_a_key_this_device_did_not_move_it_to_counts_as_restored() {
         for _ in 0..from {
             wallet.prepare_vector_next_key(&[]).unwrap();
             let next = wallet.vector_next_pubkey().unwrap().to_vec();
-            wallet.install_vector_next_secret(&next).unwrap();
+            wallet.install_vector_next_secret(&next, true).unwrap();
         }
         assert_eq!(
             wallet.adopt_vector_key(&[], &key(index), 5),
@@ -192,6 +205,24 @@ fn a_key_that_never_moves_made_from_a_phrase_is_never_restored_and_takes_no_next
         assert_eq!(
             again.prepare_vector_next_key(&[]),
             Err(RotationError::KeepsItsKey(scheme.label()))
+        );
+    }
+}
+
+#[test]
+fn a_phrase_key_installed_with_no_own_move_shown_comes_in_restored() {
+    const PHRASE: &str =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    for fresh in [true, false] {
+        let mut wallet =
+            WalletRecord::vector_from_phrase("Tree", SchemeId::Xmss, PROGRAM_ID, PHRASE, false)
+                .unwrap();
+        wallet.prepare_vector_next_key(&[]).unwrap();
+        let next = wallet.vector_prepared_next_key().unwrap().to_vec();
+        wallet.install_vector_next_secret(&next, fresh).unwrap();
+        assert_eq!(
+            wallet.vector_phrase().map(|p| (p.index, p.restored)),
+            Some((1, !fresh))
         );
     }
 }

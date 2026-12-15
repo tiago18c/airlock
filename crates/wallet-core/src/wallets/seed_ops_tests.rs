@@ -349,7 +349,8 @@ fn each_kind_signs_for_its_own_address() {
                 assert_eq!(wallet.vector_phrase(), None);
             }
             SchemeId::Xmss => {
-                assert_eq!(phrase_of(&data, wallet_id), Some((0, false, true)));
+                // Added with no answer: restored, whoever made the words.
+                assert_eq!(phrase_of(&data, wallet_id), Some((0, true, true)));
             }
         }
         // The key the number keeps is the key the wallet holds.
@@ -430,31 +431,18 @@ fn a_hot_wallet_at_the_keys_address_is_taken_into_the_account() {
 }
 
 #[test]
-fn xmss_comes_in_fresh_once_on_the_device_that_made_the_words() {
-    let mut data = VaultData::default();
-    let id = data.add_seed("Treasury", &seed(), true).unwrap();
-    assert!(!data.seeds[0].xmss_comes_restored(0));
-    let first = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
-    assert_eq!(phrase_of(&data, first), Some((0, false, true)));
-    // What a screen says before it adds one agrees with what is added.
-    assert!(data.seeds[0].xmss_comes_restored(0));
-    assert!(!data.seeds[0].xmss_comes_restored(1));
-
-    // Removed and added again: its leaves may have signed, so it signs only
-    // a move to its next key. The account stays.
-    data.remove_wallet(first);
-    assert_eq!(data.seeds.len(), 1);
-    assert_eq!(data.seeds[0].subs[0].opened, [XMSS]);
-    let again = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
-    assert_eq!(phrase_of(&data, again), Some((0, true, true)));
-
-    // Typed in, the words may be in use elsewhere: restored from the start.
-    let mut data = VaultData::default();
-    let id = data.add_seed("Treasury", &seed(), false).unwrap();
-    assert!(data.seeds[0].xmss_comes_restored(0));
-    assert!(data.seeds[0].xmss_comes_restored(1));
-    let typed = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
-    assert_eq!(phrase_of(&data, typed), Some((0, true, true)));
+fn xmss_added_with_no_answer_comes_in_restored_whoever_made_the_words() {
+    // Words made here may have been typed into another device since: only
+    // the person's answer makes the wallet fresh (`vector::xmss_arrival`).
+    for made_here in [true, false] {
+        let mut data = VaultData::default();
+        let id = data.add_seed("Treasury", &seed(), made_here).unwrap();
+        let added = data.open_kind(id, 0, XMSS, "Tree").unwrap()[0];
+        assert_eq!(phrase_of(&data, added), Some((0, true, true)));
+        data.remove_wallet(added);
+        let fresh = data.open_kind_as(id, 0, XMSS, "Tree", Some(false)).unwrap()[0];
+        assert_eq!(phrase_of(&data, fresh), Some((0, false, true)));
+    }
 }
 
 #[test]
@@ -686,7 +674,7 @@ fn an_xmss_wallet_of_an_account_moves_on_from_the_accounts_seed() {
     );
     data.vector_wallet_mut(wallet)
         .unwrap()
-        .install_vector_next_secret(&key(1))
+        .install_vector_next_secret(&key(1), true)
         .unwrap();
     assert_eq!(phrase_of(&data, wallet), Some((1, false, true)));
     let held = VectorSigner::from_record(&data.wallets, wallet).unwrap();

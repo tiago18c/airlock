@@ -1027,8 +1027,8 @@ pub(in crate::ui) struct SeedWork {
     /// A signer or Vector wallet just added, whose setup on chain is asked
     /// about (D30). A newer one takes the place of one still open.
     pub init: Signal<Option<InitAsk>>,
-    /// An XMSS wallet about to be added, whose words may have signed
-    /// elsewhere: the person is asked first.
+    /// An XMSS wallet about to be added, which another copy of its words
+    /// may hold: the person is asked first.
     pub xmss: Signal<Option<XmssAsk>>,
 }
 

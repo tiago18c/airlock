@@ -24,16 +24,20 @@
 //! the read shows landed. Taking a state signs nothing and reserves no leaf.
 
 use super::leaves::{
-    install_landed_rotations, reserve_leaf, reserve_recovery_leaf, LeafError, LeafFor, LeafMarks,
+    install_landed_rotations, recovery_attempts_left, reserve_leaf, reserve_recovery_leaf,
+    LeafError, LeafFor, LeafMarks, MoveSeen,
 };
+use super::moves::{fresh_after_move, moved_by_own_signature, MoveUnproven};
+use super::rotation::KeySearch;
 use crate::ids::WalletId;
-use crate::transport::protocol::AccountState;
+use crate::transport::protocol::{AccountState, MoveProof};
 use crate::transport::protocol::{KeyRotation, RotationSignature, MAX_ROTATION_NONCES};
 use crate::wallets::record::{Authority, WalletRecord};
 use crate::wallets::relay::VectorContext;
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
     rotation_message, xmss_next_key, SchemeId, VectorAccount, VectorSigner, XMSS_LEAVES,
+    XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES,
 };
 use solana_pubkey::Pubkey;
 use wallet_vault::store::VaultStore;
@@ -139,6 +143,10 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
             signer.sign_leaf(reserved.leaf, digest)
         }
         .map_err(|err| LeafError::Rotation(err.to_string()))?;
+        // What shows, once a move lands, that it was this signature.
+        marks
+            .note_move(&account, &next_key, &signature)
+            .map_err(LeafError::Mark)?;
         marks
             .keep_rotation_signature(&account, &next_key, nonce, &signature)
             .map_err(LeafError::Mark)?;
@@ -188,24 +196,70 @@ pub enum RotationFromRead {
     /// The rotation to send now: signed, or the one signed before shown
     /// again.
     Signed(KeyRotation),
-    /// The read shows the rotation signed here landed. Its next key is
-    /// installed and signs from now on, and nothing was signed.
+    /// The read shows the account moved to the next key made here, by a
+    /// signature made here. That key is installed and signs from now on,
+    /// and nothing was signed.
     Landed { label: String },
+    /// The read shows the account moved to the next key made here, and
+    /// nothing shows that the signature that moved it was made here
+    /// ([`MoveUnproven`]). That key is installed as a restored copy's, and
+    /// nothing was signed.
+    TakenRestored { label: String, why: MoveUnproven },
+    /// A restored wallet has an attempt out, and the account is not at the
+    /// nonce it was signed at, or the read is not the one the person
+    /// confirmed. Another attempt spends another of the leaves kept for
+    /// recovery, so nothing was signed or taken: the person confirms first,
+    /// or sends the earlier one again.
+    Another(AnotherAttempt),
+}
+
+/// An attempt at moving a restored wallet's account on that is still out,
+/// and what the node says now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnotherAttempt {
+    pub label: String,
+    /// The nonce the last rotation signed here was signed at, when it is
+    /// still kept.
+    pub earlier: Option<[u8; 32]>,
+    /// The nonce the node says the account is at now.
+    pub now: [u8; 32],
+    /// The key the node says the account holds.
+    pub key: Vec<u8>,
+    /// The leaves of that key the node says are used.
+    pub floor: u32,
+    /// That key is not the one this device holds: another attempt takes it
+    /// first, and moves on from it.
+    pub other_key: bool,
+    /// The attempts left, counting the one this would spend.
+    pub left: u32,
+}
+
+impl AnotherAttempt {
+    /// Whether `read` is the state this attempt was shown at: confirming it
+    /// signs at that state only.
+    pub fn shows(&self, read: &AccountState) -> bool {
+        self.now == read.nonce && self.key == read.key && self.floor == read.leaf_floor
+    }
 }
 
 /// [`sign_rotation`] on a device that has just read `wallet`'s account from
 /// the node itself. `read` is what [`account_state`] makes of that read: the
-/// state it would show the device that holds the key as a QR.
+/// state it would show the device that holds the key as a QR, and `proof`
+/// what the node shows of the move that left the account there, when it
+/// found one ([`MoveProof`]).
 ///
-/// The read is taken as a scanned state is ([`adopt_account_state`]) when
-/// this device knows no better:
+/// A read that shows the account moved to the next key made here is taken
+/// ([`adopt_account_state`]), and nothing is signed: the key comes in as
+/// this device's alone only when `proof` shows the move was signed here
+/// ([`RotationFromRead::Landed`]), and restored otherwise
+/// ([`RotationFromRead::TakenRestored`]).
+///
+/// Otherwise the read is taken when this device knows no better:
 ///
 /// - a wallet restored from its recovery phrase, which signs only at the
 ///   one nonce read, and needs the read again after the nonce moved;
 /// - a wallet that has not signed for its account here, whose nonce this
-///   device does not know;
-/// - a wallet whose rotation, signed here, the read shows landed: its next
-///   key is installed, and nothing more is signed.
+///   device does not know.
 ///
 /// Any other wallet signs at the nonces its own signatures left, as with no
 /// node, and the read is not taken. Those include the nonce of any read a
@@ -216,11 +270,28 @@ pub enum RotationFromRead {
 /// Taking the read signs nothing and reserves no leaf, so an attempt of a
 /// restored wallet is spent only by [`sign_rotation`], as there. Pressed
 /// again at the same nonce, it shows what it signed before.
+///
+/// A node can say what it likes, and each nonce it gives a restored wallet,
+/// with each key it names, would cost one of the four leaves kept for
+/// recovering that key. So once a restored wallet has an attempt out (a
+/// leaf kept for recovery used, or a rotation kept), nothing is taken or
+/// signed at another nonce, or of another key, unless the person confirmed
+/// that very state: `confirmed` is the [`RotationFromRead::Another`] they
+/// were shown, and a read that is not the state it showed is shown to them
+/// again. The first attempt needs no confirmation.
+///
+/// `found` is where the key the read names is among the phrase's keys,
+/// found away from the window ([`VaultData::search_vector_key`]).
+///
+/// [`VaultData::search_vector_key`]: crate::wallets::vault::VaultData::search_vector_key
 pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
     vault: &mut Vault<V>,
     marks: &mut LeafMarks<M>,
     wallet: WalletId,
     read: &AccountState,
+    found: Option<&KeySearch>,
+    proof: Option<&MoveProof>,
+    confirmed: Option<&AnotherAttempt>,
 ) -> Result<RotationFromRead, LeafError> {
     let data = vault.data().map_err(|_| LeafError::Locked)?;
     let record = data
@@ -236,12 +307,52 @@ pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
         )));
     }
     let restored = record.vector_phrase().is_some_and(|phrase| phrase.restored);
-    let landed = marks.rotation_landed(&account, &read.nonce).is_some();
-    if restored || landed || rotation_nonces(marks, &account).is_empty() {
-        adopt_account_state(vault, marks, read)?;
+    let held = VectorSigner::from_record(&data.wallets, wallet)
+        .map_err(|err| LeafError::Rotation(err.to_string()))?
+        .key();
+    // The move this device waits for: to the next key it made, by the
+    // rotation signed here or by a transaction that named that key.
+    let waited = record.vector_prepared_next_key() == Some(read.key.as_slice())
+        || marks
+            .rotation_landed(&account, &read.nonce)
+            .is_some_and(|next| next == read.key);
+    if waited {
+        let fresh = fresh_after_move(record, marks, read, proof);
+        adopt_account_state_found(vault, marks, read, found, proof)?;
+        return Ok(match fresh {
+            Ok(()) => RotationFromRead::Landed { label },
+            Err(why) => RotationFromRead::TakenRestored { label, why },
+        });
     }
-    if landed {
-        return Ok(RotationFromRead::Landed { label });
+    if restored {
+        let kept = marks.kept_rotation(&account);
+        let signed_at_read = read.key == held
+            && kept
+                .as_ref()
+                .is_some_and(|kept| kept.signed.iter().any(|signed| signed.nonce == read.nonce));
+        let out = marks.recovery_used(&account, &held) > 0 || kept.is_some();
+        let other_key = read.key != held;
+        let left = if other_key {
+            XMSS_RECOVERY_LEAVES.saturating_sub(marks.recovery_used(&account, &read.key))
+        } else {
+            recovery_attempts_left(vault, marks, wallet).unwrap_or(0)
+        };
+        let shown = confirmed.is_some_and(|confirmed| confirmed.shows(read));
+        let changed = confirmed.is_some() && !shown;
+        if changed || (out && !signed_at_read && left > 0 && !shown) {
+            return Ok(RotationFromRead::Another(AnotherAttempt {
+                label,
+                earlier: kept.and_then(|kept| kept.signed.last().map(|signed| signed.nonce)),
+                now: read.nonce,
+                key: read.key.clone(),
+                floor: read.leaf_floor,
+                other_key,
+                left,
+            }));
+        }
+    }
+    if restored || rotation_nonces(marks, &account).is_empty() {
+        adopt_account_state_found(vault, marks, read, found, proof)?;
     }
     sign_rotation(vault, marks, wallet).map(RotationFromRead::Signed)
 }
@@ -268,6 +379,11 @@ pub struct Adopted {
     /// The number of the key made from the phrase that signs now, when that
     /// changed.
     pub index: Option<u32>,
+    /// The wallet is restored now: it signs only a move to its next key.
+    pub restored: bool,
+    /// Why the key the account moved to came in restored, when the state
+    /// moved the wallet to it and it did.
+    pub why: Option<MoveUnproven>,
 }
 
 /// Take what another device read of an account whose key is kept here: a
@@ -282,6 +398,29 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
     vault: &mut Vault<V>,
     marks: &mut LeafMarks<M>,
     state: &AccountState,
+) -> Result<Adopted, LeafError> {
+    adopt_account_state_found(vault, marks, state, None, None)
+}
+
+/// [`adopt_account_state`], with where the key the state names was found
+/// among the phrase's keys, away from the window
+/// ([`VaultData::search_vector_key`]): that key alone is made to check it,
+/// and with the proof of the move that left the account there, read beside
+/// the state when there was one.
+///
+/// A key the account moved to comes in as this device's alone only when
+/// the proof shows this device signed that move ([`fresh_after_move`]);
+/// otherwise a key made from a recovery phrase comes in restored. A
+/// restored wallet that holds the key already, and whose own move the proof
+/// shows reached it, is restored no longer.
+///
+/// [`VaultData::search_vector_key`]: crate::wallets::vault::VaultData::search_vector_key
+pub fn adopt_account_state_found<V: VaultStore, M: VaultStore>(
+    vault: &mut Vault<V>,
+    marks: &mut LeafMarks<M>,
+    state: &AccountState,
+    found: Option<&KeySearch>,
+    proof: Option<&MoveProof>,
 ) -> Result<Adopted, LeafError> {
     let account = Pubkey::new_from_array(state.account);
     let data = vault.data().map_err(|_| LeafError::Locked)?;
@@ -305,6 +444,21 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
             floor: state.leaf_floor,
         });
     }
+    // Leaves kept for recovering a key are used only by the one signature
+    // that moves it on, which leaves the next key at leaf 0: no device of
+    // this app leaves a key at a floor among them. Taken, such a floor would
+    // be marked here for good and spend every attempt at recovery on one
+    // read, so it is refused, and nothing is marked.
+    if scheme == SchemeId::Xmss && state.leaf_floor >= XMSS_RECOVERY_FROM {
+        return Err(LeafError::FloorInRecovery {
+            label,
+            floor: state.leaf_floor,
+        });
+    }
+    let own = moved_by_own_signature(marks, state, proof);
+    let held_before = VectorSigner::from_record(&data.wallets, wallet)
+        .map_err(|err| LeafError::Rotation(err.to_string()))?
+        .key();
     install_landed_rotations(
         vault,
         marks,
@@ -316,6 +470,7 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
             leaf_floor: state.leaf_floor,
             cannot_sign: None,
         }],
+        MoveSeen::State { state, proof },
     )?;
 
     let data = vault.data().map_err(|_| LeafError::Locked)?;
@@ -328,7 +483,13 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
         let mut adopted = Ok(None);
         vault
             .change(|data| {
-                adopted = data.adopt_vector_key(wallet, &state.key, state.leaf_floor);
+                adopted = data.adopt_vector_key_found(
+                    wallet,
+                    &state.key,
+                    state.leaf_floor,
+                    found,
+                    own.is_ok(),
+                );
             })
             .map_err(LeafError::Vault)?;
         adopted.map_err(|err| LeafError::Rotation(err.to_string()))?
@@ -337,12 +498,37 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
             .map_err(|err| LeafError::Rotation(err.to_string()))?
             .key();
         if held != state.key {
-            return Err(LeafError::Rotation(format!(
-                "The account of {label} holds a key this device does not have."
-            )));
+            // A transaction that named the next key made here moved it.
+            if record.vector_prepared_next_key() != Some(state.key.as_slice()) {
+                return Err(LeafError::Rotation(format!(
+                    "The account of {label} holds a key this device does not have."
+                )));
+            }
+            let mut refused = None;
+            vault
+                .change(|data| {
+                    if let Some(record) = data.wallets.iter_mut().find(|r| r.id == wallet) {
+                        refused = record.install_vector_next_secret(&state.key, true).err();
+                    }
+                })
+                .map_err(LeafError::Vault)?;
+            if let Some(err) = refused {
+                return Err(LeafError::Rotation(err.to_string()));
+            }
         }
         None
     };
+    let restored = vault
+        .data()
+        .map_err(|_| LeafError::Locked)?
+        .wallets
+        .iter()
+        .find(|record| record.id == wallet)
+        .and_then(|record| record.vector_phrase())
+        .is_some_and(|phrase| phrase.restored);
+    let why = (restored && held_before != state.key)
+        .then(|| own.err())
+        .flatten();
     marks
         .reset_trail(&account, &state.nonce)
         .map_err(LeafError::Mark)?;
@@ -355,5 +541,7 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
         wallet,
         label,
         index,
+        restored,
+        why,
     })
 }

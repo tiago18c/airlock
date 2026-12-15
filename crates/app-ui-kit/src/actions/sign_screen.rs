@@ -9,7 +9,7 @@ use crate::state::session::Session;
 use app_core::bridge::BridgeAnswer;
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
-use wallet_core::protocol::{QrObject, Signed, TxContext};
+use wallet_core::protocol::{AccountState, MoveProof, QrObject, Signed, TxContext};
 use wallet_core::relay::{
     accept_signature_in, authority_signature_objects, authority_slots_in, overlay_note,
     vector_signature_objects, AuthContext, SignatureUse, VectorContext,
@@ -361,13 +361,74 @@ pub fn refresh_loaded(session: Session, mut busy: Signal<bool>) {
 /// sent with its own signatures carries each one twice.
 pub fn accept_all(session: Session, objects: Vec<QrObject>, from: TxSource) {
     let bundled = objects.len() > 1;
-    for object in objects {
-        if let QrObject::Signature(signed) = &object {
-            if bundled && holds_signature(session, signed) {
+    // A proof of a move goes with the account state of its account.
+    let proof_of = |state: &AccountState| {
+        objects.iter().find_map(|object| match object {
+            QrObject::MoveProof(proof) if proof.account == state.account => Some(proof.clone()),
+            _ => None,
+        })
+    };
+    let has_state = |proof: &MoveProof| {
+        objects.iter().any(
+            |object| matches!(object, QrObject::AccountState(state) if state.account == proof.account),
+        )
+    };
+    for object in objects.clone() {
+        match &object {
+            QrObject::Signature(signed) if bundled && holds_signature(session, signed) => continue,
+            QrObject::AccountState(state) => {
+                accept_state(session, state.clone(), proof_of(state));
                 continue;
             }
+            QrObject::MoveProof(proof) if has_state(proof) => continue,
+            _ => {}
         }
         accept(session, object, from.clone());
+    }
+}
+
+/// Take an account state the online device read, with the proof of the
+/// move that left the account there when it was sent beside it. The key it
+/// names may be any of the phrase's next 256, each made to compare: looked
+/// for away from the window.
+fn accept_state(session: Session, state: AccountState, proof: Option<MoveProof>) {
+    let form = session.forms.sign;
+    let (mut error, mut note, mut import) = (form.error, form.note, form.import);
+    error.set(None);
+    import.set(String::new());
+    note.set(Some(
+        "Looking for the key this account holds among its recovery phrase's keys…".into(),
+    ));
+    spawn(async move {
+        let found = session.find_vector_key(&state).await;
+        match session.adopt_account_state_found(state, found, proof) {
+            Ok(adopted) => note.set(Some(adopted_text(&adopted).into())),
+            Err(err) => {
+                note.set(None);
+                error.set(Some(err));
+            }
+        }
+    });
+}
+
+/// What is said once an account state was taken.
+pub fn adopted_text(adopted: &wallet_core::vector::Adopted) -> String {
+    if let Some(why) = adopted.why {
+        return crate::actions::wallets::taken_restored_text(
+            &adopted.label,
+            why,
+            crate::actions::wallets::ProofFrom::Scanned,
+        );
+    }
+    match adopted.index {
+        Some(index) => format!(
+            "Took the state of the account of {}. It holds key number {index} of its recovery phrase, which signs for it from now on.",
+            adopted.label
+        ),
+        None => format!(
+            "Took the state of the account of {}: its nonce and the leaves it has used.",
+            adopted.label
+        ),
     }
 }
 
@@ -539,25 +600,11 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
             }
             Err(err) => error.set(Some(sentence(err))),
         },
-        QrObject::AccountState(state) => match session.adopt_account_state(state) {
-            Ok(adopted) => {
-                import.set(String::new());
-                note.set(Some(
-                    match adopted.index {
-                        Some(index) => format!(
-                            "Took the state of the account of {}. It holds key number {index} of its recovery phrase, which signs for it from now on.",
-                            adopted.label
-                        ),
-                        None => format!(
-                            "Took the state of the account of {}: its nonce and the leaves it has used.",
-                            adopted.label
-                        ),
-                    }
-                    .into(),
-                ));
-            }
-            Err(err) => error.set(Some(err)),
-        },
+        QrObject::AccountState(state) => accept_state(session, state, None),
+        QrObject::MoveProof(_) => error.set(Some(
+            "This says which signature moved an account to its key, and is read only with the account state it was shown with. Scan or paste the two together, as the online device shows them."
+                .into(),
+        )),
         QrObject::KeyRotation(rotation) => {
             import.set(String::new());
             spawn(async move {

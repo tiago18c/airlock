@@ -19,9 +19,6 @@ pub(in crate::ui) struct AccountPick {
     pub open: Option<SubAccount>,
     /// The kinds added at this number on this device.
     pub added: Vec<SeedKind>,
-    /// An XMSS wallet added here now may come in restored: the chain is
-    /// read, and the person asked, first (`check_xmss`).
-    pub xmss_restored: bool,
 }
 
 impl AccountPick {
@@ -93,7 +90,6 @@ pub(in crate::ui) fn account_pick(
         sub,
         open,
         added,
-        xmss_restored: record.xmss_comes_restored(sub),
     })
 }
 

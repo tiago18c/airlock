@@ -113,7 +113,7 @@ pub(in crate::ui) fn sub_label_of(
 /// waits for that read.
 ///
 /// An XMSS wallet is checked first (`check_xmss`): when another copy of
-/// the words may have signed and the chain shows no use, the person is
+/// the words may hold the wallet and the chain shows no use, the person is
 /// asked ([`XmssAsk`]) and nothing is added until they answer.
 pub(in crate::ui) fn add_wallet(
     session: Session,
@@ -134,30 +134,19 @@ pub(in crate::ui) fn add_wallet(
             match crate::actions::wallets::check_xmss(session, seed, index).await {
                 Err(err) => Err(err),
                 Ok(check) => {
-                    let restored = match check.arrival {
-                        XmssArrival::Fresh => false,
-                        XmssArrival::Restored(_) => true,
-                        XmssArrival::Ask { checked } => {
-                            work.set_adding(at, None);
-                            work.ask_xmss(Some(XmssAsk {
-                                seed,
-                                account_label,
-                                index,
-                                checked,
-                                state: check.state,
-                            }));
-                            return;
-                        }
-                    };
-                    crate::actions::wallets::open_xmss(
-                        session,
-                        seed,
-                        index,
-                        &label,
-                        restored,
-                        check.state,
-                    )
-                    .await
+                    if matches!(check.arrival, XmssArrival::Ask(_)) {
+                        work.set_adding(at, None);
+                        work.ask_xmss(Some(XmssAsk {
+                            seed,
+                            account_label,
+                            index,
+                            check,
+                        }));
+                        return;
+                    }
+                    crate::actions::wallets::open_xmss(session, seed, index, &label, check, None)
+                        .await
+                        .map(|opened| (opened.added, opened.note))
                 }
             }
         } else {
@@ -194,8 +183,7 @@ pub(in crate::ui) fn add_xmss_answered(
         seed,
         account_label,
         index,
-        state,
-        ..
+        check,
     } = ask;
     let label = default_label(&account_label, index, XMSS);
     let at = (seed, index);
@@ -203,7 +191,9 @@ pub(in crate::ui) fn add_xmss_answered(
     work.set_adding(at, Some(Adding::Kind(XMSS)));
     crate::actions::spawn_app_task(async move {
         let added =
-            crate::actions::wallets::open_xmss(session, seed, index, &label, restored, state).await;
+            crate::actions::wallets::open_xmss(session, seed, index, &label, check, Some(restored))
+                .await
+                .map(|opened| (opened.added, opened.note));
         work.set_adding(at, None);
         after_add(
             session,
