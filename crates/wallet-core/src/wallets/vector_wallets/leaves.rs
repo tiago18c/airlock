@@ -634,7 +634,7 @@ pub enum LeafError {
         named: u32,
         floor: u32,
     },
-    #[error("The account of {label} moved to its next key, by the rotation signed here or by another copy of its recovery phrase: every copy signs the same move, and the account ends up the same. This device signs with the new key only once it has seen that the signature that landed was its own, or another copy would sign with the same leaves. {} Nothing was signed.", if *read_here { "The node did not answer which signature moved it. Open Wallets: its line there reads that again, and moves this device to the new key." } else { "On the online device, open its Settings on Wallets and press Show account state, then scan what it shows on Review and Sign here: with the state comes which signature moved the account, when that device runs this version of Airlock or a later one." })]
+    #[error("The account of {label} moved to its next key, by the rotation signed here or by another copy of its recovery phrase: every copy signs the same move, and the account ends up the same. This device signs with the new key only once it has seen that the signature that landed was its own, or another copy would sign with the same leaves. {} Nothing was signed.", if *read_here { "This device could not read from the node which signature moved it. Open Wallets: its line there reads that again, and moves this device to the new key." } else { "On the online device, open its Settings on Wallets and press Show account state, then scan what it shows on Review and Sign here: with the state comes which signature moved the account, when that device runs this version of Airlock or a later one." })]
     MoveUnseen { label: String, read_here: bool },
     #[error("{0}")]
     Rotation(String),

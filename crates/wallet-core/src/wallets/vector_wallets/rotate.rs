@@ -355,7 +355,15 @@ pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
         let out = recovery_spent(record, marks, &account, &held) > 0 || kept.is_some();
         let other_key = read.key != held;
         let left = if other_key {
-            XMSS_RECOVERY_LEAVES.saturating_sub(marks.recovery_used(&account, &read.key))
+            // Counted as the signer counts it once the key is taken: the
+            // higher of the marks and the vault's count for that key's
+            // number, when the search found it among the phrase's keys.
+            let in_vault = match (found, record.vector_phrase()) {
+                (Some(KeySearch::At(number)), Some(phrase)) => phrase.recovery_spent_of(*number),
+                _ => 0,
+            };
+            let spent = marks.recovery_used(&account, &read.key).max(in_vault);
+            XMSS_RECOVERY_LEAVES.saturating_sub(spent)
         } else {
             recovery_attempts_left(vault, marks, wallet).unwrap_or(0)
         };

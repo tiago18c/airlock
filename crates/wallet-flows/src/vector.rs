@@ -2531,12 +2531,33 @@ mod move_tests {
         assert_eq!(*rpc.landed_asked.lock().unwrap(), vec![the_move]);
 
         // A transaction sent here that did not move it, or failed, is passed
-        // over, and the scan goes on.
+        // over, and the scan goes on to the move behind them: read once each,
+        // the one sent here not read again.
+        let failed_copy = flood_signature(99);
+        let mut rpc = flood(2, 0);
+        rpc.landed
+            .insert(failed_copy, landed(wire.clone(), Some("failed")));
+        let proof = read(&rpc, &[failed_copy, flood_signature(0)]).unwrap();
+        assert_eq!(proof.signature_sha256, sha256_bytes(&signature));
+        assert_eq!(
+            *rpc.landed_asked.lock().unwrap(),
+            vec![
+                failed_copy,
+                flood_signature(0),
+                flood_signature(1),
+                the_move
+            ]
+        );
+        // With the move gone from the history too, nothing is found.
         let mut rpc = flood(2, 0);
         rpc.landed
             .insert(the_move, landed(wire.clone(), Some("failed")));
         rpc.history.get_mut(&account).unwrap().pop();
         assert_eq!(read(&rpc, &[the_move, flood_signature(0)]), None);
+        assert_eq!(
+            *rpc.landed_asked.lock().unwrap(),
+            vec![the_move, flood_signature(0), flood_signature(1)]
+        );
     }
 
     #[test]

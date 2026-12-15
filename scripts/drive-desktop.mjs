@@ -1459,8 +1459,6 @@ const addWalletScreen = async () => {
 
 // ---- vector-close: a Vector wallet's Settings, and closing it ----
 
-// What the scenario reads in Settings, Add wallet, a wallet's Settings and
-// on Sign. The pull requests that change them change this table.
 // What Review and Sign says on an instruction whose program it has no IDL
 // for. The app ships Vector's IDLs for devnet only, so on a local validator
 // its rows are explained only when the validator holds the programs'
@@ -1470,6 +1468,8 @@ const NO_IDL_HELP =
   `Review and Sign says "${NO_IDL}" on the Vector programs' rows, so the Verify row cannot be found by its name: ` +
   "start solana-test-validator with --url devnet and a --clone of each Vector program's IDL account, as AGENTS.md lists under vector-close";
 
+// What the scenario reads in Settings, Add wallet, a wallet's Settings and
+// on Sign. The pull requests that change them change this table.
 const VECTOR = {
   createRow: "Create vector", // the IDL's words for an Initialize, on Review and Sign
   verifyRow: "Verify", // and for a verifier's Verify

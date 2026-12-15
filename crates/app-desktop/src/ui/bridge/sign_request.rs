@@ -282,11 +282,17 @@ async fn sign_for_site(
 ) -> Result<Vec<u8>, String> {
     // The accounts as the chain has them now, not only as the rebuild read
     // them when the modal opened: a Vector account moved or closed since is
-    // refused before a key signs or an XMSS leaf is recorded.
+    // refused before a key signs or an XMSS leaf is recorded. A move to a
+    // next key made here that landed is taken first, as on Review and Sign.
     let rpc = session.rpc().ok();
-    let (read, _) =
-        app_ui_kit::actions::sign_screen::read_known(rpc.as_deref(), wire, known.clone()).await;
-    let known = &read;
+    let read = app_ui_kit::actions::sign_screen::read_for_signing(
+        session,
+        rpc.as_deref(),
+        wire,
+        known.clone(),
+    )
+    .await;
+    let known = &read.known;
     let devices = session.local_device_keys();
     let only_devices = wallet_core::decode_transaction(wire, tables).is_ok_and(|tx| {
         let local = wallet_core::LocalKeys {
@@ -301,7 +307,9 @@ async fn sign_for_site(
     let (hot_wire, by) = if only_devices {
         (wire.clone(), "ledger")
     } else {
-        let done = session.sign_locally(wire, known).map_err(sentence)?;
+        let done = session
+            .sign_locally(wire, known)
+            .map_err(|err| sentence(read.refusal(err.to_string())))?;
         (done.wire, "hot key")
     };
     let (signed_wire, on_devices) = app_ui_kit::actions::sign_screen::sign_on_devices(

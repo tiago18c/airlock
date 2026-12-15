@@ -599,50 +599,80 @@ pub async fn take_landed_move(
     id: WalletId,
     state: wallet_core::protocol::AccountState,
 ) -> Result<String, String> {
-    let (_, created_with) = vector_key_of(&session, id)?;
-    let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let proof = read_proof(
-        &session,
-        rpc.as_ref(),
-        &state,
-        &created_with,
+    let taken = take_move(
+        session,
+        id,
+        state,
         "This device keeps signing nothing with the old key, and reads it again on its next visit",
     )
     .await?;
-    let adopted = session.adopt_account_state_found(state, None, proof)?;
-    Ok(match adopted.why {
-        Some(why) => taken_restored_text(&adopted.label, why, ProofFrom::Node),
-        None => "The account moved to its next key, and this device now signs with it.".into(),
-    })
+    Ok(taken.map_or_else(
+        || "The account moved to its next key, and this device now signs with it.".into(),
+        |restored| restored.said,
+    ))
 }
 
-/// Before Review and Sign asks which keys sign: each wallet whose account,
-/// as `known` was just read from the chain, moved to the next key a
-/// rotation signed here made takes that move as its line on Wallets does
-/// ([`take_landed_move`]), so the person is not sent there first. A move
-/// whose signature the node does not show is left alone: signing then
-/// refuses, saying so (`LeafError::MoveUnseen`).
+/// A key a move was taken to as a restored copy's, and what is said of it
+/// ([`taken_restored_text`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakenRestored {
+    pub label: String,
+    pub said: String,
+}
+
+/// [`take_landed_move`], answering what is said only when the key came in
+/// restored. An answer the node could not give ends in `nothing`.
+async fn take_move(
+    session: Session,
+    id: WalletId,
+    state: wallet_core::protocol::AccountState,
+    nothing: &str,
+) -> Result<Option<TakenRestored>, String> {
+    let (_, created_with) = vector_key_of(&session, id)?;
+    let rpc = session.rpc().map_err(|err| err.to_string())?;
+    let proof = read_proof(&session, rpc.as_ref(), &state, &created_with, nothing).await?;
+    let adopted = session.adopt_account_state_found(state, None, proof)?;
+    Ok(adopted.why.map(|why| TakenRestored {
+        said: taken_restored_text(&adopted.label, why, ProofFrom::Node),
+        label: adopted.label,
+    }))
+}
+
+/// Before a press of Sign, on Review and Sign or in a site's request,
+/// chooses which keys sign: each wallet whose account, as `known` was just
+/// read from the chain, moved to the next key a rotation signed here made
+/// takes that move as its line on Wallets does ([`take_landed_move`]), so
+/// the person is not sent there first. A move whose signature the node does
+/// not show is left alone: signing then refuses, saying so
+/// (`LeafError::MoveUnseen`). Answers each key taken as a restored copy's,
+/// with why: signing then refuses it, and that is the reason to give.
 pub async fn take_moves_before_signing(
     session: Session,
     known: &[wallet_core::relay::VectorContext],
-) {
+) -> Vec<TakenRestored> {
+    let mut restored = Vec::new();
     for id in session.vector_moves_landed_unseen(known) {
         let Ok((scheme, created_with)) = vector_key_of(&session, id) else {
             continue;
         };
         let Ok(rpc) = session.rpc() else {
-            return;
+            break;
         };
         let Ok(state) =
             wallet_flows::vector::read_account_state(rpc.as_ref(), scheme, &created_with).await
         else {
             continue;
         };
-        if session.vector_prepared_next_key(id).as_deref() == Some(state.key.as_slice()) {
-            // Refused or not, what signing does next says what to do.
-            let _ = take_landed_move(session, id, state).await;
+        if session.vector_prepared_next_key(id).as_deref() != Some(state.key.as_slice()) {
+            continue;
+        }
+        // A node that cannot list the account's transactions takes nothing,
+        // and signing refuses as it would have.
+        if let Ok(Some(taken)) = take_move(session, id, state, "Nothing was signed").await {
+            restored.push(taken);
         }
     }
+    restored
 }
 
 /// The objects to show the device that holds the key of the account read
@@ -1362,10 +1392,14 @@ mod close_tests {
     /// a second on one busy core.
     const RUN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 
+    /// The node the window reads, which a test can change: the chain moves
+    /// on between two presses.
+    type Node = Arc<std::sync::Mutex<Arc<FakeRpc>>>;
+
     #[derive(Clone)]
     struct Held {
         core: Core,
-        rpc: Arc<FakeRpc>,
+        rpc: Node,
         session: Rc<Cell<Option<Session>>>,
     }
 
@@ -1373,7 +1407,7 @@ mod close_tests {
         let core = use_hook(|| CopyValue::new(held.core.clone()));
         let rpc = held.rpc.clone();
         let hooks = OnlineHooks::new(
-            move || Ok(rpc.clone() as Arc<dyn SolanaRpc>),
+            move || Ok(rpc.lock().unwrap().clone() as Arc<dyn SolanaRpc>),
             || {},
             || {},
             || Box::pin(async { Ok(String::new()) }),
@@ -1440,6 +1474,7 @@ mod close_tests {
         payer: Pubkey,
         vector: WalletId,
         key: Vec<u8>,
+        node: Node,
     }
 
     impl Screen {
@@ -1472,11 +1507,12 @@ mod close_tests {
             wallet.kind.set_fee_payer(Some(fees.id));
             let vector = wallet.id;
             let held = Rc::new(Cell::new(None));
+            let node = Arc::new(std::sync::Mutex::new(Arc::new(node(&key))));
             let mut dom = VirtualDom::new_with_props(
                 app,
                 Held {
                     core: kit.core.clone(),
-                    rpc: Arc::new(node(&key)),
+                    rpc: node.clone(),
                     session: held.clone(),
                 },
             );
@@ -1491,7 +1527,13 @@ mod close_tests {
                 payer,
                 vector,
                 key,
+                node,
             }
+        }
+
+        /// The chain moves on: the window reads `rpc` from now on.
+        fn set_node(&self, rpc: FakeRpc) {
+            *self.node.lock().unwrap() = Arc::new(rpc);
         }
 
         fn act<R>(&self, then: impl FnOnce(Session) -> R) -> R {
@@ -1779,11 +1821,18 @@ mod close_tests {
 
     /// The XMSS account of `key` before its first key signed, at `nonce`.
     fn xmss_account(key: &[u8], nonce: [u8; 32]) -> RawAccount {
+        moved_xmss_account(key, key, nonce)
+    }
+
+    /// The XMSS account made with `created`, holding `holds` before it
+    /// signed, at `nonce`.
+    fn moved_xmss_account(created: &[u8], holds: &[u8], nonce: [u8; 32]) -> RawAccount {
         use wallet_core::vector::xmss_next_key;
-        let identity = xmss_next_key(key, 0).unwrap();
+        let identity = xmss_next_key(holds, 0).unwrap();
+        let created = xmss_next_key(created, 0).unwrap();
         let mut data = vec![0u8; SchemeId::Xmss.account_len()];
         data[..32].copy_from_slice(&nonce);
-        data[32..64].copy_from_slice(&seed(SchemeId::Xmss, &identity));
+        data[32..64].copy_from_slice(&seed(SchemeId::Xmss, &created));
         data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
         data[96..104].copy_from_slice(&3u64.to_le_bytes());
         data[104] = 254;
@@ -2023,5 +2072,333 @@ mod close_tests {
         };
         assert_eq!(verify(&again), verify(&first));
         assert!(!verify(&again).is_empty());
+    }
+
+    /// The account of [`PHRASE`]'s XMSS wallet, restored here, moved to its
+    /// next key by the rotation Rotate key signed here, sent from here as
+    /// `sent` and landed. The node from now on holds the account at the
+    /// nonce that move leaves, and lists the move's transaction only when
+    /// `shown`.
+    struct MovedHere {
+        id: WalletId,
+        account: Pubkey,
+        next: Vec<u8>,
+        nonce: [u8; 32],
+    }
+
+    async fn moved_here(screen: &mut Screen, shown: bool) -> MovedHere {
+        use wallet_core::vector::{rotation_message, xmss_next_key};
+        use wallet_core::{AddressSignature, LandedTx};
+
+        let key = first_xmss_key();
+        let account = xmss_address(&key);
+        let seed = screen.account(false);
+        let check = screen.check(seed).await;
+        let opened = screen.open(seed, check, None).await.unwrap();
+        let id = *opened.added.last().unwrap();
+        let fees = screen.vector;
+        screen.act(|session| {
+            let (payer, _) = session.route_of(fees).unwrap().fee_payer.unwrap();
+            session
+                .update_wallet(id, |kind| kind.set_fee_payer(Some(payer)))
+                .unwrap();
+        });
+        let pressed = screen
+            .run(move |session| rotate_online(session, id, None))
+            .await
+            .unwrap();
+        assert!(matches!(pressed, RotateOnline::Sent), "{pressed:?}");
+        let rotation = screen
+            .act(|session| session.kept_rotation(&account))
+            .unwrap();
+        let wire = screen.on_sign().unwrap();
+        let sent = solana_signature::Signature::from([21; 64]);
+        screen.sent_and_landed(sent, &wire);
+
+        let next = rotation.next_key.clone();
+        let named = xmss_next_key(&next, 0).unwrap();
+        let nonce = rotation_message(SchemeId::Xmss, &key, &named, &[6; 32]).unwrap();
+        let mut node = FakeRpc::default()
+            .with_account(CLOCK, clock(11))
+            .with_account(account, moved_xmss_account(&key, &next, nonce));
+        if shown {
+            node.history.insert(
+                account,
+                vec![AddressSignature {
+                    signature: sent,
+                    slot: 11,
+                    block_time: None,
+                    err: None,
+                }],
+            );
+            node.landed.insert(
+                sent,
+                LandedTx {
+                    slot: 11,
+                    block_time: None,
+                    wire,
+                    err: None,
+                    fee: 5_000,
+                    loaded_writable: Vec::new(),
+                    loaded_readonly: Vec::new(),
+                    pre_balances: Vec::new(),
+                    post_balances: Vec::new(),
+                    token_balances: Vec::new(),
+                    logs: Vec::new(),
+                },
+            );
+        }
+        screen.set_node(node);
+        MovedHere {
+            id,
+            account,
+            next,
+            nonce,
+        }
+    }
+
+    impl MovedHere {
+        /// A transfer out of the wallet, for its key at leaf 0 at the
+        /// nonce the move left, paid by `payer`.
+        fn send(&self, payer: Pubkey) -> Vec<u8> {
+            use wallet_core::relay::{wrap_for_vector, xmss_keep, VectorWrap};
+            wrap_for_vector(
+                &wallet_flows::testing::transfer(system_pda(&self.account), pk(5)),
+                &[VectorWrap {
+                    account: self.account,
+                    scheme: SchemeId::Xmss,
+                    // The key the account was made with names it.
+                    key: first_xmss_key(),
+                    nonce: self.nonce,
+                    next_key: Some(xmss_keep(&self.next, 0).unwrap()),
+                }],
+                payer,
+                solana_hash::Hash::new_from_array([3; 32]),
+                1_000,
+            )
+            .unwrap()
+        }
+    }
+
+    /// Whether `signed` is `unsigned` with its XMSS `Verify` signed: the
+    /// same transaction, its `Verify`'s data written.
+    fn xmss_signed(unsigned: &[u8], signed: &[u8]) -> bool {
+        let verify = |wire: &[u8]| {
+            wallet_core::decode_transaction(wire, &wallet_core::LookupTables::default())
+                .unwrap()
+                .native_instructions()
+                .iter()
+                .find(|ix| ix.program_id == SchemeId::Xmss.verifier())
+                .map(|ix| ix.data.clone())
+                .unwrap()
+        };
+        let (before, after) = (verify(unsigned), verify(signed));
+        before.len() == after.len() && before != after
+    }
+
+    impl Screen {
+        /// Press Sign on Review and Sign for `wire`, and wait until it is
+        /// done: what is on screen then, and the error it gave.
+        async fn press_sign(&mut self, wire: Vec<u8>) -> (Option<Vec<u8>>, Option<String>) {
+            use crate::actions::sign_screen::{sign_loaded, BlockhashOnSign};
+            use crate::state::forms::{SignLoad, TxSource};
+            let busy = self.act(|session| {
+                session.open_in_sign(SignLoad::new(wire.clone(), TxSource::Pasted));
+                let busy = Signal::new(false);
+                sign_loaded(session, busy, BlockhashOnSign::Keep);
+                busy
+            });
+            let started = std::time::Instant::now();
+            while started.elapsed() < RUN_DEADLINE {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(10),
+                    self.dom.wait_for_work(),
+                )
+                .await;
+                self.dom.render_immediate(&mut NoOpMutations);
+                if !*busy.peek() {
+                    let form = self.session.forms.sign;
+                    return (form.wire.peek().clone(), form.error.peek().clone());
+                }
+            }
+            panic!("Sign did not end within {RUN_DEADLINE:?}");
+        }
+
+        fn restored(&self, id: WalletId) -> bool {
+            self.act(|session| session.recovery_left(id)).is_some()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_send_right_after_its_own_move_landed_signs_with_the_next_key() {
+        let mut screen = Screen::new(|_| xmss_node(true)).await;
+        let moved = moved_here(&mut screen, true).await;
+        assert!(screen.restored(moved.id));
+        // Wallets was not opened: the move is not taken yet.
+        let unseen = screen.act(|session| {
+            session.vector_moves_landed_unseen(&[wallet_core::relay::VectorContext {
+                account: moved.account,
+                scheme: SchemeId::Xmss,
+                nonce: Some(moved.nonce),
+                key: Some(moved.next.clone()),
+                leaf_floor: 0,
+                cannot_sign: None,
+            }])
+        });
+        assert_eq!(unseen, [moved.id]);
+
+        let send = moved.send(screen.payer);
+        let (signed, error) = screen.press_sign(send.clone()).await;
+        assert_eq!(error, None);
+        assert!(xmss_signed(&send, &signed.unwrap()));
+        // Taken through the move proof: its own, whole again.
+        assert!(!screen.restored(moved.id));
+        assert_eq!(
+            screen.act(|session| session.vector_recorded_key(moved.account)),
+            Some(first_xmss_key())
+        );
+        assert_eq!(
+            screen.act(|session| session.vector_prepared_next_key(moved.id)),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_send_after_a_move_the_node_does_not_show_gives_the_reason_it_was_taken_restored() {
+        let mut screen = Screen::new(|_| xmss_node(true)).await;
+        let moved = moved_here(&mut screen, false).await;
+        let send = moved.send(screen.payer);
+        let (_, error) = screen.press_sign(send.clone()).await;
+        let error = error.unwrap();
+        assert!(
+            error.contains("the node did not show which signature moved it"),
+            "{error}"
+        );
+        assert!(error.ends_with("Nothing was signed."), "{error}");
+        assert!(!error.contains("A lost copy may have signed"), "{error}");
+        // Taken, as a restored copy's: it signs only a move on.
+        assert!(screen.restored(moved.id));
+    }
+
+    #[tokio::test]
+    async fn a_site_request_signed_in_the_modal_right_after_the_move_takes_it_first() {
+        use crate::actions::sign_screen::read_for_signing;
+        let mut screen = Screen::new(|_| xmss_node(true)).await;
+        let moved = moved_here(&mut screen, true).await;
+        let send = moved.send(screen.payer);
+        // What the modal's Sign does (`sign_for_site`): the accounts read
+        // and the moves taken, then the vault's keys.
+        let wire = send.clone();
+        let read = screen
+            .run(move |session| async move {
+                let rpc = session.rpc().ok();
+                read_for_signing(session, rpc.as_deref(), &wire, Vec::new()).await
+            })
+            .await;
+        assert!(read.current);
+        assert!(read.taken_restored.is_empty());
+        let done = screen
+            .act(|session| session.sign_locally(&send, &read.known))
+            .unwrap();
+        assert!(xmss_signed(&send, &done.wire));
+        assert!(!screen.restored(moved.id));
+    }
+
+    #[tokio::test]
+    async fn only_moves_sent_from_here_that_did_not_fail_on_this_cluster_are_asked_for_first() {
+        use wallet_core::protocol::AccountState;
+        use wallet_core::vector::{rotation_message, xmss_next_key};
+        let mut screen = Screen::new(|_| xmss_node(true)).await;
+        let moved = moved_here(&mut screen, true).await;
+        let state = AccountState {
+            account: moved.account.to_bytes(),
+            verifier: SchemeId::Xmss.verifier().to_bytes(),
+            nonce: moved.nonce,
+            leaf_floor: 0,
+            key: moved.next.clone(),
+        };
+        let sent = solana_signature::Signature::from([21; 64]);
+        assert_eq!(
+            screen.act(|session| moves_sent_here(&session, &state)),
+            [sent]
+        );
+        let the_move = screen.act(|session| {
+            session
+                .history
+                .peek()
+                .get(&sent)
+                .and_then(|entry| entry.wire().map(<[u8]>::to_vec))
+                .unwrap()
+        });
+        // The same move, recorded four other ways.
+        let (failed, listed, elsewhere, other_key) = (
+            solana_signature::Signature::from([22; 64]),
+            solana_signature::Signature::from([23; 64]),
+            solana_signature::Signature::from([24; 64]),
+            solana_signature::Signature::from([25; 64]),
+        );
+        let named = xmss_next_key(&first_xmss_key(), 0).unwrap();
+        let elsewhere_move = {
+            let message =
+                rotation_message(SchemeId::Xmss, &first_xmss_key(), &named, &[6; 32]).unwrap();
+            let instructions = wallet_core::vector::rotation(
+                SchemeId::Xmss,
+                &first_xmss_key(),
+                &named,
+                &message,
+                &vec![7u8; SchemeId::Xmss.signature_len()],
+            )
+            .unwrap();
+            wallet_core::compile_v1_budget(
+                screen.payer,
+                instructions,
+                None,
+                Some(solana_hash::Hash::new_from_array([5; 32])),
+                wallet_core::ComputeBudgetSpec::default(),
+            )
+            .unwrap()
+            .wire
+        };
+        screen.act(|session| {
+            let cluster = session.cluster();
+            session.history_deferred("test", |history| {
+                // Sent from here and failed.
+                history.record_sent(failed, &cluster, &the_move, Vec::new(), "Sign", 2);
+                history.set_status(
+                    &failed,
+                    &TxStatus::Failed {
+                        error: "failed".into(),
+                    },
+                );
+                // Listed by the node, not sent from here.
+                history.merge_listed(
+                    &cluster,
+                    moved.account,
+                    &[wallet_core::AddressSignature {
+                        signature: listed,
+                        slot: 12,
+                        block_time: None,
+                        err: None,
+                    }],
+                    3,
+                );
+                // Sent from here on another cluster.
+                history.record_sent(
+                    elsewhere,
+                    &wallet_core::Cluster::Testnet,
+                    &the_move,
+                    Vec::new(),
+                    "Sign",
+                    4,
+                );
+                // Sent from here, moving the account to another key.
+                history.record_sent(other_key, &cluster, &elsewhere_move, Vec::new(), "Sign", 5);
+                true
+            });
+        });
+        assert_eq!(
+            screen.act(|session| moves_sent_here(&session, &state)),
+            [sent]
+        );
     }
 }

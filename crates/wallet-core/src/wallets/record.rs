@@ -277,9 +277,15 @@ impl KeyPhrase {
     /// The recovery leaves of the key that signs now that this vault has
     /// recorded as spent.
     pub fn recovery_spent_now(&self) -> u32 {
+        self.recovery_spent_of(self.index)
+    }
+
+    /// How many recovery leaves key number `key` of the phrase has spent,
+    /// as this record counts them.
+    pub fn recovery_spent_of(&self, key: u32) -> u32 {
         self.recovery_spent
             .iter()
-            .find(|entry| entry.key == self.index)
+            .find(|entry| entry.key == key)
             .map_or(0, |entry| entry.spent)
     }
 

@@ -533,6 +533,15 @@ fn rotate_key_once_the_proof_is_found_says_the_key_is_its_own_and_signs_nothing(
         device.marks.recovery_used(&device.account, &device.key()),
         0
     );
+    // Nor by the vault's count, which signing goes by as much as the marks.
+    let phrase = device.record().vector_phrase().unwrap();
+    assert_eq!(phrase.index, 1);
+    assert_eq!(phrase.recovery_spent_now(), 0);
+    assert!(
+        phrase.recovery_spent.is_empty(),
+        "{:?}",
+        phrase.recovery_spent
+    );
     assert_eq!(device.attempts_left(), None);
 }
 
@@ -914,4 +923,50 @@ fn a_confirmed_attempt_signs_only_at_the_state_the_person_was_shown() {
         device.confirm(&read, &shown).unwrap(),
         RotationFromRead::Signed(_)
     ));
+}
+
+#[test]
+fn the_attempts_left_on_another_key_count_the_vault_as_signing_does() {
+    use crate::wallets::record::RecoverySpent;
+
+    let mut device = Device::restored();
+    device.signed(&device.read([4; 32], 0));
+    // Key number 5 of the phrase spent three recovery leaves by the vault's
+    // count, and none by the marks: lost, or put back from before.
+    let wallet = device.wallet;
+    device
+        .vault
+        .change(|data| {
+            let record = data.wallets.iter_mut().find(|w| w.id == wallet).unwrap();
+            let phrase = record.vector_phrase_mut().unwrap();
+            phrase
+                .recovery_spent
+                .push(RecoverySpent { key: 5, spent: 3 });
+        })
+        .unwrap();
+    let seed = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    let other = tree_key(&seed, SchemeId::Xmss, 0, 5).unwrap().0;
+    let read = AccountState {
+        key: other.clone(),
+        ..device.read([10; 32], 0)
+    };
+    let asked = |found: Option<&KeySearch>, device: &mut Device| match sign_rotation_from_read(
+        &mut device.vault,
+        &mut device.marks,
+        device.wallet,
+        &read,
+        found,
+        None,
+        None,
+    )
+    .unwrap()
+    {
+        RotationFromRead::Another(attempt) => attempt,
+        other => panic!("{other:?}"),
+    };
+    let found = asked(Some(&KeySearch::At(5)), &mut device);
+    assert!(found.other_key);
+    assert_eq!(found.left, XMSS_RECOVERY_LEAVES - 3);
+    // Not found among the phrase's keys: the marks are all there is.
+    assert_eq!(asked(None, &mut device).left, XMSS_RECOVERY_LEAVES);
 }
