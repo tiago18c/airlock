@@ -175,19 +175,26 @@ impl WalletRecord {
     /// `seeds` are the vault's accounts: a wallet made from one finds its
     /// keys from that account's seed.
     ///
-    /// Only the next key this device made for the account is a move it
-    /// expects. Any other key of the phrase, before or after the one held
-    /// here, means another copy of the phrase moved the account, or this
-    /// device was told of a move that never happened, so leaves of that key
-    /// may have signed elsewhere: the wallet is marked restored, and signs
-    /// only a move to the key after it, at its last leaf.
+    /// Only the next key this device made for the account, reached by a
+    /// move it signed itself (`own_move`, see
+    /// [`moved_by_own_signature`](super::moves::moved_by_own_signature)), is
+    /// a move it expects. Any other key of the phrase, before or after the
+    /// one held here, and the next key reached by a signature not shown to
+    /// be this device's, means another copy of the phrase moved the account,
+    /// or this device was told of a move that never happened, so leaves of
+    /// that key may sign elsewhere: the wallet is marked restored, and signs
+    /// only a move to the key after it, at a leaf kept for recovery.
+    ///
+    /// A restored wallet that already holds `key`, which its own move
+    /// reached (`own_move`), is the only copy that holds it: it is no longer
+    /// restored.
     pub fn adopt_vector_key(
         &mut self,
         seeds: &[SeedRecord],
         key: &[u8],
         floor: u32,
     ) -> Result<Option<u32>, RotationError> {
-        self.adopt_vector_key_found(seeds, key, floor, None)
+        self.adopt_vector_key_found(seeds, key, floor, None, false)
     }
 
     /// [`Self::adopt_vector_key`], with the number of `key` found before,
@@ -200,6 +207,7 @@ impl WalletRecord {
         key: &[u8],
         floor: u32,
         found: Option<&KeySearch>,
+        own_move: bool,
     ) -> Result<Option<u32>, RotationError> {
         let WalletRecord {
             label,
@@ -230,6 +238,9 @@ impl WalletRecord {
         let (current, _) = tree_key(&tree, *scheme, sub, phrase.index)?;
         if current == key {
             *next_leaf = (*next_leaf).max(floor);
+            if own_move {
+                phrase.restored = false;
+            }
             return Ok(None);
         }
         let upto = phrase.index.saturating_add(PHRASE_SEARCH_AHEAD);
@@ -246,7 +257,8 @@ impl WalletRecord {
             }
         };
         let (_, seed) = tree_key(&tree, *scheme, sub, index)?;
-        let expected = index == phrase.index.saturating_add(1)
+        let expected = own_move
+            && index == phrase.index.saturating_add(1)
             && next_secret.is_some()
             && next_pubkey.as_ref().is_some_and(|next| next.0 == key);
         *secret = SecretBytes(seed.to_vec());
@@ -254,9 +266,7 @@ impl WalletRecord {
         *next_pubkey = None;
         *next_secret = None;
         phrase.index = index;
-        if !expected {
-            phrase.restored = true;
-        }
+        phrase.restored = !expected;
         Ok(Some(index))
     }
 
@@ -376,8 +386,14 @@ impl WalletRecord {
     }
 
     /// Replace the key kept here by the next one, now that the account holds
-    /// `current` on chain.
-    pub fn install_vector_next_secret(&mut self, current: &[u8]) -> Result<(), RotationError> {
+    /// `current` on chain. A key made from a recovery phrase comes in
+    /// restored unless `fresh`: this device's own signature moved the
+    /// account there ([`fresh_after_move`](super::moves::fresh_after_move)).
+    pub fn install_vector_next_secret(
+        &mut self,
+        current: &[u8],
+        fresh: bool,
+    ) -> Result<(), RotationError> {
         let label = self.label.clone();
         let WalletKind::Programmatic {
             protocol:
@@ -406,7 +422,7 @@ impl WalletRecord {
             // The phrase makes the key before again, so nothing is kept.
             Some(phrase) => {
                 phrase.index = phrase.index.saturating_add(1);
-                phrase.restored = false;
+                phrase.restored = !fresh;
             }
             None => *retired_secret = Some(before),
         }
@@ -488,7 +504,7 @@ impl VaultData {
         key: &[u8],
         floor: u32,
     ) -> Result<Option<u32>, RotationError> {
-        self.adopt_vector_key_found(id, key, floor, None)
+        self.adopt_vector_key_found(id, key, floor, None, false)
     }
 
     /// [`Self::adopt_vector_key`] with what [`Self::search_vector_key`]
@@ -499,13 +515,14 @@ impl VaultData {
         key: &[u8],
         floor: u32,
         found: Option<&KeySearch>,
+        own_move: bool,
     ) -> Result<Option<u32>, RotationError> {
         let VaultData { wallets, seeds, .. } = self;
         wallets
             .iter_mut()
             .find(|wallet| wallet.id == id)
             .ok_or(RotationError::NoSuchWallet)?
-            .adopt_vector_key_found(seeds, key, floor, found)
+            .adopt_vector_key_found(seeds, key, floor, found, own_move)
     }
 
     /// Which key made from the phrase of the wallet whose account is

@@ -26,6 +26,14 @@ fn the_question_is_whether_another_copy_holds_the_wallet_not_only_whether_it_sig
         asked.lede
     );
     assert!(asked.lede.contains("a backup, one lost"), "{}", asked.lede);
+    // Asked of words made here too: they may have been typed in elsewhere.
+    assert!(
+        asked
+            .lede
+            .contains("made here and typed into another device"),
+        "{}",
+        asked.lede
+    );
     // Holding now, or ever signing.
     assert!(
         asked
@@ -126,4 +134,18 @@ fn online_with_the_chain_unread_no_is_not_offered() {
     assert_eq!(airgap.title, read.title);
     assert_eq!(airgap.lede, read.lede);
     assert_eq!(airgap.cost, read.cost);
+}
+
+#[test]
+fn an_account_set_up_here_may_be_another_device_s_wallet() {
+    // Setting up takes no signature: the device that set the account up for
+    // a wallet kept elsewhere holds no key, and must say so.
+    let asked = xmss_question(NAME, XmssSeen::SetUpHere, true);
+    assert!(
+        asked.chain.contains(
+            "Setting an account up takes no signature of its key: if this device set it up for a wallet kept on another device, that device holds the key, so answer Yes, or not sure."
+        ),
+        "{}",
+        asked.chain
+    );
 }

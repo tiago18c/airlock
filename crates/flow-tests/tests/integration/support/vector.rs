@@ -304,7 +304,6 @@ impl Desk {
                 vault.data().unwrap(),
                 &desk.leaf_marks,
                 seed,
-                sub,
                 &first_key,
                 &chain,
                 desk.set_up.borrow().contains(&account),
@@ -312,21 +311,22 @@ impl Desk {
             .unwrap();
             (arrival, state)
         };
-        let (arrival, mut state) = arrival_now(self, vault);
-        let restored = match arrival {
-            XmssArrival::Fresh => false,
-            XmssArrival::Restored(_) => true,
+        let (arrival, first_state) = arrival_now(self, vault);
+        // As the app's `open_xmss`: asked, the chain is read again as the
+        // person answers, and `xmss_answered` decides as it does there.
+        let (again, state) = match arrival {
             XmssArrival::Ask(_) => {
-                let answer = answer.unwrap_or_else(|| panic!("asked: {arrival:?}"));
-                // While the person reads the question the chain may move:
-                // it is read again as they answer, and a key in use now
-                // makes the wallet restored whatever they said.
+                answer.unwrap_or_else(|| panic!("asked: {arrival:?}"));
+                // While the person reads the question the chain may move.
                 while_asked(self);
                 let (again, now) = arrival_now(self, vault);
-                state = now;
-                answer || matches!(again, XmssArrival::Restored(_))
+                (Some(again), now)
             }
+            XmssArrival::Restored(_) => (None, first_state),
         };
+        let answer = again.map(|_| answer.expect("asked"));
+        let (restored, _) =
+            wallet_flows::vector::xmss_answered(arrival, answer, again, true).unwrap();
         let kind = wallet_core::SeedKind::Vector {
             scheme: SchemeId::Xmss,
         };
@@ -352,6 +352,7 @@ impl Desk {
                 &mut self.leaf_marks,
                 &state,
                 found.as_ref(),
+                None,
             )
             .unwrap();
         }
@@ -417,33 +418,93 @@ impl Desk {
     }
 
     /// [`Self::adopt_state`], with what the chain says changed by `told`
-    /// first, as an online device that is wrong or lies would show it.
+    /// first, as an online device that is wrong or lies would show it. The
+    /// state comes with no proof of the move that left the account there,
+    /// as from a device before proofs (kind 9): see
+    /// [`Self::adopt_state_with_proof`].
     pub fn try_adopt(
         &mut self,
         wallet: WalletId,
         account: &Pubkey,
         told: impl FnOnce(&mut wallet_core::protocol::AccountState),
     ) -> Result<wallet_core::vector::Adopted, String> {
+        let state = self.state_of(wallet, account, told);
+        self.adopt_with(&state, None)
+    }
+
+    /// What the online device reads of `account` and shows as a QR, with
+    /// the proof of the move that left it there when it moved
+    /// (`wallet_flows::vector::read_move_proof`), taken in by the device
+    /// that holds the key.
+    pub fn adopt_state_with_proof(
+        &mut self,
+        wallet: WalletId,
+        account: &Pubkey,
+    ) -> wallet_core::vector::Adopted {
+        let state = self.state_of(wallet, account, |_| {});
+        let proof = self.proof_of(wallet, &state);
+        self.adopt_with(&state, proof.as_ref()).unwrap()
+    }
+
+    /// The state of `account` as the online device reads it, changed by
+    /// `told`.
+    pub fn state_of(
+        &mut self,
+        wallet: WalletId,
+        account: &Pubkey,
+        told: impl FnOnce(&mut wallet_core::protocol::AccountState),
+    ) -> wallet_core::protocol::AccountState {
         let read =
             VectorAccount::parse(&PROGRAM_ID, &self.chain().account(account).unwrap()).unwrap();
-        let created_with = self
-            .wallets
+        let mut state =
+            wallet_core::vector::account_state(account, &read, &self.created_with(wallet));
+        told(&mut state);
+        state
+    }
+
+    /// The key `wallet`'s account was created with.
+    fn created_with(&self, wallet: WalletId) -> Vec<u8> {
+        self.wallets
             .iter()
             .find(|w| w.id == wallet)
             .and_then(|w| w.kind.vector_settings())
             .unwrap()
             .key
-            .to_vec();
-        let mut state = wallet_core::vector::account_state(account, &read, &created_with);
-        told(&mut state);
+            .to_vec()
+    }
+
+    /// What the node shows of the move that left the account at `state`,
+    /// as the app reads it (`read_move_proof`), when it wants one.
+    pub fn proof_of(
+        &self,
+        wallet: WalletId,
+        state: &wallet_core::protocol::AccountState,
+    ) -> Option<wallet_core::protocol::MoveProof> {
+        if !wallet_flows::vector::wants_move_proof(state, &self.created_with(wallet)) {
+            return None;
+        }
+        run(wallet_flows::vector::read_move_proof(&self.node, state)).unwrap()
+    }
+
+    pub fn adopt_with(
+        &mut self,
+        state: &wallet_core::protocol::AccountState,
+        proof: Option<&wallet_core::protocol::MoveProof>,
+    ) -> Result<wallet_core::vector::Adopted, String> {
         let vault = self.vault.get_or_insert_with(|| {
             let mut vault = Vault::new(MemoryStore::new());
             vault.create("desk").unwrap();
             vault
         });
         put_in(vault, &self.wallets, &self.seeds);
-        let adopted = wallet_core::vector::adopt_account_state(vault, &mut self.leaf_marks, &state)
-            .map_err(|err| err.to_string());
+        let adopted = wallet_core::vector::adopt_account_state_found(
+            vault,
+            &mut self.leaf_marks,
+            state,
+            None,
+            proof,
+        )
+        .map_err(|err| err.to_string());
         (self.wallets, self.seeds) = take_out(vault);
         adopted
     }
@@ -640,23 +701,32 @@ impl Desk {
         &mut self,
         wallet: WalletId,
     ) -> Result<wallet_core::vector::RotationFromRead, String> {
-        self.rotate_online_as(wallet, false, |_| {})
+        self.rotate_online_as(wallet, None, |_| {})
     }
 
-    /// [`Self::rotate_online`] once the person confirmed another attempt.
+    /// [`Self::rotate_online`], and when the person is asked about another
+    /// attempt, that attempt confirmed at the state it showed: the app
+    /// reads the account again, and signs only at that state.
     pub fn rotate_online_another(
         &mut self,
         wallet: WalletId,
     ) -> Result<wallet_core::vector::RotationFromRead, String> {
-        self.rotate_online_as(wallet, true, |_| {})
+        match self.rotate_online(wallet)? {
+            wallet_core::vector::RotationFromRead::Another(shown) => {
+                self.rotate_online_as(wallet, Some(&shown), |_| {})
+            }
+            other => Ok(other),
+        }
     }
 
     /// [`Self::rotate_online`], with `between` done to the chain between
-    /// its two reads, and `spend_another` as the person confirmed.
+    /// its two reads, and `confirmed` the attempt the person confirmed.
+    /// Once the account moved and its key has not signed since, the app
+    /// reads which signature moved it (`read_move_proof`).
     pub fn rotate_online_as(
         &mut self,
         wallet: WalletId,
-        spend_another: bool,
+        confirmed: Option<&wallet_core::vector::AnotherAttempt>,
         between: impl FnOnce(&mut Chain),
     ) -> Result<wallet_core::vector::RotationFromRead, String> {
         let settings = self
@@ -674,6 +744,7 @@ impl Desk {
             async { between(&mut node.chain()) },
         ))
         .map_err(|err| err.to_string())?;
+        let proof = self.proof_of(wallet, &read);
         let vault = self.vault.get_or_insert_with(|| {
             let mut vault = Vault::new(MemoryStore::new());
             vault.create("desk").unwrap();
@@ -691,7 +762,8 @@ impl Desk {
             wallet,
             &read,
             found.as_ref(),
-            spend_another,
+            proof.as_ref(),
+            confirmed,
         )
         .map_err(|err| err.to_string());
         (self.wallets, self.seeds) = take_out(vault);
@@ -736,17 +808,27 @@ impl Desk {
     }
 
     /// Install `wallet`'s next key once the chain shows its account holding
-    /// it, as the Wallets row does.
-    pub fn install_rotation(&mut self, wallet: WalletId, account: &Pubkey) {
-        let read =
-            VectorAccount::parse(&PROGRAM_ID, &self.chain().account(account).unwrap()).unwrap();
-        let current = read.current_key().unwrap().to_vec();
-        self.wallets
-            .iter_mut()
+    /// it, as the Wallets row does (`take_landed_move`): with the proof the
+    /// node shows of the move. Answers what was taken.
+    pub fn install_rotation(
+        &mut self,
+        wallet: WalletId,
+        account: &Pubkey,
+    ) -> wallet_core::vector::Adopted {
+        self.adopt_state_with_proof(wallet, account)
+    }
+
+    /// The Wallets row reads `wallet`'s account, sees it moved, and takes
+    /// the key it moved to with the proof the node shows of the move
+    /// (`take_landed_move`). Answers whether it came in restored.
+    pub fn row_takes_the_move(&mut self, wallet: WalletId) -> bool {
+        let account = self
+            .wallets
+            .iter()
             .find(|w| w.id == wallet)
-            .unwrap()
-            .install_vector_next_secret(&current)
+            .and_then(|w| w.vector_account())
             .unwrap();
+        self.install_rotation(wallet, &account).restored
     }
 
     /// Plant the chain's XMSS `next_leaf`. The vault and the leaf marks

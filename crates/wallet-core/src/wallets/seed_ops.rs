@@ -51,28 +51,6 @@ fn derive_err(err: impl std::fmt::Display) -> RosterError {
     RosterError::Derive(err.to_string())
 }
 
-/// Whether an XMSS wallet added at `open` comes in restored, signing only a
-/// move to its next key. Fresh only on the device that made the words, the
-/// first time: any other copy may have signed with its key.
-fn xmss_restored(made_here: bool, open: &SubAccount) -> bool {
-    let kind = SeedKind::Vector {
-        scheme: SchemeId::Xmss,
-    };
-    !(made_here && !open.opened.contains(&kind))
-}
-
-impl SeedRecord {
-    /// Whether an XMSS wallet added at number `sub` now would come in
-    /// restored, as [`VaultData::open_kind`] adds it. A number not open yet
-    /// has added nothing.
-    pub fn xmss_comes_restored(&self, sub: u32) -> bool {
-        match self.sub(sub) {
-            Some(open) => xmss_restored(self.made_here, open),
-            None => !self.made_here,
-        }
-    }
-}
-
 impl VaultData {
     fn seed_record(&self, seed: SeedId) -> Result<&SeedRecord, RosterError> {
         self.seeds
@@ -263,10 +241,11 @@ impl VaultData {
         self.open_kind_as(seed, sub, kind, label, None)
     }
 
-    /// [`Self::open_kind`], with an XMSS wallet coming in restored when
+    /// [`Self::open_kind`], with an XMSS wallet coming in fresh only when
     /// `restored` says so: the answer the chain or the person gave
-    /// (`vector::xmss_arrival`). `None` keeps the rule of
-    /// [`SeedRecord::xmss_comes_restored`]. Ignored for any other kind.
+    /// (`vector::xmss_arrival`). With `None` it comes in restored: nothing
+    /// said no other copy of its words holds it, words made here included.
+    /// Ignored for any other kind.
     pub fn open_kind_as(
         &mut self,
         seed: SeedId,
@@ -313,7 +292,6 @@ impl VaultData {
         let tree = self.seed_of(seed)?;
         let account = self.seed_record(seed)?;
         let account_label = account.label.clone();
-        let made_here = account.made_here;
         let open = account.sub(sub).cloned().ok_or(RosterError::NoSuchSeed)?;
         let source = SeedSource {
             seed,
@@ -372,7 +350,7 @@ impl VaultData {
                         },
                     );
                     if scheme == SchemeId::Xmss {
-                        let restored = restored.unwrap_or_else(|| xmss_restored(made_here, &open));
+                        let restored = restored.unwrap_or(true);
                         set_phrase(&mut wallet, restored);
                     }
                     wallet

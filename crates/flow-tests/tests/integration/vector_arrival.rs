@@ -42,7 +42,8 @@ fn phrase_index(desk: &Desk, wallet: WalletId) -> (u32, bool) {
     (phrase.index, phrase.restored)
 }
 
-/// Rotate key, pressed online, sent and landed. Answers the key it moved to.
+/// Rotate key, pressed online, sent and landed, and the key it moved to
+/// taken as the Wallets row takes it. Answers that key.
 fn rotate(desk: &mut Desk, wallet: WalletId) -> Vec<u8> {
     let rotation = match desk.rotate_online(wallet).unwrap() {
         wallet_core::vector::RotationFromRead::Signed(rotation) => rotation,
@@ -50,6 +51,7 @@ fn rotate(desk: &mut Desk, wallet: WalletId) -> Vec<u8> {
     };
     let paid = desk.send_rotation(wallet, &rotation).unwrap();
     desk.land(&paid);
+    desk.row_takes_the_move(wallet);
     rotation.next_key
 }
 
@@ -99,8 +101,9 @@ fn typed_in_words_answered_yes_or_not_sure_rotate_before_they_sign() {
 fn typed_in_words_whose_first_key_signed_come_in_restored_with_no_question() {
     let mut desk = Desk::new();
     let made = desk.add_account("Made", PHRASE, true);
-    let (arrival, wallet) = desk.add_account_xmss(made, 0, None);
-    assert_eq!(arrival, XmssArrival::Fresh);
+    // Words made here are asked about too: they may be elsewhere.
+    let (arrival, wallet) = desk.add_account_xmss(made, 0, Some(false));
+    assert_eq!(arrival, XmssArrival::Ask(XmssSeen::NoAccount));
     let account = desk.initialize_xmss(wallet);
     let receiver = KeypairSigner::new_random().pubkey();
     send(&mut desk, &account, &receiver).unwrap();
@@ -126,7 +129,7 @@ fn an_account_rotated_twice_elsewhere_comes_in_at_key_two_and_its_rotation_to_ke
     // The device that made the words rotates the account twice.
     let mut desk = Desk::new();
     let made = desk.add_account("Made", PHRASE, true);
-    let (_, wallet) = desk.add_account_xmss(made, 0, None);
+    let (_, wallet) = desk.add_account_xmss(made, 0, Some(false));
     let account = desk.initialize_xmss(wallet);
     let receiver = KeypairSigner::new_random().pubkey();
     send(&mut desk, &account, &receiver).unwrap();
@@ -158,6 +161,8 @@ fn an_account_rotated_twice_elsewhere_comes_in_at_key_two_and_its_rotation_to_ke
     );
     let paid = desk.send_rotation(wallet, &rotation).unwrap();
     desk.land(&paid);
+    // Its own signature moved it: the row shows that, and it is fresh.
+    assert!(!desk.row_takes_the_move(wallet));
     send(&mut desk, &account, &receiver).unwrap();
     assert_eq!(phrase_index(&desk, wallet), (3, false));
     assert_eq!(desk.chain().balance(&receiver), 3 * SOL / 8);
@@ -206,17 +211,18 @@ fn the_chain_is_read_again_as_the_person_answers() {
 fn a_wallet_added_again_where_another_copy_signed_more_comes_in_restored() {
     let mut desk = Desk::new();
     let made = desk.add_account("Made", PHRASE, true);
-    let (arrival, wallet) = desk.add_account_xmss(made, 0, None);
-    assert_eq!(arrival, XmssArrival::Fresh);
+    let (arrival, wallet) = desk.add_account_xmss(made, 0, Some(false));
+    assert_eq!(arrival, XmssArrival::Ask(XmssSeen::NoAccount));
     let account = desk.initialize_xmss(wallet);
     let receiver = KeypairSigner::new_random().pubkey();
     send(&mut desk, &account, &receiver).unwrap();
 
     // Removed and added again: its marks cover what the chain shows, and
-    // this device set the account up, so it comes in fresh, from leaf 1.
+    // this device set the account up, so the person is asked, told so, and
+    // their No adds it fresh, from leaf 1.
     desk.wallets.retain(|w| w.id != wallet);
-    let (arrival, wallet) = desk.add_account_xmss(made, 0, None);
-    assert_eq!(arrival, XmssArrival::Fresh);
+    let (arrival, wallet) = desk.add_account_xmss(made, 0, Some(false));
+    assert_eq!(arrival, XmssArrival::Ask(XmssSeen::SetUpHere));
     assert_eq!(
         desk.leaf_marks.next_leaf(&account.account, &key(0)),
         Some(1)
@@ -281,9 +287,20 @@ fn a_node_that_moves_the_nonce_spends_no_attempt_without_a_yes() {
 fn reads_that_disagree_sign_nothing() {
     let (mut desk, account) = restored_and_set_up();
     let target = account.account;
-    for (spend_another, moved) in [(false, 9), (true, 10)] {
+    // Pressed, and confirmed: whatever was confirmed, reads that disagree
+    // are not taken.
+    let confirmed = wallet_core::vector::AnotherAttempt {
+        label: "Typed · XMSS".into(),
+        earlier: None,
+        now: [9; 32],
+        key: key(0),
+        floor: 0,
+        other_key: false,
+        left: XMSS_RECOVERY_LEAVES,
+    };
+    for (confirmed, moved) in [(None, 9), (Some(&confirmed), 10)] {
         let refused = desk
-            .rotate_online_as(account.wallet, spend_another, |chain| {
+            .rotate_online_as(account.wallet, confirmed, |chain| {
                 chain.patch_data(&target, |data| data[..32].fill(moved));
             })
             .unwrap_err();
@@ -298,7 +315,7 @@ fn reads_that_disagree_sign_nothing() {
         );
     }
     let refused = desk
-        .rotate_online_as(account.wallet, false, |chain| {
+        .rotate_online_as(account.wallet, None, |chain| {
             chain.patch_data(&target, |data| {
                 let end = HEADER_LEN + SchemeId::Xmss.identity_len();
                 data[end - 4..end].copy_from_slice(&3u32.to_le_bytes());
@@ -331,6 +348,7 @@ fn a_floor_among_the_recovery_leaves_is_refused_and_takes_nothing() {
     assert_eq!(leaf(&rotation), XMSS_LEAVES - 1);
     let paid = desk.send_rotation(account.wallet, &rotation).unwrap();
     desk.land(&paid);
+    desk.row_takes_the_move(account.wallet);
     let receiver = KeypairSigner::new_random().pubkey();
     send(&mut desk, &account, &receiver).unwrap();
 }

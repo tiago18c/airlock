@@ -86,6 +86,10 @@ pub struct Landed {
 pub struct Chain {
     svm: LiteSVM,
     pub treasury: Pubkey,
+    /// Every transaction that landed, oldest first: its first signature,
+    /// its wire, and the accounts it names. What a node keeps of each, for
+    /// the history of an address.
+    pub landed: Vec<(solana_signature::Signature, Vec<u8>, Vec<Pubkey>)>,
 }
 
 impl Chain {
@@ -158,7 +162,11 @@ impl Chain {
         }
 
         let treasury = KeypairSigner::new_random().pubkey();
-        let mut chain = Self { svm, treasury };
+        let mut chain = Self {
+            svm,
+            treasury,
+            landed: Vec::new(),
+        };
         chain.fund(&treasury, SOL);
         for program in [SquadsProgram::V4, SquadsProgram::SmartAccount] {
             chain.set_program_config(program);
@@ -418,11 +426,14 @@ impl Chain {
 
         let transaction: VersionedTransaction =
             wincode::deserialize(wire).expect("the wire is a transaction");
+        let first = transaction.signatures.first().copied().unwrap_or_default();
+        let named = transaction.message.static_account_keys().to_vec();
         let result = self.svm.send_transaction(transaction);
         // A fresh blockhash each time, so two identical transactions are both accepted
         // by the chain and only a program can refuse the second.
         self.svm.expire_blockhash();
         let meta: TransactionMetadata = result.map_err(Box::new)?;
+        self.landed.push((first, wire.to_vec(), named));
         Ok(Landed {
             size: wire.len(),
             compute_units: meta.compute_units_consumed,

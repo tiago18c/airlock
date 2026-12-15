@@ -108,6 +108,10 @@ pub use crate::wallets::vector_wallets::{
     XmssUse,
 };
 pub use crate::wallets::vector_wallets::{
+    fresh_after_move, move_proof, move_signature_sha256, moved_by_own_signature, MoveSeen,
+    MoveUnproven,
+};
+pub use crate::wallets::vector_wallets::{
     held_vector_accounts, install_landed_rotations, keys_to_sign_with, local_leaf_floor,
     local_vector_keys, next_key_target, offered, recovery_attempts_left, reserve, reserve_leaf,
     reserve_named_leaf, reserve_recovery_leaf, sign_rotation, FloorsFrom, LeafError, LeafFor,

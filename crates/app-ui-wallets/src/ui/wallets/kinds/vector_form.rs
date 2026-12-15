@@ -520,9 +520,9 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
                             "Its key is added too, as the hot wallet {pick.default_label(SeedKind::Key)}. It signs for this account."
                         }
                     }
-                    if scheme() == SchemeId::Xmss && pick.xmss_restored {
+                    if scheme() == SchemeId::Xmss {
                         p { class: "note",
-                            "This account's words were not made on this device, or its XMSS wallet was added here before, so another copy may hold its key. "
+                            "An XMSS key signs from one device only, and this account's words may be on another device: typed in there, or made there. "
                             if network.is_some() {
                                 "Adding it reads the chain first: a key in use there, or an account another device set up, comes in restored, and otherwise you are asked whether another device or copy holds it or ever signed. Restored, it signs nothing until it has moved to its next key: press Rotate key in its Settings once it is added. An account not on this cluster yet is initialized first."
                             } else {

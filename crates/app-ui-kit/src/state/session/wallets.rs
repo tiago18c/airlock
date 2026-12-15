@@ -345,14 +345,17 @@ impl Session {
     /// `wallet_core::vector::sign_rotation_from_read`).
     ///
     /// `found` is where [`Self::find_vector_key`] found the key the read
-    /// names. A restored wallet that already spent an attempt signs another
-    /// only with `spend_another`.
+    /// names, and `proof` what the node showed of the move that left the
+    /// account there. A restored wallet with an attempt out signs another
+    /// only at the state the person confirmed: `confirmed`, the attempt
+    /// they were shown.
     pub fn sign_rotation_from_read(
         &self,
         id: WalletId,
         read: wallet_core::protocol::AccountState,
         found: Option<wallet_core::vector::KeySearch>,
-        spend_another: bool,
+        proof: Option<wallet_core::protocol::MoveProof>,
+        confirmed: Option<&wallet_core::vector::AnotherAttempt>,
     ) -> Result<wallet_core::vector::RotationFromRead, String> {
         self.command(|core| {
             core.with_vault_and_marks(|vault, marks| {
@@ -362,7 +365,8 @@ impl Session {
                     id,
                     &read,
                     found.as_ref(),
-                    spend_another,
+                    proof.as_ref(),
+                    confirmed,
                 )
             })
         })
@@ -395,20 +399,28 @@ impl Session {
         &self,
         state: wallet_core::protocol::AccountState,
     ) -> Result<wallet_core::vector::Adopted, String> {
-        self.adopt_account_state_found(state, None)
+        self.adopt_account_state_found(state, None, None)
     }
 
     /// [`Self::adopt_account_state`], with where [`Self::find_vector_key`]
     /// found the key the state names, so it is not looked for again on the
-    /// window.
+    /// window, and the proof of the move that left the account there, when
+    /// one was read or scanned beside the state.
     pub fn adopt_account_state_found(
         &self,
         state: wallet_core::protocol::AccountState,
         found: Option<wallet_core::vector::KeySearch>,
+        proof: Option<wallet_core::protocol::MoveProof>,
     ) -> Result<wallet_core::vector::Adopted, String> {
         self.command(|core| {
             core.with_vault_and_marks(|vault, marks| {
-                wallet_core::vector::adopt_account_state_found(vault, marks, &state, found.as_ref())
+                wallet_core::vector::adopt_account_state_found(
+                    vault,
+                    marks,
+                    &state,
+                    found.as_ref(),
+                    proof.as_ref(),
+                )
             })
         })
         .map_err(|err| err.to_string())
@@ -555,15 +567,6 @@ impl Session {
     ) -> Result<String, RotationError> {
         self.change_vault("accept_next_public_key", |data| {
             data.accept_next_public_key(&verifier, key)
-        })
-    }
-
-    /// Replace `id`'s key by its next one, now that the account holds
-    /// `current` on chain.
-    pub fn install_rotation(&self, id: WalletId, current: &[u8]) -> Result<(), RotationError> {
-        self.change_vault("install_rotation", |data| {
-            data.vector_wallet_mut(id)?
-                .install_vector_next_secret(current)
         })
     }
 
@@ -1107,25 +1110,13 @@ impl Session {
         crate::rt::off_the_window(move || Ok(data.xmss_first_key(seed, sub)?)).await
     }
 
-    /// Whether the rule alone would add number `sub`'s XMSS wallet restored:
-    /// the account's words were typed in, or its XMSS wallet was added here
-    /// before (`SeedRecord::xmss_comes_restored`). Only then may the person
-    /// be asked.
-    pub fn xmss_comes_restored(&self, seed: SeedId, sub: u32) -> bool {
-        self.core().with_wallets(|data| {
-            data.and_then(|data| data.seeds.iter().find(|record| record.id == seed))
-                .is_none_or(|record| record.xmss_comes_restored(sub))
-        })
-    }
-
-    /// How number `sub`'s XMSS wallet comes in, from the vault, this
-    /// device's marks, what `chain` says, and whether `set_up_here`: this
-    /// device's history has its account set up from here
-    /// (`wallet_core::vector::xmss_arrival`). Nothing changes.
+    /// How the XMSS wallet of the account `seed` whose first key is
+    /// `first_key` comes in, from this device's marks, what `chain` says,
+    /// and whether `set_up_here`: this device's history has its account set
+    /// up from here (`wallet_core::vector::xmss_arrival`). Nothing changes.
     pub fn xmss_arrival(
         &self,
         seed: SeedId,
-        sub: u32,
         first_key: &[u8],
         chain: &wallet_core::vector::XmssChain,
         set_up_here: bool,
@@ -1136,7 +1127,6 @@ impl Session {
                 data,
                 marks,
                 seed,
-                sub,
                 first_key,
                 chain,
                 set_up_here,

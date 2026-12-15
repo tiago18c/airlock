@@ -81,6 +81,15 @@ enum Object {
         sub: u32,
         keys: Vec<Key>,
     },
+    #[serde(rename_all = "camelCase")]
+    MoveProof {
+        #[serde(with = "b58")]
+        account: [u8; PUBKEY_BYTES],
+        #[serde(with = "hex32")]
+        nonce: [u8; 32],
+        #[serde(with = "hex32")]
+        signature_sha256: [u8; 32],
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -276,6 +285,11 @@ impl From<&QrObject> for Object {
                 sub: seed.sub,
                 keys: seed.keys.into_iter().map(Key::from).collect(),
             },
+            QrObject::MoveProof(proof) => Object::MoveProof {
+                account: proof.account,
+                nonce: proof.nonce,
+                signature_sha256: proof.signature_sha256,
+            },
         }
     }
 }
@@ -379,6 +393,15 @@ impl From<Object> for QrObject {
                 mark,
                 sub,
                 keys: keys.into_iter().map(WalletKey::from).collect(),
+            }),
+            Object::MoveProof {
+                account,
+                nonce,
+                signature_sha256,
+            } => QrObject::MoveProof(MoveProof {
+                account,
+                nonce,
+                signature_sha256,
             }),
         }
     }

@@ -25,14 +25,57 @@ pub(in crate::ui) fn another_attempt_text(attempt: &AnotherAttempt) -> String {
             attempt.label
         ),
     };
+    let key = if attempt.other_key {
+        format!(
+            " It also says the account holds another key than the one this device signs with (SHA-256 {}…), with {} of its leaves used: another attempt takes that key first.",
+            &SchemeId::Xmss.show_key(&attempt.key)[..8],
+            attempt.floor
+        )
+    } else {
+        String::new()
+    };
     let left = match attempt.left {
         1 => "This is the last attempt left.".to_string(),
         left => format!("{left} attempts are left, this one included."),
     };
     format!(
-        "{earlier} If the account really moved, that rotation cannot land, and signing again spends another of the leaves kept for recovering the key. {left} A node that is wrong or behind can waste them all, so send the earlier rotation again first, or check the node, unless you know the account acted since."
+        "{earlier}{key} If the account really moved, that rotation cannot land, and signing again spends another of the leaves kept for recovering the key. {left} A node that is wrong or behind can waste them all, so send the earlier rotation again first, or check the node, unless you know the account acted since."
     )
 }
+
+/// A button of the panel that asks before a restored wallet spends another
+/// attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum AnotherButton {
+    Cancel,
+    SendEarlier,
+    SignAnother,
+}
+
+/// What a press does: Rotate key (`confirmed` the attempt the person
+/// confirmed, `None` for a press of Rotate key itself), send the rotation
+/// kept here again, or close the panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum RowAction {
+    Close,
+    Resend,
+    Rotate { confirmed: Option<AnotherAttempt> },
+}
+
+/// What each button of that panel does, `shown` the attempt it shows. Only
+/// Sign another attempt confirms, and only at the state it was shown at.
+pub(in crate::ui) fn another_action(button: AnotherButton, shown: &AnotherAttempt) -> RowAction {
+    match button {
+        AnotherButton::Cancel => RowAction::Close,
+        AnotherButton::SendEarlier => RowAction::Resend,
+        AnotherButton::SignAnother => RowAction::Rotate {
+            confirmed: Some(shown.clone()),
+        },
+    }
+}
+
+/// What Rotate key itself does, online: a press confirms nothing.
+pub(in crate::ui) const ROTATE_PRESS: RowAction = RowAction::Rotate { confirmed: None };
 
 /// What the chain says of a Vector wallet's account.
 #[derive(Clone, PartialEq, Eq)]
@@ -312,9 +355,31 @@ pub(super) fn VectorFacts(
     // What the chain says of the account, as a QR for the device that holds
     // the key, which cannot read it.
     let mut show_state = use_signal(|| false);
-    let state_object = reads
+    let state_read = reads
         .account(&address)
-        .map(|read| QrObject::AccountState(account_state(&address, &read, &created_with)));
+        .map(|read| account_state(&address, &read, &created_with));
+    // What is shown: the state, and beside it, once the account moved, which
+    // signature moved it, read from the node as the panel opens. `true`
+    // when that was looked for and not found.
+    let mut state_shown = use_signal(|| None::<Result<(Vec<QrObject>, bool), String>>);
+    let open_state = {
+        let state_read = state_read.clone();
+        let created_with = created_with.clone();
+        move |_| {
+            let Some(state) = state_read.clone() else {
+                return;
+            };
+            state_shown.set(None);
+            show_state.set(true);
+            let created_with = created_with.clone();
+            spawn(async move {
+                state_shown.set(Some(
+                    crate::actions::wallets::account_state_objects(session, state, created_with)
+                        .await,
+                ));
+            });
+        }
+    };
     // A rotation signed here that the chain does not show yet. Online, the
     // chain says whether it landed.
     let pending = session
@@ -382,13 +447,15 @@ pub(super) fn VectorFacts(
         }
     };
 
-    use_effect(use_reactive!(|(id, address)| {
+    let taking = use_signal(|| false);
+    use_effect(use_reactive!(|(id, address, created_with)| {
         // Read again once the vault is unlocked: the prepared key is in it.
         if !session.is_unlocked() {
             return;
         }
         if let Some(account) = reads.account(&address) {
-            install_when_landed(session, id, &account, note, error);
+            let state = account_state(&address, &account, &created_with);
+            install_when_landed(session, id, state, taking, note, error, reads);
         }
     }));
     // What the fee payer pays of the account's rent, while it is to create
@@ -421,19 +488,33 @@ pub(super) fn VectorFacts(
             busy.set(false);
         });
     };
-    let spend_another = move |_| {
+    // Every press of the panel, and Rotate key itself, goes through here.
+    let mut act = move |action: RowAction| {
         error.set(None);
-        note.set(None);
-        rotate_online(session, id, true, rotating, another, note, error, reads);
-    };
-    let send_earlier = move |_| {
-        error.set(None);
-        another.set(None);
-        spawn(async move {
-            if let Err(err) = crate::actions::wallets::resend_kept_rotation(session, id).await {
-                error.set(Some(err));
+        match action {
+            RowAction::Close => another.set(None),
+            RowAction::Resend => {
+                another.set(None);
+                spawn(async move {
+                    if let Err(err) =
+                        crate::actions::wallets::resend_kept_rotation(session, id).await
+                    {
+                        error.set(Some(err));
+                    }
+                });
             }
-        });
+            RowAction::Rotate { confirmed } => {
+                note.set(None);
+                rotate_online(
+                    session, id, confirmed, rotating, another, note, error, reads,
+                );
+            }
+        }
+    };
+    let mut press_another = move |button: AnotherButton| {
+        if let Some(shown) = another.peek().clone() {
+            act(another_action(button, &shown));
+        }
     };
     let rotate = move |_| {
         error.set(None);
@@ -443,7 +524,7 @@ pub(super) fn VectorFacts(
             if online {
                 // This device reads the account itself, takes the read as a
                 // scanned state where it knows no better, signs and sends.
-                rotate_online(session, id, false, rotating, another, note, error, reads);
+                act(ROTATE_PRESS);
                 return;
             }
             match session.sign_rotation(id) {
@@ -657,7 +738,7 @@ pub(super) fn VectorFacts(
                 },
             }
         }
-        if scheme.is_stateful() && !held_here && online && state_object.is_some() {
+        if scheme.is_stateful() && !held_here && online && state_read.is_some() {
             div { class: "btn-row",
                 button { class: "sm",
                     title: if is_xmss {
@@ -665,26 +746,41 @@ pub(super) fn VectorFacts(
                     } else {
                         "Show what the chain says of this account, for the device that holds its key: where its nonce is, and the key it holds. Once it shows a transaction landed, that device moves to its next key and makes the one after it."
                     },
-                    onclick: move |_| show_state.set(true),
+                    onclick: open_state,
                     "Show account state"
                 }
             }
         }
         if show_state() {
-            if let Some(object) = state_object.clone() {
-                div { class: "modal-backdrop", onclick: move |_| show_state.set(false),
-                    div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                        div { class: "stack",
-                            h3 { "Account state" }
-                            p { class: "lede",
-                                "On the device that holds the key, scan this on Review and Sign or paste the text there. It is read from the chain now, and goes out of date when the account acts."
-                            }
-                            PayloadShare { objects: vec![object],
-                                button { class: "ghost",
-                                    onclick: move |_| show_state.set(false),
-                                    "Close"
+            div { class: "modal-backdrop", onclick: move |_| show_state.set(false),
+                div { class: "modal", onclick: move |evt| evt.stop_propagation(),
+                    div { class: "stack",
+                        h3 { "Account state" }
+                        match state_shown() {
+                            None => rsx! {
+                                p { class: "note", role: "status",
+                                    "Reading which transaction moved the account to its key…"
                                 }
-                            }
+                            },
+                            Some(Err(err)) => rsx! {
+                                p { class: "error", "{err}" }
+                            },
+                            Some(Ok((objects, missing))) => rsx! {
+                                p { class: "lede",
+                                    "On the device that holds the key, scan this on Review and Sign or paste the text there. It is read from the chain now, and goes out of date when the account acts."
+                                }
+                                if missing {
+                                    p { class: "warn",
+                                        "The node did not show which transaction moved the account to its key among its last {wallet_flows::vector::MOVE_SEARCH}, so this state says nothing of it. The device that holds the key then takes that key as a restored copy, which costs it a rotation."
+                                    }
+                                }
+                                PayloadShare { objects,
+                                    button { class: "ghost",
+                                        onclick: move |_| show_state.set(false),
+                                        "Close"
+                                    }
+                                }
+                            },
                         }
                     }
                 }
@@ -734,20 +830,20 @@ pub(super) fn VectorFacts(
                     p { "{another_attempt_text(&attempt)}" }
                     div { class: "btn-row",
                         button { class: "ghost sm",
-                            onclick: move |_| another.set(None),
+                            onclick: move |_| press_another(AnotherButton::Cancel),
                             "Cancel"
                         }
                         if attempt.earlier.is_some() {
                             button { class: "sm",
-                                title: "Open the rotation signed before on Review and Sign. Nothing is signed: it goes through only if the account is still at the nonce it was signed at.",
-                                onclick: send_earlier,
+                                title: "Read the account again, twice, and open the rotation signed before on Review and Sign if it is still at the nonce that rotation was signed at. Nothing is signed.",
+                                onclick: move |_| press_another(AnotherButton::SendEarlier),
                                 "Send the earlier rotation again"
                             }
                         }
                         button { class: "sm danger",
                             disabled: rotating(),
-                            title: "Read the account again and sign at the nonce it is at now, with another leaf kept for recovery.",
-                            onclick: spend_another,
+                            title: "Read the account again, twice, and sign at the state shown here, with another leaf kept for recovery. If the node says something else by then, nothing is signed and the new state is shown.",
+                            onclick: move |_| press_another(AnotherButton::SignAnother),
                             "Sign another attempt"
                         }
                     }
@@ -781,13 +877,13 @@ pub(super) fn VectorFacts(
     }
 }
 
-/// Rotate key on a device with a node (`rotate_online`): `spend_another`
-/// once the person confirmed another attempt of a restored wallet.
+/// Rotate key on a device with a node (`rotate_online`): `confirmed` the
+/// attempt of a restored wallet the person confirmed.
 #[allow(clippy::too_many_arguments)]
 fn rotate_online(
     session: Session,
     id: WalletId,
-    spend_another: bool,
+    confirmed: Option<AnotherAttempt>,
     mut rotating: Signal<bool>,
     mut another: Signal<Option<AnotherAttempt>>,
     mut note: Signal<Option<String>>,
@@ -797,19 +893,29 @@ fn rotate_online(
     use crate::actions::wallets::RotateOnline;
     rotating.set(true);
     another.set(None);
+    let asked = confirmed.is_some();
     spawn(async move {
-        match crate::actions::wallets::rotate_online(session, id, spend_another).await {
-            Ok(RotateOnline::Landed(landed)) => {
-                note.set(Some(landed));
+        match crate::actions::wallets::rotate_online(session, id, confirmed).await {
+            Ok(RotateOnline::Landed(said) | RotateOnline::TakenRestored(said)) => {
+                note.set(Some(said));
                 reads.again();
             }
             Ok(RotateOnline::Sent) => {}
-            Ok(RotateOnline::Another(attempt)) => another.set(Some(attempt)),
+            Ok(RotateOnline::Another(attempt)) => {
+                if asked {
+                    note.set(Some(CHANGED_SINCE_ASKED.into()));
+                }
+                another.set(Some(attempt));
+            }
             Err(err) => error.set(Some(err)),
         }
         rotating.set(false);
     });
 }
+
+/// Said when the account read after Sign another attempt is not the one
+/// the person confirmed.
+pub(in crate::ui) const CHANGED_SINCE_ASKED: &str = "The node says something other than what you confirmed, so nothing was signed. Here is what it says now.";
 
 /// Where a rotation this device was given to send stands on chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -824,29 +930,36 @@ enum Received {
 }
 
 /// When the account already holds the next key this device made for it,
-/// the transaction that rotated it has landed: the next key's seed replaces
-/// the current one. Never before, since until then the current seed is the
-/// only key that controls the account.
+/// a transaction that moved it there has landed: the next key's seed
+/// replaces the current one, as this device's alone when the node shows the
+/// signature that moved it was made here, and as a restored copy's
+/// otherwise (`take_landed_move`). Never before, since until then the
+/// current seed is the only key that controls the account. `taking` keeps
+/// a second read from starting the same while the first looks.
 fn install_when_landed(
     session: Session,
     id: WalletId,
-    account: &VectorAccount,
+    state: wallet_core::protocol::AccountState,
+    mut taking: Signal<bool>,
     mut note: Signal<Option<String>>,
     mut error: Signal<Option<String>>,
+    reads: VectorReads,
 ) {
-    let Some(current) = account.current_key() else {
-        return;
-    };
     let prepared = session.vector_prepared_next_key(id);
-    if prepared.as_deref() != Some(current) {
+    if prepared.as_deref() != Some(state.key.as_slice()) || *taking.peek() {
         return;
     }
-    match session.install_rotation(id, current) {
-        Ok(()) => note.set(Some(
-            "The account moved to its next key, and this device now signs with it.".into(),
-        )),
-        Err(err) => error.set(Some(err.to_string())),
-    }
+    taking.set(true);
+    spawn(async move {
+        match crate::actions::wallets::take_landed_move(session, id, state).await {
+            Ok(said) => {
+                note.set(Some(said));
+                reads.again();
+            }
+            Err(err) => error.set(Some(err)),
+        }
+        taking.set(false);
+    });
 }
 
 fn leaves_left(account: &VectorAccount) -> Option<u32> {

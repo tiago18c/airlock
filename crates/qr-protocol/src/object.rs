@@ -1,6 +1,7 @@
 //! The typed objects a transfer carries: a transaction, a signature, a
 //! context note, a public key, the keys of wallets, a key rotation, the
-//! state of an account or the keys of an account at one sub-account.
+//! state of an account, the keys of an account at one sub-account, or which
+//! signature moved an account to the key it holds.
 
 use super::*;
 use wincode::config::{Config, Configuration};
@@ -171,6 +172,27 @@ pub enum QrObject {
     /// this one does.
     #[wincode(tag = 8)]
     SeedKeys(SeedKeys),
+    /// Kind 9. Which signature moved an account to the key it holds, read
+    /// by another device, beside the account's state (kind 7).
+    #[wincode(tag = 9)]
+    MoveProof(MoveProof),
+}
+
+/// Kind 9. The account moved to the key it holds by a transaction whose
+/// signature for it hashes to `signature_sha256`, and was at `nonce` when
+/// read: the device that holds the key tells from it whether that move was
+/// its own signature or another copy's.
+///
+/// A device that never sends it, such as one from before it existed, still
+/// sends kind 7 alone, and a reader that knows only kind 7 still reads that.
+#[derive(Debug, Clone, PartialEq, Eq, SchemaWrite, SchemaRead)]
+pub struct MoveProof {
+    pub account: [u8; PUBKEY_BYTES],
+    /// The account's nonce when it was read, as its state says.
+    pub nonce: [u8; 32],
+    /// The SHA-256 of the signature the account's `Verify` held in the
+    /// transaction that moved it to the key it holds.
+    pub signature_sha256: [u8; 32],
 }
 
 /// Kind 8. The public keys of the account named by `mark` at sub-account
@@ -303,6 +325,7 @@ impl QrObject {
                     .try_for_each(|signed| bytes(&signed.signature, false))
             }
             QrObject::AccountState(state) => bytes(&state.key, false),
+            QrObject::MoveProof(_) => Ok(()),
             QrObject::SeedKeys(seed) => {
                 at_most(seed.label.len(), MAX_KEY_LABEL)?;
                 check_wallet_keys(&seed.keys)

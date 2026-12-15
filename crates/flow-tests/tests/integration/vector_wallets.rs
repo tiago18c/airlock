@@ -855,6 +855,9 @@ fn rotate_and_land(desk: &mut Desk, wallet: wallet_core::WalletId) -> Vec<u8> {
     .unwrap();
     let paid = desk.sign(&prepared.wire, &[]).unwrap();
     desk.land(&paid.wire);
+    // The Wallets row takes the key it moved to: this device's own
+    // signature moved it, so it comes in fresh.
+    assert!(!desk.row_takes_the_move(wallet));
     rotation.next_key
 }
 
@@ -893,6 +896,115 @@ fn an_xmss_wallet_from_a_phrase_rotates_into_the_phrases_next_key() {
     send(&mut desk);
     assert_eq!(phrase_index(&desk, account.wallet), (1, false));
     assert_eq!(desk.chain().balance(&receiver), SOL / 4);
+}
+
+#[test]
+fn a_key_device_that_sees_only_the_nonce_of_its_landed_move_signs_nothing_until_shown_the_proof() {
+    let mut desk = Desk::new();
+    let account = desk.add_xmss_phrase("Tree", PHRASE);
+    let receiver = KeypairSigner::new_random().pubkey();
+    let send = |desk: &mut Desk| -> Result<(), String> {
+        let adapted = desk.rebuild(
+            account.address,
+            vec![transfer(&account.address, &receiver, SOL / 8)],
+        );
+        let signed = desk.sign(&adapted.wire, &adapted.context)?;
+        desk.land(&signed.wire);
+        Ok(())
+    };
+    send(&mut desk).unwrap();
+
+    // The rotation the key device signed lands, and the device is shown
+    // only the nonce it left, as a transaction built online names it.
+    let rotation = desk.sign_rotation(account.wallet);
+    let first_key = wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 0)
+        .unwrap()
+        .0;
+    let prepared = run(wallet_flows::vector::rotate(
+        &desk.node,
+        desk.payer.pubkey(),
+        SchemeId::Xmss,
+        &first_key,
+        &rotation,
+    ))
+    .unwrap();
+    let paid = desk.sign(&prepared.wire, &[]).unwrap();
+    desk.land(&paid.wire);
+
+    // Every copy that rotated at that nonce signed the same digest, so the
+    // nonce cannot say whose signature landed: nothing is signed, and the
+    // key is not taken.
+    let refused = send(&mut desk).unwrap_err();
+    assert!(refused.contains("moved to its next key"), "{refused}");
+    assert!(refused.ends_with("Nothing was signed."), "{refused}");
+    assert_eq!(phrase_index(&desk, account.wallet), (0, false));
+    assert_eq!(desk.chain().balance(&receiver), SOL / 8);
+
+    // A state scanned from a companion too old to show which signature
+    // moved it: the key is taken, restored, and the person is told why.
+    let state = desk.state_of(account.wallet, &account.account, |_| {});
+    let adopted = desk.adopt_with(&state, None).unwrap();
+    assert!(adopted.restored);
+    assert_eq!(
+        adopted.why,
+        Some(wallet_core::vector::MoveUnproven::NotShown)
+    );
+    assert_eq!(phrase_index(&desk, account.wallet), (1, true));
+
+    // Scanned again with the proof the node shows: the signature that
+    // moved it was made here, so the key is this device's alone, with no
+    // rotation, and it signs from its first leaf.
+    let proof = desk.proof_of(account.wallet, &state).unwrap();
+    let adopted = desk.adopt_with(&state, Some(&proof)).unwrap();
+    assert!(!adopted.restored);
+    assert_eq!(adopted.why, None);
+    assert_eq!(phrase_index(&desk, account.wallet), (1, false));
+    send(&mut desk).unwrap();
+    assert_eq!(desk.chain().balance(&receiver), SOL / 4);
+
+    // Once the new key signed, a proof of the move shows nothing: a copy
+    // shown it now would not know who signed since.
+    let after = desk.state_of(account.wallet, &account.account, |_| {});
+    assert_eq!(after.leaf_floor, 1);
+    assert_eq!(desk.proof_of(account.wallet, &after), None);
+}
+
+#[test]
+fn a_move_another_copy_signed_comes_in_restored_on_the_device_that_did_not() {
+    let mut desk = Desk::new();
+    let account = desk.add_xmss_phrase("Tree", PHRASE);
+    let receiver = KeypairSigner::new_random().pubkey();
+    let adapted = desk.rebuild(
+        account.address,
+        vec![transfer(&account.address, &receiver, SOL / 8)],
+    );
+    let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();
+    desk.land(&signed.wire);
+    // Another copy of the phrase rotates, and its rotation lands.
+    let rotation = desk.sign_rotation(account.wallet);
+    let first_key = wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 0)
+        .unwrap()
+        .0;
+    let prepared = run(wallet_flows::vector::rotate(
+        &desk.node,
+        desk.payer.pubkey(),
+        SchemeId::Xmss,
+        &first_key,
+        &rotation,
+    ))
+    .unwrap();
+    let paid = desk.sign(&prepared.wire, &[]).unwrap();
+    desk.land(&paid.wire);
+
+    // This device is the other one: its marks never saw that signature.
+    desk.leaf_marks = wallet_core::vector::LeafMarks::open(wallet_core::MemoryStore::new());
+    let adopted = desk.install_rotation(account.wallet, &account.account);
+    assert!(adopted.restored);
+    assert_eq!(
+        adopted.why,
+        Some(wallet_core::vector::MoveUnproven::AnotherCopy)
+    );
+    assert_eq!(phrase_index(&desk, account.wallet), (1, true));
 }
 
 #[test]
@@ -949,8 +1061,10 @@ fn a_wallet_restored_from_its_phrase_finds_its_key_and_rotates_at_the_last_leaf(
     let paid = desk.sign(&prepared.wire, &[]).unwrap();
     desk.land(&paid.wire);
 
-    // The next transfer shows the rotation landed: key 2 is installed, the
-    // wallet is whole again, and it lands.
+    // The Wallets row sees the rotation landed, and the node shows this
+    // device's own signature moved it: key 2 is installed, the wallet is
+    // whole again, and the next transfer lands.
+    assert!(!desk.row_takes_the_move(account.wallet));
     send(&mut desk).unwrap();
     assert_eq!(phrase_index(&desk, account.wallet), (2, false));
     assert_eq!(desk.chain().balance(&receiver), 3 * SOL / 8);
@@ -1035,7 +1149,9 @@ fn a_restored_wallet_beaten_to_the_nonce_signs_again_with_the_leaf_below() {
     let paid = desk.sign(&prepared.wire, &[]).unwrap();
     desk.land(&paid.wire);
 
-    // It landed: the wallet is whole again, on the phrase's next key.
+    // It landed, and the node shows this device's signature moved it: the
+    // wallet is whole again, on the phrase's next key.
+    assert!(!desk.row_takes_the_move(account.wallet));
     let after = signed_transfer(&mut desk);
     desk.land(&after);
     assert_eq!(phrase_index(&desk, account.wallet), (1, false));
@@ -1144,8 +1260,10 @@ fn a_restored_wallet_on_an_online_device_rotates_from_its_own_read_and_signs_aga
     let paid = desk.send_rotation(account.wallet, &rotation).unwrap();
     desk.land(&paid);
 
-    // It landed against the program: the next transfer installs the next
-    // key, the wallet is whole again, and its transfer lands.
+    // It landed against the program: the Wallets row installs the next
+    // key, fresh, since the node shows this device signed the move; the
+    // wallet is whole again, and its transfer lands.
+    assert!(!desk.row_takes_the_move(account.wallet));
     send(&mut desk).unwrap();
     assert_eq!(phrase_index(&desk, account.wallet), (1, false));
     assert_eq!(desk.chain().balance(&receiver), SOL / 4);
@@ -1270,6 +1388,7 @@ fn a_restored_wallet_with_no_account_on_chain_is_initialized_first_then_rotates(
     let rotation = signed_online(desk.rotate_online(id));
     let paid = desk.send_rotation(id, &rotation).unwrap();
     desk.land(&paid);
+    assert!(!desk.row_takes_the_move(id));
     let receiver = KeypairSigner::new_random().pubkey();
     let adapted = desk.rebuild(address, vec![transfer(&address, &receiver, SOL / 8)]);
     let signed = desk.sign(&adapted.wire, &adapted.context).unwrap();

@@ -1,11 +1,11 @@
-//! The question asked before an account's XMSS wallet is added, when
-//! another copy of its words may hold the wallet and the chain shows no
-//! sign of one: the words were typed in, or the wallet was added here
-//! before, and the chain was read and showed no use, or could not be read
-//! (`wallet_core::vector::xmss_arrival`). What is asked is whether any other
-//! device or copy holds the wallet now, or ever signed with it: a copy that
-//! holds it and has not signed yet leaves nothing on chain, and signs from
-//! the same first leaf.
+//! The question asked before an account's XMSS wallet is added, whenever
+//! the chain shows no sign of another copy: it was read and showed no use,
+//! or could not be read (`wallet_core::vector::xmss_arrival`). Words made
+//! on this device are asked about too: they may have been typed into
+//! another device since, which holds the wallet. What is asked is whether
+//! any other device or copy holds the wallet now, or ever signed with it: a
+//! copy that holds it and has not signed yet leaves nothing on chain, and
+//! signs from the same first leaf.
 //!
 //! **Yes, or not sure** is the primary and has the focus: the wallet comes
 //! in restored and moves to its next key before it signs. **No** adds it
@@ -74,7 +74,7 @@ pub(in crate::ui) fn xmss_question(name: &str, seen: XmssSeen, online: bool) -> 
             "What is at this key's address on this cluster is not an account it signs for, so the chain shows nothing of the key. {UNSEEN}"
         ),
         XmssSeen::SetUpHere => format!(
-            "The chain shows the account this device set up, holding its first key with every leaf left: no signature of it landed. {UNSEEN}"
+            "The chain shows the account this device set up, holding its first key with every leaf left: no signature of it landed. Setting an account up takes no signature of its key: if this device set it up for a wallet kept on another device, that device holds the key, so answer {XMSS_YES}. {UNSEEN}"
         ),
         XmssSeen::Unread if online => "The node did not answer, so the chain could not be checked. Without it, this device adds the wallet only restored. To have the choice, Cancel and try again once the node answers.".into(),
         XmssSeen::Unread => {
@@ -86,7 +86,7 @@ pub(in crate::ui) fn xmss_question(name: &str, seen: XmssSeen, online: bool) -> 
     );
     XmssQuestion {
         title: format!("Does another device hold the XMSS key of {name}?"),
-        lede: "An XMSS key must sign from one device only. Each signature uses one leaf of the key, and a leaf used twice gives the key away: whoever sees both signatures can sign for the account. This account's words were not made on this device, or its XMSS wallet was added here before, so another copy may hold this wallet: another device, another app, a backup, one lost. Does any other device or copy hold it now, or has one ever signed with it?".into(),
+        lede: "An XMSS key must sign from one device only. Each signature uses one leaf of the key, and a leaf used twice gives the key away: whoever sees both signatures can sign for the account. This device cannot tell where else this account's words are: made here and typed into another device, typed in here from another, or added here before. Another copy may hold this wallet: another device, another app, a backup, one lost. Does any other device or copy hold it now, or has one ever signed with it?".into(),
         chain,
         cost: if offers_no {
             format!(

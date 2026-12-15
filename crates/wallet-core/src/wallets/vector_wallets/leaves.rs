@@ -27,10 +27,13 @@
 //! signature lands.
 
 use super::held::local_vector_keys;
+use super::moves::fresh_after_move;
 use crate::error::VaultError;
 use crate::ids::WalletId;
 use crate::keys::signer::WalletSigner;
-use crate::transport::protocol::{KeyRotation, RotationSignature, MAX_ROTATION_NONCES};
+use crate::transport::protocol::{
+    AccountState, KeyRotation, MoveProof, RotationSignature, MAX_ROTATION_NONCES,
+};
 use crate::wallets::record::{Authority, Protocol, WalletKind, WalletRecord};
 use crate::wallets::relay::{
     refuse_handover, refuse_moved, sign_authorizations_in, to_sign_now, xmss_leaf_named,
@@ -38,8 +41,8 @@ use crate::wallets::relay::{
 };
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    SchemeId, VectorKey, VectorSigner, XmssRetryCache, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES,
-    XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES, XMSS_SALT_LEN,
+    split_xmss, SchemeId, VectorKey, VectorSigner, XmssRetryCache, XMSS_FORCE_ROTATE_USED,
+    XMSS_LEAVES, XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES, XMSS_SALT_LEN,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -104,6 +107,25 @@ struct Marks {
     /// same message signs again with them, after a restart too.
     #[serde(default)]
     named: BTreeMap<String, NamedUse>,
+    /// XMSS: each signature made here that moves an account to its next
+    /// key, by address: what tells, once a move landed, whether it was
+    /// this device's signature or another copy's ([`super::moves`]). Only
+    /// the last [`MOVES_KEPT`] of an account are kept.
+    #[serde(default)]
+    moves: BTreeMap<String, Vec<OwnMove>>,
+}
+
+/// The most signatures that move one account on that are kept: far more
+/// than the nonces one rotation is signed at.
+pub(super) const MOVES_KEPT: usize = 64;
+
+/// One signature made here that moves an account to `key`: the SHA-256 of
+/// each, in hex.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnMove {
+    key: String,
+    signature: String,
 }
 
 /// One XMSS signature at a leaf the transaction named. In hex.
@@ -478,6 +500,41 @@ impl<S: VaultStore> LeafMarks<S> {
         self.save()
     }
 
+    /// This device signed `signature`, which moves `account` to `key`. Saved
+    /// before the signature leaves this device.
+    pub(super) fn note_move(
+        &mut self,
+        account: &Pubkey,
+        key: &[u8],
+        signature: &[u8],
+    ) -> Result<(), VaultError> {
+        let made = OwnMove {
+            key: hex::encode(Sha256::digest(key)),
+            signature: hex::encode(Sha256::digest(signature)),
+        };
+        let moves = self.marks.moves.entry(account.to_string()).or_default();
+        if moves.contains(&made) {
+            return Ok(());
+        }
+        moves.push(made);
+        let over = moves.len().saturating_sub(MOVES_KEPT);
+        moves.drain(..over);
+        self.save()
+    }
+
+    /// Whether a signature whose SHA-256 is `signature_sha256`, moving
+    /// `account` to `key`, was made here.
+    pub fn moved_here(&self, account: &Pubkey, key: &[u8], signature_sha256: &[u8; 32]) -> bool {
+        let made = OwnMove {
+            key: hex::encode(Sha256::digest(key)),
+            signature: hex::encode(signature_sha256),
+        };
+        self.marks
+            .moves
+            .get(&account.to_string())
+            .is_some_and(|moves| moves.contains(&made))
+    }
+
     /// The key `account` moved to, when `nonce` is the digest of a rotation
     /// signed here: only that rotation landing leaves it there.
     pub fn rotation_landed(&self, account: &Pubkey, nonce: &[u8; 32]) -> Option<Vec<u8>> {
@@ -577,6 +634,8 @@ pub enum LeafError {
         named: u32,
         floor: u32,
     },
+    #[error("The account of {label} moved to its next key, by the rotation signed here or by another copy of its recovery phrase: every copy signs the same move, and the account ends up the same. This device signs with the new key only once it has seen that the signature that landed was its own, or another copy would sign with the same leaves. {} Nothing was signed.", if *read_here { "Open Wallets: its line there reads which signature moved the account, and moves this device to the new key." } else { "On the online device, open its Settings on Wallets and show its account state, then scan that on Review and Sign here." })]
+    MoveUnseen { label: String, read_here: bool },
     #[error("{0}")]
     Rotation(String),
 }
@@ -932,7 +991,14 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
     known: &[VectorContext],
     floors: FloorsFrom,
 ) -> Result<Vec<VectorKey>, LeafError> {
-    install_landed_rotations(vault, marks, known)?;
+    install_landed_rotations(
+        vault,
+        marks,
+        known,
+        MoveSeen::Nonce {
+            read_here: floors == FloorsFrom::Chain,
+        },
+    )?;
     let data = vault.data().map_err(|_| LeafError::Locked)?;
     let mut keys = local_vector_keys(&data.wallets);
     let held: Vec<Pubkey> = keys.iter().map(|key| key.account).collect();
@@ -1018,6 +1084,26 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
             )?,
             None => reserve(vault, marks, wallet, &key.signer, floor, purpose)?,
         };
+        // A move to the next key is signed here with a salt chosen now, so
+        // that its signature is known, and kept, before it leaves: once the
+        // move lands, that is what shows it was this device's
+        // ([`super::moves`]).
+        let reserved = match split_xmss(&to_sign.next_key) {
+            Some((next, 0)) if !keeps && reserved.salt.is_none() => {
+                let (salt, signature) = key
+                    .signer
+                    .accepted_salt_signed(reserved.leaf, digest)
+                    .map_err(|err| LeafError::Rotation(err.to_string()))?;
+                marks
+                    .note_move(&key.account, next, &signature)
+                    .map_err(LeafError::Mark)?;
+                Reserved {
+                    salt: Some(salt),
+                    ..reserved
+                }
+            }
+            _ => reserved,
+        };
         if let Some(nonce) = nonce {
             marks
                 .note_signed(&key.account, &nonce, digest)
@@ -1047,9 +1133,31 @@ fn own_count<M: VaultStore>(
     counted.max(marks.next_leaf(account, key).unwrap_or(0))
 }
 
+/// How a device learns that its account moved to its next key.
+#[derive(Clone, Copy, Debug)]
+pub enum MoveSeen<'a> {
+    /// From a nonce alone, as a context note, or the read this device made
+    /// to sign, gives it: which signature moved the account is not known.
+    /// `read_here` when this device read it from the node.
+    Nonce { read_here: bool },
+    /// From the account's state, read here or scanned, with the proof of
+    /// the move read beside it, when there was one.
+    State {
+        state: &'a AccountState,
+        proof: Option<&'a MoveProof>,
+    },
+}
+
 /// Install the next key of each account of `known` whose nonce is the
-/// digest of a rotation signed here: only that rotation landing leaves the
-/// account there. Answers the wallets that moved on.
+/// digest of a rotation signed here: only that rotation's message landing
+/// leaves the account there. Answers the wallets that moved on.
+///
+/// The same message is signed by every copy of a recovery phrase that
+/// rotates at that nonce, so a key made from a phrase comes in as its only
+/// holder only when the move is shown to be this device's own signature
+/// ([`fresh_after_move`]), and restored otherwise. A nonce alone shows
+/// nothing: such a key is not installed from it, and the person is told
+/// to have the state read with its proof ([`LeafError::MoveUnseen`]).
 ///
 /// The nonce comes from the chain, or from the note of the device that read
 /// it. A note that names a rotation's digest before it landed makes this
@@ -1059,6 +1167,7 @@ pub fn install_landed_rotations<V: VaultStore, M: VaultStore>(
     vault: &mut Vault<V>,
     marks: &mut LeafMarks<M>,
     known: &[VectorContext],
+    seen: MoveSeen<'_>,
 ) -> Result<Vec<WalletId>, LeafError> {
     let mut installed = Vec::new();
     for context in known {
@@ -1069,24 +1178,38 @@ pub fn install_landed_rotations<V: VaultStore, M: VaultStore>(
             continue;
         };
         let data = vault.data().map_err(|_| LeafError::Locked)?;
-        let Some(id) = data
+        let Some(record) = data
             .wallets
             .iter()
             .find(|wallet| wallet.vector_account() == Some(context.account))
-            .map(|wallet| wallet.id)
         else {
             continue;
         };
+        let id = record.id;
         // Installed already, when only the marks could not be saved then.
         let current = VectorSigner::from_record(&data.wallets, id)
             .map(|signer| signer.key())
             .ok();
         if current.as_deref() != Some(next_key.as_slice()) {
+            let fresh = match seen {
+                MoveSeen::Nonce { read_here } => {
+                    if record.vector_phrase().is_some() {
+                        return Err(LeafError::MoveUnseen {
+                            label: record.label.clone(),
+                            read_here,
+                        });
+                    }
+                    true
+                }
+                MoveSeen::State { state, proof } => {
+                    fresh_after_move(record, marks, state, proof).is_ok()
+                }
+            };
             let mut refused = None;
             vault
                 .change(|data| {
                     if let Some(wallet) = data.wallets.iter_mut().find(|wallet| wallet.id == id) {
-                        refused = wallet.install_vector_next_secret(&next_key).err();
+                        refused = wallet.install_vector_next_secret(&next_key, fresh).err();
                     }
                 })
                 .map_err(LeafError::Vault)?;

@@ -1,19 +1,22 @@
 //! Tests of Rotate key on a device that reads the account itself.
 
 use super::leaves::{recovery_attempts_left, LeafError, LeafMarks};
+use super::moves::MoveUnproven;
 use super::rotate::{
-    adopt_account_state, sign_rotation, sign_rotation_from_read, AnotherAttempt, RotationFromRead,
+    adopt_account_state, adopt_account_state_found, sign_rotation, sign_rotation_from_read,
+    AnotherAttempt, RotationFromRead,
 };
 use super::rotation::KeySearch;
 use crate::ids::WalletId;
 use crate::keys::derive::Bip39Seed;
-use crate::transport::protocol::{AccountState, KeyRotation};
+use crate::transport::protocol::{AccountState, KeyRotation, MoveProof};
 use crate::wallets::record::{Authority, WalletRecord};
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
     new_xmss_authority, rotation_message, tree_key, xmss_next_key, SchemeId, VectorSigner,
     PROGRAM_ID, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES, XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES,
 };
+use sha2::{Digest as _, Sha256};
 use solana_pubkey::Pubkey;
 use wallet_vault::{MemoryStore, SecretBytes};
 
@@ -96,25 +99,50 @@ impl Device {
     }
 
     fn press(&mut self, read: &AccountState) -> Result<RotationFromRead, LeafError> {
+        self.press_with(read, None)
+    }
+
+    /// Pressed with the proof the node shows of the move that left the
+    /// account at `read`.
+    fn press_with(
+        &mut self,
+        read: &AccountState,
+        proof: Option<&MoveProof>,
+    ) -> Result<RotationFromRead, LeafError> {
         sign_rotation_from_read(
             &mut self.vault,
             &mut self.marks,
             self.wallet,
             read,
             None,
-            false,
+            proof,
+            None,
         )
     }
 
-    /// Pressed with another attempt confirmed.
+    /// Pressed, then, when the person is asked about another attempt, that
+    /// attempt confirmed at the read it was shown with.
     fn press_another(&mut self, read: &AccountState) -> Result<RotationFromRead, LeafError> {
+        match self.press(read)? {
+            RotationFromRead::Another(shown) => self.confirm(read, &shown),
+            other => Ok(other),
+        }
+    }
+
+    /// `shown` confirmed, and the account read again as `read`.
+    fn confirm(
+        &mut self,
+        read: &AccountState,
+        shown: &AnotherAttempt,
+    ) -> Result<RotationFromRead, LeafError> {
         sign_rotation_from_read(
             &mut self.vault,
             &mut self.marks,
             self.wallet,
             read,
             None,
-            true,
+            None,
+            Some(shown),
         )
     }
 
@@ -155,6 +183,24 @@ impl Device {
 
 fn leaf_of(rotation: &KeyRotation) -> u32 {
     u32::from_be_bytes(rotation.signed[0].signature[..4].try_into().unwrap())
+}
+
+/// What the node shows of `rotation` once its first signature landed and
+/// left the account at `after`: the state, holding its next key at leaf 0,
+/// and the proof of the signature that moved it.
+fn landed(device: &Device, rotation: &KeyRotation, after: [u8; 32]) -> (AccountState, MoveProof) {
+    let state = AccountState {
+        nonce: after,
+        leaf_floor: 0,
+        key: rotation.next_key.clone(),
+        ..device.read(after, 0)
+    };
+    let proof = MoveProof {
+        account: state.account,
+        nonce: after,
+        signature_sha256: Sha256::digest(&rotation.signed[0].signature).into(),
+    };
+    (state, proof)
 }
 
 #[test]
@@ -204,6 +250,9 @@ fn once_the_nonce_moved_another_attempt_waits_for_a_yes_and_spends_nothing() {
                 label: "Tree".into(),
                 earlier: Some([4; 32]),
                 now: nonce,
+                key: device.key(),
+                floor: 1,
+                other_key: false,
                 left: XMSS_RECOVERY_LEAVES - 1,
             })
         );
@@ -254,18 +303,13 @@ fn once_the_nonce_moved_and_another_attempt_is_confirmed_it_signs_with_the_leaf_
 }
 
 #[test]
-fn once_it_landed_the_next_key_is_installed_and_nothing_more_is_signed() {
+fn once_its_own_rotation_landed_the_next_key_is_installed_and_nothing_more_is_signed() {
     let mut device = Device::restored();
     let rotation = device.signed(&device.read([4; 32], 0));
     let after = device.landed_at(&rotation, &[4; 32]);
-    let read = AccountState {
-        nonce: after,
-        leaf_floor: 0,
-        key: rotation.next_key.clone(),
-        ..device.read([4; 32], 0)
-    };
+    let (read, proof) = landed(&device, &rotation, after);
     assert_eq!(
-        device.press(&read).unwrap(),
+        device.press_with(&read, Some(&proof)).unwrap(),
         RotationFromRead::Landed {
             label: "Tree".into()
         }
@@ -275,6 +319,65 @@ fn once_it_landed_the_next_key_is_installed_and_nothing_more_is_signed() {
     assert_eq!(device.record().vector_phrase().unwrap().index, 1);
     // The wallet is whole: no leaf kept for recovery is counted any more.
     assert_eq!(device.attempts_left(), None);
+    assert_eq!(device.marks.kept_rotation(&device.account), None);
+}
+
+#[test]
+fn a_landing_nothing_shows_was_its_own_takes_the_next_key_restored() {
+    // The rotation's digest alone: every copy that signed at that nonce
+    // signed the same message.
+    for fresh in [false, true] {
+        let mut device = if fresh {
+            Device::fresh_phrase()
+        } else {
+            Device::restored()
+        };
+        let rotation = device.signed(&device.read([4; 32], 0));
+        let after = device.landed_at(&rotation, &[4; 32]);
+        let (read, proof) = landed(&device, &rotation, after);
+        assert_eq!(
+            device.press(&read).unwrap(),
+            RotationFromRead::TakenRestored {
+                label: "Tree".into(),
+                why: MoveUnproven::NotShown,
+            }
+        );
+        assert_eq!(device.key(), rotation.next_key);
+        assert!(device.restored_flag());
+        // The proof read later, from a companion brought up to date: the
+        // key is this device's alone after all, with no rotation.
+        let adopted = adopt_account_state_found(
+            &mut device.vault,
+            &mut device.marks,
+            &read,
+            None,
+            Some(&proof),
+        )
+        .unwrap();
+        assert!(!adopted.restored);
+        assert!(!device.restored_flag());
+    }
+}
+
+#[test]
+fn a_proof_once_the_next_key_signed_does_not_make_it_fresh() {
+    let mut device = Device::fresh_phrase();
+    let rotation = device.signed(&device.read([4; 32], 0));
+    let after = device.landed_at(&rotation, &[4; 32]);
+    let (read, proof) = landed(&device, &rotation, after);
+    // The key signed since it moved: whoever signed holds it.
+    let read = AccountState {
+        leaf_floor: 1,
+        ..read
+    };
+    assert_eq!(
+        device.press_with(&read, Some(&proof)).unwrap(),
+        RotationFromRead::TakenRestored {
+            label: "Tree".into(),
+            why: MoveUnproven::SignedSince,
+        }
+    );
+    assert!(device.restored_flag());
 }
 
 #[test]
@@ -460,7 +563,8 @@ fn a_key_found_away_from_the_window_is_taken_without_another_search() {
         device.wallet,
         &read,
         found.as_ref(),
-        false,
+        None,
+        None,
     )
     .unwrap();
     assert!(matches!(pressed, RotationFromRead::Signed(_)));
@@ -477,8 +581,160 @@ fn a_key_found_away_from_the_window_is_taken_without_another_search() {
         other.wallet,
         &unknown,
         Some(&KeySearch::NotFound { searched: 257 }),
-        false,
+        None,
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("257"), "{err}");
+}
+
+#[test]
+fn copies_that_rotate_at_one_nonce_never_both_come_in_fresh_on_the_next_key() {
+    // A fresh copy and a restored one sign the move at the same nonce: the
+    // same message, so the account ends at the same digest, holding the
+    // same next key, whichever lands. Only the signature that landed tells
+    // whose it was.
+    for fresh_lands in [true, false] {
+        let mut fresh = Device::fresh_phrase();
+        let mut restored = Device::restored();
+        let by_fresh = fresh.signed(&fresh.read([6; 32], 0));
+        let by_restored = restored.signed(&restored.read([6; 32], 0));
+        assert_eq!(by_fresh.next_key, by_restored.next_key);
+        let after = fresh.landed_at(&by_fresh, &[6; 32]);
+        assert_eq!(after, restored.landed_at(&by_restored, &[6; 32]));
+        let winner = if fresh_lands { &by_fresh } else { &by_restored };
+        let (read, proof) = landed(&fresh, winner, after);
+
+        let mut outcomes = Vec::new();
+        for device in [&mut fresh, &mut restored] {
+            outcomes.push(device.press_with(&read, Some(&proof)).unwrap());
+            assert_eq!(device.key(), winner.next_key);
+        }
+        let (won, lost) = if fresh_lands {
+            (&mut fresh, &mut restored)
+        } else {
+            (&mut restored, &mut fresh)
+        };
+        let label = || "Tree".to_string();
+        let (won_said, lost_said) = if fresh_lands {
+            (&outcomes[0], &outcomes[1])
+        } else {
+            (&outcomes[1], &outcomes[0])
+        };
+        assert_eq!(*won_said, RotationFromRead::Landed { label: label() });
+        assert_eq!(
+            *lost_said,
+            RotationFromRead::TakenRestored {
+                label: label(),
+                why: MoveUnproven::AnotherCopy,
+            }
+        );
+        assert!(!won.restored_flag());
+        assert!(lost.restored_flag());
+
+        // So they never share a leaf of the next key either: the copy whose
+        // move landed signs from its first leaf, the other only with the
+        // leaves kept for recovery.
+        let won_leaf = leaf_of(&won.signed(&won.read(after, 0)));
+        let lost_leaf = leaf_of(&lost.signed(&lost.read(after, 0)));
+        assert_eq!(won_leaf, 0);
+        assert_eq!(lost_leaf, XMSS_LEAVES - 1);
+    }
+}
+
+#[test]
+fn a_node_naming_the_next_key_at_another_nonce_gets_no_signature_without_a_yes() {
+    let mut device = Device::restored();
+    let first = device.signed(&device.read([4; 32], 0));
+    let next = first.next_key.clone();
+    // The node learned `next` from the rotation it was sent, and says the
+    // account holds it, at a nonce that is not the rotation's digest.
+    let read = AccountState {
+        key: next.clone(),
+        ..device.read([9; 32], 0)
+    };
+    let pressed = device.press(&read).unwrap();
+    assert!(
+        matches!(
+            pressed,
+            RotationFromRead::TakenRestored {
+                why: MoveUnproven::NotShown,
+                ..
+            }
+        ),
+        "{pressed:?}"
+    );
+    // The rotation signed here is kept: a read alone never drops it.
+    let kept = device.marks.kept_rotation(&device.account).unwrap();
+    assert_eq!(kept.next_key, next);
+    assert_eq!(kept.signed[0].nonce, [4; 32]);
+    // Pressed again, and again: each time the person is asked first.
+    for _ in 0..2 {
+        let asked = device.press(&read).unwrap();
+        assert!(
+            matches!(&asked, RotationFromRead::Another(attempt) if attempt.now == [9; 32]
+                && attempt.key == next && attempt.earlier == Some([4; 32])),
+            "{asked:?}"
+        );
+    }
+    assert_eq!(device.marks.recovery_used(&device.account, &next), 0);
+    // A key the device never made, named at another nonce: asked too, and
+    // the question says the key is another.
+    let further = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    let other = tree_key(&further, SchemeId::Xmss, 0, 5).unwrap().0;
+    let asked = device
+        .press(&AccountState {
+            key: other.clone(),
+            ..device.read([10; 32], 0)
+        })
+        .unwrap();
+    assert!(
+        matches!(&asked, RotationFromRead::Another(attempt) if attempt.other_key && attempt.key == other),
+        "{asked:?}"
+    );
+    assert_eq!(device.key(), next);
+    // Confirmed, it signs at that read, with the last leaf of the key held.
+    let RotationFromRead::Another(shown) = device.press(&read).unwrap() else {
+        panic!("asked");
+    };
+    let RotationFromRead::Signed(rotation) = device.confirm(&read, &shown).unwrap() else {
+        panic!("signed");
+    };
+    assert_eq!(rotation.signed[0].nonce, [9; 32]);
+    assert_eq!(leaf_of(&rotation), XMSS_LEAVES - 1);
+}
+
+#[test]
+fn a_confirmed_attempt_signs_only_at_the_state_the_person_was_shown() {
+    let mut device = Device::restored();
+    device.signed(&device.read([4; 32], 0));
+    let RotationFromRead::Another(shown) = device.press(&device.read([5; 32], 0)).unwrap() else {
+        panic!("asked");
+    };
+    let left = device.attempts_left();
+    // Read again before signing, and the node says something else now: a
+    // nonce, a key or a floor of its own.
+    let seed = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    let other_key = tree_key(&seed, SchemeId::Xmss, 0, 3).unwrap().0;
+    for changed in [
+        device.read([6; 32], 0),
+        device.read([5; 32], 2),
+        AccountState {
+            key: other_key,
+            ..device.read([5; 32], 0)
+        },
+    ] {
+        let again = device.confirm(&changed, &shown).unwrap();
+        assert!(
+            matches!(&again, RotationFromRead::Another(attempt) if attempt.shows(&changed)),
+            "{again:?}"
+        );
+        assert_eq!(device.attempts_left(), left);
+    }
+    // At the state shown, it signs.
+    let read = device.read([5; 32], 0);
+    assert!(matches!(
+        device.confirm(&read, &shown).unwrap(),
+        RotationFromRead::Signed(_)
+    ));
 }

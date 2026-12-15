@@ -1,5 +1,5 @@
-//! Tests of how an account's XMSS wallet comes in: fresh, restored, or
-//! asked about.
+//! Tests of how an account's XMSS wallet comes in: restored, or asked
+//! about. Nothing comes in fresh unasked.
 
 use super::arrival::{
     decide_xmss_arrival, xmss_account, xmss_arrival, XmssArrival, XmssChain, XmssFacts, XmssSeen,
@@ -18,10 +18,8 @@ const XMSS: SeedKind = SeedKind::Vector {
     scheme: SchemeId::Xmss,
 };
 
-fn facts(made_here: bool, opened_before: bool, own_mark: Option<u32>) -> XmssFacts {
+fn facts(own_mark: Option<u32>) -> XmssFacts {
     XmssFacts {
-        made_here,
-        opened_before,
         own_mark,
         set_up_here: false,
     }
@@ -79,14 +77,8 @@ fn expected(facts: XmssFacts, chain: &XmssChain) -> XmssArrival {
     if there && !facts.set_up_here {
         return XmssArrival::Restored(XmssUse::SetUpElsewhere);
     }
-    // Words made here, added for the first time: no other copy from here.
-    if facts.made_here && !facts.opened_before {
-        return XmssArrival::Fresh;
-    }
-    // Added here before from words made here, with its marks still here.
-    if facts.made_here && facts.own_mark.is_some() {
-        return XmssArrival::Fresh;
-    }
+    // Nothing else comes in without a question: wherever the words were
+    // made, this device cannot see where else they went.
     XmssArrival::Ask(match chain {
         XmssChain::Unread => XmssSeen::Unread,
         XmssChain::Absent => XmssSeen::NoAccount,
@@ -98,26 +90,21 @@ fn expected(facts: XmssFacts, chain: &XmssChain) -> XmssArrival {
 #[test]
 fn every_combination_comes_in_as_the_rule_says() {
     let mut seen = Vec::new();
-    for made_here in [false, true] {
-        for opened_before in [false, true] {
-            for own_mark in MARKS {
-                for set_up_here in [false, true] {
-                    for chain in chains() {
-                        let facts = XmssFacts {
-                            set_up_here,
-                            ..facts(made_here, opened_before, own_mark)
-                        };
-                        let got = decide_xmss_arrival(facts, &chain);
-                        assert_eq!(got, expected(facts, &chain), "{facts:?} {chain:?}");
-                        seen.push(got);
-                    }
-                }
+    for own_mark in MARKS {
+        for set_up_here in [false, true] {
+            for chain in chains() {
+                let facts = XmssFacts {
+                    set_up_here,
+                    ..facts(own_mark)
+                };
+                let got = decide_xmss_arrival(facts, &chain);
+                assert_eq!(got, expected(facts, &chain), "{facts:?} {chain:?}");
+                seen.push(got);
             }
         }
     }
     // Each answer is reached by some combination.
     for answer in [
-        XmssArrival::Fresh,
         XmssArrival::Restored(XmssUse::Moved),
         XmssArrival::Restored(XmssUse::Rotated),
         XmssArrival::Restored(XmssUse::Signed { next_leaf: 9 }),
@@ -132,22 +119,30 @@ fn every_combination_comes_in_as_the_rule_says() {
 }
 
 #[test]
-fn words_made_here_come_in_fresh_the_first_time_unless_the_chain_shows_another_copy() {
-    let made = facts(true, false, None);
-    for chain in [XmssChain::Unread, XmssChain::Absent, XmssChain::Unusable] {
+fn the_device_that_made_the_words_and_set_the_account_up_is_asked_too() {
+    // The words were typed into another device, B. Whether B holds the
+    // wallet and this device set the account up for it, or B answered "No,
+    // only this device" and set nothing up yet: this device cannot tell
+    // either from the chain, nor from having made the words, so it asks
+    // rather than come in fresh beside B.
+    for chain in [holds(true, 0), XmssChain::Unfinished] {
         assert_eq!(
-            decide_xmss_arrival(made, &chain),
-            XmssArrival::Fresh,
+            decide_xmss_arrival(set_up(facts(None)), &chain),
+            XmssArrival::Ask(XmssSeen::SetUpHere),
             "{chain:?}"
         );
     }
-    // Set up from here before the wallet was added: fresh still.
-    assert_eq!(
-        decide_xmss_arrival(set_up(made), &holds(true, 0)),
-        XmssArrival::Fresh
-    );
+    for chain in [XmssChain::Unread, XmssChain::Absent, XmssChain::Unusable] {
+        assert!(
+            matches!(
+                decide_xmss_arrival(facts(None), &chain),
+                XmssArrival::Ask(_)
+            ),
+            "{chain:?}"
+        );
+    }
     // The words were typed in elsewhere and used, or the account set up
-    // there: this device's copy is not the only one.
+    // there: restored, with no question.
     for (chain, used) in [
         (holds(true, 0), XmssUse::SetUpElsewhere),
         (XmssChain::Unfinished, XmssUse::SetUpElsewhere),
@@ -156,7 +151,7 @@ fn words_made_here_come_in_fresh_the_first_time_unless_the_chain_shows_another_c
         (XmssChain::Moved, XmssUse::Moved),
     ] {
         assert_eq!(
-            decide_xmss_arrival(made, &chain),
+            decide_xmss_arrival(facts(None), &chain),
             XmssArrival::Restored(used),
             "{chain:?}"
         );
@@ -165,7 +160,7 @@ fn words_made_here_come_in_fresh_the_first_time_unless_the_chain_shows_another_c
 
 #[test]
 fn words_typed_in_are_restored_without_a_question_once_the_chain_shows_use() {
-    let typed = facts(false, false, None);
+    let typed = facts(None);
     assert_eq!(
         decide_xmss_arrival(typed, &holds(true, 1)),
         XmssArrival::Restored(XmssUse::Signed { next_leaf: 1 })
@@ -180,7 +175,7 @@ fn words_typed_in_are_restored_without_a_question_once_the_chain_shows_use() {
     );
     // Marks do not cover a later key.
     assert_eq!(
-        decide_xmss_arrival(facts(false, true, Some(200)), &holds(false, 0)),
+        decide_xmss_arrival(facts(Some(200)), &holds(false, 0)),
         XmssArrival::Restored(XmssUse::Rotated)
     );
 }
@@ -191,7 +186,7 @@ fn an_account_another_device_set_up_makes_the_wallet_restored_without_a_question
     // account up, which takes no signature: key 0, every leaf left. The
     // person types the words on B. A has not signed yet, so "did a copy
     // ever sign" would be answered No, and both would sign from leaf 0.
-    let typed = facts(false, false, None);
+    let typed = facts(None);
     for chain in [holds(true, 0), XmssChain::Unfinished] {
         assert_eq!(
             decide_xmss_arrival(typed, &chain),
@@ -209,7 +204,7 @@ fn an_account_another_device_set_up_makes_the_wallet_restored_without_a_question
 
 #[test]
 fn no_sign_of_use_on_the_chain_proves_nothing_so_the_person_is_asked() {
-    let typed = facts(false, false, None);
+    let typed = facts(None);
     assert_eq!(
         decide_xmss_arrival(typed, &XmssChain::Absent),
         XmssArrival::Ask(XmssSeen::NoAccount)
@@ -225,30 +220,26 @@ fn no_sign_of_use_on_the_chain_proves_nothing_so_the_person_is_asked() {
     // Typed-in words with marks of their own (a vault moved here with its
     // marks, or typed in again): still asked, since the words were out.
     assert_eq!(
-        decide_xmss_arrival(facts(false, true, Some(5)), &XmssChain::Absent),
+        decide_xmss_arrival(facts(Some(5)), &XmssChain::Absent),
         XmssArrival::Ask(XmssSeen::NoAccount)
     );
 }
 
 #[test]
-fn words_made_here_and_added_again_come_in_fresh_while_their_marks_cover_the_chain() {
+fn marks_that_cover_the_chain_only_spare_a_restore_and_the_person_is_asked() {
     // Fresh copies sign below the leaves kept for recovery, and restored
-    // ones only among them (rotate_tests), so a copy of these words that
-    // came in restored elsewhere cannot share a leaf with this one: the
-    // marks need only cover what fresh signing used.
-    let again = set_up(facts(true, true, Some(5)));
-    for chain in [
-        XmssChain::Unread,
-        XmssChain::Absent,
-        holds(true, 0),
-        holds(true, 5),
-    ] {
-        assert_eq!(
-            decide_xmss_arrival(again, &chain),
-            XmssArrival::Fresh,
-            "{chain:?}"
-        );
-    }
+    // ones only among them (rotate_tests), so marks need only cover what
+    // fresh signing used for the chain to show nothing this device did not
+    // do. That shows no other copy signed, not that none holds the key.
+    let again = set_up(facts(Some(5)));
+    assert_eq!(
+        decide_xmss_arrival(again, &holds(true, 5)),
+        XmssArrival::Ask(XmssSeen::SetUpHere)
+    );
+    assert_eq!(
+        decide_xmss_arrival(again, &XmssChain::Absent),
+        XmssArrival::Ask(XmssSeen::NoAccount)
+    );
     // More used on chain than this device signed: another copy did.
     assert_eq!(
         decide_xmss_arrival(again, &holds(true, 6)),
@@ -256,14 +247,8 @@ fn words_made_here_and_added_again_come_in_fresh_while_their_marks_cover_the_cha
     );
     // The account was not set up from here: another device has the key.
     assert_eq!(
-        decide_xmss_arrival(facts(true, true, Some(5)), &holds(true, 5)),
+        decide_xmss_arrival(facts(Some(5)), &holds(true, 5)),
         XmssArrival::Restored(XmssUse::SetUpElsewhere)
-    );
-    // Added before, its marks gone (a vault copied to a new machine without
-    // them): asked.
-    assert_eq!(
-        decide_xmss_arrival(facts(true, true, None), &XmssChain::Absent),
-        XmssArrival::Ask(XmssSeen::NoAccount)
     );
 }
 
@@ -297,71 +282,40 @@ fn the_vault_and_the_marks_give_the_facts() {
     let first_key = data.xmss_first_key(typed, 0).unwrap();
     let account = xmss_account(&first_key).unwrap();
     let mut marks = LeafMarks::open(MemoryStore::new());
-
-    // Typed in: asked, whether or not the chain was read.
-    assert_eq!(
-        xmss_arrival(
-            &data,
-            &marks,
-            typed,
-            0,
-            &first_key,
-            &XmssChain::Absent,
-            false
-        )
-        .unwrap(),
-        XmssArrival::Ask(XmssSeen::NoAccount)
-    );
-
-    // Made here, never added: fresh, and the chain is not consulted.
-    let mut made = VaultData::default();
-    let here = made.add_seed("Made", &seed, true).unwrap();
-    assert_eq!(
-        xmss_arrival(
-            &made,
-            &marks,
-            here,
-            0,
-            &first_key,
-            &XmssChain::Unread,
-            false
-        )
-        .unwrap(),
-        XmssArrival::Fresh
-    );
-
-    // Added once and removed: the number remembers, and with no marks the
-    // person is asked.
-    let added = made.open_kind(here, 0, XMSS, "Made · XMSS").unwrap();
-    assert_eq!(made.xmss_first_key(here, 0).unwrap(), first_key);
-    made.remove_wallet(added[0]);
-    assert_eq!(
-        xmss_arrival(
-            &made,
-            &marks,
-            here,
-            0,
-            &first_key,
-            &XmssChain::Unread,
-            false
-        )
-        .unwrap(),
-        XmssArrival::Ask(XmssSeen::Unread)
-    );
-    // Marks of the first key, kept past the removal: fresh again, as far as
-    // the chain agrees.
-    marks.raise(&account, &first_key, 2).unwrap();
     let chain = |next_leaf| XmssChain::Holds {
         first: true,
         next_leaf,
     };
+
+    // Typed in, or made here: asked, whether or not the chain was read.
+    let mut made = VaultData::default();
+    let here = made.add_seed("Made", &seed, true).unwrap();
+    for (data, seed) in [(&data, typed), (&made, here)] {
+        assert_eq!(
+            xmss_arrival(data, &marks, seed, &first_key, &XmssChain::Absent, false).unwrap(),
+            XmssArrival::Ask(XmssSeen::NoAccount)
+        );
+        assert_eq!(
+            xmss_arrival(data, &marks, seed, &first_key, &XmssChain::Unread, false).unwrap(),
+            XmssArrival::Ask(XmssSeen::Unread)
+        );
+    }
+
+    // Marks of the first key cover what the chain shows used: asked; past
+    // them, restored.
+    marks.raise(&account, &first_key, 2).unwrap();
     assert_eq!(
-        xmss_arrival(&made, &marks, here, 0, &first_key, &chain(2), true).unwrap(),
-        XmssArrival::Fresh
+        xmss_arrival(&made, &marks, here, &first_key, &chain(2), true).unwrap(),
+        XmssArrival::Ask(XmssSeen::SetUpHere)
     );
     assert_eq!(
-        xmss_arrival(&made, &marks, here, 0, &first_key, &chain(3), true).unwrap(),
+        xmss_arrival(&made, &marks, here, &first_key, &chain(3), true).unwrap(),
         XmssArrival::Restored(XmssUse::Signed { next_leaf: 3 })
+    );
+    // An account another device set up: restored.
+    assert_eq!(
+        xmss_arrival(&made, &marks, here, &first_key, &chain(0), false).unwrap(),
+        XmssArrival::Restored(XmssUse::SetUpElsewhere)
     );
 }
 
@@ -378,10 +332,12 @@ fn the_answer_given_is_what_the_wallet_keeps() {
         let phrase = wallet.vector_phrase().unwrap();
         assert_eq!((phrase.index, phrase.restored), (0, restored));
     }
-    // With no answer the rule stands: typed-in words come in restored.
-    let mut data = VaultData::default();
-    let typed = data.add_seed("Typed", &seed, false).unwrap();
-    let added = data.open_kind(typed, 0, XMSS, "Typed · XMSS").unwrap();
-    let wallet = data.wallets.iter().find(|w| w.id == added[0]).unwrap();
-    assert!(wallet.vector_phrase().unwrap().restored);
+    // With no answer it comes in restored, whoever made the words.
+    for made_here in [false, true] {
+        let mut data = VaultData::default();
+        let id = data.add_seed("Words", &seed, made_here).unwrap();
+        let added = data.open_kind(id, 0, XMSS, "Words · XMSS").unwrap();
+        let wallet = data.wallets.iter().find(|w| w.id == added[0]).unwrap();
+        assert!(wallet.vector_phrase().unwrap().restored);
+    }
 }

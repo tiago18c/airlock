@@ -16,18 +16,17 @@
 //!
 //! What the chain cannot see: a copy that holds the words and has not
 //! signed or set anything up, a signature that never landed, one on another
-//! cluster, and an account closed and created again. So when it shows none
-//! of the above, words typed in, or an XMSS wallet added at that number on
-//! this device before ([`SeedRecord::xmss_comes_restored`]), are asked
-//! about: whether another device or copy holds the wallet, or ever signed
-//! with it.
-//!
-//! [`SeedRecord::xmss_comes_restored`]: crate::wallets::seeds::SeedRecord::xmss_comes_restored
+//! cluster, and an account closed and created again. Nor can this device
+//! see where its words went: words made here may have been typed into
+//! another device, which may hold the wallet, or set the account up for
+//! it, and an account set up here may be another device's wallet. So when
+//! the chain shows none of the above, the person is asked, whatever the
+//! words: whether another device or copy holds the wallet, or ever signed
+//! with it. Nothing comes in fresh unasked.
 
 use super::leaves::LeafMarks;
 use crate::ids::SeedId;
 use crate::wallets::roster::RosterError;
-use crate::wallets::seeds::SeedKind;
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::{address, SchemeId, WalletAccount, PROGRAM_ID};
 use solana_pubkey::Pubkey;
@@ -113,14 +112,12 @@ pub enum XmssSeen {
 /// How an XMSS wallet of an account comes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum XmssArrival {
-    /// From its first leaf: no other copy of the words may have signed, or
-    /// this device's own marks cover every leaf the chain shows used.
-    Fresh,
     /// Restored, with no question: the chain shows the key in use.
     Restored(XmssUse),
     /// Ask the person whether another device or copy holds the wallet, or
     /// ever signed with it, saying what the chain showed. Nothing it showed
-    /// proves no copy does.
+    /// proves no copy does. Only their No makes it fresh, signing from its
+    /// first leaf.
     Ask(XmssSeen),
 }
 
@@ -134,10 +131,6 @@ impl XmssArrival {
 /// The facts of a number that decide how its XMSS wallet comes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct XmssFacts {
-    /// The account's words were made on this device.
-    pub made_here: bool,
-    /// An XMSS wallet was added at this number on this device before.
-    pub opened_before: bool,
     /// This device's mark of the first key: the lowest leaf it has not
     /// signed with, when it signed or took a state. Marks outlive a removed
     /// wallet.
@@ -153,15 +146,11 @@ pub struct XmssFacts {
 /// - The chain first, when it was read. A move, a later key, or a leaf of
 ///   the first key used that this device's own mark does not cover makes it
 ///   restored. So does an account there that this device did not set up.
-/// - Then words made here, added for the first time: fresh. No other copy
-///   has had them from this device.
-/// - Words made here and added before, whose marks are still here: fresh.
-///   The marks keep this device from signing with a leaf it used.
-/// - Anything else: ask.
+/// - Anything else: ask, words made here included. They may have been
+///   typed into another device that holds the wallet, or that this device
+///   set the account up for, and nothing here says so.
 pub fn decide_xmss_arrival(facts: XmssFacts, chain: &XmssChain) -> XmssArrival {
     let XmssFacts {
-        made_here,
-        opened_before,
         own_mark,
         set_up_here,
     } = facts;
@@ -179,9 +168,6 @@ pub fn decide_xmss_arrival(facts: XmssFacts, chain: &XmssChain) -> XmssArrival {
         }
         _ => {}
     }
-    if made_here && (!opened_before || own_mark.is_some()) {
-        return XmssArrival::Fresh;
-    }
     XmssArrival::Ask(match chain {
         XmssChain::Unread => XmssSeen::Unread,
         XmssChain::Unusable => XmssSeen::Unusable,
@@ -191,35 +177,23 @@ pub fn decide_xmss_arrival(facts: XmssFacts, chain: &XmssChain) -> XmssArrival {
     })
 }
 
-/// [`decide_xmss_arrival`] for the XMSS wallet of number `sub` of the
-/// account `seed`, whose first key is `first_key`, from the vault and the
-/// marks of this device.
+/// [`decide_xmss_arrival`] for an XMSS wallet of the account `seed`, whose
+/// first key is `first_key`, from the marks of this device.
 /// `set_up_here` when this device's history has the account set up from
 /// here ([`xmss_account`] is its address).
 pub fn xmss_arrival<M: VaultStore>(
     data: &VaultData,
     marks: &LeafMarks<M>,
     seed: SeedId,
-    sub: u32,
     first_key: &[u8],
     chain: &XmssChain,
     set_up_here: bool,
 ) -> Result<XmssArrival, RosterError> {
-    let record = data
-        .seeds
-        .iter()
-        .find(|record| record.id == seed)
-        .ok_or(RosterError::NoSuchSeed)?;
-    let kind = SeedKind::Vector {
-        scheme: SchemeId::Xmss,
-    };
-    let opened_before = record
-        .sub(sub)
-        .is_some_and(|open| open.opened.contains(&kind));
+    if !data.seeds.iter().any(|record| record.id == seed) {
+        return Err(RosterError::NoSuchSeed);
+    }
     let account = xmss_account(first_key)?;
     let facts = XmssFacts {
-        made_here: record.made_here,
-        opened_before,
         own_mark: marks.next_leaf(&account, first_key),
         set_up_here,
     };

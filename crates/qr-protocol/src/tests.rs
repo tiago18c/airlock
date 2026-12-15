@@ -551,6 +551,52 @@ fn an_account_state_round_trips() {
     assert_eq!(decode_object(&encoded).unwrap(), object);
 }
 
+/// An account state as a device from before move proofs (kind 9) shows it,
+/// written out byte by byte: it still reads, alone, and a proof beside it
+/// reads too.
+#[test]
+fn an_account_state_from_before_move_proofs_still_reads() {
+    let mut old = vec![1, 0]; // one object, as a u16
+    old.push(7);
+    old.extend([3; PUBKEY_BYTES]);
+    old.extend([7; 32]);
+    old.extend([5; 32]);
+    old.extend(200u32.to_le_bytes());
+    old.extend(41u16.to_le_bytes());
+    old.extend([9; 41]);
+    let state = AccountState {
+        account: [3; PUBKEY_BYTES],
+        verifier: [7; 32],
+        nonce: [5; 32],
+        leaf_floor: 200,
+        key: vec![9; 41],
+    };
+    assert_eq!(
+        decode_payload(&old).unwrap(),
+        vec![QrObject::AccountState(state.clone())]
+    );
+    // What a device that sends a proof shows: the same state, unchanged,
+    // and the proof after it.
+    let proof = MoveProof {
+        account: [3; PUBKEY_BYTES],
+        nonce: [5; 32],
+        signature_sha256: [6; 32],
+    };
+    let both = encode_payload(&[
+        QrObject::AccountState(state.clone()),
+        QrObject::MoveProof(proof.clone()),
+    ])
+    .unwrap();
+    assert_eq!(both[..2], [2, 0]);
+    assert_eq!(both[2..old.len()], old[2..]);
+    assert_eq!(both[old.len()], 9);
+    assert_eq!(both.len(), old.len() + 1 + 32 * 3);
+    assert_eq!(
+        decode_payload(&both).unwrap(),
+        vec![QrObject::AccountState(state), QrObject::MoveProof(proof)]
+    );
+}
+
 /// The keys of sub-account 1 of an account: an Ed25519 address and a key of
 /// each post-quantum scheme.
 fn sub_account() -> SeedKeys {
@@ -800,6 +846,11 @@ fn every_kind() -> Vec<QrObject> {
                     key: vec![31; 41],
                 },
             ],
+        }),
+        QrObject::MoveProof(MoveProof {
+            account: [23; 32],
+            nonce: [24; 32],
+            signature_sha256: [32; 32],
         }),
     ]
 }

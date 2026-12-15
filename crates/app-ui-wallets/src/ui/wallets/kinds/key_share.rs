@@ -657,7 +657,8 @@ fn read_objects(objects: Vec<QrObject>) -> Result<ReadKeys, String> {
             | QrObject::Context(_)
             | QrObject::PublicKey { .. }
             | QrObject::KeyRotation(_)
-            | QrObject::AccountState(_) => {
+            | QrObject::AccountState(_)
+            | QrObject::MoveProof(_) => {
                 return Err(
                     "That is not an export of wallet keys. On the other device, use Export public key on a wallet, Export public keys on an account, or Export public keys on Wallets."
                         .into(),
