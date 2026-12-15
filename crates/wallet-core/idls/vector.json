@@ -230,7 +230,7 @@
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Authorize vector",
-          "interpolatedIntent": "Authorize this transaction until slot ${data.validUntil}"
+          "interpolatedIntent": "Authorize this transaction, valid until slot ${data.validUntil}"
         }
       },
       {
@@ -351,10 +351,6 @@
             "value": {
               "kind": "argumentValueNode",
               "name": "accounts"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
             }
           }
         ],
@@ -460,8 +456,8 @@
         ],
         "display": {
           "kind": "instructionDisplayNode",
-          "intent": "Create vector",
-          "interpolatedIntent": "Create vector ${accounts.vector} checked by ${accounts.verifier}, paid by ${accounts.payer}"
+          "intent": "Set up vector",
+          "interpolatedIntent": "Set up vector ${accounts.vector} verified by ${accounts.verifier}"
         }
       },
       {
@@ -510,7 +506,18 @@
             "type": {
               "kind": "numberTypeNode",
               "format": "u64",
-              "endian": "le"
+              "endian": "le",
+              "display": {
+                "kind": "amountNumberDisplayNode",
+                "decimals": {
+                  "kind": "numberValueNode",
+                  "number": 9
+                },
+                "unit": {
+                  "kind": "stringValueNode",
+                  "string": "SOL"
+                }
+              }
             }
           }
         ],
@@ -524,7 +531,7 @@
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Withdraw from vector",
-          "interpolatedIntent": "Withdraw ${data.lamports} lamports from vector ${accounts.vector} to ${accounts.receiver}"
+          "interpolatedIntent": "Withdraw ${data.lamports} from vector ${accounts.vector} to ${accounts.receiver}"
         }
       },
       {
@@ -632,7 +639,7 @@
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Create vector nonce account",
-          "interpolatedIntent": "Make ${accounts.nonceAccount} a nonce account of vector ${accounts.vector}"
+          "interpolatedIntent": "Create nonce account ${accounts.nonceAccount} for vector ${accounts.vector}"
         }
       },
       {
@@ -746,7 +753,7 @@
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
-              "label": "Verifier"
+              "label": "New verifier"
             }
           }
         ],
@@ -786,8 +793,8 @@
         ],
         "display": {
           "kind": "instructionDisplayNode",
-          "intent": "Migrate vector",
-          "interpolatedIntent": "Give vector ${accounts.vector} a new key checked by ${accounts.verifier}, paid by ${accounts.payer}"
+          "intent": "Migrate vector verifier",
+          "interpolatedIntent": "Migrate vector ${accounts.vector} to a new key verified by ${accounts.verifier}"
         }
       }
     ],

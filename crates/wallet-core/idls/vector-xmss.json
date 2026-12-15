@@ -28,7 +28,11 @@
             "isSigner": false,
             "docs": [
               "The message, as an address: no account is there"
-            ]
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
           }
         ],
         "arguments": [
@@ -89,7 +93,12 @@
             "name": "discriminator",
             "offset": 0
           }
-        ]
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Verify XMSS signature",
+          "interpolatedIntent": "Verify XMSS signature by vector ${accounts.vector}"
+        }
       }
     ],
     "errors": [

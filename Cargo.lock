@@ -481,6 +481,7 @@ dependencies = [
  "app-core",
  "base64 0.22.1",
  "bridge-protocol",
+ "bs58",
  "dioxus",
  "gloo-timers 0.2.6",
  "hex",

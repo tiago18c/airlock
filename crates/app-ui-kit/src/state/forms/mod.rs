@@ -79,6 +79,10 @@ pub struct HistoryForm {
 
 #[derive(Clone, Copy)]
 pub struct Forms {
+    /// Inspect lists everything an instruction holds, what its IDL hides
+    /// and its raw data included, not only what the IDL shows. One choice
+    /// for every transaction on screen, kept while the app is open.
+    pub inspect_detailed: Signal<bool>,
     pub wallet: WalletForm,
     pub contact: ContactForm,
     pub build: BuildForm,
@@ -94,6 +98,7 @@ pub struct Forms {
 
 pub fn use_forms() -> Forms {
     Forms {
+        inspect_detailed: use_signal(|| false),
         wallet: WalletForm {
             label: use_signal(String::new),
             secret: use_signal(String::new),

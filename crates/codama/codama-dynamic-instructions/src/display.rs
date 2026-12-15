@@ -32,6 +32,9 @@ pub struct DisplayField {
     /// numbers). A reader may show a long one by its length. Not in the
     /// TypeScript display.
     pub bytes: Option<usize>,
+    /// The bytes themselves, whenever `bytes` is set, so a reader may write
+    /// them another way than `value` does. Not in the TypeScript display.
+    pub raw: Option<Vec<u8>>,
 }
 
 /// Rendered instruction: a short intent, an optional filled sentence, and the
@@ -45,6 +48,25 @@ pub struct InstructionDisplay {
     /// value's `primary` reproduces that sentence.
     pub spans: Option<Vec<IntentSpan>>,
     pub fields: Vec<DisplayField>,
+    /// The arguments and struct fields the IDL leaves out of `fields`
+    /// (`skip`), in its order, for a reader that shows everything. Not in
+    /// the TypeScript display.
+    pub hidden: Vec<DisplayField>,
+    /// The names of the accounts the IDL leaves out of `fields`. Not in the
+    /// TypeScript display.
+    pub hidden_accounts: Vec<String>,
+    /// The remaining accounts of the groups the IDL leaves out of `fields`.
+    /// Not in the TypeScript display.
+    pub hidden_remaining: Vec<Pubkey>,
+}
+
+/// What a display lists: `fields`, and what the IDL hides from them.
+#[derive(Default)]
+struct Lists {
+    fields: Vec<DisplayField>,
+    hidden: Vec<DisplayField>,
+    hidden_accounts: Vec<String>,
+    hidden_remaining: Vec<Pubkey>,
 }
 
 /// One piece of an interpolated sentence.
@@ -153,7 +175,7 @@ pub fn get_instruction_display(
     let consumed = consumed_members(&ctx);
 
     let mut shown_args: HashMap<String, Shown> = HashMap::new();
-    let mut fields = Vec::new();
+    let mut fields = Lists::default();
     push_arguments(
         &instruction.arguments,
         &parsed.data,
@@ -188,7 +210,10 @@ pub fn get_instruction_display(
         intent,
         interpolated_intent,
         spans,
-        fields,
+        fields: fields.fields,
+        hidden: fields.hidden,
+        hidden_accounts: fields.hidden_accounts,
+        hidden_remaining: fields.hidden_remaining,
     })
 }
 
@@ -340,7 +365,7 @@ fn push_arguments(
     ctx: &Ctx<'_>,
     consumed: &HashSet<String>,
     shown: &mut HashMap<String, Shown>,
-    fields: &mut Vec<DisplayField>,
+    fields: &mut Lists,
 ) {
     let Value::Struct(map) = data else {
         return;
@@ -356,13 +381,20 @@ fn push_arguments(
             consumed,
         );
         shown.insert(arg.name.as_str().to_string(), formatted_clone(&formatted));
-        if hide {
-            continue;
-        }
         let label = member_label(
             arg.display.as_ref().and_then(|d| d.label.as_deref()),
             arg.name.as_str(),
         );
+        if hide {
+            let raw = byte_string(value, arg.r#type.as_ref(), ctx);
+            fields.hidden.push(DisplayField {
+                label,
+                value: formatted.text,
+                bytes: raw.as_ref().map(Vec::len),
+                raw,
+            });
+            continue;
+        }
         let flatten = arg
             .display
             .as_ref()
@@ -389,21 +421,23 @@ fn push_arguments(
         if push_pubkey_array(value, arg.r#type.as_ref(), ctx, &label, fields) {
             continue;
         }
-        fields.push(DisplayField {
+        let raw = byte_string(value, arg.r#type.as_ref(), ctx);
+        fields.fields.push(DisplayField {
             label,
             value: formatted.text,
-            bytes: byte_len(value, arg.r#type.as_ref(), ctx),
+            bytes: raw.as_ref().map(Vec::len),
+            raw,
         });
     }
 }
 
-/// How many bytes `value` of type `ty` is, when the type is a byte string:
+/// The bytes of `value` of type `ty`, when the type is a byte string:
 /// `bytes`, or an array of plain `u8`. A string, or an array of wider
 /// numbers, is not one, whatever its text looks like.
-fn byte_len(value: &Value, ty: &TypeNode, ctx: &Ctx<'_>) -> Option<usize> {
+fn byte_string(value: &Value, ty: &TypeNode, ctx: &Ctx<'_>) -> Option<Vec<u8>> {
     match value {
-        Value::Option(Some(inner)) => byte_len(inner, ty, ctx),
-        Value::Bytes(bytes) => Some(bytes.len()),
+        Value::Option(Some(inner)) => byte_string(inner, ty, ctx),
+        Value::Bytes(bytes) => Some(bytes.clone()),
         Value::Array(items) => {
             let TypeNode::Array(array) = display_type(ty, ctx.linkables, &ctx.parsed.path) else {
                 return None;
@@ -413,8 +447,16 @@ fn byte_len(value: &Value, ty: &TypeNode, ctx: &Ctx<'_>) -> Option<usize> {
             else {
                 return None;
             };
-            (number.format == codama_nodes::NumberFormat::U8 && number.display.is_none())
-                .then_some(items.len())
+            if number.format != codama_nodes::NumberFormat::U8 || number.display.is_some() {
+                return None;
+            }
+            items
+                .iter()
+                .map(|item| match item {
+                    Value::Number(NumberValue::Unsigned(byte)) => u8::try_from(*byte).ok(),
+                    _ => None,
+                })
+                .collect()
         }
         _ => None,
     }
@@ -435,7 +477,7 @@ fn push_flat_struct(
     consumed: &HashSet<String>,
     path: &str,
     prefix: &str,
-    fields: &mut Vec<DisplayField>,
+    fields: &mut Lists,
 ) -> bool {
     let TypeNode::Struct(s) = display_type(ty, ctx.linkables, &ctx.parsed.path) else {
         return false;
@@ -454,7 +496,7 @@ fn push_struct_fields(
     consumed: &HashSet<String>,
     path: &str,
     prefix: &str,
-    fields: &mut Vec<DisplayField>,
+    fields: &mut Lists,
 ) {
     for field in &s.fields {
         let Some(value) = map.get(field.name.as_str()) else {
@@ -463,13 +505,6 @@ fn push_struct_fields(
         // Injections name nested fields by their dotted path from the
         // instruction data, so `whenInjected` matches on that path.
         let field_path = format!("{path}.{}", field.name.as_str());
-        if member_hidden(
-            field.display.as_ref().map(|d| (d.label.as_deref(), d.skip)),
-            &field_path,
-            consumed,
-        ) {
-            continue;
-        }
         let label = format!(
             "{prefix}{}",
             member_label(
@@ -477,6 +512,20 @@ fn push_struct_fields(
                 field.name.as_str(),
             )
         );
+        if member_hidden(
+            field.display.as_ref().map(|d| (d.label.as_deref(), d.skip)),
+            &field_path,
+            consumed,
+        ) {
+            let raw = byte_string(value, field.r#type.as_ref(), ctx);
+            fields.hidden.push(DisplayField {
+                label,
+                value: format_value(value, field.r#type.as_ref(), ctx).text,
+                bytes: raw.as_ref().map(Vec::len),
+                raw,
+            });
+            continue;
+        }
         let nested_flatten = field
             .display
             .as_ref()
@@ -501,10 +550,12 @@ fn push_struct_fields(
             continue;
         }
         let formatted = format_value(value, field.r#type.as_ref(), ctx);
-        fields.push(DisplayField {
+        let raw = byte_string(value, field.r#type.as_ref(), ctx);
+        fields.fields.push(DisplayField {
             label,
             value: formatted.text,
-            bytes: byte_len(value, field.r#type.as_ref(), ctx),
+            bytes: raw.as_ref().map(Vec::len),
+            raw,
         });
     }
 }
@@ -514,7 +565,7 @@ fn push_pubkey_array(
     ty: &TypeNode,
     ctx: &Ctx<'_>,
     label: &str,
-    fields: &mut Vec<DisplayField>,
+    fields: &mut Lists,
 ) -> bool {
     let resolved = display_type(ty, ctx.linkables, &ctx.parsed.path);
     let TypeNode::Array(array) = &resolved else {
@@ -534,10 +585,11 @@ fn push_pubkey_array(
         return false;
     }
     for (i, pk) in keys.iter().enumerate() {
-        fields.push(DisplayField {
+        fields.fields.push(DisplayField {
             label: format!("{label} #{}", i + 1),
             value: pk.to_string(),
             bytes: None,
+            raw: None,
         });
     }
     true
@@ -547,7 +599,7 @@ fn push_accounts(
     accounts: &[InstructionAccountNode],
     ctx: &Ctx<'_>,
     consumed: &HashSet<String>,
-    fields: &mut Vec<DisplayField>,
+    fields: &mut Lists,
 ) {
     for account in accounts {
         if member_hidden(
@@ -558,6 +610,9 @@ fn push_accounts(
             account.name.as_str(),
             consumed,
         ) {
+            fields
+                .hidden_accounts
+                .push(account.name.as_str().to_string());
             continue;
         }
         let Some(pk) = find_account(ctx.parsed, account.name.as_str()) else {
@@ -566,13 +621,14 @@ fn push_accounts(
         if left_out(account, pk, ctx) {
             continue;
         }
-        fields.push(DisplayField {
+        fields.fields.push(DisplayField {
             label: member_label(
                 account.display.as_ref().and_then(|d| d.label.as_deref()),
                 account.name.as_str(),
             ),
             value: named_address(pk, ctx.names),
             bytes: None,
+            raw: None,
         });
     }
 }
@@ -581,7 +637,7 @@ fn push_remaining(
     groups: &[InstructionRemainingAccountsNode],
     metas: &[AccountMeta],
     ctx: &Ctx<'_>,
-    fields: &mut Vec<DisplayField>,
+    fields: &mut Lists,
 ) {
     let mut rest: Vec<AccountMeta> = metas.to_vec();
     for (index, group) in groups.iter().enumerate() {
@@ -601,7 +657,13 @@ fn push_remaining(
             rest = kept;
             taken
         };
-        if skip_always(group.display.as_ref().and_then(|d| d.skip)) || taken.is_empty() {
+        if skip_always(group.display.as_ref().and_then(|d| d.skip)) {
+            fields
+                .hidden_remaining
+                .extend(taken.iter().map(|meta| meta.pubkey));
+            continue;
+        }
+        if taken.is_empty() {
             continue;
         }
         let label = member_label(
@@ -609,17 +671,19 @@ fn push_remaining(
             "remaining",
         );
         if taken.len() == 1 {
-            fields.push(DisplayField {
+            fields.fields.push(DisplayField {
                 label,
                 value: named_address(taken[0].pubkey, ctx.names),
                 bytes: None,
+                raw: None,
             });
         } else {
             for (i, meta) in taken.iter().enumerate() {
-                fields.push(DisplayField {
+                fields.fields.push(DisplayField {
                     label: format!("{label} #{}", i + 1),
                     value: named_address(meta.pubkey, ctx.names),
                     bytes: None,
+                    raw: None,
                 });
             }
         }
@@ -1931,6 +1995,74 @@ mod tests {
         assert_eq!(display.interpolated_intent.as_deref(), Some("Tag 3"));
         assert_eq!(join_spans(display.spans.as_ref().unwrap()), "Tag 3");
         assert!(display.fields.is_empty());
+        // What the IDL hides is kept apart, for a reader that lists all.
+        assert_eq!(display.hidden.len(), 1);
+        assert_eq!(display.hidden[0].label, "Tag");
+        assert_eq!(display.hidden[0].value, "3");
+    }
+
+    /// A hidden account is named in `hidden_accounts`, the accounts of a
+    /// hidden remaining group are in `hidden_remaining`, and a byte string
+    /// keeps its bytes whether it is typed `bytes` or an array of `u8`.
+    #[test]
+    fn hidden_accounts_are_named_and_byte_strings_keep_their_bytes() {
+        use codama_nodes::{ArrayTypeNode, BytesTypeNode, FixedCountNode};
+        let account = |name: &str, pubkey| ParsedInstructionAccount {
+            name: name.into(),
+            meta: AccountMeta {
+                pubkey,
+                is_signer: false,
+                is_writable: false,
+            },
+        };
+        let program = ProgramNode::new("prog", pk(1).to_string());
+        let root = RootNode::new(program);
+        let mut quiet = InstructionAccountNode::new("quiet", false, false);
+        quiet.display = Some(InstructionAccountDisplayNode {
+            skip: Some(DisplaySkip::Always),
+            ..Default::default()
+        });
+        let instruction = InstructionNode {
+            name: "go".into(),
+            accounts: vec![InstructionAccountNode::new("loud", true, false), quiet],
+            arguments: vec![
+                InstructionArgumentNode::new("blob", BytesTypeNode::new()),
+                InstructionArgumentNode::new(
+                    "pair",
+                    ArrayTypeNode::new(NumberTypeNode::le(U8), FixedCountNode::new(2)),
+                ),
+                InstructionArgumentNode::new("count", NumberTypeNode::le(U8)),
+            ],
+            ..Default::default()
+        };
+        let parsed = parsed(
+            &root,
+            instruction,
+            Value::struct_from([
+                ("blob".into(), Value::Bytes(vec![1, 2, 3])),
+                ("pair".into(), Value::Array(vec![7u8.into(), 9u8.into()])),
+                ("count".into(), 4u8.into()),
+            ]),
+            vec![account("loud", pk(8)), account("quiet", pk(9))],
+        );
+        let display =
+            get_instruction_display(&root, &parsed, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(display.hidden_accounts, ["quiet"]);
+        assert!(display.hidden_remaining.is_empty());
+        let raw: Vec<_> = display
+            .fields
+            .iter()
+            .map(|field| (field.label.as_str(), field.raw.clone()))
+            .collect();
+        assert_eq!(
+            raw,
+            [
+                ("Blob", Some(vec![1, 2, 3])),
+                ("Pair", Some(vec![7, 9])),
+                ("Count", None),
+                ("Loud", None),
+            ]
+        );
     }
 
     #[test]

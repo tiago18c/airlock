@@ -137,6 +137,10 @@ pub struct IdlField {
     /// many digits, so outside Inspect the field shows its length alone
     /// ([`Self::shown`]); the value stays whole, for Inspect.
     pub bytes: Option<usize>,
+    /// The bytes themselves, when the IDL types the field as a byte string
+    /// (`bytes`, or an array of `u8`), of any length. A screen writes them
+    /// as its reader chooses: base58, base64, hex, numbers or text.
+    pub raw: Option<Vec<u8>>,
 }
 
 /// The longest byte string a field lists whole outside Inspect: 64 bytes,
@@ -165,6 +169,9 @@ pub struct IdlAccountLine {
     pub pubkey: Pubkey,
     pub signer: bool,
     pub writable: bool,
+    /// The IDL leaves this account out of what it lists (`skip`): one a
+    /// sentence already names, or one nobody needs to read.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +185,9 @@ pub struct IdlExplanation {
     pub interpolated_intent: Option<String>,
     pub spans: Option<Vec<IntentSpan>>,
     pub fields: Vec<IdlField>,
+    /// The arguments the IDL leaves out of `fields` (`skip`), such as a
+    /// discriminator. Inspect lists them when asked for everything.
+    pub hidden_fields: Vec<IdlField>,
     pub accounts: Vec<IdlAccountLine>,
     /// Accounts whose bytes an `accountField` injection would read.
     pub accounts_needed: Vec<Pubkey>,

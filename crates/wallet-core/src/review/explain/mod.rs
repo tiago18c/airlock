@@ -395,6 +395,7 @@ fn explain_one(
             pubkey: account.meta.pubkey,
             signer: account.meta.is_signer,
             writable: account.meta.is_writable,
+            hidden: display.hidden_accounts.contains(&account.name),
         });
     }
     for meta in &parsed.remaining_accounts {
@@ -403,6 +404,7 @@ fn explain_one(
             pubkey: meta.pubkey,
             signer: meta.is_signer,
             writable: meta.is_writable,
+            hidden: display.hidden_remaining.contains(&meta.pubkey),
         });
     }
     let allows_more = match parsed.path.last() {
@@ -441,28 +443,8 @@ fn explain_one(
         intent: display.intent,
         interpolated_intent,
         spans,
-        fields: display
-            .fields
-            .into_iter()
-            // A byte string longer than `LONG_BYTES`, as its IDL type says
-            // (`bytes`, or an array of `u8`): whatever the IDL forgot to
-            // hide, a signature or a key thousands of digits long does not
-            // fill the list.
-            .map(
-                |field| match field.bytes.filter(|bytes| *bytes > LONG_BYTES) {
-                    Some(bytes) => IdlField {
-                        bytes: Some(bytes),
-                        value: field.value,
-                        label: field.label,
-                    },
-                    None => IdlField {
-                        value: grouped_field(&field.value),
-                        label: field.label,
-                        bytes: None,
-                    },
-                },
-            )
-            .collect(),
+        fields: display.fields.into_iter().map(idl_field).collect(),
+        hidden_fields: display.hidden.into_iter().map(idl_field).collect(),
         accounts_needed: required_accounts_for_display(client.root(), &parsed),
         accounts,
     };
@@ -470,6 +452,31 @@ fn explain_one(
         say_never_expires(&mut explanation);
     }
     Some(explanation)
+}
+
+/// A field as a screen lists it. A byte string longer than `LONG_BYTES`, as
+/// its IDL type says (`bytes`, or an array of `u8`), is marked: whatever the
+/// IDL forgot to hide, a signature or a key thousands of digits long does
+/// not fill the list. A byte string of any length keeps its bytes.
+fn idl_field(field: codama_dynamic_client::DisplayField) -> IdlField {
+    match field.bytes.filter(|bytes| *bytes > LONG_BYTES) {
+        Some(bytes) => IdlField {
+            bytes: Some(bytes),
+            value: field.value,
+            label: field.label,
+            raw: field.raw,
+        },
+        None => IdlField {
+            // Digits are grouped in a number, never in a byte string.
+            value: match field.raw {
+                Some(_) => field.value,
+                None => grouped_field(&field.value),
+            },
+            label: field.label,
+            bytes: None,
+            raw: field.raw,
+        },
+    }
 }
 
 /// The Vector `Initialize`s of an account in a transaction are steps of
@@ -577,6 +584,10 @@ fn say_never_expires(explanation: &mut IdlExplanation) {
     match before {
         Some(text) if text.trim_end().ends_with("until slot") => {
             let kept = text.trim_end().trim_end_matches("until slot").trim_end();
+            // "…, valid until slot": the "valid" goes with the slot.
+            let kept = kept.strip_suffix("valid").map_or(kept, |kept| {
+                kept.trim_end().trim_end_matches(',').trim_end()
+            });
             *text = format!("{kept}, and the authorization never expires");
         }
         _ => spans.insert(

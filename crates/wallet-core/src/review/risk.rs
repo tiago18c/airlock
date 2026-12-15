@@ -307,6 +307,7 @@ mod tests {
                 interpolated_intent: None,
                 spans: None,
                 fields: Vec::new(),
+                hidden_fields: Vec::new(),
                 accounts: Vec::new(),
                 accounts_needed: Vec::new(),
                 unnamed_accounts: 0,

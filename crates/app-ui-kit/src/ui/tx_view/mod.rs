@@ -1,27 +1,29 @@
 //! A transaction on screen. Summary says what it does in sentences. Inspect
-//! adds everything it is made of: limits, accounts, programs, each field and
-//! the raw bytes. Instructions carried inside other instructions are opened
+//! adds what it is made of: limits, accounts, programs and each field, as
+//! its IDL shows them or, with Detailed, everything, down to the raw bytes. Instructions carried inside other instructions are opened
 //! in both. A change a Squads instruction stores for the multisig lists its
 //! actions in Summary, in the words the Proposals modal uses.
 
 use crate::actions::programs::check_many;
 use crate::state::forms::SimState;
 use crate::state::session::Session;
-use crate::ui::{format_sol, short_checksum, Address, AddressRow, BalanceDeltas};
+use crate::ui::{format_sol, short_checksum, Address, AddressRow, BalanceDeltas, CopyButton};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use std::collections::{HashMap, HashSet};
 use wallet_core::refill::{refill_lamports, PaidFee};
 use wallet_core::{
     display_note, explain_with_note, group_thousands, ContextPinMatch, DecodedTx, ExplainedIx,
-    ExplainedTx, IdlExplanation, IdlOrigin, IdlPinStatus, InnerKind, InnerMessage, IntentBody,
-    IntentSpan, IntentValue, NextKey, ScaleSource, COMPUTE_BUDGET_PROGRAM_ID,
+    ExplainedTx, IdlExplanation, IdlField, IdlOrigin, IdlPinStatus, InnerKind, InnerMessage,
+    IntentBody, IntentSpan, IntentValue, NextKey, ScaleSource, COMPUTE_BUDGET_PROGRAM_ID,
 };
 
+mod bytes;
 mod facts;
 mod instruction;
 mod reading;
 
+pub use bytes::*;
 pub use facts::*;
 pub use instruction::*;
 pub use reading::*;
@@ -141,6 +143,9 @@ pub fn TxView(
         }
         div { class: "sign-status",
             h3 { if inspect || name_by_contents { "Instructions" } else { "Transaction" } }
+            if inspect {
+                InspectDetail {}
+            }
             {children}
         }
         RiskNotice { explained: explained.clone() }
@@ -311,7 +316,16 @@ fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Ele
     let change = (!inspect)
         .then(|| wallet_core::squads::stored_change_actions(&ix.program_id, &ix.data))
         .flatten();
+    // A Vector Passthrough says what it is as any instruction does, by its
+    // IDL's intent, before the wallets it runs as and what it carries.
+    let passthrough_title = match (&ix.idl, ix.inner.as_ref().map(|inner| &inner.kind)) {
+        (Some(idl), Some(InnerKind::Passthrough { .. })) if !inspect => Some(idl.intent.clone()),
+        _ => None,
+    };
     rsx! {
+        if let Some(intent) = passthrough_title {
+            p { class: "ix-title", "{intent}" }
+        }
         if inspect || !envelope {
             if let Some(idl) = ix.idl.clone() {
                 IdlInstruction { idl, data: ix.data.clone(), inspect }
@@ -551,6 +565,7 @@ fn UnknownInstruction(ix: ExplainedIx, inspect: bool) -> Element {
                 }
             }
         }
+        // No IDL names what the data holds, so it is always there to open.
         if inspect {
             DataBytes { hex }
         }
