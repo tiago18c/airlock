@@ -96,11 +96,12 @@ required-git-spec = "rev"
 allow-git = [
     # vector-core, the Vector program's client crate, and its verifier
     # program crates (vector-verifier, vector-ed25519, vector-falcon512,
-    # vector-mldsa44, vector-winternitz, vector-xmss). Our fork of
-    # blueshift-gg/vector, with our program IDs compiled in. They are not on
-    # crates.io: the crate there named vector-core is unrelated. The
-    # libraries the verifiers build on (brine-ed25519, solana-falcon512,
-    # solana-ml-dsa, solana-winternitz, solana-xmss, solana-shake) come from
-    # crates.io.
+    # vector-mldsa44, vector-xmss). Our fork of blueshift-gg/vector, with our
+    # program IDs compiled in. They are not on crates.io: the crate there
+    # named vector-core is unrelated. vector-core also links the fork's
+    # secp256k1, EIP-191 and Winternitz verifier crates, which the app does
+    # not use. The libraries the verifiers build on (brine-ed25519,
+    # solana-falcon512, solana-ml-dsa, solana-winternitz, solana-xmss,
+    # solana-shake) come from crates.io.
     "https://github.com/tiago18c/vector",
 ]

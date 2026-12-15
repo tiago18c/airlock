@@ -5,7 +5,7 @@
 //! Every signer of an advance signs the one message
 //! ([`advance_message`](super::advance_message)), never bare: it signs
 //! `"vector:" || message` ([`signed_message`]), and the schemes that sign a
-//! fixed 32 bytes (Winternitz, XMSS) sign its SHA-256. A message that
+//! fixed 32 bytes (XMSS) sign its SHA-256. A message that
 //! starts with `vector:` is never signed for a site (`tx::site_message`),
 //! and it is shorter than any Solana message, so a key that also pays fees
 //! can never be made to sign a transaction with it.
@@ -23,9 +23,7 @@ use fips204::traits::{SerDes, Signer as MlDsaSigner};
 use rand::RngCore;
 use sha2::{Digest as _, Sha256};
 use solana_pubkey::Pubkey;
-use solana_winternitz::hazmat::OneTime;
-use solana_winternitz::hazmat::SecretKey as WinternitzSecret;
-use solana_xmss::hazmat::SecretKey as XmssSecret;
+use solana_xmss::hazmat::{OneTime, SecretKey as XmssSecret};
 
 /// What a key signs for the advance `message`: `"vector:" || message`, 39
 /// bytes.
@@ -57,7 +55,6 @@ pub enum VectorSigner {
     // boxed and the enum stays the size of the small ones.
     MlDsa44(Box<MlDsaPrivate>),
     Falcon512(Box<FalconSecret>),
-    Winternitz(Box<WinternitzSecret>),
     Xmss(Box<XmssSecret>),
 }
 
@@ -67,7 +64,6 @@ impl VectorSigner {
             Self::Ed25519(_) => SchemeId::Ed25519,
             Self::MlDsa44(_) => SchemeId::MlDsa44,
             Self::Falcon512(_) => SchemeId::Falcon512,
-            Self::Winternitz(_) => SchemeId::Winternitz,
             Self::Xmss(_) => SchemeId::Xmss,
         }
     }
@@ -80,7 +76,6 @@ impl VectorSigner {
             Self::Ed25519(signer) => signer.pubkey().to_bytes().to_vec(),
             Self::MlDsa44(key) => key.get_public_key().into_bytes().to_vec(),
             Self::Falcon512(key) => falcon512::PublicKey::from_secret_key(key).to_bytes(),
-            Self::Winternitz(key) => key.verifying_key().to_bytes().to_vec(),
             Self::Xmss(key) => key.verifying_key().to_bytes().to_vec(),
         }
     }
@@ -113,25 +108,18 @@ impl VectorSigner {
                 signature[0] = 0x39;
                 Ok(signature)
             }
-            Self::Winternitz(_) | Self::Xmss(_) => Err(VectorError::CannotSign {
+            Self::Xmss(_) => Err(VectorError::CannotSign {
                 scheme: self.scheme().label(),
             }),
         }
     }
 
-    /// An XMSS or Winternitz signature at a leaf already reserved for this
-    /// digest. Winternitz has one leaf (0).
+    /// An XMSS signature at a leaf already reserved for this digest.
     pub fn sign_leaf(&self, leaf: u32, digest: &[u8; 32]) -> Result<Vec<u8>, VectorError> {
         let failed = || VectorError::SigningFailed {
             scheme: self.scheme().label(),
         };
         match self {
-            Self::Winternitz(key) => {
-                let signature = key
-                    .sign_at(leaf, &hashed_message(digest), os_fill)
-                    .map_err(|_| failed())?;
-                Ok(signature.to_bytes().to_vec())
-            }
             Self::Xmss(key) => {
                 let signature = key
                     .sign_at(leaf, &hashed_message(digest), os_fill)
@@ -217,12 +205,6 @@ impl VectorSigner {
             scheme: self.scheme().label(),
         };
         match self {
-            Self::Winternitz(key) => {
-                let signature = key
-                    .sign_at_with_salt(leaf, &hashed_message(digest), salt)
-                    .ok_or_else(failed)?;
-                Ok(signature.to_bytes().to_vec())
-            }
             Self::Xmss(key) => {
                 let signature = key
                     .sign_at_with_salt(leaf, &hashed_message(digest), salt)
@@ -238,15 +220,14 @@ impl VectorSigner {
 pub struct VectorKey {
     pub account: Pubkey,
     pub signer: VectorSigner,
-    /// The leaf reserved for a hash-based signature: XMSS's next leaf, or
-    /// Winternitz's only one. Required when signing with either.
+    /// The leaf reserved for an XMSS signature. Required when signing with
+    /// one.
     pub leaf: Option<u32>,
-    /// The salt to sign with: one recorded before signing (Winternitz), or
-    /// from a prior attempt at the same digest (XMSS).
+    /// The salt to sign with: one from a prior attempt at the same digest,
+    /// or one made from a restored key's seed.
     pub salt: Option<[u8; XMSS_SALT_LEN]>,
-    /// The digest `leaf` and `salt` were recorded for. A hash-based key
-    /// signs no other with them: a Winternitz key's one digest, or an XMSS
-    /// leaf, over a second digest gives the key away.
+    /// The digest `leaf` and `salt` were recorded for. An XMSS key signs no
+    /// other with them: one leaf over a second digest gives the key away.
     pub reserved_for: Option<[u8; 32]>,
     /// The key this device made for the account to rotate into, and holds
     /// the secret of, as its holder has it (41 bytes). A `Verify` that
@@ -258,7 +239,7 @@ pub struct VectorKey {
 /// Salts straight from the OS, not a generator seeded from it once: a
 /// process forked or a VM restored from a snapshot would repeat a seeded
 /// one, and a hash-based key signing one leaf under two salts gives it away.
-fn os_fill(buf: &mut [u8]) -> Result<(), solana_winternitz::SigningError> {
+fn os_fill(buf: &mut [u8]) -> Result<(), solana_xmss::SigningError> {
     rand::rngs::OsRng.fill_bytes(buf);
     Ok(())
 }
@@ -299,7 +280,6 @@ pub fn verify(
         SchemeId::Ed25519 => vector_ed25519::verify(identity, &entry),
         SchemeId::Falcon512 => vector_falcon512::verify(identity, &entry),
         SchemeId::MlDsa44 => vector_mldsa44::verify(identity, &entry),
-        SchemeId::Winternitz => vector_winternitz::verify(identity, &entry),
         SchemeId::Xmss => vector_xmss::verify(identity, &entry),
     };
     checked.map_err(|error| refusal(scheme, error))
@@ -311,7 +291,6 @@ fn refusal(scheme: SchemeId, error: solana_program_error::ProgramError) -> Vecto
     let label = scheme.label();
     // The verifiers' own codes.
     let own = |code: u32| match scheme {
-        SchemeId::Winternitz => (code == 0).then_some(VectorError::NextKeyIsCurrent),
         SchemeId::Xmss => match code {
             0 => Some(VectorError::LeafUsed),
             1 => Some(VectorError::TreeExhausted),

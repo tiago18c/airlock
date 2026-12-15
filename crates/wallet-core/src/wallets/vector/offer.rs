@@ -8,33 +8,22 @@ use super::SchemeId;
 
 /// Whether a wallet of `scheme` may be added at all, with its key here or
 /// elsewhere. Every scheme is.
-///
-/// A Winternitz key signs once, and a transaction is all or nothing. When
-/// what it authorized fails on chain (a swap past its slippage, an account
-/// that moved), the account still holds the key, and it refuses to sign
-/// anything else with it (D6).
 pub fn scheme_offered(scheme: SchemeId) -> bool {
     match scheme {
-        SchemeId::Ed25519
-        | SchemeId::MlDsa44
-        | SchemeId::Falcon512
-        | SchemeId::Winternitz
-        | SchemeId::Xmss => true,
+        SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => true,
     }
 }
 
 /// Whether this build may keep a key of `scheme` and sign with it.
 ///
-/// A key that signs once, or once per leaf, has to remember what it signed.
+/// A key that signs once per leaf has to remember what it signed.
 /// A browser can clear its storage or sync an older copy back, so the web
 /// build keeps no such key. Falcon-512 is desktop and airgap only (D3): the
 /// crate is unaudited and uses floating point. A scheme that is not
 /// [`scheme_offered`] signs nowhere.
 pub fn signs_here(scheme: SchemeId) -> bool {
     match scheme {
-        SchemeId::Falcon512 | SchemeId::Winternitz | SchemeId::Xmss => {
-            !cfg!(target_arch = "wasm32")
-        }
+        SchemeId::Falcon512 | SchemeId::Xmss => !cfg!(target_arch = "wasm32"),
         SchemeId::Ed25519 | SchemeId::MlDsa44 => true,
     }
 }

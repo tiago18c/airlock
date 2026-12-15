@@ -93,8 +93,8 @@ pub struct AuthoritySlot {
     /// as start and length. `None` for an `Execute`'s authority.
     pub place: Option<(usize, usize)>,
     /// A Vector account's: bytes of what its `Verify` names for it to hold
-    /// next, which sits in the data just before its signature. Winternitz
-    /// (41) and XMSS (45) have one; zero for every other scheme.
+    /// next, which sits in the data just before its signature. XMSS (45)
+    /// has one; zero for every other scheme.
     pub next_key_len: usize,
     /// Something is in the signature's place.
     pub signed: bool,

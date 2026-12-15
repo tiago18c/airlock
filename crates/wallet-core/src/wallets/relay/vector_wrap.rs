@@ -48,7 +48,7 @@ pub const PASSTHROUGH_CU: u32 = 5_000;
 /// Compute units a close asks for besides its signature's and its
 /// `Passthrough`'s: what the program's `Close` takes to empty the account
 /// into the receiver. A whole close was measured on the deployed programs
-/// at 7.0K CU for Ed25519, 38.4K for Winternitz, 40.0K for XMSS, 177K for
+/// at 7.0K CU for Ed25519, 40.0K for XMSS, 177K for
 /// Falcon-512 and 262K for ML-DSA-44, each under what this limit asks.
 pub const CLOSE_CU: u32 = 5_000;
 
@@ -65,10 +65,9 @@ pub struct VectorWrap {
     /// The account's nonce, as the chain holds it now. The message every
     /// account signs takes in each one's.
     pub nonce: [u8; 32],
-    /// What its `Verify` names for the account to hold next, which a
-    /// Winternitz or XMSS account needs and no other scheme takes. For
-    /// Winternitz it is a new key every time. For XMSS it is a key and the
-    /// lowest leaf that may sign after: [`xmss_keep`] of the key the account
+    /// What its `Verify` names for the account to hold next, which an XMSS
+    /// account needs and no other scheme takes: a key and the lowest leaf
+    /// that may sign after: [`xmss_keep`] of the key the account
     /// holds now, which fixes the leaf it signs with, or [`xmss_rotate`] of a
     /// new one when few leaves are left.
     pub next_key: Option<Vec<u8>>,
@@ -124,7 +123,7 @@ pub fn xmss_rotate(next: &[u8]) -> Result<Vec<u8>, VectorError> {
 ///
 /// `slot` is the cluster's slot now. The `Advance` stays valid for
 /// [`AUTHORIZATION_SLOTS`](crate::wallets::vector::AUTHORIZATION_SLOTS)
-/// after it, or never expires when a Winternitz or XMSS account signs
+/// after it, or never expires when an XMSS account signs
 /// ([`valid_until`]).
 pub fn wrap_for_vector(
     tx: &DecodedTx,
@@ -253,7 +252,7 @@ pub fn wrap_for_vector(
 /// Everything else is as [`wrap_for_vector`] does it: paid by
 /// `relay_payer`, which may be neither the account nor its address; on
 /// `blockhash`; the `Verify` names the message at `wrap.nonce`, with
-/// `wrap.next_key` (a Winternitz account's new key, an XMSS account's key
+/// `wrap.next_key` (an XMSS account's key
 /// at the leaf after the one it signs with); valid as [`valid_until`] of
 /// `slot` says; and a compute limit of [`CLOSE_CU`], plus the signature's
 /// and the `Passthrough`'s.

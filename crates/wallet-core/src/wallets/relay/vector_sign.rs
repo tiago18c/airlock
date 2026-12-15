@@ -6,8 +6,7 @@
 //! the `Verify`s name. Three rules decide what a key here signs, beyond
 //! whether its `Verify` is still empty:
 //!
-//! - A hash-based key signs last. Each signature spends a leaf, or the whole
-//!   Winternitz key, so it waits until every other account of the advance
+//! - A hash-based key signs last. Each signature spends a leaf, so it waits until every other account of the advance
 //!   has signed, or signs in the same press.
 //! - A hash-based key signs only as the key the account holds now. After a
 //!   rotation lands, the next key has to be installed first.
@@ -103,8 +102,8 @@ pub struct ToSign {
     /// The message every signer of the transaction signs.
     pub digest: [u8; 32],
     /// What its `Verify` names for the account to hold next: empty for a
-    /// scheme that keeps its key, the next key for Winternitz, and for XMSS
-    /// a key with the lowest leaf that may sign after (45 bytes).
+    /// scheme that keeps its key, and for XMSS a key with the lowest leaf
+    /// that may sign after (45 bytes).
     pub next_key: Vec<u8>,
 }
 
@@ -160,19 +159,11 @@ pub fn xmss_leaf_named(key: &[u8], next: &[u8]) -> Option<u32> {
 ///
 /// An XMSS `Verify` names the key that signs now, with the leaf after the
 /// one it signs with, to keep it, or the next key this device made at leaf
-/// 0. A Winternitz key signs once, and is never named to keep.
+/// 0.
 pub fn refuse_handover(next: &[u8], key: &VectorKey, ctx: &AuthContext) -> Result<(), VectorError> {
     let scheme = key.signer.scheme();
     let current = key.signer.key();
     match scheme {
-        SchemeId::Winternitz => {
-            if next == current {
-                return Err(VectorError::KeyReused(key.account));
-            }
-            if key.next_key.as_deref() != Some(next) {
-                return Err(VectorError::RotatesElsewhere(key.account));
-            }
-        }
         SchemeId::Xmss => {
             let (named, leaf) = split_xmss(next).ok_or(VectorError::BadNextKey {
                 scheme: scheme.label(),
@@ -229,7 +220,7 @@ pub fn sign_vector_authorizations_in(
         let next = next_key_of(&tx, slot);
         refuse_handover(next, key, ctx)?;
         let signature = match key.signer.scheme() {
-            SchemeId::Xmss | SchemeId::Winternitz => {
+            SchemeId::Xmss => {
                 // What was recorded before signing is what signs, or nothing:
                 // the transaction may have changed since.
                 if key.reserved_for.is_some_and(|reserved| reserved != message) {

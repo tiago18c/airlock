@@ -251,7 +251,7 @@ pub struct RunsAs {
     pub next_key: Option<NextKey>,
 }
 
-/// The key a Winternitz or XMSS account signs with after the transaction, as
+/// The key an XMSS account signs with after the transaction, as
 /// its `Verify` names it. An XMSS account that keeps its key, at its next
 /// leaf, has none.
 #[derive(Clone, Debug, PartialEq, Eq)]

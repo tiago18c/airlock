@@ -21,7 +21,7 @@ fn creatable_key(scheme: SchemeId) -> Vec<u8> {
     match scheme {
         SchemeId::Ed25519 => ED25519_BASE.to_vec(),
         SchemeId::Falcon512 => new_falcon512_authority().0,
-        SchemeId::MlDsa44 | SchemeId::Winternitz | SchemeId::Xmss => key_of(scheme),
+        SchemeId::MlDsa44 | SchemeId::Xmss => key_of(scheme),
     }
 }
 
@@ -181,22 +181,22 @@ fn an_ml_dsa_account_is_created_through_a_scratch_account_that_signs() {
 #[test]
 fn an_advance_is_a_verify_per_account_then_the_advance() {
     let ed = ED25519_BASE;
-    let wots = key_of(SchemeId::Winternitz);
-    let next = [4u8; 41];
-    let wots_signature = vec![9; SchemeId::Winternitz.signature_len()];
+    let xmss = key_of(SchemeId::Xmss);
+    let next = xmss_next_key(&[4u8; 41], 0).unwrap();
+    let xmss_signature = vec![9; SchemeId::Xmss.signature_len()];
     let message = [0x33; 32];
     let built = advance(
         &message,
         1_234,
         &[
             entry(SchemeId::Ed25519, &ed, &[], &[8; 64]),
-            entry(SchemeId::Winternitz, &wots, &next, &wots_signature),
+            entry(SchemeId::Xmss, &xmss, &next, &xmss_signature),
         ],
     )
     .unwrap();
     let ed_account = address(&PROGRAM_ID, SchemeId::Ed25519, &ed).unwrap();
-    let wots_account = address(&PROGRAM_ID, SchemeId::Winternitz, &wots).unwrap();
-    let [ed_verify, wots_verify, advance_ix] = built.as_slice() else {
+    let xmss_account = address(&PROGRAM_ID, SchemeId::Xmss, &xmss).unwrap();
+    let [ed_verify, xmss_verify, advance_ix] = built.as_slice() else {
         panic!("two Verifys and the Advance");
     };
     assert_eq!(ed_verify.program_id, SchemeId::Ed25519.verifier());
@@ -209,12 +209,12 @@ fn an_advance_is_a_verify_per_account_then_the_advance() {
     );
     assert_eq!(ed_verify.data, verify_data(&[], &[8; 64]));
     assert_eq!(ed_verify.data.len(), SchemeId::Ed25519.verify_len());
-    assert_eq!(wots_verify.program_id, SchemeId::Winternitz.verifier());
+    assert_eq!(xmss_verify.program_id, SchemeId::Xmss.verifier());
     let mut expected = vec![VERIFY_NEXT_KEY];
-    expected.extend(next);
-    expected.extend(&wots_signature);
-    assert_eq!(wots_verify.data, expected);
-    assert_eq!(wots_verify.data.len(), SchemeId::Winternitz.verify_len());
+    expected.extend(&next);
+    expected.extend(&xmss_signature);
+    assert_eq!(xmss_verify.data, expected);
+    assert_eq!(xmss_verify.data.len(), SchemeId::Xmss.verify_len());
 
     assert_eq!(advance_ix.program_id, PROGRAM_ID);
     let mut data = vec![ADVANCE_DISCRIMINATOR];
@@ -225,7 +225,7 @@ fn an_advance_is_a_verify_per_account_then_the_advance() {
         advance_ix.accounts,
         vec![
             AccountMeta::new(ed_account, false),
-            AccountMeta::new(wots_account, false),
+            AccountMeta::new(xmss_account, false),
             AccountMeta::new_readonly(solana_sdk_ids::sysvar::instructions::ID, false),
         ]
     );
@@ -235,8 +235,8 @@ fn an_advance_is_a_verify_per_account_then_the_advance() {
     assert_eq!(read.named_message, message);
     assert_eq!(read.signers[1].next_key.as_deref(), Some(next.as_slice()));
     assert_eq!(
-        wots_verify.data[read.signers[1].signature_at.clone()],
-        wots_signature
+        xmss_verify.data[read.signers[1].signature_at.clone()],
+        xmss_signature
     );
     assert_eq!(read.signers[0].signature_at, 1..65);
 
@@ -263,22 +263,6 @@ fn an_advance_lists_each_account_once_and_fits_one_instruction() {
     );
     let account = address(&PROGRAM_ID, SchemeId::Ed25519, &key).unwrap();
     assert_eq!(twice.unwrap_err(), VectorError::SignerTwice(account));
-
-    // The same bytes under two verifiers are two accounts.
-    let wots_signature = vec![0; SchemeId::Winternitz.signature_len()];
-    let xmss_signature = vec![0; SchemeId::Xmss.signature_len()];
-    let xmss_next = xmss_next_key(&[7; 41], 1).unwrap();
-    let both = advance(
-        &PENDING_MESSAGE,
-        u64::MAX,
-        &[
-            entry(SchemeId::Winternitz, &[7; 41], &[4; 41], &wots_signature),
-            entry(SchemeId::Xmss, &[7; 41], &xmss_next, &xmss_signature),
-        ],
-    )
-    .unwrap();
-    assert_eq!(both.len(), 3);
-    assert_ne!(both[0].accounts[0], both[1].accounts[0]);
 
     let keys: Vec<[u8; 32]> = (0..=254u8).map(|i| [i; 32]).collect();
     let signers: Vec<_> = keys
@@ -331,19 +315,6 @@ fn a_verify_names_a_next_identity_only_for_a_key_that_moves_on() {
         .unwrap_err(),
         VectorError::NeedsNextKey { scheme: "XMSS" }
     );
-    let wots = key_of(SchemeId::Winternitz);
-    let wots_signature = vec![9; SchemeId::Winternitz.signature_len()];
-    assert_eq!(
-        advance(
-            &PENDING_MESSAGE,
-            u64::MAX,
-            &[entry(SchemeId::Winternitz, &wots, &[], &wots_signature)]
-        )
-        .unwrap_err(),
-        VectorError::NeedsNextKey {
-            scheme: "Winternitz"
-        }
-    );
 }
 
 #[test]
@@ -391,12 +362,7 @@ fn a_passthrough_holds_what_the_program_can_call() {
 
 #[test]
 fn a_passthrough_built_here_reads_back_into_what_it_was_built_from() {
-    for scheme in [
-        SchemeId::Ed25519,
-        SchemeId::MlDsa44,
-        SchemeId::Xmss,
-        SchemeId::Winternitz,
-    ] {
+    for scheme in [SchemeId::Ed25519, SchemeId::MlDsa44, SchemeId::Xmss] {
         let key = key_of(scheme);
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
         let wallet = system_pda(&account);
@@ -439,17 +405,18 @@ fn a_passthrough_built_here_reads_back_into_what_it_was_built_from() {
 #[test]
 fn a_passthrough_of_several_signers_reads_who_signs_as_what() {
     let ed = key_of(SchemeId::Ed25519);
-    let wots = key_of(SchemeId::Winternitz);
+    let xmss = key_of(SchemeId::Xmss);
     let ed_verifier = SchemeId::Ed25519.verifier();
-    let wots_verifier = SchemeId::Winternitz.verifier();
+    let xmss_verifier = SchemeId::Xmss.verifier();
     let ed_account = address(&PROGRAM_ID, SchemeId::Ed25519, &ed).unwrap();
-    let wots_account = address(&PROGRAM_ID, SchemeId::Winternitz, &wots).unwrap();
-    let system = system_pda(&wots_account);
+    let xmss_account = address(&PROGRAM_ID, SchemeId::Xmss, &xmss).unwrap();
+    let system = system_pda(&xmss_account);
+    let xmss_identity = identity(SchemeId::Xmss, &xmss).unwrap();
     let inner = vec![transfer(system, pk(2)), transfer(ed_account, pk(3))];
     let built = vector_core::create_passthrough_instruction(
         &[
             vector_core::PassthroughSigner::vector(&ed_verifier, &ed),
-            vector_core::PassthroughSigner::system(&wots_verifier, &wots),
+            vector_core::PassthroughSigner::system(&xmss_verifier, &xmss_identity),
         ],
         &inner,
     );
@@ -463,7 +430,7 @@ fn a_passthrough_of_several_signers_reads_who_signs_as_what() {
                 system: false
             },
             PassthroughSigner {
-                account: wots_account,
+                account: xmss_account,
                 system: true
             },
         ]

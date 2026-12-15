@@ -966,10 +966,6 @@ fn vector_wrap<'a>(
         .max(vector.leaf_floor.unwrap_or(0))
         .max(own_floor);
     let rotates = match vector.scheme {
-        SchemeId::Winternitz => Some(format!(
-            "{} spends its key on every signature. Prepare the next public key before rebuilding.",
-            vector.label
-        )),
         SchemeId::Xmss if must_rotate(leaf_floor) => Some(format!(
             "{} has few XMSS leaves left, so only a move to a new key can be sent. Use Rotate key on its row, on the device that holds its key, and send that first.",
             vector.label
@@ -1000,11 +996,7 @@ fn vector_wrap<'a>(
                     vector.label
                 )));
             }
-            Some(if vector.scheme == SchemeId::Xmss {
-                xmss_rotate(&next).map_err(wrong_next)?
-            } else {
-                next
-            })
+            Some(xmss_rotate(&next).map_err(wrong_next)?)
         }
     };
     let known = VectorContext {

@@ -28,7 +28,7 @@ use crate::wallets::vector::SchemeId;
 pub fn key_kinds(scheme: SchemeId) -> Vec<SeedKind> {
     match scheme {
         SchemeId::Ed25519 => vec![SeedKind::Key, SeedKind::Signer, SeedKind::Vector { scheme }],
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
             vec![SeedKind::Vector { scheme }]
         }
     }

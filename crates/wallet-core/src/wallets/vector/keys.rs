@@ -5,7 +5,7 @@
 //!
 //! Seeds made here come from the OS (`OsRng`) on each call.
 //!
-//! An XMSS or Winternitz key is rebuilt from its seed through a ChaCha20
+//! An XMSS key is rebuilt from its seed through a ChaCha20
 //! stream (Construction 3 Gen via `hazmat`). Changing that stream changes
 //! every key: the known-answer test in `sign_tests` pins it.
 
@@ -19,7 +19,6 @@ use fips204::ml_dsa_44;
 use fips204::traits::SerDes;
 use rand::RngCore;
 use solana_pubkey::Pubkey;
-use solana_winternitz::hazmat::SecretKey as WinternitzSecret;
 use solana_xmss::hazmat::SecretKey as XmssSecret;
 use std::str::FromStr;
 
@@ -39,15 +38,6 @@ pub fn new_falcon512_authority() -> (Vec<u8>, Vec<u8>) {
     (public.to_bytes(), secret.to_bytes())
 }
 
-/// A new Winternitz key for a Held Vector authority: public key, then the
-/// 32-byte seed the ChaCha20 stream expands into the hazmat secret.
-pub fn new_winternitz_authority() -> (Vec<u8>, Vec<u8>) {
-    let mut seed = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut seed);
-    let key = winternitz_from_seed(&seed).expect("OS RNG for Winternitz seed stream");
-    (key.verifying_key().to_bytes().to_vec(), seed.to_vec())
-}
-
 /// A new XMSS key for a Held Vector authority: public key (root ‖ P), then
 /// the 32-byte seed the ChaCha20 stream expands into the hazmat secret.
 pub fn new_xmss_authority() -> (Vec<u8>, Vec<u8>) {
@@ -55,13 +45,6 @@ pub fn new_xmss_authority() -> (Vec<u8>, Vec<u8>) {
     rand::rngs::OsRng.fill_bytes(&mut seed);
     let key = xmss_from_seed(&seed).expect("OS RNG for XMSS seed stream");
     (key.verifying_key().to_bytes().to_vec(), seed.to_vec())
-}
-
-/// Rebuild the Winternitz hazmat key from the vault's 32-byte seed.
-pub fn winternitz_from_seed(seed: &[u8; 32]) -> Result<WinternitzSecret, VectorError> {
-    WinternitzSecret::generate(hash_seed_fill(seed)).map_err(|_| VectorError::SigningFailed {
-        scheme: SchemeId::Winternitz.label(),
-    })
 }
 
 /// Rebuild the XMSS hazmat key from the vault's 32-byte seed.
@@ -75,7 +58,7 @@ pub fn xmss_from_seed(seed: &[u8; 32]) -> Result<XmssSecret, VectorError> {
 /// the same way every time, so a known seed yields a known public key.
 fn hash_seed_fill(
     seed: &[u8; 32],
-) -> impl FnMut(&mut [u8]) -> Result<(), solana_winternitz::SigningError> + '_ {
+) -> impl FnMut(&mut [u8]) -> Result<(), solana_xmss::SigningError> + '_ {
     let mut cipher = ChaCha20::new(seed.into(), &[0u8; 12].into());
     move |buf| {
         buf.fill(0);
@@ -89,7 +72,6 @@ fn hash_seed_fill(
 /// its key.
 pub fn new_rotating_key(scheme: SchemeId) -> Option<(Vec<u8>, Vec<u8>)> {
     match scheme {
-        SchemeId::Winternitz => Some(new_winternitz_authority()),
         SchemeId::Xmss => Some(new_xmss_authority()),
         SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
     }
@@ -105,7 +87,6 @@ pub fn new_held_key(scheme: SchemeId) -> (Vec<u8>, Vec<u8>) {
         }
         SchemeId::MlDsa44 => new_mldsa44_authority(),
         SchemeId::Falcon512 => new_falcon512_authority(),
-        SchemeId::Winternitz => new_winternitz_authority(),
         SchemeId::Xmss => new_xmss_authority(),
     }
 }
@@ -125,7 +106,7 @@ pub fn parse_public_key(scheme: SchemeId, text: &str) -> Result<Vec<u8>, VectorE
             .map_err(|_| bad())?
             .to_bytes()
             .to_vec(),
-        SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Winternitz | SchemeId::Xmss => {
+        SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => {
             let hex = text
                 .strip_prefix("0x")
                 .or_else(|| text.strip_prefix("0X"))

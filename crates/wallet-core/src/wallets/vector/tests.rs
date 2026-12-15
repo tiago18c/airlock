@@ -42,7 +42,6 @@ fn every_scheme_has_the_sizes_its_verifier_gives_it() {
         (SchemeId::Ed25519, 32, 32, 64, 65, 144),
         (SchemeId::Falcon512, 897, 1024, 666, 667, 1136),
         (SchemeId::MlDsa44, 1312, 20_544, 2420, 2421, 20_656),
-        (SchemeId::Winternitz, 41, 41, 849, 891, 153),
         (SchemeId::Xmss, 41, 45, 1037, 1083, 157),
     ];
     assert_eq!(reference.len(), SchemeId::ALL.len());
@@ -83,10 +82,6 @@ fn an_address_is_this_builds_under_our_program_and_verifiers() {
             "8bxknj1c2bvC8Lxc743jx4RDNvr5WhKYEnYcU3hcvRv3",
         ),
         (
-            SchemeId::Winternitz,
-            "9bwjVeZUXQbEF42ywb7hg9jwmpSy6D18G6S7HGwJQjrD",
-        ),
-        (
             SchemeId::Xmss,
             "BSADqmnzzk7QNHMGMYcKAfxeYHrykvXghA13Fi9xHYBB",
         ),
@@ -105,14 +100,18 @@ fn an_address_is_this_builds_under_our_program_and_verifiers() {
 #[test]
 fn an_address_belongs_to_one_key_one_verifier_and_one_program() {
     let key = [7u8; 41];
-    let here = address(&PROGRAM_ID, SchemeId::Winternitz, &key).unwrap();
+    let here = address(&PROGRAM_ID, SchemeId::Xmss, &key).unwrap();
     assert_ne!(
         here,
-        address(&PROGRAM_ID, SchemeId::Winternitz, &[8; 41]).unwrap()
+        address(&PROGRAM_ID, SchemeId::Xmss, &[8; 41]).unwrap()
     );
-    // The same bytes under another verifier.
-    assert_ne!(here, address(&PROGRAM_ID, SchemeId::Xmss, &key).unwrap());
-    assert_ne!(here, address(&pk(1), SchemeId::Winternitz, &key).unwrap());
+    // The same identity under another verifier.
+    let identity = xmss_next_key(&key, 0).unwrap();
+    assert_ne!(
+        seed(SchemeId::Xmss, &identity),
+        seed(SchemeId::Ed25519, &identity)
+    );
+    assert_ne!(here, address(&pk(1), SchemeId::Xmss, &key).unwrap());
     // A key of the wrong length is refused, not hashed into some address.
     assert_eq!(
         address(&PROGRAM_ID, SchemeId::Ed25519, &key),
@@ -154,7 +153,7 @@ fn an_account_is_read_for_its_nonce_its_key_and_its_next_leaf() {
         assert!(read.holds(&key), "{scheme:?}");
         match scheme {
             SchemeId::Falcon512 | SchemeId::MlDsa44 => assert_eq!(read.current_key(), None),
-            SchemeId::Ed25519 | SchemeId::Winternitz | SchemeId::Xmss => {
+            SchemeId::Ed25519 | SchemeId::Xmss => {
                 assert_eq!(read.current_key(), Some(key.as_slice()), "{scheme:?}")
             }
         }
@@ -203,20 +202,19 @@ fn an_account_that_is_not_a_complete_vector_account_is_refused_with_the_reason()
     unfinished.data[64..96].fill(0);
     unfinished.data.truncate(10_240);
     assert_eq!(parse(&unfinished), VectorError::Unfinished);
-    // A verifier this build does not know: the fork's secp256k1.
+    // A verifier this build does not know: the fork's Winternitz, which
+    // the app dropped.
+    let winternitz = Pubkey::from_str_const("4eXpvxRmPvGYrnMaLTvtr5jX4YNNTeqgMGqjwtBqwZvc");
     let mut unknown = good.clone();
-    unknown.data[64..96].copy_from_slice(vector_core::SECP256K1.as_ref());
+    unknown.data[64..96].copy_from_slice(winternitz.as_ref());
+    assert_eq!(parse(&unknown), VectorError::UnknownVerifier(winternitz));
+    let mut xmss = good.clone();
+    xmss.data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
     assert_eq!(
-        parse(&unknown),
-        VectorError::UnknownVerifier(vector_core::SECP256K1)
-    );
-    let mut winternitz = good.clone();
-    winternitz.data[64..96].copy_from_slice(SchemeId::Winternitz.verifier().as_ref());
-    assert_eq!(
-        parse(&winternitz),
+        parse(&xmss),
         VectorError::Incomplete {
-            scheme: "Winternitz",
-            expected: SchemeId::Winternitz.account_len(),
+            scheme: "XMSS",
+            expected: SchemeId::Xmss.account_len(),
             found: good.data.len()
         }
     );
@@ -298,12 +296,7 @@ fn a_passthrough_reads_the_same_whatever_the_scheme_of_its_account() {
         accounts: vec![meta(pk(2), false, true)],
         data: vec![5],
     }];
-    for scheme in [
-        SchemeId::Ed25519,
-        SchemeId::MlDsa44,
-        SchemeId::Winternitz,
-        SchemeId::Xmss,
-    ] {
+    for scheme in [SchemeId::Ed25519, SchemeId::MlDsa44, SchemeId::Xmss] {
         let key = vec![7; scheme.key_len()];
         let built = passthrough(scheme, &key, &runs).unwrap();
         // It signs as the account's system PDA: flag 1.
@@ -381,14 +374,6 @@ fn every_key_this_app_makes_signs_what_its_verifier_checks() {
                 assert_eq!(signer.key(), key);
                 (signer.sign(&message).unwrap(), vec![])
             }
-            SchemeId::Winternitz => {
-                let seed: [u8; 32] = secret.try_into().unwrap();
-                let signer =
-                    VectorSigner::Winternitz(Box::new(winternitz_from_seed(&seed).unwrap()));
-                assert_eq!(signer.key(), key);
-                let (next, _) = new_winternitz_authority();
-                (signer.sign_leaf(0, &message).unwrap(), next)
-            }
             SchemeId::Xmss => {
                 let seed: [u8; 32] = secret.try_into().unwrap();
                 let signer = VectorSigner::Xmss(Box::new(xmss_from_seed(&seed).unwrap()));
@@ -421,9 +406,7 @@ fn every_key_this_app_makes_signs_what_its_verifier_checks() {
 fn only_the_hash_based_schemes_and_falcon_depend_on_the_build() {
     for scheme in SchemeId::ALL {
         let expected = match scheme {
-            SchemeId::Falcon512 | SchemeId::Winternitz | SchemeId::Xmss => {
-                !cfg!(target_arch = "wasm32")
-            }
+            SchemeId::Falcon512 | SchemeId::Xmss => !cfg!(target_arch = "wasm32"),
             SchemeId::Ed25519 | SchemeId::MlDsa44 => true,
         };
         assert_eq!(signs_here(scheme), expected, "{}", scheme.label());

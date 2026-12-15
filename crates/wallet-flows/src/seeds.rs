@@ -220,10 +220,7 @@ mod tests {
             assert_eq!(status.lamports, 100 + n as u64, "{scheme:?}");
             let leaves_left = match scheme {
                 SchemeId::Xmss => Some(XMSS_LEAVES - 10),
-                SchemeId::Ed25519
-                | SchemeId::Falcon512
-                | SchemeId::MlDsa44
-                | SchemeId::Winternitz => None,
+                SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
             };
             assert_eq!(
                 status.vector,

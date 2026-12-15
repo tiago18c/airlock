@@ -43,7 +43,7 @@
 //! the key is this library's. The draft itself lists no Falcon public keys,
 //! since they depend on the implementation.
 //!
-//! A Vector account verifies `solana-winternitz` XMSS keys, whose secrets
+//! A Vector account verifies `solana-xmss` keys, whose secrets
 //! are sampled from a stream fed by a 32-byte seed ([`xmss_from_seed`], as
 //! for a seed made at random), and the key seed is that seed. SLIP-0174
 //! names no stateful hash-based scheme, so XMSS's magic string is ours, in
@@ -92,22 +92,14 @@ const PARENT: u32 = 0;
 const SOLANA_PURPOSE: u32 = 44;
 const SOLANA_COIN: u32 = 501;
 
-/// Whether a key of `scheme` kept here is made from a recovery phrase.
-pub fn made_from_phrase(scheme: SchemeId) -> bool {
-    magic(scheme).is_ok()
-}
-
 /// The magic string of `scheme`'s master node: SLIP-0174's where it names
 /// the scheme, and ours for XMSS.
-fn magic(scheme: SchemeId) -> Result<&'static [u8], VectorError> {
+fn magic(scheme: SchemeId) -> &'static [u8] {
     match scheme {
-        SchemeId::Ed25519 => Ok(b"ed25519 seed"),
-        SchemeId::MlDsa44 => Ok(b"ML-DSA-44 seed"),
-        SchemeId::Falcon512 => Ok(b"Falcon-512 seed"),
-        SchemeId::Xmss => Ok(b"Vector XMSS seed"),
-        SchemeId::Winternitz => Err(VectorError::CannotSign {
-            scheme: scheme.label(),
-        }),
+        SchemeId::Ed25519 => b"ed25519 seed",
+        SchemeId::MlDsa44 => b"ML-DSA-44 seed",
+        SchemeId::Falcon512 => b"Falcon-512 seed",
+        SchemeId::Xmss => b"Vector XMSS seed",
     }
 }
 
@@ -137,9 +129,7 @@ pub fn normalize_key_phrase(phrase: &str) -> Result<String, VectorError> {
 fn phrase_position(scheme: SchemeId, index: u32) -> (u32, u32) {
     match scheme {
         SchemeId::Ed25519 => (index, 0),
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
-            (WALLET, index)
-        }
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => (WALLET, index),
     }
 }
 
@@ -157,7 +147,6 @@ pub fn phrase_seed(
     scheme: SchemeId,
     index: u32,
 ) -> Result<Zeroizing<[u8; 32]>, VectorError> {
-    magic(scheme)?;
     let seed = phrase_bip39_seed(phrase)?;
     let (sub, index) = phrase_position(scheme, index);
     tree_seed(&seed, scheme, sub, index)
@@ -170,9 +159,7 @@ pub fn phrase_seed(
 fn tree_path(scheme: SchemeId, sub: u32, index: u32) -> Vec<u32> {
     match scheme {
         SchemeId::Ed25519 => vec![SOLANA_PURPOSE, SOLANA_COIN, sub, index],
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Winternitz => {
-            vec![sub, PARENT, index]
-        }
+        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => vec![sub, PARENT, index],
     }
 }
 
@@ -184,7 +171,7 @@ fn tree_seed(
     sub: u32,
     index: u32,
 ) -> Result<Zeroizing<[u8; 32]>, VectorError> {
-    let magic = magic(scheme)?;
+    let magic = magic(scheme);
     let (key, mut chain) = node_of_seed(magic, seed.as_bytes(), &tree_path(scheme, sub, index));
     let key = Zeroizing::new(key);
     chain.zeroize();
@@ -192,9 +179,6 @@ fn tree_seed(
         // An elliptic curve's private key is the node's key, as in SLIP-0010.
         SchemeId::Ed25519 => *key,
         SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => key_seed(&key),
-        SchemeId::Winternitz => {
-            unreachable!("no magic string, so refused above")
-        }
     };
     Ok(Zeroizing::new(out))
 }
@@ -283,9 +267,6 @@ pub fn tree_key(
             xmss_from_seed(&seed)?.verifying_key().to_bytes().to_vec(),
             Zeroizing::new(seed.to_vec()),
         ),
-        SchemeId::Winternitz => {
-            unreachable!("no magic string, so refused above")
-        }
     };
     Ok((public, secret))
 }
@@ -317,7 +298,6 @@ pub fn phrase_key(
     scheme: SchemeId,
     index: u32,
 ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), VectorError> {
-    magic(scheme)?;
     let seed = phrase_bip39_seed(phrase)?;
     let (sub, index) = phrase_position(scheme, index);
     tree_key(&seed, scheme, sub, index)
@@ -332,7 +312,6 @@ pub fn find_phrase_key(
     key: &[u8],
     upto: u32,
 ) -> Result<u32, VectorError> {
-    magic(scheme)?;
     let seed = phrase_bip39_seed(phrase)?;
     for number in 0..=upto {
         let (sub, index) = phrase_position(scheme, number);

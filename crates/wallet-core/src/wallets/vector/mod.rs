@@ -20,8 +20,8 @@
 //!    └─ instructions     signed for by the accounts
 //! ```
 //!
-//! A Winternitz key signs once and an XMSS key once per leaf, so their
-//! `Verify` names what the account holds next. The message covers it.
+//! An XMSS key signs once per leaf, so its `Verify` names what the account
+//! holds next. The message covers it.
 //!
 //! What is here needs no node: the schemes and their sizes, the identity
 //! and address of a key, an account's data, the message of a transaction,
@@ -68,8 +68,7 @@ pub use instructions::{
 };
 pub use keys::{
     new_falcon512_authority, new_held_key, new_mldsa44_authority, new_rotating_key,
-    new_winternitz_authority, new_xmss_authority, parse_public_key, winternitz_from_seed,
-    xmss_from_seed,
+    new_xmss_authority, parse_public_key, xmss_from_seed,
 };
 pub use offer::{scheme_offered, signs_here};
 pub use passthrough::{
@@ -77,8 +76,8 @@ pub use passthrough::{
     PassthroughSigner, PASSTHROUGH_DISCRIMINATOR,
 };
 pub use phrase::{
-    find_phrase_key, find_tree_key, made_from_phrase, new_key_phrase, normalize_key_phrase,
-    phrase_key, phrase_seed, tree_key, PHRASE_SEARCH_AHEAD,
+    find_phrase_key, find_tree_key, new_key_phrase, normalize_key_phrase, phrase_key, phrase_seed,
+    tree_key, PHRASE_SEARCH_AHEAD,
 };
 pub use scheme::{
     address, address_of_identity, identity, seed, split_xmss, wallet_address, xmss_next_key,
@@ -127,7 +126,7 @@ pub const NEVER_EXPIRES: u64 = u64::MAX;
 pub const AUTHORIZATION_SLOTS: u64 = 9_000;
 
 /// The `valid_until` for an `Advance` that `schemes` sign, wrapped at
-/// `slot`. One with a Winternitz or XMSS signer never expires: if it lapsed
+/// `slot`. One with an XMSS signer never expires: if it lapsed
 /// before landing, the only way on would be a second signature with the same
 /// key or leaf, which gives the key away.
 pub fn valid_until(slot: u64, schemes: impl IntoIterator<Item = SchemeId>) -> u64 {

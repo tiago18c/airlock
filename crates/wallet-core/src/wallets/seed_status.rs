@@ -52,7 +52,7 @@ pub fn candidates(sub: &SubAccount, program: &Pubkey) -> Result<Vec<Candidate>, 
         }
         let key = match scheme {
             SchemeId::Ed25519 => Some(sub.ed25519.as_ref()),
-            SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Winternitz | SchemeId::Xmss => sub
+            SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => sub
                 .keys
                 .iter()
                 .find(|kept| kept.scheme == scheme)
@@ -78,19 +78,11 @@ mod tests {
     use crate::wallets::programmatic::programmatic_signer_address;
     use crate::wallets::record::PublicBytes;
     use crate::wallets::seeds::SchemeKey;
-    use crate::wallets::vector::{tree_key, wallet_address, winternitz_from_seed, PROGRAM_ID};
+    use crate::wallets::vector::{tree_key, wallet_address, PROGRAM_ID};
 
     const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon \
         abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
         abandon abandon abandon abandon abandon art";
-
-    fn winternitz_key() -> Vec<u8> {
-        winternitz_from_seed(&[7; 32])
-            .unwrap()
-            .verifying_key()
-            .to_bytes()
-            .to_vec()
-    }
 
     /// Sub-account `n` of the test phrase with a key of every scheme, and the
     /// keys by scheme.
@@ -101,7 +93,6 @@ mod tests {
         for scheme in SchemeId::ALL {
             match scheme {
                 SchemeId::Ed25519 => {}
-                SchemeId::Winternitz => keys.push((scheme, winternitz_key())),
                 SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => {
                     keys.push((scheme, tree_key(&seed, scheme, n, 0).unwrap().0))
                 }
@@ -155,14 +146,10 @@ mod tests {
             }
             assert_eq!(candidates(&sub, &PROGRAM_ID).unwrap(), expected, "sub {n}");
         }
-        // Different sub-accounts are different wallets, but for the
-        // Winternitz key, which is the same test key in both.
+        // Different sub-accounts are different wallets.
         let zero = candidates(&sub(0).0, &PROGRAM_ID).unwrap();
         let one = candidates(&sub(1).0, &PROGRAM_ID).unwrap();
-        let winternitz = SeedKind::Vector {
-            scheme: SchemeId::Winternitz,
-        };
-        for (a, b) in zero.iter().zip(&one).filter(|(a, _)| a.kind != winternitz) {
+        for (a, b) in zero.iter().zip(&one) {
             assert_ne!(a.address, b.address);
         }
     }
@@ -190,9 +177,6 @@ mod tests {
                     scheme: SchemeId::MlDsa44
                 },
                 SeedKind::Vector {
-                    scheme: SchemeId::Winternitz
-                },
-                SeedKind::Vector {
                     scheme: SchemeId::Xmss
                 },
             ]
@@ -202,8 +186,7 @@ mod tests {
     #[test]
     fn a_scheme_with_no_key_kept_is_left_out() {
         let (mut sub, _) = sub(1);
-        sub.keys
-            .retain(|kept| kept.scheme != SchemeId::MlDsa44 && kept.scheme != SchemeId::Winternitz);
+        sub.keys.retain(|kept| kept.scheme != SchemeId::MlDsa44);
         let kinds: Vec<SeedKind> = candidates(&sub, &PROGRAM_ID)
             .unwrap()
             .into_iter()

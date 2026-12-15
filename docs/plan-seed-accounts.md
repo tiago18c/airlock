@@ -37,6 +37,8 @@ Left out, and why:
 | Closing a programmatic signer's nonce account | 72 bytes of rent. The IDL has `closeNonce`, the app has no builder. Later |
 | Token balances of kinds not added yet | Status reads SOL and existence only. A kind that is added gets the full balances every wallet has |
 
+**As built:** Winternitz is gone from Airlock since 2026-12-14 ([D6](vector-fork.md#decisions)): it has no wallets, standalone or in an account. What this plan says of it is the plan as it was.
+
 ## How the keys are hashed
 
 ```text

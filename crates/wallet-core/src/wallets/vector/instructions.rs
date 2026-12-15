@@ -4,8 +4,8 @@
 //!
 //! Each builds for [`PROGRAM_ID`](super::PROGRAM_ID), the program the crate
 //! was compiled for, and the verifiers it was compiled with. A key is taken
-//! as its holder has it, and for Winternitz and XMSS it is always the first
-//! key, which names the account after it has moved on.
+//! as its holder has it, and for XMSS it is always the first key, which
+//! names the account after it has moved on.
 
 use super::advance::{VERIFY_KEEPS_KEY, VERIFY_NEXT_KEY};
 use super::scheme::{address, identity, SchemeId};
@@ -79,8 +79,8 @@ pub fn initialize_mldsa44(
 /// One account of an advance: its scheme, the key it was created with (as
 /// its holder has it), what it holds next, and its signature.
 ///
-/// `next_key` is empty for a scheme whose key never changes. For
-/// Winternitz it is a new key. For XMSS it is an identity
+/// `next_key` is empty for a scheme whose key never changes. For XMSS it is
+/// an identity
 /// ([`xmss_next_key`](super::xmss_next_key)): the key the account holds now
 /// with the leaf after the one that signs, or a new key at leaf 0. A
 /// signature not made yet is zeros of its scheme's length.
@@ -154,8 +154,8 @@ pub fn verify_data(next_key: &[u8], signature: &[u8]) -> Vec<u8> {
 /// A transaction that only moves the account of `key` (its first key) to
 /// `next_key`: its `Verify` on `message` with `signature`, and the
 /// `Advance`, and nothing else the signature covers. It never expires: only
-/// a Winternitz or XMSS account names a next key, and one whose signature
-/// lapsed would have to sign again with the same key or leaf.
+/// an XMSS account names a next key, and one whose signature lapsed would
+/// have to sign again with the same leaf.
 pub fn rotation(
     scheme: SchemeId,
     key: &[u8],
@@ -364,9 +364,8 @@ pub fn withdraw(
 /// only inside a `Passthrough` that signs as the account itself
 /// ([`account_passthrough`]), and not in the slot the account was created
 /// in. [`wrap_close`](crate::wallets::relay::wrap_close) builds the whole
-/// transaction. Any scheme's account closes, Winternitz and XMSS
-/// too: created again, it starts over at its first key, which for
-/// Winternitz has already signed, and for XMSS at leaf 0.
+/// transaction. Any scheme's account closes, XMSS too: created again, it
+/// starts over at its first key, at leaf 0.
 pub fn close(scheme: SchemeId, key: &[u8], receiver: &Pubkey) -> Result<Instruction, VectorError> {
     Ok(vector_core::create_close_subinstruction(
         &scheme.verifier(),

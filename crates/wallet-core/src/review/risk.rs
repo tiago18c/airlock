@@ -37,7 +37,7 @@ const VOTE_AUTHORITY: &str =
     "Hands over who can vote with a vote account, or who can withdraw from it.";
 const PROGRAM_CONTROL: &str = "Changes a program, or who can upgrade it.";
 const VECTOR_CLOSE: &str = "Closes a Vector wallet's account and sends its rent to the address named. Anything still at the wallet's address can't be moved until the account is created again.";
-const VECTOR_CLOSE_STATEFUL: &str = "Closes a Vector wallet's account and sends its rent to the address named. Its XMSS or Winternitz key is never used again, so anything still at the wallet's address can't be moved after this.";
+const VECTOR_CLOSE_STATEFUL: &str = "Closes a Vector wallet's account and sends its rent to the address named. Its XMSS key is never used again, so anything still at the wallet's address can't be moved after this.";
 
 /// What is risky about one instruction, if anything.
 fn risk_of(program: &Pubkey, data: &[u8]) -> Option<&'static str> {
@@ -176,7 +176,7 @@ fn told_once(found: &mut Vec<&'static str>, more: impl Iterator<Item = &'static 
 fn collect(instruction: &ExplainedIx, stateful: &HashSet<Pubkey>, found: &mut Vec<&'static str>) {
     if let Some(risk) = risk_of(&instruction.program_id, &instruction.data) {
         // What the transaction's advance says of the key: a Close of an
-        // account whose `Verify` is by the XMSS or Winternitz verifier.
+        // account whose `Verify` is by the XMSS verifier.
         let risk = match instruction.accounts.first() {
             Some(account) if risk == VECTOR_CLOSE && stateful.contains(account) => {
                 VECTOR_CLOSE_STATEFUL
@@ -195,8 +195,8 @@ fn collect(instruction: &ExplainedIx, stateful: &HashSet<Pubkey>, found: &mut Ve
 }
 
 /// The Vector accounts a `Verify` among `instructions` names, by the
-/// verifier of an XMSS or Winternitz key: its first account is the
-/// account it signs for.
+/// verifier of an XMSS key: its first account is the account it signs
+/// for.
 fn stateful_accounts(instructions: &[ExplainedIx]) -> HashSet<Pubkey> {
     instructions
         .iter()

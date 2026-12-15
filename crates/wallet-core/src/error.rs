@@ -177,12 +177,6 @@ pub enum VectorError {
     KeepsItsKey { scheme: &'static str },
     #[error("A {scheme} account names what it holds next in every Verify.")]
     NeedsNextKey { scheme: &'static str },
-    #[error("This Advance hands the Winternitz account {0} to the key that just signed for it. A Winternitz key signs once.")]
-    KeyReused(Pubkey),
-    #[error(
-        "A Winternitz key signs once: the key that signs cannot be the one the account holds next."
-    )]
-    NextKeyIsCurrent,
     #[error("This XMSS signature is made with a leaf the account has already used, so it cannot land. Build the transaction again on the online device: it names the account's next leaf.")]
     LeafUsed,
     #[error("This XMSS signature is made with the last leaf of its key, and the account keeps that key. The last leaf only signs a move to a new key: use Rotate key on the device that holds it.")]

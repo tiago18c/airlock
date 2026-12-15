@@ -473,10 +473,7 @@ fn read_account(
                     Ok(scheme) => {
                         let here = match scheme {
                             SchemeId::Ed25519 => open_here.is_some(),
-                            SchemeId::MlDsa44
-                            | SchemeId::Falcon512
-                            | SchemeId::Xmss
-                            | SchemeId::Winternitz => {
+                            SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => {
                                 open_here.and_then(|open| open.key(scheme)).is_some()
                             }
                         };
@@ -484,10 +481,7 @@ fn read_account(
                             kind: format!("{} key", scheme.label()),
                             address: match scheme {
                                 SchemeId::Ed25519 => Pubkey::try_from(key.key.as_slice()).ok(),
-                                SchemeId::MlDsa44
-                                | SchemeId::Falcon512
-                                | SchemeId::Xmss
-                                | SchemeId::Winternitz => None,
+                                SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => None,
                             },
                             hash: (scheme != SchemeId::Ed25519).then(|| scheme.show_key(&key.key)),
                             lone: true,

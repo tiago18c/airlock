@@ -125,10 +125,6 @@ impl Chain {
                 "vector_mldsa44.so",
             ),
             (
-                wallet_core::vector::SchemeId::Winternitz.verifier(),
-                "vector_winternitz.so",
-            ),
-            (
                 wallet_core::vector::SchemeId::Xmss.verifier(),
                 "vector_xmss.so",
             ),

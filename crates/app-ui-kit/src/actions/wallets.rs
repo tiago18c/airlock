@@ -459,8 +459,8 @@ pub fn close_receiver(session: Session, id: WalletId) -> Option<Pubkey> {
 /// Open the transaction that closes the Vector wallet `id`'s account and
 /// sends its rent to `receiver`, paid by its fee payer. The flow refuses it
 /// unless the account can be closed and the wallet's address holds
-/// nothing. The vault has to be open: the leaf marks of an XMSS key and a
-/// Winternitz wallet's next key are read from it.
+/// nothing. The vault has to be open: the leaf marks of an XMSS key and its
+/// next key are read from it.
 pub async fn close_vector(session: Session, id: WalletId, receiver: Pubkey) -> Result<(), String> {
     let route = session.route_of(id).map_err(|err| err.to_string())?;
     if route.fee_payer.is_none() {

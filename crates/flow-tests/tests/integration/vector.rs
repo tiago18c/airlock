@@ -49,10 +49,10 @@ fn new_key(scheme: SchemeId) -> Key {
 }
 
 impl Key {
-    /// Its signature over `message`; Winternitz and XMSS with `leaf`.
+    /// Its signature over `message`; XMSS with `leaf`.
     fn sign(&self, leaf: u32, message: &[u8; 32]) -> Vec<u8> {
         match self.scheme {
-            SchemeId::Winternitz | SchemeId::Xmss => self.signer.sign_leaf(leaf, message),
+            SchemeId::Xmss => self.signer.sign_leaf(leaf, message),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
                 self.signer.sign(message)
             }
@@ -288,9 +288,7 @@ fn every_scheme_is_created_through_the_flow_and_read_back() {
         assert!(read.holds(&key.public));
         assert!(!read.created_with(&new_key(scheme).public));
         let expected_key = match scheme {
-            SchemeId::Ed25519 | SchemeId::Winternitz | SchemeId::Xmss => {
-                Some(key.public.as_slice())
-            }
+            SchemeId::Ed25519 | SchemeId::Xmss => Some(key.public.as_slice()),
             SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
         };
         assert_eq!(read.current_key(), expected_key);
@@ -379,11 +377,9 @@ fn an_advance_of_each_scheme_lands_and_moves_the_nonce_to_the_message() {
         let receiver = KeypairSigner::new_random().pubkey();
         let mut chain = node.chain();
         let before = read(&chain, &account);
-        // What the account holds next: a new Winternitz key, the XMSS key at
-        // the leaf after the one that signs.
-        let next = (scheme == SchemeId::Winternitz).then(|| new_key(scheme));
+        // What the account holds next: the XMSS key at the leaf after the
+        // one that signs.
         let next_key = match scheme {
-            SchemeId::Winternitz => next.as_ref().unwrap().public.clone(),
             SchemeId::Xmss => xmss_next_key(&key.public, 1).unwrap(),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => Vec::new(),
         };
@@ -415,10 +411,6 @@ fn an_advance_of_each_scheme_lands_and_moves_the_nonce_to_the_message() {
         let after = read(&chain, &account);
         assert_eq!(after.nonce, message);
         match scheme {
-            SchemeId::Winternitz => {
-                assert!(after.holds(&next.as_ref().unwrap().public));
-                assert!(!after.holds(&key.public));
-            }
             SchemeId::Xmss => {
                 assert!(after.holds(&key.public));
                 assert_eq!(after.next_leaf(), Some(1));
@@ -630,129 +622,62 @@ fn an_xmss_account_keeps_its_key_across_advances_at_the_leaf_named_then_rotates(
 }
 
 #[test]
-fn a_winternitz_account_moves_to_a_new_key_on_every_advance_and_refuses_the_one_that_signed() {
+fn an_xmss_account_closes_but_not_in_the_slot_it_was_created() {
     let (node, payer) = node();
-    let first = new_key(SchemeId::Winternitz);
-    let (account, _) = create(&node, &payer, &first);
+    let scheme = SchemeId::Xmss;
+    let key = new_key(scheme);
+    let (account, _) = create(&node, &payer, &key);
     let receiver = KeypairSigner::new_random().pubkey();
     let mut chain = node.chain();
-    let inner = [pay(&account, &receiver, SOL / 100)];
+    // The account holds its rent; the wallet's SOL is at its address.
+    let held = chain.balance(&account);
+    let inner = [close(scheme, &key.public, &receiver).unwrap()];
+    let next_key = |leaf| xmss_next_key(&key.public, leaf).unwrap();
 
-    // Naming the key that signs as the next one: KeyReused, 0.
-    let reused = Part {
-        key: &first,
-        first: &first.public,
+    // In the slot it was created: FreshVector, 4.
+    let part = Part {
+        key: &key,
+        first: &key.public,
         leaf: 0,
-        next_key: first.public.clone(),
+        next_key: next_key(1),
         nonce: read(&chain, &account).nonce,
     };
-    let zeros = vec![vec![0; SchemeId::Winternitz.signature_len()]];
-    let pending = instructions(
-        std::slice::from_ref(&reused),
-        &zeros,
-        &PENDING_MESSAGE,
-        &inner,
-        NEVER_EXPIRES,
-    );
-    let message = advance_message(&pending, &payer.pubkey(), &[reused.nonce]).unwrap();
-    let signature = first.sign(0, &message);
-    let refused = compile(
+    let (wire, _) = authorized_as(
         &chain,
         &payer,
-        instructions(
-            std::slice::from_ref(&reused),
-            &[signature],
-            &message,
-            &inner,
-            NEVER_EXPIRES,
-        ),
+        &[part],
+        &inner,
+        NEVER_EXPIRES,
+        RunsAs::Account,
     );
-    let failure = logs(&chain.send_wire(&refused).unwrap_err());
-    assert!(custom_error(&failure, 0), "{failure}");
+    let fresh = logs(&chain.send_wire(&wire).unwrap_err());
+    assert!(custom_error(&fresh, 4), "{scheme:?}: {fresh}");
 
-    // Two advances, each to a new key.
-    let second = new_key(SchemeId::Winternitz);
-    let third = new_key(SchemeId::Winternitz);
-    for (signs, next) in [(&first, &second), (&second, &third)] {
-        let part = Part {
-            key: signs,
-            first: &first.public,
-            leaf: 0,
-            next_key: next.public.clone(),
-            nonce: read(&chain, &account).nonce,
-        };
-        let (wire, _) = authorized(&chain, &payer, &[part], &inner, NEVER_EXPIRES);
-        chain
-            .send_wire(&wire)
-            .unwrap_or_else(|failure| panic!("{}", logs(&failure)));
-        assert!(read(&chain, &account).holds(&next.public));
-    }
-    assert!(read(&chain, &account).created_with(&first.public));
-    assert_eq!(chain.balance(&receiver), 2 * (SOL / 100));
-}
-
-#[test]
-fn a_winternitz_or_xmss_account_closes_but_not_in_the_slot_it_was_created() {
-    let (node, payer) = node();
-    for scheme in [SchemeId::Winternitz, SchemeId::Xmss] {
-        let key = new_key(scheme);
-        let (account, _) = create(&node, &payer, &key);
-        let receiver = KeypairSigner::new_random().pubkey();
-        let mut chain = node.chain();
-        // The account holds its rent; the wallet's SOL is at its address.
-        let held = chain.balance(&account);
-        let inner = [close(scheme, &key.public, &receiver).unwrap()];
-        let next_key = |leaf| match scheme {
-            SchemeId::Winternitz => new_key(scheme).public,
-            _ => xmss_next_key(&key.public, leaf).unwrap(),
-        };
-
-        // In the slot it was created: FreshVector, 4.
-        let part = Part {
-            key: &key,
-            first: &key.public,
-            leaf: 0,
-            next_key: next_key(1),
-            nonce: read(&chain, &account).nonce,
-        };
-        let (wire, _) = authorized_as(
-            &chain,
-            &payer,
-            &[part],
-            &inner,
-            NEVER_EXPIRES,
-            RunsAs::Account,
-        );
-        let fresh = logs(&chain.send_wire(&wire).unwrap_err());
-        assert!(custom_error(&fresh, 4), "{scheme:?}: {fresh}");
-
-        // A slot later it closes, and everything the account held goes to
-        // the receiver; the wallet's address keeps its SOL. (A test may sign the one Winternitz key twice; the app
-        // never does.)
-        let slot = read(&chain, &account).created + 1;
-        chain.warp(slot);
-        let part = Part {
-            key: &key,
-            first: &key.public,
-            leaf: u32::from(scheme == SchemeId::Xmss),
-            next_key: next_key(2),
-            nonce: read(&chain, &account).nonce,
-        };
-        let (wire, _) = authorized_as(
-            &chain,
-            &payer,
-            &[part],
-            &inner,
-            NEVER_EXPIRES,
-            RunsAs::Account,
-        );
-        chain
-            .send_wire(&wire)
-            .unwrap_or_else(|failure| panic!("{scheme:?}: {}", logs(&failure)));
-        assert!(chain.account(&account).is_none(), "{scheme:?}");
-        assert_eq!(chain.balance(&receiver), held);
-        assert_eq!(chain.balance(&system_pda(&account)), SOL);
-    }
+    // A slot later it closes, and everything the account held goes to
+    // the receiver; the wallet's address keeps its SOL.
+    let slot = read(&chain, &account).created + 1;
+    chain.warp(slot);
+    let part = Part {
+        key: &key,
+        first: &key.public,
+        leaf: 1,
+        next_key: next_key(2),
+        nonce: read(&chain, &account).nonce,
+    };
+    let (wire, _) = authorized_as(
+        &chain,
+        &payer,
+        &[part],
+        &inner,
+        NEVER_EXPIRES,
+        RunsAs::Account,
+    );
+    chain
+        .send_wire(&wire)
+        .unwrap_or_else(|failure| panic!("{scheme:?}: {}", logs(&failure)));
+    assert!(chain.account(&account).is_none(), "{scheme:?}");
+    assert_eq!(chain.balance(&receiver), held);
+    assert_eq!(chain.balance(&system_pda(&account)), SOL);
 }
 
 #[test]

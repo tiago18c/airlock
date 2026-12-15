@@ -222,11 +222,9 @@ pub async fn rotate(
                 "it was signed at nonces this account is not at. The account acted after it was made, or the device that made it missed a transaction. Make the rotation again there, after it signs the transaction this device sends next.",
             )
         })?;
-    // What the `Verify` names: a Winternitz key as it is, an XMSS key at its
-    // first leaf.
+    // What the `Verify` names: an XMSS key at its first leaf.
     let named = match scheme {
         SchemeId::Xmss => xmss_next_key(&rotation.next_key, 0).map_err(FlowError::refused)?,
-        SchemeId::Winternitz => rotation.next_key.clone(),
         SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
             return Err(FlowError::refused(
                 "a key of this scheme never changes, so its account has no next key to move to",
@@ -388,8 +386,7 @@ fn listed(parts: &[String]) -> String {
 pub struct CloseKeys {
     /// The key the account was created with, which names it.
     pub key: Vec<u8>,
-    /// The next key stored for the wallet: the one a Winternitz account
-    /// moves to with every signature, or the one an XMSS account with few
+    /// The next key stored for the wallet: the one an XMSS account with few
     /// leaves left has to move to.
     pub next_key: Option<Vec<u8>>,
     /// This device's own count of the XMSS key it signs with: that key, and
@@ -422,9 +419,7 @@ impl CloseKeys {
                     let signer = VectorSigner::from_record(wallets, wallet).ok()?;
                     Some((signer.key(), floor))
                 }),
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Winternitz => {
-                None
-            }
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => None,
         };
         Ok(Self {
             key: settings.key.to_vec(),
@@ -580,9 +575,9 @@ pub async fn close(
 }
 
 /// What the `Verify` of a close names for the account to hold next, as the
-/// Sign screen's rebuild works it out: a Winternitz account's next key; an
-/// XMSS key that stays, at the leaf after the lowest one it may sign with,
-/// or the next key when few leaves are left; nothing for the other schemes.
+/// Sign screen's rebuild works it out: an XMSS key that stays, at the leaf
+/// after the lowest one it may sign with, or the next key when few leaves
+/// are left; nothing for the other schemes.
 fn close_next_key(
     scheme: SchemeId,
     held: &VectorAccount,
@@ -604,9 +599,6 @@ fn close_next_key(
         Ok(next)
     };
     match scheme {
-        SchemeId::Winternitz => Ok(Some(stored_next(
-            "A Winternitz key is spent on every signature. Prepare the next public key before closing.",
-        )?)),
         SchemeId::Xmss => {
             let own = keys
                 .own_floor
@@ -620,7 +612,9 @@ fn close_next_key(
                 )?;
                 xmss_rotate(&next).map(Some).map_err(FlowError::refused)
             } else {
-                xmss_keep(&current, floor).map(Some).map_err(FlowError::refused)
+                xmss_keep(&current, floor)
+                    .map(Some)
+                    .map_err(FlowError::refused)
             }
         }
         SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => Ok(None),

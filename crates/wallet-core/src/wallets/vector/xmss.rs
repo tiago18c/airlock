@@ -14,9 +14,6 @@ pub const XMSS_SALT_LEN: usize = 21;
 /// Offset of the salt in an encoded XMSS signature (after the leaf index).
 pub const XMSS_SALT_OFFSET: usize = 4;
 
-/// Offset of the salt in an encoded Winternitz signature (no leaf index).
-pub const WINTERNITZ_SALT_OFFSET: usize = 0;
-
 /// Warn when this many leaves of [`XMSS_LEAVES`] have been used.
 pub const XMSS_WARN_USED: u32 = 205; // 80% of 256
 
@@ -53,13 +50,11 @@ pub fn must_rotate(next_leaf: u32) -> bool {
 
 /// The salt bytes inside a hash-based signature encoding.
 pub fn salt_of_signature(scheme: SchemeId, signature: &[u8]) -> Option<[u8; XMSS_SALT_LEN]> {
-    let offset = match scheme {
-        SchemeId::Xmss => XMSS_SALT_OFFSET,
-        SchemeId::Winternitz => WINTERNITZ_SALT_OFFSET,
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => return None,
-    };
+    if scheme != SchemeId::Xmss {
+        return None;
+    }
     signature
-        .get(offset..offset + XMSS_SALT_LEN)?
+        .get(XMSS_SALT_OFFSET..XMSS_SALT_OFFSET + XMSS_SALT_LEN)?
         .try_into()
         .ok()
 }

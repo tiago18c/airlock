@@ -7,7 +7,7 @@ use crate::wallets::record::WalletRecord;
 use crate::wallets::record::{Authority, WalletKind};
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    winternitz_from_seed, SchemeId, VectorSigner, PROGRAM_ID, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES,
+    xmss_from_seed, SchemeId, VectorSigner, PROGRAM_ID, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES,
     XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES,
 };
 use solana_pubkey::Pubkey;
@@ -18,9 +18,9 @@ use wallet_vault::{MemoryStore, SecretBytes};
 /// The key the wallet's account signs with now.
 const KEY: [u8; 41] = [3; 41];
 
-/// A Winternitz key made from `seed`.
-fn one_time(seed: u8) -> VectorSigner {
-    VectorSigner::Winternitz(Box::new(winternitz_from_seed(&[seed; 32]).unwrap()))
+/// An XMSS key made from `seed`.
+fn hash_based(seed: u8) -> VectorSigner {
+    VectorSigner::Xmss(Box::new(xmss_from_seed(&[seed; 32]).unwrap()))
 }
 
 /// A device with one XMSS wallet, its vault and its marks, each in a
@@ -96,17 +96,12 @@ impl Device {
         self.marks = LeafMarks::open(self.marks_file.clone());
     }
 
-    fn reserve_for(
-        &mut self,
-        signer: &VectorSigner,
-        digest: [u8; 32],
-    ) -> Result<Reserved, LeafError> {
+    fn reserve_for(&mut self, signer: &VectorSigner) -> Result<Reserved, LeafError> {
         reserve(
             &mut self.vault,
             &mut self.marks,
             self.wallet,
             signer,
-            &digest,
             None,
             LeafFor::Other,
         )
@@ -259,6 +254,29 @@ fn a_mark_file_that_cannot_be_read_stops_signing_and_is_left_as_it_is() {
     assert!(device.marks.load_problem().is_none());
     let next = device.reserve(None).unwrap();
     assert_eq!(next.leaf, 2 + LEAVES_SKIPPED_WITHOUT_MARK);
+}
+
+#[test]
+fn a_mark_file_with_the_one_time_marks_of_winternitz_keys_still_reads() {
+    let mut device = Device::new(2);
+    let first = device.reserve(None).unwrap();
+    let mut written: serde_json::Value =
+        serde_json::from_slice(&device.marks_file.load().unwrap().unwrap()).unwrap();
+    // What a build that had Winternitz kept for one of its keys.
+    written["oneTime"] = serde_json::json!({
+        "11111111111111111111111111111111:00": { "digest": "00", "salt": "00" }
+    });
+    device
+        .marks_file
+        .save(&serde_json::to_vec(&written).unwrap())
+        .unwrap();
+    device.restart();
+    assert!(device.marks.load_problem().is_none());
+    // The XMSS marks hold, and the next save leaves the old ones out.
+    let next = device.reserve(None).unwrap();
+    assert_eq!(next.leaf, first.leaf + 1);
+    let saved = device.marks_file.load().unwrap().unwrap();
+    assert!(!String::from_utf8(saved).unwrap().contains("oneTime"));
 }
 
 #[test]
@@ -435,54 +453,10 @@ fn a_key_that_replaces_a_used_up_one_starts_at_its_first_leaf() {
 }
 
 #[test]
-fn a_winternitz_key_signs_one_digest_with_one_salt_even_after_a_restart() {
-    let mut device = Device::of(SchemeId::Winternitz, 0);
-    let key = one_time(1);
-    let first = device.reserve_for(&key, [1; 32]).unwrap();
-    assert_eq!(first.leaf, 0);
-    let salt = first.salt.expect("the salt is chosen before signing");
-    // The same digest again: the same salt, so the same signature.
-    assert_eq!(device.reserve_for(&key, [1; 32]).unwrap().salt, Some(salt));
-    // A salt the key accepts: it signs.
-    assert!(key.sign_leaf_with_salt(0, &[1; 32], &salt).is_ok());
-    device.restart();
-    assert_eq!(device.reserve_for(&key, [1; 32]).unwrap().salt, Some(salt));
-    // Another digest would be a second signature by a one-time key.
-    assert!(matches!(
-        device.reserve_for(&key, [2; 32]),
-        Err(LeafError::OneTimeSpent(label)) if label == "Quantum"
-    ));
-    // The key it rotates into is free.
-    assert!(device
-        .reserve_for(&one_time(4), [2; 32])
-        .unwrap()
-        .salt
-        .is_some());
-}
-
-#[test]
-fn a_winternitz_digest_that_could_not_be_recorded_is_not_signed() {
-    let mut device = Device::of(SchemeId::Winternitz, 0);
-    let key = one_time(1);
-    device.marks_file.refuse_saves(true);
-    assert!(matches!(
-        device.reserve_for(&key, [1; 32]),
-        Err(LeafError::Mark(_))
-    ));
-    device.marks_file.refuse_saves(false);
-    // What was chosen in memory still binds the key to that digest.
-    assert!(matches!(
-        device.reserve_for(&key, [2; 32]),
-        Err(LeafError::OneTimeSpent(_))
-    ));
-    assert!(device.reserve_for(&key, [1; 32]).is_ok());
-}
-
-#[test]
 fn only_hash_based_keys_reserve() {
     let mut device = Device::of(SchemeId::Ed25519, 0);
     assert!(matches!(
-        device.reserve_for(&one_time(1), [1; 32]),
+        device.reserve_for(&hash_based(1)),
         Err(LeafError::NotStateful(_))
     ));
 }

@@ -159,7 +159,6 @@ impl Grouping<'_> {
         let index = match scheme {
             SchemeId::Ed25519 => (phrase.index == 0).then_some(0)?,
             SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => phrase.index,
-            SchemeId::Winternitz => return None,
         };
         let seed = Bip39Seed::from_phrase(&phrase.words.0, "").ok()?;
         let (now_public, now_secret) = tree_key(&seed, scheme, 0, index).ok()?;
@@ -197,10 +196,7 @@ impl Grouping<'_> {
                     index: kept.index,
                     restored: kept.restored,
                 }),
-                SchemeId::Ed25519
-                | SchemeId::MlDsa44
-                | SchemeId::Falcon512
-                | SchemeId::Winternitz => None,
+                SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Falcon512 => None,
             };
         }
         Some(SeedSource {
@@ -230,9 +226,7 @@ impl Grouping<'_> {
                 scheme, program, ..
             } => match scheme {
                 SchemeId::Ed25519 => (SeedKind::Vector { scheme: *scheme }, *program),
-                SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Winternitz | SchemeId::Xmss => {
-                    return None
-                }
+                SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss => return None,
             },
         };
         let (account, sub) = *self.keys.get(authority)?;

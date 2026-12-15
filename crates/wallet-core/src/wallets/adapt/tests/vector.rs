@@ -361,6 +361,7 @@ fn an_xmss_wallet_rotates_only_when_few_leaves_are_left_and_never_into_the_key_i
         Authority::Outside,
     );
     wallet.kind.set_fee_payer(Some(d.payer_id));
+    let without = wallet.clone();
     wallet.accept_vector_next_pubkey(next.clone()).unwrap();
     let address = wallet.address().unwrap();
     let account = wallet.vector_account().unwrap();
@@ -394,6 +395,19 @@ fn an_xmss_wallet_rotates_only_when_few_leaves_are_left_and_never_into_the_key_i
     assert!(matches!(
         build(&next, 250),
         Err(AdaptError::Message(text)) if text.contains("already holds the next key")
+    ));
+
+    // With no next key stored, nothing past the threshold can be built.
+    let read = [clock(), (account, xmss_account(&first, &first, 250))];
+    let mut wallets = d.wallets.clone();
+    *wallets.last_mut().unwrap() = without;
+    let refused = plan_adaptation(&tx, &wallets, None)
+        .unwrap()
+        .unwrap()
+        .build(&tx, &read, blockhash(2));
+    assert!(matches!(
+        refused,
+        Err(AdaptError::Message(text)) if text.contains("few XMSS leaves left")
     ));
 }
 
@@ -442,55 +456,6 @@ fn a_raised_leaf_floor_names_a_leaf_above_the_chains() {
     assert_eq!(named(&own).1, 10);
     own.raise_leaf_floor_of_key(&account, &first, 20);
     assert_eq!(named(&own), (xmss_next_key(&first, 21).unwrap(), 20));
-}
-
-#[test]
-fn a_winternitz_wallet_always_moves_to_its_stored_next_key() {
-    let mut d = desk();
-    let (first, next) = (vec![5u8; 41], vec![6u8; 41]);
-    let mut wallet = WalletRecord::vector(
-        "Once",
-        SchemeId::Winternitz,
-        PROGRAM_ID,
-        first.clone(),
-        Authority::Outside,
-    );
-    wallet.kind.set_fee_payer(Some(d.payer_id));
-    let address = wallet.address().unwrap();
-    let account = wallet.vector_account().unwrap();
-    let without = wallet.clone();
-    wallet.accept_vector_next_pubkey(next.clone()).unwrap();
-    d.wallets.push(wallet);
-    let tx = site_tx(address);
-    let read = [
-        clock(),
-        (
-            account,
-            vector_account(&first, SchemeId::Winternitz, [3; 32]),
-        ),
-    ];
-
-    let adapted = plan_adaptation(&tx, &d.wallets, None)
-        .unwrap()
-        .unwrap()
-        .build(&tx, &read, blockhash(2))
-        .unwrap();
-    let advance = advance_of(&adapted.wire);
-    assert_eq!(advance.signers[0].next_key, Some(next));
-    assert_eq!(advance.signers[0].scheme, Some(SchemeId::Winternitz));
-    assert_eq!(advance.valid_until, NEVER_EXPIRES);
-
-    // With no next key stored, nothing can be built.
-    d.wallets.pop();
-    d.wallets.push(without);
-    let refused = plan_adaptation(&tx, &d.wallets, None)
-        .unwrap()
-        .unwrap()
-        .build(&tx, &read, blockhash(2));
-    assert!(matches!(
-        refused,
-        Err(AdaptError::Message(text)) if text.contains("Prepare the next public key")
-    ));
 }
 
 /// Only the app's own close runs as a Vector account. A site's transaction

@@ -56,7 +56,7 @@ fn read(desk: &Desk, account: &Pubkey) -> VectorAccount {
 
 /// Move everything the Vector wallet `held` holds to `to` with Migrate, as
 /// the app does: each step read from the node, rebuilt for the account on
-/// Sign, signed here and landed. A Winternitz key moves on after each.
+/// Sign, signed here and landed.
 /// Returns how many steps it took.
 fn empty(desk: &mut Desk, held: &HeldAccount, to: Pubkey) -> usize {
     let route = signing_route(&desk.wallets, held.wallet).unwrap();
@@ -78,18 +78,7 @@ fn empty(desk: &mut Desk, held: &HeldAccount, to: Pubkey) -> usize {
             .sign(&adapted.wire, &adapted.context)
             .unwrap_or_else(|err| panic!("step {}: {err}", done + 1));
         desk.land(&signed.wire);
-        moved_on(desk, held);
         done += 1;
-    }
-}
-
-/// After a Winternitz account signs, its next key is installed and the one
-/// after it made, as the Wallets row does.
-fn moved_on(desk: &mut Desk, held: &HeldAccount) {
-    let scheme = read(desk, &held.account).scheme;
-    match scheme {
-        SchemeId::Winternitz => desk.install_rotation(held.wallet, &held.account),
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Xmss => {}
     }
 }
 
@@ -125,7 +114,6 @@ fn a_vector_wallet_of_each_scheme_is_emptied_closed_and_its_rent_arrives() {
         desk.add_mldsa("ML-DSA-44"),
         desk.add_falcon("Falcon-512"),
         desk.add_xmss("XMSS"),
-        desk.add_winternitz("Winternitz"),
     ];
     for held in &wallets {
         give_tokens(&desk, &held.address);

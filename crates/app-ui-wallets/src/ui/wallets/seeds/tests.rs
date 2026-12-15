@@ -264,9 +264,6 @@ fn vector_kinds_are_offered_only_while_vector_wallets_are() {
     assert!(on.contains(&SeedKind::Vector {
         scheme: SchemeId::MlDsa44
     }));
-    assert!(!on.contains(&SeedKind::Vector {
-        scheme: SchemeId::Winternitz
-    }));
 }
 
 /// A programmatic signer whose authority is the wallet `key`.

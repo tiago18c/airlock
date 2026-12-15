@@ -108,9 +108,6 @@ fn spends(scheme: SchemeId) -> String {
         SchemeId::Xmss => {
             "The XMSS key signs nothing for it, so it uses none of its leaves.".into()
         }
-        SchemeId::Winternitz => {
-            "The Winternitz key signs nothing for it, so it stays unused.".into()
-        }
         SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 => {
             format!("The {} key signs nothing for it.", scheme.label())
         }
