@@ -147,6 +147,7 @@ impl WalletRecord {
                 words: wallet_vault::SecretString(words),
                 index: 0,
                 restored: restored && scheme.is_stateful(),
+                recovery_spent: Default::default(),
             });
         }
         Ok(wallet)
@@ -155,6 +156,21 @@ impl WalletRecord {
     /// The recovery phrase this wallet's keys are made from, when they are.
     pub fn vector_phrase(&self) -> Option<&KeyPhrase> {
         match &self.kind {
+            WalletKind::Programmatic {
+                protocol:
+                    Protocol::Vector {
+                        phrase: Some(phrase),
+                        ..
+                    },
+                ..
+            } => Some(phrase),
+            _ => None,
+        }
+    }
+
+    /// [`Self::vector_phrase`], to change.
+    pub fn vector_phrase_mut(&mut self) -> Option<&mut KeyPhrase> {
+        match &mut self.kind {
             WalletKind::Programmatic {
                 protocol:
                     Protocol::Vector {

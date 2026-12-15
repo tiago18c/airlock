@@ -1090,3 +1090,68 @@ fn a_key_with_no_wallet_is_refused_on_its_own() {
     assert_eq!(encode_object(&alone), Err(ProtocolError::BadObject));
     assert!(!KeyRole::Key { verifier: [9; 32] }.is_address());
 }
+
+/// The objects a build before kind 9 decodes: every kind up to 8, with the
+/// same tags and fields.
+#[derive(Debug, wincode::SchemaRead)]
+#[allow(dead_code)]
+enum BeforeMoveProof {
+    #[wincode(tag = 1)]
+    Transaction(Vec<u8>),
+    #[wincode(tag = 2)]
+    Signature(Signed),
+    #[wincode(tag = 3)]
+    Context(TxContext),
+    #[wincode(tag = 4)]
+    PublicKey {
+        verifier: [u8; PUBKEY_BYTES],
+        key: Vec<u8>,
+    },
+    #[wincode(tag = 5)]
+    WalletKeys(Vec<WalletKey>),
+    #[wincode(tag = 6)]
+    KeyRotation(KeyRotation),
+    #[wincode(tag = 7)]
+    AccountState(AccountState),
+    #[wincode(tag = 8)]
+    SeedKeys(SeedKeys),
+}
+
+/// `payload` as a build before kind 9 decodes it.
+fn decode_before_move_proof(payload: &[u8]) -> Option<Vec<BeforeMoveProof>> {
+    use wincode::config::Configuration;
+    use wincode::len::UseIntLen;
+    let config = Configuration::default()
+        .with_length_encoding::<UseIntLen<u16>>()
+        .with_tag_encoding::<u8>()
+        .with_preallocation_size_limit::<MAX_PAYLOAD>();
+    wincode::config::deserialize_exact(payload, config).ok()
+}
+
+#[test]
+fn a_build_before_move_proofs_refuses_a_state_shown_with_one_whole() {
+    let state = AccountState {
+        account: [3; PUBKEY_BYTES],
+        verifier: [7; 32],
+        nonce: [5; 32],
+        leaf_floor: 0,
+        key: vec![9; 41],
+    };
+    // The state alone, as an online device shows it when there is no move
+    // to prove, still reads there.
+    let alone = encode_object(&QrObject::AccountState(state.clone())).unwrap();
+    assert!(matches!(
+        decode_before_move_proof(&alone).as_deref(),
+        Some([BeforeMoveProof::AccountState(_)])
+    ));
+    // With the proof beside it, nothing of the payload is taken: not even
+    // the state that comes first.
+    let proof = MoveProof {
+        account: state.account,
+        nonce: state.nonce,
+        signature_sha256: [1; 32],
+    };
+    let both =
+        encode_payload(&[QrObject::AccountState(state), QrObject::MoveProof(proof)]).unwrap();
+    assert!(decode_before_move_proof(&both).is_none());
+}

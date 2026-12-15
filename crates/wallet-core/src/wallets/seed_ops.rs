@@ -586,6 +586,7 @@ fn set_phrase(wallet: &mut WalletRecord, restored: bool) {
             words: SecretString(String::new()),
             index: 0,
             restored,
+            recovery_spent: Default::default(),
         });
     }
 }

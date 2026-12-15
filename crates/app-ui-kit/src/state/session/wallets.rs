@@ -608,6 +608,19 @@ impl Session {
         })
     }
 
+    /// The wallets whose account, as `known` read from the chain has it,
+    /// moved to the next key a rotation signed here made, and that have not
+    /// taken it yet: signing refuses them until they do
+    /// (`wallet_core::vector::moves_landed_unseen`).
+    pub fn vector_moves_landed_unseen(
+        &self,
+        known: &[wallet_core::relay::VectorContext],
+    ) -> Vec<WalletId> {
+        self.core().with_vault_and_marks(|vault, marks| {
+            wallet_core::vector::moves_landed_unseen(vault, marks, known)
+        })
+    }
+
     /// Public Vector key recorded for `account`, when this device holds it.
     pub fn vector_recorded_key(&self, account: Pubkey) -> Option<Vec<u8>> {
         self.track_wallets();

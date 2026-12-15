@@ -771,7 +771,7 @@ pub(super) fn VectorFacts(
                                 }
                                 if missing {
                                     p { class: "warn",
-                                        "The node did not show which transaction moved the account to its key among its last {wallet_flows::vector::MOVE_SEARCH}, so this state says nothing of it. The device that holds the key then takes that key as a restored copy, which costs it a rotation."
+                                        "The node did not show which transaction moved the account to its key, among the transactions sent from this device and the account's last {wallet_flows::vector::MOVE_SEARCH} that succeeded, so this state says nothing of it. The device that holds the key then takes that key as a restored copy, and has to rotate once more: press Rotate key there."
                                     }
                                 }
                                 PayloadShare { objects,

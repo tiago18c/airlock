@@ -24,8 +24,8 @@
 //! the read shows landed. Taking a state signs nothing and reserves no leaf.
 
 use super::leaves::{
-    install_landed_rotations, recovery_attempts_left, reserve_leaf, reserve_recovery_leaf,
-    LeafError, LeafFor, LeafMarks, MoveSeen,
+    install_landed_rotations, recovery_attempts_left, recovery_spent, reserve_leaf,
+    reserve_recovery_leaf, LeafError, LeafFor, LeafMarks, MoveSeen,
 };
 use super::moves::{fresh_after_move, moved_by_own_signature, MoveUnproven};
 use super::rotation::KeySearch;
@@ -205,6 +205,10 @@ pub enum RotationFromRead {
     /// ([`MoveUnproven`]). That key is installed as a restored copy's, and
     /// nothing was signed.
     TakenRestored { label: String, why: MoveUnproven },
+    /// The wallet held that key as a restored copy's, for want of a proof
+    /// of the move, and the read now shows the move was signed here: the
+    /// key is this device's alone again, and nothing was signed.
+    Yours { label: String },
     /// A restored wallet has an attempt out, and the account is not at the
     /// nonce it was signed at, or the read is not the one the person
     /// confirmed. Another attempt spends another of the leaves kept for
@@ -324,13 +328,31 @@ pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
             Err(why) => RotationFromRead::TakenRestored { label, why },
         });
     }
+    // The key was taken restored for want of a proof, and the proof now
+    // shows the move that reached it was signed here: it is this device's
+    // alone, and moving it on again would spend a leaf kept for recovery on
+    // nothing.
+    if restored && read.key == held && moved_by_own_signature(marks, read, proof).is_ok() {
+        let adopted = adopt_account_state_found(vault, marks, read, found, proof)?;
+        if !adopted.restored {
+            return Ok(RotationFromRead::Yours { label });
+        }
+    }
+    let data = vault.data().map_err(|_| LeafError::Locked)?;
+    let record = data
+        .wallets
+        .iter()
+        .find(|record| record.id == wallet)
+        .ok_or(LeafError::NoWallet)?;
     if restored {
         let kept = marks.kept_rotation(&account);
         let signed_at_read = read.key == held
             && kept
                 .as_ref()
                 .is_some_and(|kept| kept.signed.iter().any(|signed| signed.nonce == read.nonce));
-        let out = marks.recovery_used(&account, &held) > 0 || kept.is_some();
+        // Counted in the vault too: marks lost or older still leave an
+        // attempt out, and the next one asked about.
+        let out = recovery_spent(record, marks, &account, &held) > 0 || kept.is_some();
         let other_key = read.key != held;
         let left = if other_key {
             XMSS_RECOVERY_LEAVES.saturating_sub(marks.recovery_used(&account, &read.key))

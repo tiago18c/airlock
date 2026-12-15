@@ -256,6 +256,45 @@ pub struct KeyPhrase {
     /// at its last leaf.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restored: bool,
+    /// How many of the leaves kept for recovery each of the phrase's keys,
+    /// by number, has signed with here, written before each signs. The leaf
+    /// marks count the same, and the higher of the two counts: a copy of
+    /// either file that is lost or older gives fewer attempts, never a
+    /// recovery leaf signed again over another message. A vault from
+    /// before it reads as none spent, and leaves it to the marks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recovery_spent: Vec<RecoverySpent>,
+}
+
+/// How many recovery leaves the phrase's key number `key` spent here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverySpent {
+    pub key: u32,
+    pub spent: u32,
+}
+
+impl KeyPhrase {
+    /// The recovery leaves of the key that signs now that this vault has
+    /// recorded as spent.
+    pub fn recovery_spent_now(&self) -> u32 {
+        self.recovery_spent
+            .iter()
+            .find(|entry| entry.key == self.index)
+            .map_or(0, |entry| entry.spent)
+    }
+
+    /// Record that the key that signs now has spent `spent` recovery leaves.
+    pub fn set_recovery_spent_now(&mut self, spent: u32) {
+        let key = self.index;
+        match self
+            .recovery_spent
+            .iter_mut()
+            .find(|entry| entry.key == key)
+        {
+            Some(entry) => entry.spent = spent,
+            None => self.recovery_spent.push(RecoverySpent { key, spent }),
+        }
+    }
 }
 
 /// The two ways an offline key acts without its transaction expiring on the

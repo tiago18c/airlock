@@ -391,7 +391,7 @@ pub async fn rotate_online(
         .rpc()
         .map_err(|err| format!("The node could not be reached, so nothing was signed: {err}"))?;
     let read = read_steady(rpc.as_ref(), scheme, &key, "nothing was signed").await?;
-    let proof = read_proof(rpc.as_ref(), &read, &key, "Nothing was signed").await?;
+    let proof = read_proof(&session, rpc.as_ref(), &read, &key, "Nothing was signed").await?;
     let found = session.find_vector_key(&read).await;
     match session.sign_rotation_from_read(id, read, found, proof, confirmed.as_ref())? {
         wallet_core::vector::RotationFromRead::Landed { label } => {
@@ -399,6 +399,9 @@ pub async fn rotate_online(
                 "The rotation landed: {label} signs with its next key now. Nothing was signed."
             )))
         }
+        wallet_core::vector::RotationFromRead::Yours { label } => Ok(RotateOnline::Landed(format!(
+            "The node shows the move to this key was signed here, so {label}'s key is this device's alone: it is no longer held as a restored copy. Nothing was signed."
+        ))),
         wallet_core::vector::RotationFromRead::TakenRestored { label, why } => Ok(
             RotateOnline::TakenRestored(taken_restored_text(&label, why, ProofFrom::Node)),
         ),
@@ -439,7 +442,8 @@ async fn read_steady(
 /// device that holds the key comes in fresh on it only with this. An
 /// answer the node could not give is an error ending in `nothing`, rather
 /// than a key taken as restored for want of it.
-async fn read_proof(
+pub(crate) async fn read_proof(
+    session: &Session,
     rpc: &dyn wallet_core::SolanaRpc,
     read: &wallet_core::protocol::AccountState,
     created_with: &[u8],
@@ -448,7 +452,8 @@ async fn read_proof(
     if !wallet_flows::vector::wants_move_proof(read, created_with) {
         return Ok(None);
     }
-    wallet_flows::vector::read_move_proof(rpc, read)
+    let sent_here = moves_sent_here(session, read);
+    wallet_flows::vector::read_move_proof(rpc, read, &sent_here)
         .await
         .map_err(|err| {
             format!(
@@ -456,6 +461,39 @@ async fn read_proof(
             )
         })
 }
+
+/// The transactions sent from this device, on the cluster it reads, that
+/// move the account `state` names to the key it holds, newest first: the
+/// move this device sent, for itself or as the online companion of the
+/// device that holds the key. The node is asked for each by its signature
+/// before the account's history is searched, so transactions others send
+/// naming the account after it do not hide it ([`read_proof`]).
+pub(crate) fn moves_sent_here(
+    session: &Session,
+    state: &wallet_core::protocol::AccountState,
+) -> Vec<solana_signature::Signature> {
+    use dioxus::prelude::ReadableExt;
+    let account = Pubkey::new_from_array(state.account);
+    let cluster = session.cluster();
+    let history = session.history.peek();
+    history
+        .on(&cluster)
+        // Sent from here: the screen that sent it named it.
+        .filter(|entry| entry.label.is_some())
+        .filter(|entry| !matches!(entry.outcome, app_core::Outcome::Failed { .. }))
+        .filter(|entry| {
+            entry.wire().is_some_and(|wire| {
+                wallet_core::vector::move_signature_sha256(wire, &account, &state.key).is_some()
+            })
+        })
+        .map(|entry| entry.signature)
+        .take(MOVES_SENT_READ)
+        .collect()
+}
+
+/// How many of the moves sent from here [`moves_sent_here`] gives, newest
+/// first. A move to a key is made once; more are copies of it sent again.
+const MOVES_SENT_READ: usize = 8;
 
 /// Where the proof of a move would have come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -474,23 +512,32 @@ pub fn taken_restored_text(
     from: ProofFrom,
 ) -> String {
     use wallet_core::vector::MoveUnproven;
-    let because = match (why, from) {
-        (MoveUnproven::AnotherCopy, _) => {
-            "the signature that moved it was not made here: another copy of its recovery phrase moved it, and may sign with the new key too.".to_string()
-        }
-        (MoveUnproven::SignedSince, _) => {
-            "the new key has signed since it moved, and not here: whoever signed holds it too.".to_string()
-        }
-        (MoveUnproven::NotShown, ProofFrom::Node) => format!(
-            "the node did not show which signature moved it among the account's last {} transactions, so this device cannot tell its own move from another copy's.",
-            wallet_flows::vector::MOVE_SEARCH
+    let rotate = "Until it moves on, it signs only that move, with a leaf kept for recovery: press Rotate key.";
+    let (because, then) = match (why, from) {
+        (MoveUnproven::AnotherCopy, _) => (
+            "the signature that moved it was not made here: another copy of its recovery phrase moved it, and may sign with the new key too.".to_string(),
+            rotate.to_string(),
         ),
-        (MoveUnproven::NotShown, ProofFrom::Scanned) => {
-            "the state scanned did not say which signature moved it. Update Airlock on the online device: its state then carries that, and scanning it again makes this key this device's alone if its own move landed, with no rotation.".to_string()
-        }
+        (MoveUnproven::SignedSince, _) => (
+            "the new key has signed since it moved, and not here: whoever signed holds it too.".to_string(),
+            rotate.to_string(),
+        ),
+        (MoveUnproven::NotShown, ProofFrom::Node) => (
+            format!(
+                "the node did not show which signature moved it, among the transactions sent from this device and the account's last {} that succeeded, so this device cannot tell its own move from another copy's.",
+                wallet_flows::vector::MOVE_SEARCH
+            ),
+            rotate.to_string(),
+        ),
+        // An online device on an earlier build shows no proof of any move:
+        // rotating again would come in restored again, and so on.
+        (MoveUnproven::NotShown, ProofFrom::Scanned) => (
+            "the state scanned did not say which signature moved it.".to_string(),
+            "If Airlock on the online device is older than this one, rotating again does not help: its next state would say no more. Update it, then scan its account state again: if this device's own move landed, the key is this device's alone, with no rotation. If it runs this version and said it could not find the move, press Rotate key: one more move, with a leaf kept for recovery, settles it.".to_string(),
+        ),
     };
     format!(
-        "The account of {label} moved to a new key, and this device now holds it as a restored copy: {because} Until it moves on, it signs only that move, with a leaf kept for recovery: press Rotate key."
+        "The account of {label} moved to a new key, and this device now holds it as a restored copy: {because} {then}"
     )
 }
 
@@ -555,6 +602,7 @@ pub async fn take_landed_move(
     let (_, created_with) = vector_key_of(&session, id)?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
     let proof = read_proof(
+        &session,
         rpc.as_ref(),
         &state,
         &created_with,
@@ -566,6 +614,35 @@ pub async fn take_landed_move(
         Some(why) => taken_restored_text(&adopted.label, why, ProofFrom::Node),
         None => "The account moved to its next key, and this device now signs with it.".into(),
     })
+}
+
+/// Before Review and Sign asks which keys sign: each wallet whose account,
+/// as `known` was just read from the chain, moved to the next key a
+/// rotation signed here made takes that move as its line on Wallets does
+/// ([`take_landed_move`]), so the person is not sent there first. A move
+/// whose signature the node does not show is left alone: signing then
+/// refuses, saying so (`LeafError::MoveUnseen`).
+pub async fn take_moves_before_signing(
+    session: Session,
+    known: &[wallet_core::relay::VectorContext],
+) {
+    for id in session.vector_moves_landed_unseen(known) {
+        let Ok((scheme, created_with)) = vector_key_of(&session, id) else {
+            continue;
+        };
+        let Ok(rpc) = session.rpc() else {
+            return;
+        };
+        let Ok(state) =
+            wallet_flows::vector::read_account_state(rpc.as_ref(), scheme, &created_with).await
+        else {
+            continue;
+        };
+        if session.vector_prepared_next_key(id).as_deref() == Some(state.key.as_slice()) {
+            // Refused or not, what signing does next says what to do.
+            let _ = take_landed_move(session, id, state).await;
+        }
+    }
 }
 
 /// The objects to show the device that holds the key of the account read
@@ -581,7 +658,7 @@ pub async fn account_state_objects(
     use wallet_core::protocol::QrObject;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
     let wanted = wallet_flows::vector::wants_move_proof(&state, &created_with);
-    let proof = read_proof(rpc.as_ref(), &state, &created_with, "Try again").await?;
+    let proof = read_proof(&session, rpc.as_ref(), &state, &created_with, "Try again").await?;
     let missing = wanted && proof.is_none();
     let mut objects = vec![QrObject::AccountState(state)];
     objects.extend(proof.map(QrObject::MoveProof));
@@ -1234,11 +1311,19 @@ mod tests {
             node.contains(&format!("last {}", wallet_flows::vector::MOVE_SEARCH)),
             "{node}"
         );
+        assert!(node.contains("press Rotate key"), "{node}");
+        // An older online device shows no proof of any move: rotating again
+        // would come in restored again, so the text says to update it first.
         let scanned = text(MoveUnproven::NotShown, ProofFrom::Scanned);
         assert!(
-            scanned.contains("Update Airlock on the online device"),
+            scanned.contains("rotating again does not help"),
             "{scanned}"
         );
+        assert!(
+            scanned.contains("Update it, then scan its account state again"),
+            "{scanned}"
+        );
+        assert!(!scanned.ends_with("press Rotate key."), "{scanned}");
     }
 }
 

@@ -132,12 +132,7 @@ impl WalletRecord {
                         *retired_secret = None;
                         // The number of the key and whether it was restored
                         // are no secret; the words are.
-                        if let Some(KeyPhrase {
-                            words,
-                            index: _,
-                            restored: _,
-                        }) = phrase
-                        {
+                        if let Some(KeyPhrase { words, .. }) = phrase {
                             *words = SecretString(String::new());
                         }
                     }

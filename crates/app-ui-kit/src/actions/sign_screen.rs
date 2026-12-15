@@ -1211,6 +1211,12 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         // Online, what a hash-based key signs is recorded against the
         // accounts as the chain has them now, not as a note said.
         let (known, known_is_current) = read_known(rpc.as_deref(), &wire, told).await;
+        // A move to the next key made here that landed is taken as the
+        // Wallets line takes it, before keys are chosen.
+        let vault_open = !session.is_initialized() || session.is_unlocked();
+        if known_is_current && vault_open {
+            crate::actions::wallets::take_moves_before_signing(session, &known).await;
+        }
         // Before a hash-based key spends a leaf on what is no longer on screen.
         if !form.still_on_screen(generation) {
             busy.set(false);
@@ -1228,7 +1234,6 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         };
         // Locked, only devices sign (`needs_vault_keys`): no Vector key is
         // asked, and the vault is not read for one.
-        let vault_open = !session.is_initialized() || session.is_unlocked();
         let vector_keys = if vault_open {
             match session.vector_keys_for_sign(&wire, &signers, &known, floors) {
                 Ok(keys) => keys,
