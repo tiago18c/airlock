@@ -1272,6 +1272,11 @@ mod close_tests {
     const PHRASE: &str =
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
+    /// How long [`Screen::run`] waits for what it runs to end. The slowest,
+    /// Rotate key's two reads 1.2 s apart and an XMSS signature, takes about
+    /// a second on one busy core.
+    const RUN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
     #[derive(Clone)]
     struct Held {
         core: Core,
@@ -1423,7 +1428,12 @@ mod close_tests {
                     *put.borrow_mut() = Some(done);
                 })
             });
-            for _ in 0..1000 {
+            // A wall-clock deadline, not a count of rounds: what runs off
+            // the window (an XMSS key made, a steady read's pause) takes
+            // longer on a busy runner, and a round ends early whenever the
+            // window has work.
+            let started = std::time::Instant::now();
+            while started.elapsed() < RUN_DEADLINE {
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_millis(10),
                     self.dom.wait_for_work(),
@@ -1434,7 +1444,7 @@ mod close_tests {
                     return done;
                 }
             }
-            panic!("it did not end");
+            panic!("it did not end within {RUN_DEADLINE:?}");
         }
 
         fn on_sign(&self) -> Option<Vec<u8>> {
@@ -1703,11 +1713,16 @@ mod close_tests {
         }
     }
 
-    /// The first XMSS key of number 0 of the account of [`PHRASE`].
+    /// The first XMSS key of number 0 of the account of [`PHRASE`], made
+    /// once for every test.
     fn first_xmss_key() -> Vec<u8> {
-        wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 0)
-            .unwrap()
-            .0
+        static KEY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        KEY.get_or_init(|| {
+            wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 0)
+                .unwrap()
+                .0
+        })
+        .clone()
     }
 
     fn xmss_address(key: &[u8]) -> Pubkey {
