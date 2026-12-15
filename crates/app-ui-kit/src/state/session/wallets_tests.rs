@@ -730,3 +730,29 @@ async fn a_rename_reaches_the_names_the_account_gave_its_wallets() {
         .with_workspace(|ws| ws.book.get(&key_at).unwrap().label.clone());
     assert_eq!(book_after, "Ops · Ed25519");
 }
+
+#[tokio::test]
+async fn a_rename_that_reaches_no_wallet_writes_the_vault_alone() {
+    use app_core::storage::WORKSPACE_FILE;
+    let (mut window, seed) = with_account();
+    let typed = open_kind(&mut window, seed, 0, SeedKind::Key, "Savings")
+        .await
+        .unwrap()[0];
+    let book_writes = window.kit.storage.writes(WORKSPACE_FILE);
+    // Adding the wallet named it in the address book.
+    assert!(book_writes > 0);
+
+    window
+        .read(|session| session.rename_seed(seed, "Ops"))
+        .unwrap();
+    assert_eq!(view(&window).seeds[0].label, "Ops");
+    let kept = view(&window)
+        .summaries
+        .iter()
+        .find(|wallet| wallet.id == typed)
+        .unwrap()
+        .label
+        .clone();
+    assert_eq!(kept, "Savings");
+    assert_eq!(window.kit.storage.writes(WORKSPACE_FILE), book_writes);
+}

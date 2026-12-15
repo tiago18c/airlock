@@ -21,27 +21,45 @@ pub enum EnrollError {
 
 /// Add to the vault what `add` decides, then let `name` write it in the
 /// address book. A refusal saves nothing. When the address book cannot be
-/// saved, the vault is put back as it was.
+/// saved, the vault is put back as it was. See [`enroll_noting`].
 pub fn enroll<V: VaultStore, W: VaultStore, T>(
     vault: &mut Vault<V>,
     workspace: &mut WorkspaceStore<W>,
     add: impl FnOnce(&mut VaultData) -> Result<T, RosterError>,
     name: impl FnOnce(&mut AddressBook, &T),
 ) -> Result<T, EnrollError> {
+    enroll_noting(vault, workspace, add, name).map(|(added, _)| added)
+}
+
+/// [`enroll`], answering too whether the address book was saved. It is
+/// saved only when `name` changed it: a change that names nothing anew,
+/// such as a rename that reaches no wallet, writes the vault alone, and
+/// does not fail on an address book that cannot be written.
+pub fn enroll_noting<V: VaultStore, W: VaultStore, T>(
+    vault: &mut Vault<V>,
+    workspace: &mut WorkspaceStore<W>,
+    add: impl FnOnce(&mut VaultData) -> Result<T, RosterError>,
+    name: impl FnOnce(&mut AddressBook, &T),
+) -> Result<(T, bool), EnrollError> {
     let previous = vault.data().map_err(|_| EnrollError::Locked)?.clone();
     let mut next = previous.clone();
     let added = add(&mut next)?;
     vault.change(|data| *data = next)?;
-    if let Err(err) = workspace.change(|ws| name(&mut ws.book, &added)) {
+    let mut book = workspace.data().book.clone();
+    name(&mut book, &added);
+    if book == workspace.data().book {
+        return Ok((added, false));
+    }
+    if let Err(err) = workspace.change(|ws| ws.book = book) {
         let undone = vault.change(|data| *data = previous);
         return Err(EnrollError::Save(match undone {
             Ok(()) => err,
             Err(undo) => VaultError::Io(format!(
-                "{err}. The wallet could not be taken out of the vault again: {undo}"
+                "{err}. The vault could not be put back as it was: {undo}"
             )),
         }));
     }
-    Ok(added)
+    Ok((added, true))
 }
 
 #[cfg(test)]
@@ -187,6 +205,80 @@ mod tests {
     }
 
     #[test]
+    fn a_change_that_names_nothing_anew_leaves_the_address_book_unsaved() {
+        let mut device = Device::new();
+        let a = hot("A");
+        device.add_signers(std::slice::from_ref(&a)).unwrap();
+        // An address book that cannot be written is not asked to be.
+        device.book_file.refuse_saves(true);
+        let (_, saved) = enroll_noting(
+            &mut device.vault,
+            &mut device.workspace,
+            |data| {
+                data.wallets[0].label = "B".into();
+                Ok(())
+            },
+            |book, _| name_signers(book, std::slice::from_ref(&a)),
+        )
+        .unwrap();
+        assert!(!saved);
+        let (stored, _) = device.stored();
+        assert_eq!(stored.wallets[0].label, "B");
+    }
+
+    #[test]
+    fn a_rename_whose_address_book_cannot_be_saved_is_undone() {
+        use crate::keys::derive::Bip39Seed;
+        use crate::wallets::seed_names::follow_in_book;
+        use crate::wallets::seeds::SeedKind;
+        const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+        let seed = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+        let mut device = Device::new();
+        let mut made = None;
+        device
+            .vault
+            .change(|data| {
+                let id = data.add_seed("Treasury", &seed, true).unwrap();
+                let key = data
+                    .open_kind(id, 0, SeedKind::Key, "Treasury · Ed25519")
+                    .unwrap()[0];
+                made = Some((id, key));
+            })
+            .unwrap();
+        let (id, key) = made.unwrap();
+        let address = device.vault.data().unwrap().wallets[0].address().unwrap();
+        device
+            .workspace
+            .change(|ws| {
+                ws.book
+                    .insert_account(address, "Treasury · Ed25519", Origin::Derived, Some(key));
+            })
+            .unwrap();
+
+        device.book_file.refuse_saves(true);
+        let err = enroll(
+            &mut device.vault,
+            &mut device.workspace,
+            |data| Ok(data.rename_seed(id, "Ops")),
+            |book, followed| follow_in_book(book, followed),
+        )
+        .unwrap_err();
+        assert!(matches!(err, EnrollError::Save(_)), "{err}");
+
+        // Neither the account nor its wallet took the new name, in memory or
+        // on disk, and the address book kept its own.
+        device.book_file.refuse_saves(false);
+        let (stored, workspace) = device.stored();
+        for data in [&stored, device.vault.data().unwrap()] {
+            assert_eq!(data.seeds[0].label, "Treasury");
+            assert_eq!(data.wallets[0].label, "Treasury · Ed25519");
+        }
+        for book in [&workspace.data().book, &device.workspace.data().book] {
+            assert_eq!(book.get(&address).unwrap().label, "Treasury · Ed25519");
+        }
+    }
+
+    #[test]
     fn when_the_vault_cannot_be_saved_the_address_book_is_not_touched() {
         let mut device = Device::new();
         device.vault_file.refuse_saves(true);
@@ -208,10 +300,13 @@ mod tests {
             &mut device.vault,
             &mut device.workspace,
             |data| data.add_signers(std::slice::from_ref(&a)),
-            |_, _| vault_file.refuse_saves(true),
+            |book, _| {
+                vault_file.refuse_saves(true);
+                name_signers(book, std::slice::from_ref(&a));
+            },
         )
         .unwrap_err();
-        assert!(err.to_string().contains("could not be taken out"), "{err}");
+        assert!(err.to_string().contains("could not be put back"), "{err}");
 
         device.vault_file.refuse_saves(false);
         let (stored, _) = device.stored();

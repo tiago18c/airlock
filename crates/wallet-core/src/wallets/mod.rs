@@ -34,7 +34,7 @@ pub(crate) mod vault;
 pub mod vector;
 mod vector_wallets;
 
-pub use enroll::{enroll, EnrollError};
+pub use enroll::{enroll, enroll_noting, EnrollError};
 pub use hardware::{BadVersion, DeviceSeen, HardwareVendor, PathScheme, Version, PATH_SCHEMES};
 pub use import::NewSigner;
 pub use listing::WalletListStore;

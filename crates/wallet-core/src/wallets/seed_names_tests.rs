@@ -381,3 +381,86 @@ fn the_book_follows_where_it_still_reads_the_old_name() {
     );
     assert_eq!(book.get(&contact).unwrap().label, "Treasury · Ed25519");
 }
+
+#[test]
+fn a_typed_name_that_goes_on_after_the_default_is_kept() {
+    let mut data = VaultData::default();
+    let id = data.add_seed("Treasury", &seed(), true).unwrap();
+    let wallet = named(&mut data, id, 0, SeedKind::Key, "Treasury · Ed25519 backup");
+    assert!(data.rename_seed(id, "Ops").is_empty());
+    assert_eq!(label(&data, wallet), "Treasury · Ed25519 backup");
+}
+
+#[test]
+fn an_account_named_as_another_ones_sub_account_is_its_own() {
+    let mut data = VaultData::default();
+    // Sub-account 1 of "Treasury", unnamed, and an account named
+    // "Treasury 1": their wallets' defaults read the same.
+    let treasury = data.add_seed("Treasury", &seed(), true).unwrap();
+    let sub = add(&mut data, treasury, 1, SeedKind::Key);
+    let other = data.add_seed("Treasury 1", &other_seed(), true).unwrap();
+    let own = add(&mut data, other, 0, SeedKind::Key);
+    assert_eq!(label(&data, sub), "Treasury 1 · Ed25519");
+    assert_eq!(label(&data, own), "Treasury 1 · Ed25519");
+    let address = |data: &VaultData, id| record(data, id).address().unwrap();
+    let mut book = AddressBook::new();
+    for wallet in [sub, own] {
+        book.insert_account(
+            address(&data, wallet),
+            "Treasury 1 · Ed25519",
+            Origin::Derived,
+            Some(wallet),
+        );
+    }
+    let names = |data: &VaultData, book: &AddressBook| {
+        [sub, own].map(|wallet| {
+            (
+                label(data, wallet).to_string(),
+                book.get(&address(data, wallet)).unwrap().label.clone(),
+            )
+        })
+    };
+    let both = |sub: &str, own: &str| {
+        [
+            (sub.to_string(), sub.to_string()),
+            (own.to_string(), own.to_string()),
+        ]
+    };
+    let mut step = |data: &mut VaultData, change: &dyn Fn(&mut VaultData) -> Vec<Relabelled>| {
+        let followed = change(data);
+        follow_in_book(&mut book, &followed);
+        names(data, &book)
+    };
+
+    // Naming the sub-account reaches its wallet alone, and so does clearing it.
+    assert_eq!(
+        step(&mut data, &|data| data.set_sub_label(
+            treasury,
+            1,
+            Some("Payroll")
+        )),
+        both("Payroll of Treasury · Ed25519", "Treasury 1 · Ed25519")
+    );
+    assert_eq!(
+        step(&mut data, &|data| data.set_sub_label(treasury, 1, None)),
+        both("Treasury 1 · Ed25519", "Treasury 1 · Ed25519")
+    );
+    // Renaming the account named "Treasury 1", and back.
+    assert_eq!(
+        step(&mut data, &|data| data.rename_seed(other, "Cold")),
+        both("Treasury 1 · Ed25519", "Cold · Ed25519")
+    );
+    assert_eq!(
+        step(&mut data, &|data| data.rename_seed(other, "Treasury 1")),
+        both("Treasury 1 · Ed25519", "Treasury 1 · Ed25519")
+    );
+    // Renaming "Treasury", and back.
+    assert_eq!(
+        step(&mut data, &|data| data.rename_seed(treasury, "Ops")),
+        both("Ops 1 · Ed25519", "Treasury 1 · Ed25519")
+    );
+    assert_eq!(
+        step(&mut data, &|data| data.rename_seed(treasury, "Treasury")),
+        both("Treasury 1 · Ed25519", "Treasury 1 · Ed25519")
+    );
+}

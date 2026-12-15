@@ -299,12 +299,13 @@ impl Inner {
         let mut vault = locked(&self.vault);
         let enrolled = {
             let mut workspace = self.workspace.lock();
-            let enrolled = wallet_core::enroll(&mut *vault, &mut *workspace, add, label);
-            if enrolled.is_ok() {
+            let enrolled = wallet_core::enroll_noting(&mut *vault, &mut *workspace, add, label);
+            if matches!(enrolled, Ok((_, true))) {
                 // Saved just now, and nothing else can have changed it yet.
+                // Unsaved, it may still hold changes waiting to be written.
                 self.workspace.saved();
             }
-            enrolled
+            enrolled.map(|(added, _)| added)
         };
         match &enrolled {
             Ok(_) => {
