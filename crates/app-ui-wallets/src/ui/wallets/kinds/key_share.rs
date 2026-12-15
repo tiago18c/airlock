@@ -518,7 +518,12 @@ fn read_account(
                     hash: None,
                     lone: false,
                     arrival: read.arrival,
-                    label: default_label(&account_label, keys.sub, kind),
+                    label: default_label(
+                        &account_label,
+                        keys.sub,
+                        open_here.and_then(|open| open.label.as_deref()),
+                        kind,
+                    ),
                 },
                 Err(err) => AccountKeyRow {
                     kind: read.becomes,

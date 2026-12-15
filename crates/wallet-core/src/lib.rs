@@ -113,7 +113,8 @@ pub use wallets::{
     WalletClass, WalletKind, WalletListStore, WalletRecord, WalletSummary,
 };
 pub use wallets::{
-    default_label, key_kinds, key_order, of_no_number, sub_label, SeedWallets, SEED_SCHEMES,
+    default_label, follow_in_book, key_kinds, key_order, number_label, of_no_number, sub_label,
+    Relabelled, SeedWallets, SEED_SCHEMES,
 };
 pub use wallets::{first_offered, offer, Offer, Offered};
 pub use wallets::{BadVersion, PathScheme, Version, PATH_SCHEMES};

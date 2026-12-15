@@ -448,7 +448,7 @@ const onMainnet = new Set(["jupiter"]);
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -2811,6 +2811,146 @@ const subAccountsScreen = async () => {
   console.log("sub-accounts: sub-accounts-head.png, sub-accounts-head-phone.png, sub-accounts-add.png, sub-accounts-add-phone.png, sub-accounts-menu.png, sub-accounts-remove.png, sub-accounts-menu-disabled.png, sub-accounts-after.png, sub-accounts-remove-account.png");
 };
 
+// ---- rename: an account and a sub-account renamed, and where their wallets' names show ----
+
+// What the scenario reads and types. The pull requests that change them
+// change this table.
+const RENAME = {
+  accountName: "first seed", // the account's name as it is added
+  renamed: "Treasury", // and once renamed
+  subLabel: "Payroll", // sub-account 1's name
+  rename: "Rename", // in an account's menu
+  book: "Address Book", // the sidebar's button
+  bookList: ".ab-list",
+  settings: "Settings of ", // a wallet's gear, by its accessible name, then its name
+  settingsDialog: ".wallet-dialog-modal",
+  picker: ".wallet-switch select",
+};
+
+const renameScreen = async () => {
+  const t = JSON.stringify({ ...WALLETS, ...RENAME });
+  const pre = `
+    const t = ${t};
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    const account = () => document.querySelector(t.account);
+    const sub = () => account()?.querySelector(t.sub);
+    const menu = (head) => head.querySelector('[aria-label="' + t.menu + '"]');
+    const item = (text) => [...document.querySelectorAll('.pane-menu-list button, .more-item')].find((b) => b.innerText.trim() === text && visible(b));
+    const nav = (name) => [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === name);
+    // Every name a wallet's gear says, in the order of the page.
+    const names = (root) => [...(root ?? document).querySelectorAll('[aria-label^="' + t.settings + '"]')].map((b) => b.getAttribute('aria-label').slice(t.settings.length));
+    // Type \`text\` in the open name dialog, and save it.
+    const name = async (text) => {
+      const input = await until(() => modal()?.querySelector('input[type=text]'));
+      if (!input) return false;
+      // The field takes the current name as it opens: type after that.
+      await w(500);
+      type(input, text);
+      await w(200);
+      button(t.nameSave, modal()).click();
+      return !!await until(() => !modal(), 10000);
+    };
+  `;
+  const step = async (label, body) => {
+    const got = await run(`${pre} ${body}`);
+    console.log(`rename ${label}: ${got}`);
+    if (!String(got).startsWith("ok")) stop(1);
+  };
+  await resize(VIEW);
+  // The account of the public test phrase, numbers 0 and 1, each with its
+  // Ed25519 wallet under its default name.
+  await step("account", `
+    nav(t.nav)?.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog';
+    button(t.existing, dialog)?.click();
+    await w(300);
+    button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+    if (!await until(() => first(t.phrase, dialog)?.querySelector('textarea'))) return 'no seed form';
+    type(first(t.label, dialog).querySelector('input'), t.accountName);
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 2 && b; });
+    if (!boxes) return 'no derived accounts';
+    if (!boxes[0].checked) boxes[0].click();
+    if (!boxes[1].checked) boxes[1].click();
+    await w(300);
+    t.save.map((n) => button(n, dialog)).find(Boolean).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open';
+    await w(1000);
+    await until(() => !document.body.innerText.includes(t.reading), 120000);
+    await w(500);
+    return 'ok: ' + names(account()).join(' | ');
+  `);
+  // The account renamed, then sub-account 1 named.
+  await step("renamed", `
+    menu(account().querySelector(t.accountHead)).click();
+    await w(300);
+    item(t.rename)?.click();
+    if (!await name(t.renamed)) return 'not renamed: ' + (modal()?.querySelector('.error')?.innerText ?? buttons());
+    if (!await until(() => account().querySelector(t.accountHead).innerText.includes(t.renamed))) return 'the header does not say ' + t.renamed;
+    if (!sub()) return 'no sub-account';
+    menu(sub().querySelector(t.subHead)).click();
+    await w(300);
+    item(t.nameSub)?.click();
+    if (!await name(t.subLabel)) return 'not named: ' + (modal()?.querySelector('.error')?.innerText ?? buttons());
+    if (!await until(() => sub().querySelector(t.subHead).innerText.includes(t.subLabel))) return 'the sub-account is not named';
+    await w(500);
+    window.scrollTo(0, 0);
+    return 'ok: ' + names(account()).join(' | ');
+  `);
+  await shotPage(join(out, "rename-wallets.png"));
+  // A wallet's Settings: its title is its name.
+  await step("settings", `
+    const gear = sub()?.querySelector('[aria-label^="' + t.settings + '"]') ?? account().querySelector('[aria-label^="' + t.settings + '"]');
+    if (!gear) return 'no Settings on the account: ' + buttons();
+    gear.scrollIntoView({ block: 'center' });
+    gear.click();
+    const dialog = await until(() => document.querySelector(t.settingsDialog));
+    if (!dialog) return 'no Settings dialog';
+    await w(500);
+    return 'ok: ' + (dialog.querySelector('h2, h3')?.innerText ?? '').trim();
+  `);
+  {
+    const r = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(RENAME.settingsDialog)})?.getBoundingClientRect(); return b && { x: Math.max(0, Math.floor(b.x) - 8), y: Math.max(0, Math.floor(b.y) - 8), width: Math.ceil(b.width) + 16, height: Math.ceil(b.height) + 16 }; })()`);
+    if (r) writeFileSync(join(out, "rename-settings.png"), await capture(r));
+    else console.error("rename: no Settings dialog to shoot");
+  }
+  await run(`button('Cancel', document.querySelector(${JSON.stringify(RENAME.settingsDialog)}))?.click(); await w(300); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await w(300); return 1;`);
+  // The wallet picker, opened: a list box of its options.
+  {
+    const r = await run(`
+      const t = ${t};
+      window.scrollTo(0, 0);
+      const select = document.querySelector(t.picker);
+      if (!select) return null;
+      select.setAttribute('size', String(Math.max(2, select.options.length)));
+      select.style.maxWidth = 'none';
+      await w(400);
+      const b = select.getBoundingClientRect();
+      return { x: b.x, y: b.y, w: b.width, h: b.height, options: [...select.options].map((o) => o.text).join(' | ') };
+    `);
+    if (r) {
+      console.log(`rename picker: ${r.options}`);
+      writeFileSync(join(out, "rename-picker.png"), await capture({ x: Math.max(0, r.x - 160), y: Math.max(0, r.y - 12), width: r.w + 320, height: r.h + 24 }));
+      await run(`const s = document.querySelector(${JSON.stringify(RENAME.picker)}); s.removeAttribute('size'); s.style.maxWidth = ''; return 1;`);
+    } else console.error("rename: no wallet picker");
+  }
+  // The address book.
+  await step("book", `
+    nav(t.book)?.click();
+    const list = await until(() => document.querySelector(t.bookList), 10000);
+    if (!list) return 'no address book';
+    await w(800);
+    const rows = [...list.querySelectorAll('li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim()).filter((r) => r.includes(t.accountName) || r.includes(t.renamed) || r.includes(t.subLabel));
+    return 'ok: ' + rows.join(' || ');
+  `);
+  await shotPage(join(out, "rename-book.png"));
+  await run(`[...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === ${JSON.stringify(WALLETS.nav)})?.click(); await w(300); return 1;`);
+  console.log("rename: rename-wallets.png, rename-settings.png, rename-picker.png, rename-book.png");
+};
+
 // ---- offered: a wallet's Offer tick, the wallet picker and a connect request ----
 
 // What the scenario reads. The pull requests that change them change this.
@@ -3714,6 +3854,7 @@ if (!signing.length) {
   if (chosen.includes("fee-refill")) await feeRefillScreen();
   if (chosen.includes("init-ask")) await initAskScreen();
   if (chosen.includes("xmss-restored")) await xmssRestoredScreen();
+  if (chosen.includes("rename")) await renameScreen();
   // `offered` sends its requests through bridge-host, started below.
   if (!chosen.includes("offered")) stop(0);
 }

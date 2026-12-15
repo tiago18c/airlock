@@ -42,7 +42,8 @@ impl AccountPick {
 
     /// The name a wallet of `kind` gets when the label is left empty.
     pub fn default_label(&self, kind: SeedKind) -> String {
-        default_label(&self.label, self.sub, kind)
+        let sub_name = self.open.as_ref().and_then(|open| open.label.as_deref());
+        default_label(&self.label, self.sub, sub_name, kind)
     }
 
     /// Adding `kind` adds the Key too, since it signs through it.

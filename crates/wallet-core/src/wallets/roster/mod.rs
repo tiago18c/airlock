@@ -165,21 +165,23 @@ impl VaultData {
     }
 
     /// What a wallet is, in a few words for a list. A wallet of an account
-    /// names the account, and the number when it is not 0.
+    /// names the account, and the sub-account when it is of one.
     pub fn summary_of(&self, wallet: &WalletRecord) -> String {
         self.seed_summary(wallet)
             .unwrap_or_else(|| wallet.summary())
     }
 
     /// How a wallet of an account is named in a list: the account's label,
-    /// with the number when it is not 0, before what the wallet is.
+    /// or the sub-account's as its default name says it, before what the
+    /// wallet is.
     fn seed_summary(&self, wallet: &WalletRecord) -> Option<String> {
         let source = wallet.source.as_ref()?;
         let account = self.seeds.iter().find(|seed| seed.id == source.seed)?;
-        // A wallet of no number is named by its account alone.
+        // A wallet of no number is named by its account alone, one of a
+        // number as its default name says it (`seed_names::number_label`).
         let name = match source.number() {
-            None | Some(0) => account.label.clone(),
-            Some(n) => format!("{} {n}", account.label),
+            None => account.label.clone(),
+            Some(n) => account.number_label(n),
         };
         if let Some(path) = &source.path {
             return Some(format!("{name} · {path}"));

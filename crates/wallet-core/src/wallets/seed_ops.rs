@@ -36,17 +36,6 @@ pub enum SeedWallets {
     Keep,
 }
 
-/// The label a screen offers for the wallet of `kind` at number `sub` of
-/// the account `account_label`: "Treasury · Ed25519", "Treasury 1 ·
-/// Signer".
-pub fn default_label(account_label: &str, sub: u32, kind: SeedKind) -> String {
-    let account = account_label.trim();
-    match sub {
-        0 => format!("{account} · {}", kind.label()),
-        n => format!("{account} {n} · {}", kind.label()),
-    }
-}
-
 fn derive_err(err: impl std::fmt::Display) -> RosterError {
     RosterError::Derive(err.to_string())
 }
@@ -225,8 +214,8 @@ impl VaultData {
     /// wallet is of a key: the key of its scheme is added first when it is
     /// not, and the wallet keeps its own copy of it to sign with. A Signer and
     /// a Vector · Ed25519 wallet need the Key's wallet: one is added first,
-    /// under [`default_label`], when it is not here. Answers the wallets
-    /// added, the Key first.
+    /// under its default name ([`SeedRecord::default_label`]), when it is not
+    /// here. Answers the wallets added, the Key first.
     ///
     /// A standalone hot wallet already here at the Key's address is taken
     /// into the account, and answered as if added. Nothing changes when the
@@ -291,7 +280,7 @@ impl VaultData {
         self.open_sub_with(seed, sub, &schemes)?;
         let tree = self.seed_of(seed)?;
         let account = self.seed_record(seed)?;
-        let account_label = account.label.clone();
+        let key_label = account.default_label(sub, SeedKind::Key);
         let open = account.sub(sub).cloned().ok_or(RosterError::NoSuchSeed)?;
         let source = SeedSource {
             seed,
@@ -308,7 +297,7 @@ impl VaultData {
             } => self
                 .seed_wallet(seed, sub, SeedKind::Key)
                 .is_none()
-                .then(|| default_label(&account_label, sub, SeedKind::Key)),
+                .then_some(key_label),
             SeedKind::Vector { .. } => None,
         };
         if let Some(key_label) = key {
@@ -446,30 +435,6 @@ impl VaultData {
             origin: Origin::Derived,
         }])?;
         Ok(id)
-    }
-
-    /// Rename the account. An empty label is ignored.
-    pub fn rename_seed(&mut self, seed: SeedId, label: &str) {
-        let label = label.trim();
-        if label.is_empty() {
-            return;
-        }
-        if let Ok(record) = self.seed_record_mut(seed) {
-            record.label = label.to_string();
-        }
-    }
-
-    /// Name number `sub` of the account, or clear its name with `None` or
-    /// an empty one, by the rule of `seed_subs::sub_label`.
-    pub fn set_sub_label(&mut self, seed: SeedId, sub: u32, label: Option<&str>) {
-        let label = crate::wallets::seed_subs::sub_label(label);
-        if let Some(open) = self
-            .seed_record_mut(seed)
-            .ok()
-            .and_then(|record| record.sub_mut(sub))
-        {
-            open.label = label;
-        }
     }
 
     /// Remove the account, and its wallets or not. Keeping them is refused
