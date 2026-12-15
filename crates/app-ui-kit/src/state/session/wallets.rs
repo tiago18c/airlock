@@ -1324,25 +1324,41 @@ impl Session {
             .cloned()
     }
 
-    /// Rename the account. An empty label changes nothing.
+    /// Rename the account. An empty label changes nothing. The wallets
+    /// still under the default name it gave them take the new one (D35).
     pub fn rename_seed(&self, seed: SeedId, label: &str) -> Result<(), EnrollError> {
-        self.change_seeds("rename_seed", |data| {
-            data.rename_seed(seed, label);
-            Ok(())
-        })
+        self.follow_names("rename_seed", |data| data.rename_seed(seed, label))
     }
 
-    /// Name number `sub` of the account, or clear its name with `None`.
+    /// Name number `sub` of the account, or clear its name with `None`. Its
+    /// wallets still under the default name take the new one (D35).
     pub fn set_sub_label(
         &self,
         seed: SeedId,
         sub: u32,
         label: Option<&str>,
     ) -> Result<(), EnrollError> {
-        self.change_seeds("set_sub_label", |data| {
-            data.set_sub_label(seed, sub, label);
-            Ok(())
-        })
+        self.follow_names("set_sub_label", |data| data.set_sub_label(seed, sub, label))
+    }
+
+    /// Rename by `rename`, and give the wallets' new default names to the
+    /// address book in the same step, as adding a wallet names it: the
+    /// vault and the book are both saved, or neither is. Refused while the
+    /// vault is locked.
+    fn follow_names(
+        &self,
+        name: &'static str,
+        rename: impl FnOnce(&mut VaultData) -> Vec<wallet_core::Relabelled>,
+    ) -> Result<(), EnrollError> {
+        if *self.core().slices().vault.get() != VaultState::Unlocked {
+            return Err(EnrollError::Locked);
+        }
+        self.enroll(
+            name,
+            |data| Ok(rename(data)),
+            |book, followed| wallet_core::follow_in_book(book, followed),
+        )
+        .map(|_| ())
     }
 
     /// Add sub-account `sub` of the account, named `label` or unnamed, in

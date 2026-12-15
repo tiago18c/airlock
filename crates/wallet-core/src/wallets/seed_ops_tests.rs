@@ -3,6 +3,7 @@
 use super::*;
 use crate::keys::signer::WalletSigner;
 use crate::wallets::programmatic::programmatic_signer_address;
+use crate::wallets::seed_names::default_label;
 use crate::wallets::vector::VectorSigner;
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
@@ -271,11 +272,11 @@ fn the_key_kind_is_named_by_its_scheme() {
     assert_eq!(SeedKind::Signer.chip(), "EPS · Ed25519");
     assert_eq!(SeedKind::Key.chip(), "Ed25519");
     assert_eq!(
-        default_label("Treasury", 0, SeedKind::Key),
+        default_label("Treasury", 0, None, SeedKind::Key),
         "Treasury · Ed25519"
     );
     assert_eq!(
-        default_label("Treasury", 2, SeedKind::Signer),
+        default_label("Treasury", 2, None, SeedKind::Signer),
         "Treasury 2 · Programmatic signer"
     );
     assert_eq!(vector_kind(SchemeId::MlDsa44).label(), "Vector · ML-DSA-44");
@@ -643,8 +644,14 @@ fn names_and_summaries_say_which_account() {
     assert_eq!(summaries[2].seed_kind, Some(SeedKind::Signer));
     assert_eq!(summaries[2].source.as_ref().map(|s| s.sub), Some(3));
 
-    assert_eq!(default_label("Vault", 0, SeedKind::Key), "Vault · Ed25519");
-    assert_eq!(default_label("Vault", 2, XMSS), "Vault 2 · Vector · XMSS");
+    assert_eq!(
+        default_label("Vault", 0, None, SeedKind::Key),
+        "Vault · Ed25519"
+    );
+    assert_eq!(
+        default_label("Vault", 2, None, XMSS),
+        "Vault 2 · Vector · XMSS"
+    );
 }
 
 #[test]

@@ -20,6 +20,7 @@ pub mod relay;
 pub(crate) mod roster;
 pub(crate) mod route;
 pub(crate) mod seed_adopt;
+pub(crate) mod seed_names;
 pub(crate) mod seed_ops;
 pub(crate) mod seed_paths;
 pub(crate) mod seed_rows;
@@ -33,7 +34,7 @@ pub(crate) mod vault;
 pub mod vector;
 mod vector_wallets;
 
-pub use enroll::{enroll, EnrollError};
+pub use enroll::{enroll, enroll_noting, EnrollError};
 pub use hardware::{BadVersion, DeviceSeen, HardwareVendor, PathScheme, Version, PATH_SCHEMES};
 pub use import::NewSigner;
 pub use listing::WalletListStore;
@@ -47,7 +48,8 @@ pub use roster::{
     signer_of, RosterError, ShareableAccount, WalletSummary,
 };
 pub use route::{signing_route, RouteError, RouteStep, SigningRoute};
-pub use seed_ops::{default_label, SeedWallets, SEED_SCHEMES};
+pub use seed_names::{default_label, follow_in_book, number_label, Relabelled};
+pub use seed_ops::{SeedWallets, SEED_SCHEMES};
 pub use seed_paths::of_no_number;
 pub use seed_rows::{key_kinds, key_order};
 pub use seed_subs::sub_label;

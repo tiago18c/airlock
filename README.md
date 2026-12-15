@@ -215,7 +215,7 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 | `crates/app-desktop` | Desktop services: tray, window, OS toasts, and the browser bridge listener and request modals |
 | `crates/app-mobile` | Android services over JNI: the private folder, links, online or offline, the Seed Vault, USB hardware wallets and Mobile Wallet Adapter requests |
 | `crates/app-core` | The app's state, saving and logging, with no UI and no network |
-| `crates/wallet-core` | Domain. Groups: `book`, `keys`, `tx`, `idl`, `wallets` (accounts in `seeds.rs`, `seed_ops.rs`, `seed_adopt.rs`, `seed_status.rs` and `shared_keys.rs`), `review`, `edit` (a transaction read back into Build's blocks), `template` (Build's templates, and the ones that ship), `transport` |
+| `crates/wallet-core` | Domain. Groups: `book`, `keys`, `tx`, `idl`, `wallets` (accounts in `seeds.rs`, `seed_ops.rs`, `seed_names.rs`, `seed_adopt.rs`, `seed_status.rs` and `shared_keys.rs`), `review`, `edit` (a transaction read back into Build's blocks), `template` (Build's templates, and the ones that ship), `transport` |
 | `crates/wallet-flows` | Use cases: refresh, compile, simulate, send, stake, Squads, programmatic signers, Vector wallets and closing one, what the chain has at an account's addresses, hardware wallets, templates, rebuilds for wallets without a key |
 | `crates/wallet-rpc` | The node client, and the WebSocket feed of wallet activity |
 | `crates/tokens-api` | Prices and token checks from the Tokens API, for the Portfolio |

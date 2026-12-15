@@ -95,18 +95,23 @@ impl WalletForm {
         self.forget_words();
 
         let view = session.wallets.peek().clone();
-        let label = view
-            .seeds
-            .iter()
-            .find(|seed| seed.id == added.id)
+        let record = view.seeds.iter().find(|seed| seed.id == added.id);
+        let label = record
             .map(|seed| seed.label.clone())
             .unwrap_or_else(|| request.label.trim().to_string());
+        // An account already here may have named the number.
+        let sub_name = |number: u32| {
+            record
+                .and_then(|seed| seed.sub(number))
+                .and_then(|open| open.label.clone())
+        };
         let here = keys_here(&view.summaries, added.id);
         let mut wallets = Vec::new();
         for number in numbers_to_add(&request.numbers, &here) {
             let kind = SeedKind::Key;
+            let name = default_label(&label, number, sub_name(number).as_deref(), kind);
             let made = session
-                .open_kind(added.id, number, kind, &default_label(&label, number, kind))
+                .open_kind(added.id, number, kind, &name)
                 .await
                 .map_err(|err| format!("{label} was added, but not all of its wallets: {err}"))?;
             wallets.extend(made);

@@ -609,3 +609,150 @@ async fn the_refill_tick_of_a_fee_payer_is_saved_and_read_back() {
         .unwrap();
     assert!(!refills(&window, key));
 }
+
+#[tokio::test]
+async fn a_rename_reaches_the_names_the_account_gave_its_wallets() {
+    let (mut window, seed) = with_account();
+    let key = open_kind(&mut window, seed, 0, SeedKind::Key, "Treasury · Ed25519")
+        .await
+        .unwrap()[0];
+    let signer = open_kind(
+        &mut window,
+        seed,
+        0,
+        SeedKind::Signer,
+        "Treasury · Programmatic signer",
+    )
+    .await
+    .unwrap()[0];
+    let sub_key = open_kind(&mut window, seed, 1, SeedKind::Key, "Treasury 1 · Ed25519")
+        .await
+        .unwrap()[0];
+    let typed = open_kind(&mut window, seed, 2, SeedKind::Key, "Savings")
+        .await
+        .unwrap()[0];
+    let summary = |window: &Window, id: WalletId| {
+        view(window)
+            .summaries
+            .iter()
+            .find(|wallet| wallet.id == id)
+            .cloned()
+            .unwrap()
+    };
+    let address = |window: &Window, id| summary(window, id).address.unwrap();
+    // The signer's entry renamed in the book by itself, and a contact named
+    // as the Key is.
+    let contact = Pubkey::new_unique();
+    let signer_at = address(&window, signer);
+    window
+        .read(|session| {
+            session.mutate_workspace(|ws| {
+                ws.book.set_label(&signer_at, "Payroll bot");
+                ws.book.insert_contact(contact, "Treasury · Ed25519");
+            })
+        })
+        .unwrap();
+
+    window
+        .read(|session| session.rename_seed(seed, "Ops"))
+        .unwrap();
+    window
+        .read(|session| session.set_sub_label(seed, 1, Some("Payroll")))
+        .unwrap();
+
+    // The vault, as every screen reads it.
+    let labels =
+        |window: &Window| [key, signer, sub_key, typed].map(|id| summary(window, id).label);
+    let renamed = [
+        "Ops · Ed25519",
+        "Ops · Programmatic signer",
+        "Payroll of Ops · Ed25519",
+        "Savings",
+    ];
+    assert_eq!(labels(&window), renamed);
+    assert_eq!(summary(&window, sub_key).summary, "Payroll of Ops");
+
+    // The address book follows where it still read the old name.
+    let book = window.read(|session| (session.book)());
+    let entry = |id| book.get(&address(&window, id)).unwrap().label.clone();
+    assert_eq!(entry(key), "Ops · Ed25519");
+    assert_eq!(entry(sub_key), "Payroll of Ops · Ed25519");
+    assert_eq!(entry(signer), "Payroll bot");
+    assert_eq!(book.get(&contact).unwrap().label, "Treasury · Ed25519");
+
+    // What names an address, what a site is told, and the picker.
+    let directory = wallet_core::Directory::new(
+        &view(&window).summaries,
+        book.clone(),
+        Arc::new(wallet_core::Holdings::default()),
+    );
+    let key_at = address(&window, key);
+    assert_eq!(
+        directory.describe(&key_at).label.as_deref(),
+        Some("Ops · Ed25519")
+    );
+    let shared = window.read(|session| session.shareable_accounts());
+    let told = shared
+        .iter()
+        .find(|account| account.pubkey == key_at)
+        .unwrap();
+    assert_eq!(told.label, "Ops · Ed25519");
+    let picker = window.read(|session| session.picker_wallets());
+    let picked = picker
+        .listed
+        .iter()
+        .find(|wallet| wallet.id == sub_key)
+        .unwrap();
+    assert_eq!(
+        (picked.label.as_str(), picked.summary.as_str()),
+        ("Payroll of Ops · Ed25519", "Payroll of Ops")
+    );
+
+    // Kept while locked, once unlocked, and after a restart.
+    window.session.lock();
+    assert_eq!(labels(&window), renamed);
+    window.kit.core.unlock("pw").unwrap();
+    assert_eq!(labels(&window), renamed);
+    let restarted = kit_on(window.kit.storage.clone());
+    let wallets = restarted.core.slices().wallets.get();
+    let after = |id| {
+        wallets
+            .summaries
+            .iter()
+            .find(|wallet| wallet.id == id)
+            .unwrap()
+            .label
+            .clone()
+    };
+    assert_eq!([key, signer, sub_key, typed].map(after), renamed);
+    let book_after = restarted
+        .core
+        .with_workspace(|ws| ws.book.get(&key_at).unwrap().label.clone());
+    assert_eq!(book_after, "Ops · Ed25519");
+}
+
+#[tokio::test]
+async fn a_rename_that_reaches_no_wallet_writes_the_vault_alone() {
+    use app_core::storage::WORKSPACE_FILE;
+    let (mut window, seed) = with_account();
+    let typed = open_kind(&mut window, seed, 0, SeedKind::Key, "Savings")
+        .await
+        .unwrap()[0];
+    let book_writes = window.kit.storage.writes(WORKSPACE_FILE);
+    // Adding the wallet named it in the address book.
+    assert!(book_writes > 0);
+
+    window
+        .read(|session| session.rename_seed(seed, "Ops"))
+        .unwrap();
+    assert_eq!(view(&window).seeds[0].label, "Ops");
+    let kept = view(&window)
+        .summaries
+        .iter()
+        .find(|wallet| wallet.id == typed)
+        .unwrap()
+        .label
+        .clone();
+    assert_eq!(kept, "Savings");
+    assert_eq!(window.kit.storage.writes(WORKSPACE_FILE), book_writes);
+}

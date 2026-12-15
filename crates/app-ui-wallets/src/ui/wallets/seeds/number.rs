@@ -125,7 +125,8 @@ pub(in crate::ui) fn add_wallet(
     kind: SeedKind,
 ) {
     use wallet_core::vector::XmssArrival;
-    let label = default_label(&account_label, index, kind);
+    let sub_name = sub_label_of(&session.wallets.peek().seeds, seed, index);
+    let label = default_label(&account_label, index, sub_name.as_deref(), kind);
     let at = (seed, index);
     work.set_error(at, None);
     work.set_adding(at, Some(Adding::Kind(kind)));
@@ -185,7 +186,8 @@ pub(in crate::ui) fn add_xmss_answered(
         index,
         check,
     } = ask;
-    let label = default_label(&account_label, index, XMSS);
+    let sub_name = sub_label_of(&session.wallets.peek().seeds, seed, index);
+    let label = default_label(&account_label, index, sub_name.as_deref(), XMSS);
     let at = (seed, index);
     work.set_error(at, None);
     work.set_adding(at, Some(Adding::Kind(XMSS)));
