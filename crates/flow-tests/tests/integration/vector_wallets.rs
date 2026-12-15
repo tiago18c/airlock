@@ -1152,7 +1152,8 @@ fn a_restored_wallet_on_an_online_device_rotates_from_its_own_read_and_signs_aga
 }
 
 #[test]
-fn pressing_rotate_key_again_online_spends_an_attempt_only_once_the_nonce_moved() {
+fn pressing_rotate_key_again_online_spends_an_attempt_only_once_the_nonce_moved_and_it_is_confirmed(
+) {
     use wallet_core::vector::{XMSS_LEAVES, XMSS_RECOVERY_LEAVES};
 
     let mut desk = Desk::new();
@@ -1193,7 +1194,20 @@ fn pressing_rotate_key_again_online_spends_an_attempt_only_once_the_nonce_moved(
         refused.contains("nonces this account is not at"),
         "{refused}"
     );
-    let second_try = signed_online(desk.rotate_online(account.wallet));
+    // Another attempt is not signed on a press alone: a node can say the
+    // nonce moved when it did not.
+    match desk.rotate_online(account.wallet).unwrap() {
+        wallet_core::vector::RotationFromRead::Another(attempt) => {
+            assert_eq!(attempt.earlier, Some(first_try.signed[0].nonce));
+            assert_eq!(attempt.left, XMSS_RECOVERY_LEAVES - 1);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        desk.recovery_left(account.wallet),
+        Some(XMSS_RECOVERY_LEAVES - 1)
+    );
+    let second_try = signed_online(desk.rotate_online_another(account.wallet));
     assert_eq!(second_try.signed.len(), 1);
     assert_ne!(second_try.signed[0].nonce, first_try.signed[0].nonce);
     assert_eq!(leaf_of(&second_try.signed[0]), XMSS_LEAVES - 2);

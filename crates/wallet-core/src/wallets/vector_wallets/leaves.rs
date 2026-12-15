@@ -563,8 +563,10 @@ pub enum LeafError {
     MustRotate(String),
     #[error("{0} has signed with every leaf of its key that this device may use. The last {XMSS_RECOVERY_LEAVES} are kept for a wallet restored from its recovery phrase. If a rotation signed here is still waiting, send it again. Otherwise add the wallet again from its recovery phrase on a device that has never held it, and rotate from there.")]
     KeptForRecovery(String),
-    #[error("{0} has used every leaf kept for recovering it, or the chain says they are used. Signing again would use a leaf twice, which gives the key away, so nothing more is signed for it here. If the account is still at a nonce a rotation was signed at, send that rotation again.")]
+    #[error("{0} has used every leaf kept for recovering it, or the chain says they are used. Signing again would use a leaf twice, which gives the key away, so nothing more is signed for it here. Do not type its recovery phrase into another device to get out of this: a rotation signed here may still land, and the other device would sign the same leaves again, at another nonce. Send the rotations kept here again instead, and check that the node this device reads is the one you trust: the attempts may have gone to nonces a wrong node gave.")]
     RecoverySpent(String),
+    #[error("The account of {label} is said to be at leaf {floor} of its key, among the last {XMSS_RECOVERY_LEAVES} kept for moving it on after a restore. No device of this app leaves a key there, so either the key is used up on chain and the account can no longer move, or the node or the device that read it is wrong. Nothing was taken from it: read it again, from a node you trust.")]
+    FloorInRecovery { label: String, floor: u32 },
     #[error("The other device says the account of {label} has used {floor} leaves of its key, and a key has only {XMSS_LEAVES}. Nothing was taken from it.")]
     FloorPastKey { label: String, floor: u32 },
     #[error("The other device says {label} has used {floor} leaves of its key, and this device has used {own}. Either another copy of the key has signed, or the other device is wrong. Nothing was signed or recorded. To take its word for it, scan the account state from it, then try again.")]

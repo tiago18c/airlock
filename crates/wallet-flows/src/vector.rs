@@ -280,11 +280,55 @@ pub async fn read_xmss_chain(
         Some(read.as_ref().unwrap_or(&WalletAccount::Absent)),
         first_key,
     );
-    let state = match &read {
-        Some(WalletAccount::Ready(found)) => Some(account_state(&account, found, first_key)),
+    let state = match (&chain, &read) {
+        (XmssChain::Holds { .. }, Some(WalletAccount::Ready(found))) => {
+            Some(account_state(&account, found, first_key))
+        }
         _ => None,
     };
     Ok((chain, state))
+}
+
+/// [`read_account_state`] twice, `pause` apart, for a signature that would
+/// spend what cannot be had back: a leaf of an XMSS key kept for
+/// recovering it. Refused unless both reads agree on the nonce, the key and
+/// the leaves used, since an account that changes as it is read, or a node
+/// that answers one thing then another, would have it signed at a state
+/// that does not hold.
+pub async fn read_account_state_steady(
+    rpc: &dyn SolanaRpc,
+    scheme: SchemeId,
+    key: &[u8],
+    pause: impl std::future::Future<Output = ()>,
+) -> Result<AccountState, FlowError> {
+    let first = read_account_state(rpc, scheme, key).await?;
+    pause.await;
+    let second = read_account_state(rpc, scheme, key).await?;
+    if first != second {
+        return Err(FlowError::refused(unsteady(&first, &second)));
+    }
+    Ok(first)
+}
+
+/// Why two reads of an account a moment apart are not taken.
+fn unsteady(first: &AccountState, second: &AccountState) -> String {
+    let mut differ = Vec::new();
+    if first.nonce != second.nonce {
+        differ.push("its nonce");
+    }
+    if first.key != second.key {
+        differ.push("its key");
+    }
+    if first.leaf_floor != second.leaf_floor {
+        differ.push("the leaves used");
+    }
+    if differ.is_empty() {
+        differ.push("what it holds");
+    }
+    format!(
+        "The node gave two different answers for this account a moment apart ({}). Either a transaction of it is landing now, or the node cannot be relied on. Nothing was signed: wait a little and try again, and if it keeps happening, use a node you trust.",
+        differ.join(", ")
+    )
 }
 
 /// What creating an account of a scheme costs its payer, in lamports, as the

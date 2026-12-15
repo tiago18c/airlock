@@ -1,14 +1,18 @@
 //! Tests of Rotate key on a device that reads the account itself.
 
 use super::leaves::{recovery_attempts_left, LeafError, LeafMarks};
-use super::rotate::{sign_rotation, sign_rotation_from_read, RotationFromRead};
+use super::rotate::{
+    adopt_account_state, sign_rotation, sign_rotation_from_read, AnotherAttempt, RotationFromRead,
+};
+use super::rotation::KeySearch;
 use crate::ids::WalletId;
+use crate::keys::derive::Bip39Seed;
 use crate::transport::protocol::{AccountState, KeyRotation};
 use crate::wallets::record::{Authority, WalletRecord};
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    new_xmss_authority, rotation_message, xmss_next_key, SchemeId, VectorSigner, PROGRAM_ID,
-    XMSS_LEAVES, XMSS_RECOVERY_LEAVES,
+    new_xmss_authority, rotation_message, tree_key, xmss_next_key, SchemeId, VectorSigner,
+    PROGRAM_ID, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES, XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES,
 };
 use solana_pubkey::Pubkey;
 use wallet_vault::{MemoryStore, SecretBytes};
@@ -40,6 +44,14 @@ impl Device {
     fn restored() -> Self {
         Self::with(
             WalletRecord::vector_from_phrase("Tree", SchemeId::Xmss, PROGRAM_ID, PHRASE, true)
+                .unwrap(),
+        )
+    }
+
+    /// An XMSS wallet whose words were made here: no copy signs with it.
+    fn fresh_phrase() -> Self {
+        Self::with(
+            WalletRecord::vector_from_phrase("Tree", SchemeId::Xmss, PROGRAM_ID, PHRASE, false)
                 .unwrap(),
         )
     }
@@ -84,7 +96,38 @@ impl Device {
     }
 
     fn press(&mut self, read: &AccountState) -> Result<RotationFromRead, LeafError> {
-        sign_rotation_from_read(&mut self.vault, &mut self.marks, self.wallet, read)
+        sign_rotation_from_read(
+            &mut self.vault,
+            &mut self.marks,
+            self.wallet,
+            read,
+            None,
+            false,
+        )
+    }
+
+    /// Pressed with another attempt confirmed.
+    fn press_another(&mut self, read: &AccountState) -> Result<RotationFromRead, LeafError> {
+        sign_rotation_from_read(
+            &mut self.vault,
+            &mut self.marks,
+            self.wallet,
+            read,
+            None,
+            true,
+        )
+    }
+
+    fn signed_another(&mut self, read: &AccountState) -> KeyRotation {
+        match self.press_another(read).unwrap() {
+            RotationFromRead::Signed(rotation) => rotation,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The leaf this device would use next of the key it holds.
+    fn own_mark(&self) -> Option<u32> {
+        self.marks.next_leaf(&self.account, &self.key())
     }
 
     fn signed(&mut self, read: &AccountState) -> KeyRotation {
@@ -148,10 +191,61 @@ fn pressed_again_at_the_same_nonce_it_shows_what_it_signed_and_spends_nothing() 
 }
 
 #[test]
-fn once_the_nonce_moved_it_signs_again_with_the_leaf_below() {
+fn once_the_nonce_moved_another_attempt_waits_for_a_yes_and_spends_nothing() {
     let mut device = Device::restored();
     let first = device.signed(&device.read([4; 32], 0));
-    let second = device.signed(&device.read([5; 32], 1));
+    let marks_before = device.own_mark();
+    // A node that moves the nonce, or lies about it, gets no signature on
+    // a press alone: four of these would spend every attempt.
+    for nonce in [[5; 32], [6; 32], [7; 32], [8; 32]] {
+        assert_eq!(
+            device.press(&device.read(nonce, 1)).unwrap(),
+            RotationFromRead::Another(AnotherAttempt {
+                label: "Tree".into(),
+                earlier: Some([4; 32]),
+                now: nonce,
+                left: XMSS_RECOVERY_LEAVES - 1,
+            })
+        );
+    }
+    assert_eq!(device.attempts_left(), Some(XMSS_RECOVERY_LEAVES - 1));
+    // Nothing of the reads was taken either.
+    assert_eq!(device.own_mark(), marks_before);
+    // Sending the earlier one again: at its nonce, the signature kept is
+    // shown again, and nothing is spent.
+    assert_eq!(device.signed(&device.read([4; 32], 0)), first);
+    assert_eq!(device.attempts_left(), Some(XMSS_RECOVERY_LEAVES - 1));
+}
+
+#[test]
+fn the_last_attempt_too_waits_for_a_yes() {
+    let mut device = Device::restored();
+    device.signed(&device.read([4; 32], 0));
+    device.signed_another(&device.read([5; 32], 0));
+    device.signed_another(&device.read([6; 32], 0));
+    assert_eq!(device.attempts_left(), Some(1));
+    assert!(matches!(
+        device.press(&device.read([7; 32], 0)).unwrap(),
+        RotationFromRead::Another(AnotherAttempt { left: 1, .. })
+    ));
+    device.signed_another(&device.read([7; 32], 0));
+    assert_eq!(device.attempts_left(), Some(0));
+    // None left: no question, the refusal says what to do.
+    let err = device.press(&device.read([8; 32], 0)).unwrap_err();
+    assert!(matches!(err, LeafError::RecoverySpent(_)), "{err}");
+    assert!(err.to_string().contains("another device"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("Send the rotations kept here again"),
+        "{err}"
+    );
+}
+
+#[test]
+fn once_the_nonce_moved_and_another_attempt_is_confirmed_it_signs_with_the_leaf_below() {
+    let mut device = Device::restored();
+    let first = device.signed(&device.read([4; 32], 0));
+    let second = device.signed_another(&device.read([5; 32], 1));
     assert_eq!(second.signed.len(), 1);
     assert_eq!(second.signed[0].nonce, [5; 32]);
     assert_eq!(leaf_of(&first), XMSS_LEAVES - 1);
@@ -255,4 +349,136 @@ fn a_wallet_whose_key_is_elsewhere_is_refused() {
         Err(LeafError::NotStateful(_))
     ));
     assert!(device.marks.possible_nonces(&device.account).is_empty());
+}
+
+#[test]
+fn a_floor_among_the_leaves_kept_for_recovery_is_refused_and_nothing_is_taken() {
+    for floor in [XMSS_RECOVERY_FROM, XMSS_LEAVES - 1, XMSS_LEAVES] {
+        let mut device = Device::restored();
+        let err = device.press(&device.read([4; 32], floor)).unwrap_err();
+        assert!(
+            matches!(err, LeafError::FloorInRecovery { floor: f, .. } if f == floor),
+            "{err}"
+        );
+        assert!(err.to_string().contains("Nothing was taken"), "{err}");
+        // Not marked: the attempts are all still there, and a read from a
+        // node that is right signs at once.
+        assert_eq!(device.own_mark(), None);
+        assert_eq!(device.attempts_left(), Some(XMSS_RECOVERY_LEAVES));
+        assert_eq!(
+            leaf_of(&device.signed(&device.read([4; 32], 3))),
+            XMSS_LEAVES - 1
+        );
+    }
+}
+
+#[test]
+fn a_scanned_state_with_a_floor_among_the_recovery_leaves_is_refused_too() {
+    // The airgapped device takes a state scanned from the online one by the
+    // same adoption: a fresh wallet and a restored one alike.
+    for mut device in [Device::restored(), Device::fresh_phrase()] {
+        let read = device.read([4; 32], XMSS_LEAVES);
+        let err = adopt_account_state(&mut device.vault, &mut device.marks, &read).unwrap_err();
+        assert!(matches!(err, LeafError::FloorInRecovery { .. }), "{err}");
+        assert_eq!(device.own_mark(), None);
+        assert!(device.marks.possible_nonces(&device.account).is_empty());
+    }
+}
+
+#[test]
+fn the_highest_floor_ordinary_signing_leaves_is_taken() {
+    let mut device = Device::made_here();
+    let rotation = device.signed(&device.read([6; 32], XMSS_RECOVERY_FROM - 1));
+    assert_eq!(leaf_of(&rotation), XMSS_RECOVERY_FROM - 1);
+}
+
+#[test]
+fn a_floor_read_never_lowers_what_this_device_used() {
+    let mut device = Device::fresh_phrase();
+    let key = device.key();
+    device.marks.raise(&device.account, &key, 40).unwrap();
+    // A node behind this device's own signing.
+    device.press(&device.read([6; 32], 3)).map(|_| ()).unwrap();
+    assert!(device.own_mark().unwrap() > 40);
+}
+
+#[test]
+fn fresh_and_restored_copies_of_one_key_never_share_a_leaf() {
+    // A fresh wallet signs below XMSS_FORCE_ROTATE_USED, and its own
+    // rotation below XMSS_RECOVERY_FROM; a restored copy signs only from
+    // XMSS_LEAVES - 1 down to XMSS_RECOVERY_FROM. So a fresh copy that comes
+    // in unasked beside a restored one cannot reuse a leaf it used.
+    const { assert!(XMSS_FORCE_ROTATE_USED < XMSS_RECOVERY_FROM) };
+    let mut fresh = Device::fresh_phrase();
+    let mut restored = Device::restored();
+    assert_eq!(fresh.key(), restored.key());
+    let fresh_leaf = leaf_of(&fresh.signed(&fresh.read([6; 32], XMSS_RECOVERY_FROM - 1)));
+    let mut restored_leaves = vec![leaf_of(&restored.signed(&restored.read([6; 32], 0)))];
+    for nonce in [[7; 32], [8; 32], [9; 32]] {
+        restored_leaves.push(leaf_of(&restored.signed_another(&restored.read(nonce, 0))));
+    }
+    assert!(fresh_leaf < XMSS_RECOVERY_FROM);
+    assert_eq!(restored_leaves, [255, 254, 253, 252]);
+}
+
+#[test]
+fn a_fresh_phrase_wallet_a_read_says_moved_on_comes_restored_and_still_rotates() {
+    // A read naming the phrase's next key: either the person moved it on
+    // from another copy, or the node lies. Either way the wallet is taken
+    // as restored, which costs one rotation and is never a dead end.
+    let mut device = Device::fresh_phrase();
+    let seed = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    let next = tree_key(&seed, SchemeId::Xmss, 0, 1).unwrap().0;
+    let read = AccountState {
+        key: next.clone(),
+        ..device.read([6; 32], 0)
+    };
+    let rotation = device.signed(&read);
+    assert!(device.restored_flag());
+    assert_eq!(device.key(), next);
+    assert_eq!(leaf_of(&rotation), XMSS_LEAVES - 1);
+}
+
+#[test]
+fn a_key_found_away_from_the_window_is_taken_without_another_search() {
+    let mut device = Device::fresh_phrase();
+    let seed = Bip39Seed::from_phrase(PHRASE, "").unwrap();
+    let next = tree_key(&seed, SchemeId::Xmss, 0, 1).unwrap().0;
+    let read = AccountState {
+        key: next.clone(),
+        ..device.read([6; 32], 0)
+    };
+    let found = device
+        .vault
+        .data()
+        .unwrap()
+        .search_vector_key(&device.account, &next);
+    assert_eq!(found, Some(KeySearch::At(1)));
+    let pressed = sign_rotation_from_read(
+        &mut device.vault,
+        &mut device.marks,
+        device.wallet,
+        &read,
+        found.as_ref(),
+        false,
+    )
+    .unwrap();
+    assert!(matches!(pressed, RotationFromRead::Signed(_)));
+    assert_eq!(device.key(), next);
+    // A search that found nothing refuses, without searching again.
+    let mut other = Device::fresh_phrase();
+    let unknown = AccountState {
+        key: vec![7; next.len()],
+        ..other.read([6; 32], 0)
+    };
+    let err = sign_rotation_from_read(
+        &mut other.vault,
+        &mut other.marks,
+        other.wallet,
+        &unknown,
+        Some(&KeySearch::NotFound { searched: 257 }),
+        false,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("257"), "{err}");
 }

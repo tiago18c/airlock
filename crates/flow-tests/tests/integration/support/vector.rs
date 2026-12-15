@@ -74,6 +74,8 @@ pub struct Desk {
     /// A vault the wallets are copied into for each press of Sign, so leaves
     /// are reserved as the app reserves them. Made on the first press.
     vault: Option<Vault<MemoryStore>>,
+    /// The Vector accounts this device set up: what its history would show.
+    set_up: std::cell::RefCell<Vec<Pubkey>>,
 }
 
 impl Desk {
@@ -90,6 +92,7 @@ impl Desk {
             xmss_retries: XmssRetryCache::default(),
             leaf_marks: LeafMarks::open(MemoryStore::new()),
             vault: None,
+            set_up: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -247,6 +250,13 @@ impl Desk {
         self.seeds.retain(|record| record.id != seed);
         self.leaf_marks = LeafMarks::open(MemoryStore::new());
         self.xmss_retries = XmssRetryCache::default();
+        self.set_up.borrow_mut().clear();
+    }
+
+    /// Another device sets up the XMSS account of `key`, which takes no
+    /// signature of it: this device's history does not have it.
+    pub fn set_up_elsewhere(&self, key: &[u8]) -> (Pubkey, Pubkey) {
+        self.init_vector(SchemeId::Xmss, key)
     }
 
     /// Add number `sub`'s XMSS wallet of the account `seed` as the
@@ -261,31 +271,61 @@ impl Desk {
         sub: u32,
         answer: Option<bool>,
     ) -> (wallet_core::vector::XmssArrival, WalletId) {
+        self.add_account_xmss_while(seed, sub, answer, |_| {})
+    }
+
+    /// [`Self::add_account_xmss`], with `while_asked` done while the person
+    /// reads the question. Their answer is taken as `open_xmss` takes it:
+    /// the chain is read again, and a key in use now makes the wallet
+    /// restored whatever they said.
+    pub fn add_account_xmss_while(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        answer: Option<bool>,
+        while_asked: impl FnOnce(&Self),
+    ) -> (wallet_core::vector::XmssArrival, WalletId) {
         use wallet_core::vector::XmssArrival;
-        let vault = self.vault.get_or_insert_with(|| {
+        let mut taken = self.vault.take().unwrap_or_else(|| {
             let mut vault = Vault::new(MemoryStore::new());
             vault.create("desk").unwrap();
             vault
         });
+        let vault = &mut taken;
         put_in(vault, &self.wallets, &self.seeds);
         let first_key = vault.data().unwrap().xmss_first_key(seed, sub).unwrap();
-        let (chain, state) = run(wallet_flows::vector::read_xmss_chain(
-            &self.node, &first_key,
-        ))
-        .unwrap();
-        let arrival = wallet_core::vector::xmss_arrival(
-            vault.data().unwrap(),
-            &self.leaf_marks,
-            seed,
-            sub,
-            &first_key,
-            &chain,
-        )
-        .unwrap();
+        let arrival_now = |desk: &Self, vault: &Vault<MemoryStore>| {
+            let (chain, state) = run(wallet_flows::vector::read_xmss_chain(
+                &desk.node, &first_key,
+            ))
+            .unwrap();
+            let account = wallet_core::vector::xmss_account(&first_key).unwrap();
+            let arrival = wallet_core::vector::xmss_arrival(
+                vault.data().unwrap(),
+                &desk.leaf_marks,
+                seed,
+                sub,
+                &first_key,
+                &chain,
+                desk.set_up.borrow().contains(&account),
+            )
+            .unwrap();
+            (arrival, state)
+        };
+        let (arrival, mut state) = arrival_now(self, vault);
         let restored = match arrival {
             XmssArrival::Fresh => false,
             XmssArrival::Restored(_) => true,
-            XmssArrival::Ask { .. } => answer.unwrap_or_else(|| panic!("asked: {arrival:?}")),
+            XmssArrival::Ask(_) => {
+                let answer = answer.unwrap_or_else(|| panic!("asked: {arrival:?}"));
+                // While the person reads the question the chain may move:
+                // it is read again as they answer, and a key in use now
+                // makes the wallet restored whatever they said.
+                while_asked(self);
+                let (again, now) = arrival_now(self, vault);
+                state = now;
+                answer || matches!(again, XmssArrival::Restored(_))
+            }
         };
         let kind = wallet_core::SeedKind::Vector {
             scheme: SchemeId::Xmss,
@@ -303,9 +343,20 @@ impl Desk {
             .kind
             .set_fee_payer(Some(payer));
         if let Some(state) = state {
-            wallet_core::vector::adopt_account_state(vault, &mut self.leaf_marks, &state).unwrap();
+            let found = vault
+                .data()
+                .unwrap()
+                .search_vector_key(&Pubkey::new_from_array(state.account), &state.key);
+            wallet_core::vector::adopt_account_state_found(
+                vault,
+                &mut self.leaf_marks,
+                &state,
+                found.as_ref(),
+            )
+            .unwrap();
         }
         (self.wallets, self.seeds) = take_out(vault);
+        self.vault = Some(taken);
         (arrival, wallet)
     }
 
@@ -321,6 +372,7 @@ impl Desk {
             .key
             .to_vec();
         let (account, address) = self.init_vector(SchemeId::Xmss, &key);
+        self.set_up.borrow_mut().push(account);
         HeldAccount {
             address,
             account,
@@ -579,12 +631,33 @@ impl Desk {
     }
 
     /// Rotate key on this device, online: the app reads `wallet`'s account
-    /// from the node itself (`read_account_state`), and takes that read as
-    /// a scanned state when it knows no better before it signs
-    /// (`sign_rotation_from_read`). Nothing is scanned.
+    /// from the node itself, twice a moment apart
+    /// (`read_account_state_steady`), and takes that read as a scanned state
+    /// when it knows no better before it signs (`sign_rotation_from_read`).
+    /// Nothing is scanned. A restored wallet's second attempt is not signed:
+    /// see [`Self::rotate_online_another`].
     pub fn rotate_online(
         &mut self,
         wallet: WalletId,
+    ) -> Result<wallet_core::vector::RotationFromRead, String> {
+        self.rotate_online_as(wallet, false, |_| {})
+    }
+
+    /// [`Self::rotate_online`] once the person confirmed another attempt.
+    pub fn rotate_online_another(
+        &mut self,
+        wallet: WalletId,
+    ) -> Result<wallet_core::vector::RotationFromRead, String> {
+        self.rotate_online_as(wallet, true, |_| {})
+    }
+
+    /// [`Self::rotate_online`], with `between` done to the chain between
+    /// its two reads, and `spend_another` as the person confirmed.
+    pub fn rotate_online_as(
+        &mut self,
+        wallet: WalletId,
+        spend_another: bool,
+        between: impl FnOnce(&mut Chain),
     ) -> Result<wallet_core::vector::RotationFromRead, String> {
         let settings = self
             .wallets
@@ -593,8 +666,12 @@ impl Desk {
             .and_then(|w| w.kind.vector_settings())
             .unwrap();
         let (scheme, key) = (settings.scheme, settings.key.to_vec());
-        let read = run(wallet_flows::vector::read_account_state(
-            &self.node, scheme, &key,
+        let node = &self.node;
+        let read = run(wallet_flows::vector::read_account_state_steady(
+            node,
+            scheme,
+            &key,
+            async { between(&mut node.chain()) },
         ))
         .map_err(|err| err.to_string())?;
         let vault = self.vault.get_or_insert_with(|| {
@@ -603,11 +680,18 @@ impl Desk {
             vault
         });
         put_in(vault, &self.wallets, &self.seeds);
+        // Looked for away from the window in the app.
+        let found = vault
+            .data()
+            .unwrap()
+            .search_vector_key(&Pubkey::new_from_array(read.account), &read.key);
         let pressed = wallet_core::vector::sign_rotation_from_read(
             vault,
             &mut self.leaf_marks,
             wallet,
             &read,
+            found.as_ref(),
+            spend_another,
         )
         .map_err(|err| err.to_string());
         (self.wallets, self.seeds) = take_out(vault);

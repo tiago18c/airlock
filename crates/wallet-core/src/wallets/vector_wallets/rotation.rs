@@ -22,8 +22,20 @@ use crate::wallets::vector::{
     find_tree_key, new_rotating_key, normalize_key_phrase, phrase_key, tree_key, SchemeId,
     VectorError, PHRASE_SEARCH_AHEAD,
 };
+use solana_pubkey::Pubkey;
 use thiserror::Error;
 use wallet_vault::SecretBytes;
+
+/// Where [`VaultData::search_vector_key`] found a key among a phrase's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeySearch {
+    /// The key the wallet holds now.
+    Current,
+    /// Key number `n` of the phrase.
+    At(u32),
+    /// None of the keys tried, up to number `searched`.
+    NotFound { searched: u32 },
+}
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum RotationError {
@@ -175,6 +187,20 @@ impl WalletRecord {
         key: &[u8],
         floor: u32,
     ) -> Result<Option<u32>, RotationError> {
+        self.adopt_vector_key_found(seeds, key, floor, None)
+    }
+
+    /// [`Self::adopt_vector_key`], with the number of `key` found before,
+    /// away from the window ([`VaultData::search_vector_key`]): checked by
+    /// making that one key rather than searched for again. A search that
+    /// found none refuses at once.
+    pub fn adopt_vector_key_found(
+        &mut self,
+        seeds: &[SeedRecord],
+        key: &[u8],
+        floor: u32,
+        found: Option<&KeySearch>,
+    ) -> Result<Option<u32>, RotationError> {
         let WalletRecord {
             label,
             kind,
@@ -207,7 +233,18 @@ impl WalletRecord {
             return Ok(None);
         }
         let upto = phrase.index.saturating_add(PHRASE_SEARCH_AHEAD);
-        let index = find_tree_key(&tree, *scheme, sub, key, upto)?;
+        let index = match found {
+            Some(KeySearch::NotFound { searched }) => {
+                return Err(VectorError::NotFromPhrase {
+                    searched: *searched,
+                }
+                .into())
+            }
+            Some(KeySearch::At(index)) if tree_key(&tree, *scheme, sub, *index)?.0 == key => *index,
+            Some(KeySearch::At(_) | KeySearch::Current) | None => {
+                find_tree_key(&tree, *scheme, sub, key, upto)?
+            }
+        };
         let (_, seed) = tree_key(&tree, *scheme, sub, index)?;
         let expected = index == phrase.index.saturating_add(1)
             && next_secret.is_some()
@@ -451,12 +488,50 @@ impl VaultData {
         key: &[u8],
         floor: u32,
     ) -> Result<Option<u32>, RotationError> {
+        self.adopt_vector_key_found(id, key, floor, None)
+    }
+
+    /// [`Self::adopt_vector_key`] with what [`Self::search_vector_key`]
+    /// found: see [`WalletRecord::adopt_vector_key_found`].
+    pub fn adopt_vector_key_found(
+        &mut self,
+        id: WalletId,
+        key: &[u8],
+        floor: u32,
+        found: Option<&KeySearch>,
+    ) -> Result<Option<u32>, RotationError> {
         let VaultData { wallets, seeds, .. } = self;
         wallets
             .iter_mut()
             .find(|wallet| wallet.id == id)
             .ok_or(RotationError::NoSuchWallet)?
-            .adopt_vector_key(seeds, key, floor)
+            .adopt_vector_key_found(seeds, key, floor, found)
+    }
+
+    /// Which key made from the phrase of the wallet whose account is
+    /// `account` is `key`, as [`WalletRecord::adopt_vector_key`] would look
+    /// for it, changing nothing. Every key tried is made, an XMSS key in
+    /// about 40 ms in a release build on a desktop, so call this on a copy
+    /// of the vault away from the window and hand what it found to the
+    /// adoption. `None` when no wallet here is of that account, or it has no
+    /// phrase: the adoption says why.
+    pub fn search_vector_key(&self, account: &Pubkey, key: &[u8]) -> Option<KeySearch> {
+        let wallet = self
+            .wallets
+            .iter()
+            .find(|wallet| wallet.vector_account() == Some(*account))?;
+        let label = wallet.label.clone();
+        let phrase = wallet.vector_phrase()?;
+        let scheme = wallet.kind.vector_settings()?.scheme;
+        let (tree, sub) = key_tree(&label, phrase, wallet.source.as_ref(), &self.seeds).ok()?;
+        if tree_key(&tree, scheme, sub, phrase.index).ok()?.0 == key {
+            return Some(KeySearch::Current);
+        }
+        let upto = phrase.index.saturating_add(PHRASE_SEARCH_AHEAD);
+        Some(match find_tree_key(&tree, scheme, sub, key, upto) {
+            Ok(index) => KeySearch::At(index),
+            Err(_) => KeySearch::NotFound { searched: upto },
+        })
     }
 
     /// The wallet `id`, to change.

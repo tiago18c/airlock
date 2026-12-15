@@ -343,17 +343,48 @@ impl Session {
     /// `read` is taken as a scanned state is when this device knows no
     /// better, then the rotation is signed (see
     /// `wallet_core::vector::sign_rotation_from_read`).
+    ///
+    /// `found` is where [`Self::find_vector_key`] found the key the read
+    /// names. A restored wallet that already spent an attempt signs another
+    /// only with `spend_another`.
     pub fn sign_rotation_from_read(
         &self,
         id: WalletId,
         read: wallet_core::protocol::AccountState,
+        found: Option<wallet_core::vector::KeySearch>,
+        spend_another: bool,
     ) -> Result<wallet_core::vector::RotationFromRead, String> {
         self.command(|core| {
             core.with_vault_and_marks(|vault, marks| {
-                wallet_core::vector::sign_rotation_from_read(vault, marks, id, &read)
+                wallet_core::vector::sign_rotation_from_read(
+                    vault,
+                    marks,
+                    id,
+                    &read,
+                    found.as_ref(),
+                    spend_another,
+                )
             })
         })
         .map_err(|err| err.to_string())
+    }
+
+    /// Which of its phrase's keys is the key `state` names, for the wallet
+    /// of its account, looked for on a copy of the vault away from the
+    /// window: each key tried is made, and up to 256 may be. `None` when the
+    /// vault is locked, or no wallet here is of that account with a phrase.
+    /// Hand it to [`Self::adopt_account_state_found`] or
+    /// [`Self::sign_rotation_from_read`], which check that one key.
+    pub async fn find_vector_key(
+        &self,
+        state: &wallet_core::protocol::AccountState,
+    ) -> Option<wallet_core::vector::KeySearch> {
+        let data = self
+            .core()
+            .with_vault(|vault| Vault::data(vault).ok().cloned())?;
+        let account = Pubkey::new_from_array(state.account);
+        let key = state.key.clone();
+        crate::rt::off_the_window(move || data.search_vector_key(&account, &key)).await
     }
 
     /// Take what the online device read of an account whose key is kept
@@ -364,9 +395,20 @@ impl Session {
         &self,
         state: wallet_core::protocol::AccountState,
     ) -> Result<wallet_core::vector::Adopted, String> {
+        self.adopt_account_state_found(state, None)
+    }
+
+    /// [`Self::adopt_account_state`], with where [`Self::find_vector_key`]
+    /// found the key the state names, so it is not looked for again on the
+    /// window.
+    pub fn adopt_account_state_found(
+        &self,
+        state: wallet_core::protocol::AccountState,
+        found: Option<wallet_core::vector::KeySearch>,
+    ) -> Result<wallet_core::vector::Adopted, String> {
         self.command(|core| {
             core.with_vault_and_marks(|vault, marks| {
-                wallet_core::vector::adopt_account_state(vault, marks, &state)
+                wallet_core::vector::adopt_account_state_found(vault, marks, &state, found.as_ref())
             })
         })
         .map_err(|err| err.to_string())
@@ -1067,8 +1109,8 @@ impl Session {
 
     /// Whether the rule alone would add number `sub`'s XMSS wallet restored:
     /// the account's words were typed in, or its XMSS wallet was added here
-    /// before (`SeedRecord::xmss_comes_restored`). Only then is the chain
-    /// read and the person asked.
+    /// before (`SeedRecord::xmss_comes_restored`). Only then may the person
+    /// be asked.
     pub fn xmss_comes_restored(&self, seed: SeedId, sub: u32) -> bool {
         self.core().with_wallets(|data| {
             data.and_then(|data| data.seeds.iter().find(|record| record.id == seed))
@@ -1077,7 +1119,8 @@ impl Session {
     }
 
     /// How number `sub`'s XMSS wallet comes in, from the vault, this
-    /// device's marks and what `chain` says
+    /// device's marks, what `chain` says, and whether `set_up_here`: this
+    /// device's history has its account set up from here
     /// (`wallet_core::vector::xmss_arrival`). Nothing changes.
     pub fn xmss_arrival(
         &self,
@@ -1085,11 +1128,18 @@ impl Session {
         sub: u32,
         first_key: &[u8],
         chain: &wallet_core::vector::XmssChain,
+        set_up_here: bool,
     ) -> Result<wallet_core::vector::XmssArrival, EnrollError> {
         self.core().with_vault_and_marks(|vault, marks| {
             let data = Vault::data(vault).map_err(|_| EnrollError::Locked)?;
             Ok(wallet_core::vector::xmss_arrival(
-                data, marks, seed, sub, first_key, chain,
+                data,
+                marks,
+                seed,
+                sub,
+                first_key,
+                chain,
+                set_up_here,
             )?)
         })
     }

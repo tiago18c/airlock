@@ -1,32 +1,47 @@
 //! What the question before an account's XMSS wallet is added says.
 
 use super::xmss_ask::{xmss_question, XMSS_NO, XMSS_YES};
+use wallet_core::vector::XmssSeen;
 
 const NAME: &str = "XMSS of Treasury";
 
 #[test]
-fn the_question_names_the_wallet_and_why_it_is_asked() {
-    let asked = xmss_question(NAME, true, true);
+fn the_question_is_whether_another_copy_holds_the_wallet_not_only_whether_it_signed() {
+    let asked = xmss_question(NAME, XmssSeen::NoAccount, true);
     assert_eq!(
         asked.title,
-        "Has the XMSS key of XMSS of Treasury ever signed elsewhere?"
+        "Does another device hold the XMSS key of XMSS of Treasury?"
     );
-    // Why: another copy, and what a leaf used twice costs.
-    assert!(asked.lede.contains("another copy"), "{}", asked.lede);
-    assert!(asked.lede.contains("lost"), "{}", asked.lede);
+    // One device only, and why: what a leaf used twice costs.
+    assert!(
+        asked
+            .lede
+            .starts_with("An XMSS key must sign from one device only."),
+        "{}",
+        asked.lede
+    );
     assert!(
         asked.lede.contains("a leaf used twice gives the key away"),
+        "{}",
+        asked.lede
+    );
+    assert!(asked.lede.contains("a backup, one lost"), "{}", asked.lede);
+    // Holding now, or ever signing.
+    assert!(
+        asked
+            .lede
+            .contains("Does any other device or copy hold it now, or has one ever signed with it?"),
         "{}",
         asked.lede
     );
 }
 
 #[test]
-fn the_cost_of_each_answer_is_said_and_the_unsure_answer_is_restored() {
-    let asked = xmss_question(NAME, true, true);
-    // The safe answer covers the unsure, and says what it costs.
+fn the_cost_of_each_answer_is_said_and_no_binds_this_device_alone() {
+    let asked = xmss_question(NAME, XmssSeen::NoAccount, true);
     assert_eq!(XMSS_YES, "Yes, or not sure");
-    assert_eq!(XMSS_NO, "No, never");
+    assert_eq!(XMSS_NO, "No, only this device");
+    assert!(asked.offers_no);
     assert!(
         asked
             .cost
@@ -44,48 +59,71 @@ fn the_cost_of_each_answer_is_said_and_the_unsure_answer_is_restored() {
     assert!(
         asked
             .cost
-            .contains("Answer No, never only if no copy of these words ever signed"),
+            .contains("this device must be the only one that ever signs with this key"),
+        "{}",
+        asked.cost
+    );
+    assert!(
+        asked.cost.contains(
+            "A fresh XMSS wallet lives on one device only: if these words are added anywhere else later, answer Yes, or not sure there."
+        ),
         "{}",
         asked.cost
     );
 }
 
 #[test]
-fn a_chain_with_no_use_is_said_to_prove_nothing() {
-    let asked = xmss_question(NAME, true, true);
-    assert!(
-        asked
-            .chain
-            .starts_with("The chain shows no signature of it"),
-        "{}",
-        asked.chain
-    );
-    assert!(
-        asked.chain.contains("does not prove no copy signed"),
-        "{}",
-        asked.chain
-    );
-    // Even on a device with no node, a read handed to it is said as read.
-    assert_eq!(xmss_question(NAME, true, false).chain, asked.chain);
+fn what_the_chain_showed_is_said_and_said_to_prove_nothing() {
+    for (seen, starts) in [
+        (
+            XmssSeen::NoAccount,
+            "The chain shows no account of this key on this cluster.",
+        ),
+        (
+            XmssSeen::Unusable,
+            "What is at this key's address on this cluster is not an account it signs for",
+        ),
+        (
+            XmssSeen::SetUpHere,
+            "The chain shows the account this device set up, holding its first key with every leaf left",
+        ),
+    ] {
+        let asked = xmss_question(NAME, seen, true);
+        assert!(asked.chain.starts_with(starts), "{}", asked.chain);
+        assert!(
+            asked
+                .chain
+                .contains("That does not prove no other copy holds it: a copy that has not signed yet"),
+            "{}",
+            asked.chain
+        );
+        assert!(asked.offers_no);
+        // A read handed to a device with no node is said as read.
+        assert_eq!(xmss_question(NAME, seen, false), asked);
+    }
 }
 
 #[test]
-fn a_chain_not_read_is_said_so_online_and_offline() {
-    let online = xmss_question(NAME, false, true);
-    assert_eq!(
-        online.chain,
-        "The chain could not be read just now, so nothing was checked: only you can tell."
+fn online_with_the_chain_unread_no_is_not_offered() {
+    let online = xmss_question(NAME, XmssSeen::Unread, true);
+    assert!(!online.offers_no);
+    assert!(
+        online
+            .chain
+            .starts_with("The node did not answer, so the chain could not be checked."),
+        "{}",
+        online.chain
     );
-    let airgap = xmss_question(NAME, false, false);
+    assert!(!online.cost.contains(XMSS_NO), "{}", online.cost);
+    // With no node at all (an airgapped device), only the person can tell.
+    let airgap = xmss_question(NAME, XmssSeen::Unread, false);
+    assert!(airgap.offers_no);
     assert_eq!(
         airgap.chain,
         "This device has no node, so the chain was not checked: only you can tell."
     );
-    // The rest is the same wherever it is asked.
-    let read = xmss_question(NAME, true, true);
-    for unread in [online, airgap] {
-        assert_eq!(unread.title, read.title);
-        assert_eq!(unread.lede, read.lede);
-        assert_eq!(unread.cost, read.cost);
-    }
+    let read = xmss_question(NAME, XmssSeen::NoAccount, true);
+    assert_eq!(airgap.title, read.title);
+    assert_eq!(airgap.lede, read.lede);
+    assert_eq!(airgap.cost, read.cost);
 }

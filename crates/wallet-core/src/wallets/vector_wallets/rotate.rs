@@ -24,8 +24,10 @@
 //! the read shows landed. Taking a state signs nothing and reserves no leaf.
 
 use super::leaves::{
-    install_landed_rotations, reserve_leaf, reserve_recovery_leaf, LeafError, LeafFor, LeafMarks,
+    install_landed_rotations, recovery_attempts_left, reserve_leaf, reserve_recovery_leaf,
+    LeafError, LeafFor, LeafMarks,
 };
+use super::rotation::KeySearch;
 use crate::ids::WalletId;
 use crate::transport::protocol::AccountState;
 use crate::transport::protocol::{KeyRotation, RotationSignature, MAX_ROTATION_NONCES};
@@ -34,6 +36,7 @@ use crate::wallets::relay::VectorContext;
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
     rotation_message, xmss_next_key, SchemeId, VectorAccount, VectorSigner, XMSS_LEAVES,
+    XMSS_RECOVERY_FROM,
 };
 use solana_pubkey::Pubkey;
 use wallet_vault::store::VaultStore;
@@ -191,6 +194,25 @@ pub enum RotationFromRead {
     /// The read shows the rotation signed here landed. Its next key is
     /// installed and signs from now on, and nothing was signed.
     Landed { label: String },
+    /// A restored wallet already spent an attempt, and the account is not
+    /// at the nonce it was signed at. Another attempt spends another of the
+    /// leaves kept for recovery, so nothing was signed or taken: the person
+    /// confirms first, or sends the earlier one again.
+    Another(AnotherAttempt),
+}
+
+/// An attempt at moving a restored wallet's account on that is still out,
+/// and what the node says now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnotherAttempt {
+    pub label: String,
+    /// The nonce the last rotation signed here was signed at, when it is
+    /// still kept.
+    pub earlier: Option<[u8; 32]>,
+    /// The nonce the node says the account is at now.
+    pub now: [u8; 32],
+    /// The attempts left, counting the one this would spend.
+    pub left: u32,
 }
 
 /// [`sign_rotation`] on a device that has just read `wallet`'s account from
@@ -216,11 +238,24 @@ pub enum RotationFromRead {
 /// Taking the read signs nothing and reserves no leaf, so an attempt of a
 /// restored wallet is spent only by [`sign_rotation`], as there. Pressed
 /// again at the same nonce, it shows what it signed before.
+///
+/// A node can say what it likes, and each nonce it gives a restored wallet
+/// would cost one of the four leaves kept for recovery. So once an attempt
+/// is spent and the read is at another nonce, nothing is taken or signed
+/// unless `spend_another`: [`RotationFromRead::Another`] says what the
+/// person is asked to confirm. The first attempt needs no confirmation.
+///
+/// `found` is where the key the read names is among the phrase's keys,
+/// found away from the window ([`VaultData::search_vector_key`]).
+///
+/// [`VaultData::search_vector_key`]: crate::wallets::vault::VaultData::search_vector_key
 pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
     vault: &mut Vault<V>,
     marks: &mut LeafMarks<M>,
     wallet: WalletId,
     read: &AccountState,
+    found: Option<&KeySearch>,
+    spend_another: bool,
 ) -> Result<RotationFromRead, LeafError> {
     let data = vault.data().map_err(|_| LeafError::Locked)?;
     let record = data
@@ -237,8 +272,32 @@ pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
     }
     let restored = record.vector_phrase().is_some_and(|phrase| phrase.restored);
     let landed = marks.rotation_landed(&account, &read.nonce).is_some();
+    if restored && !landed && !spend_another {
+        let held = VectorSigner::from_record(&data.wallets, wallet)
+            .map_err(|err| LeafError::Rotation(err.to_string()))?
+            .key();
+        let kept = marks.kept_rotation(&account);
+        let signed_at_read = kept
+            .as_ref()
+            .is_some_and(|kept| kept.signed.iter().any(|signed| signed.nonce == read.nonce));
+        let left = recovery_attempts_left(vault, marks, wallet).unwrap_or(0);
+        // Of the key held now: a read of another key moves the wallet to it,
+        // whose leaves kept for recovery are all left.
+        if read.key == held
+            && marks.recovery_used(&account, &held) > 0
+            && !signed_at_read
+            && left > 0
+        {
+            return Ok(RotationFromRead::Another(AnotherAttempt {
+                label,
+                earlier: kept.and_then(|kept| kept.signed.last().map(|signed| signed.nonce)),
+                now: read.nonce,
+                left,
+            }));
+        }
+    }
     if restored || landed || rotation_nonces(marks, &account).is_empty() {
-        adopt_account_state(vault, marks, read)?;
+        adopt_account_state_found(vault, marks, read, found)?;
     }
     if landed {
         return Ok(RotationFromRead::Landed { label });
@@ -283,6 +342,20 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
     marks: &mut LeafMarks<M>,
     state: &AccountState,
 ) -> Result<Adopted, LeafError> {
+    adopt_account_state_found(vault, marks, state, None)
+}
+
+/// [`adopt_account_state`], with where the key the state names was found
+/// among the phrase's keys, away from the window
+/// ([`VaultData::search_vector_key`]): that key alone is made to check it.
+///
+/// [`VaultData::search_vector_key`]: crate::wallets::vault::VaultData::search_vector_key
+pub fn adopt_account_state_found<V: VaultStore, M: VaultStore>(
+    vault: &mut Vault<V>,
+    marks: &mut LeafMarks<M>,
+    state: &AccountState,
+    found: Option<&KeySearch>,
+) -> Result<Adopted, LeafError> {
     let account = Pubkey::new_from_array(state.account);
     let data = vault.data().map_err(|_| LeafError::Locked)?;
     let record = data
@@ -301,6 +374,17 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
     // would count every leaf of the key as used here, for good.
     if scheme == SchemeId::Xmss && state.leaf_floor > XMSS_LEAVES {
         return Err(LeafError::FloorPastKey {
+            label,
+            floor: state.leaf_floor,
+        });
+    }
+    // Leaves kept for recovering a key are used only by the one signature
+    // that moves it on, which leaves the next key at leaf 0: no device of
+    // this app leaves a key at a floor among them. Taken, such a floor would
+    // be marked here for good and spend every attempt at recovery on one
+    // read, so it is refused, and nothing is marked.
+    if scheme == SchemeId::Xmss && state.leaf_floor >= XMSS_RECOVERY_FROM {
+        return Err(LeafError::FloorInRecovery {
             label,
             floor: state.leaf_floor,
         });
@@ -328,7 +412,7 @@ pub fn adopt_account_state<V: VaultStore, M: VaultStore>(
         let mut adopted = Ok(None);
         vault
             .change(|data| {
-                adopted = data.adopt_vector_key(wallet, &state.key, state.leaf_floor);
+                adopted = data.adopt_vector_key_found(wallet, &state.key, state.leaf_floor, found);
             })
             .map_err(LeafError::Vault)?;
         adopted.map_err(|err| LeafError::Rotation(err.to_string()))?

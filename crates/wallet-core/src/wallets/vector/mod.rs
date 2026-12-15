@@ -100,10 +100,12 @@ pub use xmss::{
 // What a wallet of this device does with its Vector account, named under this
 // module too, so callers keep one path for both.
 pub use crate::wallets::vector_wallets::{
-    account_state, adopt_account_state, sign_rotation_from_read, Adopted, RotationFromRead,
+    account_state, adopt_account_state, adopt_account_state_found, sign_rotation_from_read,
+    Adopted, AnotherAttempt, KeySearch, RotationFromRead,
 };
 pub use crate::wallets::vector_wallets::{
-    decide_xmss_arrival, xmss_account, xmss_arrival, XmssArrival, XmssChain, XmssFacts, XmssUse,
+    decide_xmss_arrival, xmss_account, xmss_arrival, XmssArrival, XmssChain, XmssFacts, XmssSeen,
+    XmssUse,
 };
 pub use crate::wallets::vector_wallets::{
     held_vector_accounts, install_landed_rotations, keys_to_sign_with, local_leaf_floor,

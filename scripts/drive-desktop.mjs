@@ -102,7 +102,7 @@
 // or the error a build that cannot rotate it there gives, and fails then.
 // It sends the rotation, shoots the line and Settings once it landed, and
 // fails unless the wallet's key then signs a send that lands. Last it types
-// in an account of PHRASE_2, answers No, never for its XMSS wallet, and shoots
+// in an account of PHRASE_2, answers No, only this device for its XMSS wallet, and shoots
 // its line and Settings, which must not say restored (`xmss-restored-*.png`).
 //
 // For before and after screenshots, build `main`, run this into one folder,
@@ -3318,13 +3318,14 @@ const RESTORED = {
   refused: "restored from its recovery phrase",
   moved: "The account moved to its next key", // the note once the row installs it
   // The question asked before an account's XMSS wallet is added, when a
-  // copy of its words may have signed and the chain shows no use, and its
-  // answers: restored, and fresh.
+  // copy of its words may hold it and the chain shows no sign of one, and
+  // its answers: restored, and fresh (offered only once the chain was read,
+  // or on a device with no node).
   ask: ".modal.xmss-ask",
   yes: "Yes, or not sure",
-  no: "No, never",
+  no: "No, only this device",
   // A second account typed in (the BIP-39 test vector PHRASE_2), whose XMSS
-  // wallet is answered No, never.
+  // wallet is answered No, only this device.
   fresh: "Drive fresh",
 };
 
@@ -3438,8 +3439,9 @@ const xmssRestoredScreen = async () => {
   if (rpcUrl && !(await airdrop(b58encode(payer), 5))) await must("airdrop", `none from ${rpcUrl}`);
   // Its XMSS key, then its Vector wallet from the dialog that asks. The
   // chain shows no use of a key never initialized, so the app asks whether
-  // a copy signed (a build before that adds it restored, unasked): Yes, or
-  // not sure. Not now to setting it up, which is done from its Settings.
+  // another copy holds it or signed (a build before that adds it restored,
+  // unasked): Yes, or not sure. Not now to setting it up, which is done
+  // from its Settings.
   const asked = await addXmss(ACCOUNT);
   if (asked === "asked") {
     await sleep(800);
@@ -3498,7 +3500,8 @@ const xmssRestoredScreen = async () => {
   const readDialog = () => run(`return document.querySelector('.wallet-dialog')?.innerText.replace(/\\s+/g, ' ') ?? 'no dialog';`);
 
   /** The other answer: an account of PHRASE_2 typed in, its XMSS wallet
-   * answered No, never. Its line and Settings have no restored note. */
+   * answered No, only this device. Its line and Settings have no restored
+   * note. */
   const freshAnswer = async () => {
     await must("fresh account", (await addAccount(RESTORED.fresh, PHRASE_2)) ? "ok" : "no account");
     const outcome = await addXmss(RESTORED.fresh);

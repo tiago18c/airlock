@@ -24,7 +24,8 @@ mod rotate_tests;
 mod rotation_tests;
 
 pub use arrival::{
-    decide_xmss_arrival, xmss_account, xmss_arrival, XmssArrival, XmssChain, XmssFacts, XmssUse,
+    decide_xmss_arrival, xmss_account, xmss_arrival, XmssArrival, XmssChain, XmssFacts, XmssSeen,
+    XmssUse,
 };
 pub use held::{held_vector_accounts, local_vector_keys};
 pub use leaves::{
@@ -33,10 +34,10 @@ pub use leaves::{
     LeafMarks, Reserved, LEAVES_SKIPPED_WITHOUT_MARK,
 };
 pub use rotate::{
-    account_state, adopt_account_state, sign_rotation, sign_rotation_from_read, Adopted,
-    RotationFromRead,
+    account_state, adopt_account_state, adopt_account_state_found, sign_rotation,
+    sign_rotation_from_read, Adopted, AnotherAttempt, RotationFromRead,
 };
-pub use rotation::{next_key_target, RotationError};
+pub use rotation::{next_key_target, KeySearch, RotationError};
 
 use crate::book::workspace::Workspace;
 

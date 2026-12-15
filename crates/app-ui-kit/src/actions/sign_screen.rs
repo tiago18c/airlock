@@ -539,25 +539,36 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
             }
             Err(err) => error.set(Some(sentence(err))),
         },
-        QrObject::AccountState(state) => match session.adopt_account_state(state) {
-            Ok(adopted) => {
-                import.set(String::new());
-                note.set(Some(
-                    match adopted.index {
-                        Some(index) => format!(
-                            "Took the state of the account of {}. It holds key number {index} of its recovery phrase, which signs for it from now on.",
-                            adopted.label
-                        ),
-                        None => format!(
-                            "Took the state of the account of {}: its nonce and the leaves it has used.",
-                            adopted.label
-                        ),
+        QrObject::AccountState(state) => {
+            // The key it names may be any of the phrase's next 256, each made
+            // to compare: looked for away from the window.
+            import.set(String::new());
+            note.set(Some(
+                "Looking for the key this account holds among its recovery phrase's keys…".into(),
+            ));
+            spawn(async move {
+                let found = session.find_vector_key(&state).await;
+                match session.adopt_account_state_found(state, found) {
+                    Ok(adopted) => note.set(Some(
+                        match adopted.index {
+                            Some(index) => format!(
+                                "Took the state of the account of {}. It holds key number {index} of its recovery phrase, which signs for it from now on.",
+                                adopted.label
+                            ),
+                            None => format!(
+                                "Took the state of the account of {}: its nonce and the leaves it has used.",
+                                adopted.label
+                            ),
+                        }
+                        .into(),
+                    )),
+                    Err(err) => {
+                        note.set(None);
+                        error.set(Some(err));
                     }
-                    .into(),
-                ));
-            }
-            Err(err) => error.set(Some(err)),
-        },
+                }
+            });
+        }
         QrObject::KeyRotation(rotation) => {
             import.set(String::new());
             spawn(async move {
