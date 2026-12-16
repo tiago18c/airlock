@@ -139,7 +139,13 @@ const trace = (...args) => process.env.DRIVE_TRACE && console.error(...args);
 // ---- keys and transactions ----
 
 // A throwaway key, the same every run so screenshots match. Never fund it.
-const seed = Buffer.alloc(32, 1);
+// DRIVE_SEED, 64 hex digits, is another key's seed: the fee payer of the
+// transactions DRIVE_WIRES names, so the app holds the key that paid them.
+const seed = process.env.DRIVE_SEED ? Buffer.from(process.env.DRIVE_SEED, "hex") : Buffer.alloc(32, 1);
+if (seed.length !== 32) {
+  console.error("DRIVE_SEED is the 64 hex digits of a 32-byte seed");
+  process.exit(2);
+}
 const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
 const privateKey = crypto.createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
 const payer = crypto.createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(-32);
@@ -212,6 +218,23 @@ const legacy = (accounts, readonly, instructions, hash = blockhash) => {
     Buffer.from([instructions.length]), ...compiled,
   ]);
   return Buffer.concat([Buffer.from([1]), Buffer.alloc(64), message]);
+};
+
+/** The same as a v1 transaction (SIMD-0385), which holds up to 4,096 bytes
+ * and sets no limits: the message, then the payer's empty signature. */
+const v1 = (accounts, readonly, instructions, hash = blockhash) => {
+  const keys = [payer, ...accounts];
+  const headers = instructions.map(([program, indexes, data]) => {
+    const header = Buffer.from([program, indexes.length, 0, 0]);
+    header.writeUInt16LE(data.length, 2);
+    return header;
+  });
+  const payloads = instructions.map(([, indexes, data]) => Buffer.concat([Buffer.from(indexes), data]));
+  return Buffer.concat([
+    Buffer.from([0x81, 1, 0, readonly]), Buffer.alloc(4), hash,
+    Buffer.from([instructions.length, keys.length]), ...keys,
+    ...headers, ...payloads, Buffer.alloc(64),
+  ]);
 };
 
 /** A SOL transfer the app reads in words with the IDLs it ships. */
@@ -407,6 +430,97 @@ const vectorPassthrough = () => {
   );
 };
 
+// Vector's verifiers on devnet, with the bytes a `Verify` of each carries
+// after its discriminator: the signature, and for XMSS the next key first.
+const VERIFIERS = {
+  ed25519: ["HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM", 64],
+  falcon512: ["BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU", 666],
+  mldsa44: ["6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh", 2420],
+  xmss: ["8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp", 45 + 1037],
+  mayo2: ["FcSXVKRrNtx9VNKjUrk8JtFxLQGwqSnTFT74KTiEUAPq", 239],
+};
+
+/** The `Verify` of `scheme`'s verifier and Vector's `Advance` for one
+ * account, not signed, then one instruction of the Vector program that the
+ * account authorizes. `writable` and `readonly` are the accounts it names
+ * beside the vector account; `instruction` gets where each is and returns
+ * `[accountIndexes, data]`. An XMSS account's `Advance` never expires. */
+const vectorAuthorizes = (scheme, writable, readonly, instruction) => {
+  const [verifier, length] = VERIFIERS[scheme];
+  const account = Buffer.alloc(32, 41);
+  const message = Buffer.alloc(32, 42); // the address the key signs
+  const advance = Buffer.alloc(1 + 8);
+  advance.writeBigUInt64LE(scheme === "xmss" ? 0xffff_ffff_ffff_ffffn : 540_000_000n, 1);
+  // 0 payer, 1 account, the writable ones | message, sysvar, verifier,
+  // program, the read-only ones
+  const at = 2 + writable.length;
+  const [indexes, data] = instruction({
+    payer: 0, account: 1, writable: (i) => 2 + i, readonly: (i) => at + 4 + i,
+  });
+  const verify = Buffer.alloc(1 + length);
+  if (scheme === "xmss") verify.writeUInt8(1, 0); // its Verify with a next key
+  // v1, as the app builds them: an ML-DSA-44 signature alone is 2,420 bytes.
+  return v1(
+    [
+      account, ...writable, message,
+      b58decode("Sysvar1nstructions1111111111111111111111111"),
+      b58decode(verifier),
+      b58decode("DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib"),
+      ...readonly,
+    ],
+    4 + readonly.length,
+    [
+      [at + 2, [1, at], verify],
+      [at + 3, [1, at + 1], advance],
+      [at + 3, indexes, data],
+    ],
+  );
+};
+
+/** Vector's `Initialize` of an Ed25519 account, which the payer pays for:
+ * no account authorizes it. */
+const vectorInitialize = () =>
+  legacy(
+    [
+      Buffer.alloc(32, 41), systemProgram,
+      b58decode(VERIFIERS.ed25519[0]),
+      b58decode("DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib"),
+    ],
+    3,
+    [[4, [0, 1, 2, 3], Buffer.concat([Buffer.from([2]), Buffer.alloc(32, 43)])]],
+  );
+
+/** A Falcon-512 account's `Withdraw` of 1.5 SOL to the recipient. */
+const vectorWithdraw = () =>
+  vectorAuthorizes("falcon512", [recipient], [], (at) => {
+    const data = Buffer.alloc(9);
+    data.writeUInt8(3, 0);
+    data.writeBigUInt64LE(1_500_000_000n, 1);
+    return [[at.account, at.writable(0)], data];
+  });
+
+/** An ML-DSA-44 account's `Close`, its balance to the recipient. */
+const vectorClose = () =>
+  vectorAuthorizes("mldsa44", [recipient], [], (at) =>
+    [[at.account, at.writable(0)], Buffer.from([4])]);
+
+/** An XMSS account's `InitializeNonce` of a nonce account. */
+const vectorInitializeNonce = () =>
+  vectorAuthorizes("xmss", [Buffer.alloc(32, 44)], [], (at) =>
+    [[at.writable(0), at.account], Buffer.from([5])]);
+
+/** A MAYO-2 account's `CloseNonce`, the nonce account's balance to the
+ * recipient. */
+const vectorCloseNonce = () =>
+  vectorAuthorizes("mayo2", [Buffer.alloc(32, 44), recipient], [], (at) =>
+    [[at.account, at.writable(0), at.writable(1)], Buffer.from([6])]);
+
+/** An Ed25519 account's `Migrate` to a Falcon-512 key of 897 bytes. */
+const vectorMigrate = () =>
+  vectorAuthorizes("ed25519", [], [systemProgram, b58decode(VERIFIERS.falcon512[0])], (at) =>
+    [[at.payer, at.account, at.readonly(0), at.readonly(1)],
+      Buffer.concat([Buffer.from([7]), Buffer.alloc(897, 45)])]);
+
 /** A Subscriptions `createRecurringDelegation` as devnet executed one: the
  * payer lets an address pull up to 50,000,000 base units a week. */
 const recurringDelegation = () => {
@@ -440,11 +554,25 @@ const scenarios = {
   jupiter: () => [jupiterSwap()],
   vector: () => [vectorAdvance()],
   vectorPassthrough: () => [vectorPassthrough()],
+  vectorInitialize: () => [vectorInitialize()],
+  vectorWithdraw: () => [vectorWithdraw()],
+  vectorClose: () => [vectorClose()],
+  vectorInitializeNonce: () => [vectorInitializeNonce()],
+  vectorCloseNonce: () => [vectorCloseNonce()],
+  vectorMigrate: () => [vectorMigrate()],
   subscriptions: () => [recurringDelegation()],
 };
 // Scenarios on mainnet. The app is switched to it before each, and stays
 // there for the rest of the run.
 const onMainnet = new Set(["jupiter"]);
+// DRIVE_WIRES names a JSON file of transactions as they are on the wire, an
+// array of `{ name, wire }` with the wire in base64: each is one more
+// scenario, on devnet. For transactions that landed, read back from a node.
+if (process.env.DRIVE_WIRES) {
+  for (const { name, wire } of JSON.parse(readFileSync(process.env.DRIVE_WIRES, "utf8"))) {
+    scenarios[name] = () => [Buffer.from(wire, "base64")];
+  }
+}
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
@@ -1471,7 +1599,7 @@ const NO_IDL_HELP =
 // What the scenario reads in Settings, Add wallet, a wallet's Settings and
 // on Sign. The pull requests that change them change this table.
 const VECTOR = {
-  createRow: "Create vector", // the IDL's words for an Initialize, on Review and Sign
+  createRow: "Set up vector", // the IDL's words for an Initialize, on Review and Sign
   verifyRow: "Verify", // and for a verifier's Verify
   settingsNav: "Settings",
   vectorCard: "Vector wallets", // the card's h3, whose On turns them on
@@ -3988,6 +4116,72 @@ for (const name of signing) {
     // The same request on Review and Sign, whose own Reject answers the site.
     await run(`button('Review', document.querySelector('.modal.request'))?.click(); await until(() => !document.querySelector('.modal.request')); await w(2500); return 1;`);
     await shotPage(join(out, `${name}-review.png`));
+    // And its Inspect view, each instruction with what its IDL shows, then
+    // with Detailed chosen, everything: as many shots as its cards take, the
+    // first from the first card. A build from before Detailed has one view.
+    const inspectShots = async (suffix) => {
+      const pages = await run(`
+        const cards = [...document.querySelectorAll('.ix-card')];
+        if (!cards.length) return 0;
+        const top = cards[0].getBoundingClientRect().top;
+        const bottom = cards[cards.length - 1].getBoundingClientRect().bottom;
+        return Math.min(6, Math.max(1, Math.ceil((bottom - top) / (innerHeight - 160))));
+      `);
+      for (let page = 0; page < pages; page++) {
+        await run(`
+          const card = document.querySelector('.ix-card');
+          card.scrollIntoView({ block: 'start' });
+          let scroller = card.parentElement;
+          while (scroller && scroller.scrollHeight <= scroller.clientHeight + 1) scroller = scroller.parentElement;
+          (scroller ?? document.scrollingElement).scrollBy(0, ${page} * (innerHeight - 160) - 70);
+          await w(400);
+          return 1;
+        `);
+        await shotPage(join(out, `${name}-${suffix}${page ? `-${page + 1}` : ""}.png`));
+      }
+    };
+    if (await run(`const tab = button('Inspect'); tab?.click(); await w(1200); return !!tab;`)) {
+      await inspectShots("inspect");
+      // Its first byte string longer than its card's one line, written in
+      // hex with the card pulled taller, as its corner does, then put back.
+      const pickFormat = `const pickFormat = (card, format) => {
+        const menu = card.querySelector('select.byte-format');
+        menu.value = format;
+        menu.dispatchEvent(new Event('change', { bubbles: true }));
+      };`;
+      const opened = await run(`
+        ${pickFormat}
+        const long = (card) => { const v = card.querySelector('.byte-value'); return v.scrollHeight > v.clientHeight + 1; };
+        const bytes = [...document.querySelectorAll('.byte-string')].find(long);
+        if (!bytes) return false;
+        pickFormat(bytes, 'hex');
+        bytes.style.height = '14rem';
+        await w(400);
+        bytes.scrollIntoView({ block: 'start' });
+        (document.scrollingElement ?? document.body).scrollBy(0, -120);
+        await w(300);
+        return true;
+      `);
+      if (opened) {
+        await shotPage(join(out, `${name}-inspect-bytes.png`));
+        await run(`
+          ${pickFormat}
+          const bytes = [...document.querySelectorAll('.byte-string')].find((f) => f.style.height);
+          if (bytes) {
+            bytes.style.height = '';
+            pickFormat(bytes, 'base64');
+          }
+          await w(300);
+          return 1;
+        `);
+      }
+      if (await run(`const tab = button('Detailed'); tab?.click(); await w(600); return !!tab;`)) {
+        await inspectShots("inspect-detailed");
+        await run(`button('Concise')?.click(); await w(300); return 1;`);
+      }
+    }
+    // Back on Summary, which the next request's Review opens on.
+    await run(`button('Summary')?.click(); await w(300); return 1;`);
   }
   await run(`button('Reject')?.click(); await w(800); return 1;`);
   const reply = await replyTo(id, 5000);

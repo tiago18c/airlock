@@ -2,29 +2,46 @@
 
 use super::*;
 
+/// Summary says the IDL's sentence, or lists the fields and accounts when it
+/// has none. Inspect says the intent alone and lists them: what the IDL
+/// shows, or, once Detailed is chosen ([`InspectDetail`]), everything, with
+/// the arguments and accounts the IDL hides and the raw data.
 #[component]
 pub fn IdlInstruction(idl: IdlExplanation, data: Vec<u8>, inspect: bool) -> Element {
+    let session = use_context::<Session>();
+    let detailed = inspect && (session.forms.inspect_detailed)();
     let hex = hex::encode(&data);
-    let spans = idl.spans.clone();
-    let accounts = idl.accounts.clone();
+    // Inspect lists what the sentence is made of, not the sentence.
+    let spans = idl.spans.clone().filter(|_| !inspect);
+    let accounts: Vec<_> = idl
+        .accounts
+        .iter()
+        .filter(|account| !inspect || detailed || !account.hidden)
+        .cloned()
+        .collect();
     // The IDL's fields name its accounts too, as bare addresses. Those are
     // drawn below as rows, so only the arguments are listed here.
-    let fields: Vec<_> = idl
+    let mut fields: Vec<IdlField> = idl
         .fields
         .iter()
         .filter(|field| {
-            !accounts
+            !idl.accounts
                 .iter()
                 .any(|account| account.pubkey.to_string() == field.value)
         })
         .cloned()
         .collect();
+    if detailed {
+        fields.extend(idl.hidden_fields.iter().cloned());
+    }
     let intent = idl.intent.clone();
     let unnamed = idl.unnamed_accounts;
     let undescribed = idl.undescribed_bytes.len();
     let undescribed_hex = hex::encode(&idl.undescribed_bytes);
     let has_sentence = spans.is_some();
     let from_chain = idl.origin.is_read_from_chain();
+    // Without a sentence, the fields and accounts are what says what it does.
+    let lists = inspect || !has_sentence;
 
     rsx! {
         p { class: "ix-title",
@@ -54,26 +71,36 @@ pub fn IdlInstruction(idl: IdlExplanation, data: Vec<u8>, inspect: bool) -> Elem
         // A long byte string, a signature or a post-quantum key, is its
         // length outside Inspect: nobody reads thousands of digits, and the
         // IDL may have forgotten to hide it. Inspect has it whole.
-        if (inspect || !has_sentence) && !fields.is_empty() {
-            ul { class: "idl-lines",
-                for field in fields {
-                    li { key: "{field.label}",
-                        if inspect {
-                            "{field.label} · {field.value}"
-                        } else {
-                            "{field.label} · {field.shown()}"
+        if lists && !fields.is_empty() {
+            ul { class: "ix-fields",
+                for (i, field) in fields.into_iter().enumerate() {
+                    li { key: "{i}-{field.label}",
+                        span { class: "ix-name", "{field.label}" }
+                        // A byte string is a card whose reader picks how
+                        // it is written. Outside Inspect a long one stays
+                        // its length.
+                        match field.raw.clone().filter(|_| inspect || field.bytes.is_none()) {
+                            Some(bytes) => rsx! { ByteString { bytes } },
+                            None => rsx! { span { class: "ix-field-value", "{field.shown()}" } },
                         }
                     }
                 }
             }
+            // A thin line between the arguments and the accounts.
+            if !accounts.is_empty() {
+                hr { class: "ix-rule" }
+            }
         }
         // Without a sentence, the accounts are what says what it touches.
-        if inspect || !has_sentence {
+        if lists {
             AccountRowDeltas { inspect,
                 ul { class: "ix-accounts",
-                    for account in accounts {
-                        li { class: "chip-row", key: "{account.name}-{account.pubkey}",
-                            span { class: "muted ix-account-name", "{account.name}" }
+                    // An instruction may name one account twice, as a
+                    // `Passthrough` lists what it carries: its place
+                    // keeps the keys apart.
+                    for (i, account) in accounts.into_iter().enumerate() {
+                        li { class: "chip-row", key: "{i}-{account.name}-{account.pubkey}",
+                            span { class: "ix-name ix-account-name", "{account.name}" }
                             AddressRow { pubkey: account.pubkey, full: true,
                                 if account.writable {
                                     span { class: "chip", "writable" }
@@ -89,8 +116,35 @@ pub fn IdlInstruction(idl: IdlExplanation, data: Vec<u8>, inspect: bool) -> Elem
                 }
             }
         }
-        if inspect {
+        if detailed {
             DataBytes { hex }
+        }
+    }
+}
+
+/// Inspect's choice of how much of each instruction to list: what its IDL
+/// shows, or everything. It sits beside the heading of the instructions.
+#[component]
+pub fn InspectDetail() -> Element {
+    let session = use_context::<Session>();
+    let mut detailed = session.forms.inspect_detailed;
+    rsx! {
+        div { class: "segmented inspect-detail", role: "group",
+            aria_label: "How much of each instruction to list",
+            button {
+                class: if detailed() { "tab" } else { "tab on" },
+                r#type: "button",
+                title: "The intent, and the fields and accounts the program's IDL shows",
+                onclick: move |_| detailed.set(false),
+                "Concise"
+            }
+            button {
+                class: if detailed() { "tab on" } else { "tab" },
+                r#type: "button",
+                title: "Everything: what the IDL hides too, and the raw data",
+                onclick: move |_| detailed.set(true),
+                "Detailed"
+            }
         }
     }
 }

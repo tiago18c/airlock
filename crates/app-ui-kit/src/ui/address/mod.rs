@@ -91,13 +91,46 @@ pub fn CategoryIcon(category: Category) -> Element {
     }
 }
 
+/// Addresses a view knows to be one wallet under two addresses, each with
+/// the other and what it is of that wallet: a Vector account and the system
+/// address a transaction has it sign as. A view that provides it has each
+/// drawn under the name of the other when nothing names it.
+#[derive(Clone, Copy)]
+pub struct NamedTogether(pub Memo<std::collections::HashMap<Pubkey, (Pubkey, &'static str)>>);
+
 /// What is known about `pubkey`, following the wallets, the book and the
-/// holdings as they change.
+/// holdings as they change, and [`NamedTogether`] where a view provides it.
 pub fn use_described(pubkey: Pubkey) -> Described {
     let session = use_context::<Session>();
-    use_memo(use_reactive!(
-        |(pubkey)| (session.directory)().describe(&pubkey)
-    ))()
+    let together = try_use_context::<NamedTogether>();
+    use_memo(use_reactive!(|(pubkey)| {
+        let directory = (session.directory)();
+        let described = directory.describe(&pubkey);
+        match together.and_then(|pairs| pairs.0.read().get(&pubkey).copied()) {
+            Some((other, role)) => named_after(described, directory.describe(&other), role),
+            None => described,
+        }
+    }))()
+}
+
+/// `described`, an address nothing names, under the name of `other`, the
+/// other address of the same wallet, of which it is the `role`. One that has
+/// a name of its own keeps it.
+fn named_after(mut described: Described, other: Described, role: &'static str) -> Described {
+    if described.label.is_some() || other.label.is_none() {
+        return described;
+    }
+    described.label = other.label;
+    described.group = other.group;
+    described.category = other.category;
+    described.facts.insert(
+        0,
+        Fact::PartOf {
+            wallet: other.pubkey,
+            role,
+        },
+    );
+    described
 }
 
 /// The name of an address for running text: its label, else its short form.
@@ -115,7 +148,60 @@ pub fn needs_care(described: &Described) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use std::path::Path;
+
+    fn described(pubkey: Pubkey, label: Option<&str>) -> Described {
+        Described {
+            pubkey,
+            category: match label {
+                Some(_) => Category::Wallet(WalletSort::SmartContract),
+                None => Category::Unknown,
+            },
+            label: label.map(str::to_string),
+            group: None,
+            collides_with: Vec::new(),
+            facts: Vec::new(),
+        }
+    }
+
+    /// A Vector account nothing names is shown by its wallet's name, and
+    /// says which wallet it is part of. A name of its own stays.
+    #[test]
+    fn an_unnamed_address_takes_the_name_of_its_wallet() {
+        let (account, system) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let named = named_after(
+            described(account, None),
+            described(system, Some("Treasury")),
+            "Vector account",
+        );
+        assert_eq!(named.pubkey, account);
+        assert_eq!(named.label.as_deref(), Some("Treasury"));
+        assert_eq!(named.category, Category::Wallet(WalletSort::SmartContract));
+        assert_eq!(
+            named.facts,
+            vec![Fact::PartOf {
+                wallet: system,
+                role: "Vector account"
+            }]
+        );
+        assert!(!needs_care(&named));
+
+        let own = described(account, Some("Cold key"));
+        assert_eq!(
+            named_after(
+                own.clone(),
+                described(system, Some("Treasury")),
+                "Vector account"
+            ),
+            own
+        );
+        let neither = described(account, None);
+        assert_eq!(
+            named_after(neither.clone(), described(system, None), "Vector account"),
+            neither
+        );
+    }
 
     /// Every screen draws an address through this module, so a short form
     /// made anywhere else is a screen that went its own way. The screens live

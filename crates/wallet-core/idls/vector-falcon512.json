@@ -28,7 +28,11 @@
             "isSigner": false,
             "docs": [
               "The message, as an address: no account is there"
-            ]
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
           }
         ],
         "arguments": [
@@ -73,7 +77,12 @@
             "name": "discriminator",
             "offset": 0
           }
-        ]
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Verify Falcon-512 signature",
+          "interpolatedIntent": "Verify Falcon-512 signature by vector ${accounts.vector}"
+        }
       }
     ]
   }

@@ -540,8 +540,8 @@ fn vector_wrapped(
 }
 
 /// A MAYO-2 account's `Verify` reads as its verifier's IDL has it, as every
-/// other scheme's: "Verify", with the account, the message and the 239-byte
-/// signature as fields, and the `Advance` after it lists the account.
+/// other scheme's: "Verify MAYO-2 signature", with the account and the
+/// 239-byte signature as fields, and the `Advance` after it lists the account.
 #[test]
 fn a_mayo2_verify_reads_as_its_verifiers_idl() {
     use crate::wallets::vector::{address, new_held_key, SchemeId, PROGRAM_ID};
@@ -564,8 +564,8 @@ fn a_mayo2_verify_reads_as_its_verifiers_idl() {
         SchemeId::Mayo2.verifier()
     );
     let verify = explained.instructions[0].idl.as_ref().unwrap();
-    assert_eq!(verify.intent, "Verify");
-    assert_eq!(verify.fields.len(), 3, "{:?}", verify.fields);
+    assert_eq!(verify.intent, "Verify MAYO-2 signature");
+    assert_eq!(verify.fields.len(), 2, "{:?}", verify.fields);
     assert_eq!(field(verify, "Vector"), account.to_string());
     let advance = explained.instructions[1].idl.as_ref().unwrap();
     assert_eq!(field(advance, "Signers #1"), account.to_string());
@@ -599,17 +599,44 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
     let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
 
     let explained = explain_transaction(&store, &tx);
-    // The verifier's `Verify` names whose signature it checks, the account,
-    // beside the signature and the message.
+    // The verifier's `Verify` names the scheme and whose signature it
+    // checks, the account, beside the signature. The message, an address
+    // no account is at, is not shown.
     assert_eq!(
         explained.instructions[0].program_id,
         SchemeId::Ed25519.verifier()
     );
     let verify = explained.instructions[0].idl.as_ref().unwrap();
-    assert_eq!(verify.intent, "Verify");
-    assert_eq!(verify.interpolated_intent, None);
-    assert_eq!(verify.fields.len(), 3, "{:?}", verify.fields);
+    assert_eq!(verify.intent, "Verify Ed25519 signature");
+    assert!(verify
+        .interpolated_intent
+        .as_deref()
+        .unwrap()
+        .starts_with("Verify Ed25519 signature by vector "));
+    assert_eq!(verify.fields.len(), 2, "{:?}", verify.fields);
     assert_eq!(field(verify, "Vector"), account.to_string());
+    // The signature keeps its bytes, for a screen to write as its reader
+    // picks. What the IDL hides is kept apart, for Inspect's Detailed: the
+    // discriminator, and the message among the accounts.
+    let signature = verify
+        .fields
+        .iter()
+        .find(|field| field.label == "Signature")
+        .unwrap();
+    assert_eq!(signature.raw.as_deref(), Some(&[0u8; 64][..]));
+    let hidden: Vec<&str> = verify
+        .hidden_fields
+        .iter()
+        .map(|field| field.label.as_str())
+        .collect();
+    assert_eq!(hidden, ["Discriminator"]);
+    let hidden: Vec<&str> = verify
+        .accounts
+        .iter()
+        .filter(|account| account.hidden)
+        .map(|account| account.name.as_str())
+        .collect();
+    assert_eq!(hidden, ["message"]);
 
     assert_eq!(explained.instructions[1].program_id, PROGRAM_ID);
     let advance = explained.instructions[1].idl.as_ref().unwrap();
@@ -618,7 +645,7 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
         .as_deref()
         .unwrap()
         .replace(',', "");
-    assert_eq!(intent, "Authorize this transaction until slot 10000");
+    assert_eq!(intent, "Authorize this transaction valid until slot 10000");
     // The slot it expires after, then the account and the instructions
     // sysvar, as the signers it lists.
     assert_eq!(advance.fields.len(), 3, "{:?}", advance.fields);
@@ -3374,9 +3401,9 @@ fn the_initializes_of_one_account_read_as_its_steps() {
     for (at, ix) in explained.instructions.iter().enumerate() {
         let idl = ix.idl.as_ref().unwrap();
         let step = format!("(step {} of 3)", at + 1);
-        assert_eq!(idl.intent, format!("Create vector {step}"));
+        assert_eq!(idl.intent, format!("Set up vector {step}"));
         let sentence = idl.interpolated_intent.as_deref().unwrap();
-        assert!(sentence.starts_with("Create vector "), "{sentence}");
+        assert!(sentence.starts_with("Set up vector "), "{sentence}");
         assert!(
             sentence.contains(&account.to_string()) || sentence.contains("…"),
             "{sentence}"
@@ -3407,7 +3434,7 @@ fn the_initializes_of_one_account_read_as_its_steps() {
     let explained = explain_transaction(&store, &tx);
     assert_eq!(
         explained.instructions[0].idl.as_ref().unwrap().intent,
-        "Create vector"
+        "Set up vector"
     );
 }
 
@@ -3448,8 +3475,8 @@ fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() 
     assert_eq!(
         intents(first),
         [
-            "Create vector (step 1 of 13)",
-            "Create vector (step 2 of 13)"
+            "Set up vector (step 1 of 13)",
+            "Set up vector (step 2 of 13)"
         ]
     );
     // The third, from the length two transactions leave.
@@ -3458,8 +3485,8 @@ fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() 
     assert_eq!(
         intents(third),
         [
-            "Create vector (call 1 of 2 in this transaction)",
-            "Create vector (call 2 of 2 in this transaction)"
+            "Set up vector (call 1 of 2 in this transaction)",
+            "Set up vector (call 2 of 2 in this transaction)"
         ]
     );
     // The last, three calls, the last of which only writes the nonce.
@@ -3470,16 +3497,16 @@ fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() 
     assert_eq!(
         intents(before_last),
         [
-            "Create vector (call 1 of 3 in this transaction)",
-            "Create vector (call 2 of 3 in this transaction)",
-            "Create vector (call 3 of 3 in this transaction)"
+            "Set up vector (call 1 of 3 in this transaction)",
+            "Set up vector (call 2 of 3 in this transaction)",
+            "Set up vector (call 3 of 3 in this transaction)"
         ]
     );
-    assert_eq!(intents(last), ["Create vector (goes on with its creation)"]);
+    assert_eq!(intents(last), ["Set up vector (goes on with its creation)"]);
     // One a transaction, as when two no longer fit: the first is still the
     // creation's first step.
     let alone = plan(None, 1).remove(0);
-    assert_eq!(intents(alone), ["Create vector (step 1 of 13)"]);
+    assert_eq!(intents(alone), ["Set up vector (step 1 of 13)"]);
     // A transaction made by hand with more calls than create one: the
     // first with the key, then fourteen more. No step past the thirteenth
     // is claimed: each is counted within the transaction.
@@ -3488,10 +3515,10 @@ fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() 
     crafted.extend(std::iter::repeat_n(more, 13));
     let said = intents(crafted);
     assert_eq!(said.len(), 15);
-    assert_eq!(said[0], "Create vector (call 1 of 15 in this transaction)");
+    assert_eq!(said[0], "Set up vector (call 1 of 15 in this transaction)");
     assert_eq!(
         said[14],
-        "Create vector (call 15 of 15 in this transaction)"
+        "Set up vector (call 15 of 15 in this transaction)"
     );
     assert!(said.iter().all(|it| !it.contains(" of 13")), "{said:?}");
 }

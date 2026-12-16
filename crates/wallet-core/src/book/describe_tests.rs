@@ -342,3 +342,36 @@ fn an_entry_tied_to_a_wallet_that_is_gone_is_a_plain_address() {
     );
     assert_eq!(found.describe(&pk(6)).category, Category::Contact);
 }
+
+/// A Vector wallet is one wallet at two addresses: the system address it
+/// holds funds at, and the account that keeps its key. Both carry its name,
+/// and neither is told off for sharing it.
+#[test]
+fn a_vector_wallet_names_its_address_and_its_account() {
+    let key = pk(9).to_bytes().to_vec();
+    let wallet = WalletRecord::vector(
+        "Treasury",
+        SchemeId::Ed25519,
+        vector::PROGRAM_ID,
+        key.clone(),
+        Authority::Outside,
+    );
+    let address = wallet.address().unwrap();
+    let account = vector::address(&vector::PROGRAM_ID, SchemeId::Ed25519, &key).unwrap();
+    assert_ne!(address, account);
+    let found = directory(vec![wallet], AddressBook::new(), Holdings::default());
+
+    let own = found.describe(&address);
+    assert_eq!(own.label.as_deref(), Some("Treasury"));
+    assert!(own.collides_with.is_empty());
+
+    let kept = found.describe(&account);
+    assert_eq!(kept.label.as_deref(), Some("Treasury"));
+    assert_eq!(kept.category, own.category);
+    assert!(kept.collides_with.is_empty());
+    assert!(kept.facts.contains(&Fact::PartOf {
+        wallet: address,
+        role: "Vector account"
+    }));
+    assert!(found.collisions().is_empty());
+}

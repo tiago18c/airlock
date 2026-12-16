@@ -3615,7 +3615,7 @@ textarea.editor-input:focus { box-shadow: none; }
 
 /* The accounts of an instruction no sentence explains: one row each, the
    names in a column as wide as the longest, so the addresses line up. */
-.ix-accounts {
+.ix-accounts, .ix-fields {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--space-1) var(--space-3);
@@ -3624,12 +3624,20 @@ textarea.editor-input:focus { box-shadow: none; }
   padding: 0;
   list-style: none;
 }
-.ix-accounts > li { display: contents; }
+.ix-accounts > li, .ix-fields > li { display: contents; }
+/* The name of a field or an account: its first letter a capital, a little
+   heavier than what it names and lighter than the instruction's title. */
+.ix-name { font-weight: var(--weight-medium); }
+.ix-name::first-letter { text-transform: uppercase; }
+.ix-fields { row-gap: var(--space-2); }
+.ix-field-value { min-width: 0; overflow-wrap: anywhere; }
+/* Between an instruction's arguments and its accounts. */
+.ix-rule { width: 100%; margin: var(--space-1) 0; border: 0; border-top: 1px solid var(--border); }
 .ix-accounts .addr-row-main { flex-wrap: wrap; row-gap: 0; }
 .ix-accounts .addr-label { flex-shrink: 0; }
 .ix-accounts .addr-short.mono { min-width: 0; word-break: break-all; }
 @media (max-width: 639px) {
-  .ix-accounts { grid-template-columns: minmax(0, 1fr); }
+  .ix-accounts, .ix-fields { grid-template-columns: minmax(0, 1fr); }
   .ix-account-name { margin-top: var(--space-2); }
 }
 
@@ -4690,6 +4698,60 @@ textarea.editor-input:focus { box-shadow: none; }
 .inner-block .ix-card { padding: var(--space-2) var(--space-3); background: var(--surface-2); }
 .inner-block .inner-block .ix-card { background: var(--surface); }
 .fee-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+
+/* A byte string of a field: the formats it can be written in, the bytes,
+   then how many there are, the rest of a long one and a copy button. */
+/* A byte string: a card with all of the bytes, and at its foot, from the
+   left, the menu that picks how they are written, the copy button and the
+   count. It starts a line tall, which is what keeps a long one short, and
+   is resized from its corner for the rest; the foot stays at the bottom. */
+.byte-string {
+  display: flex;
+  flex-direction: column;
+  min-width: min(100%, 14rem);
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  overflow: hidden;
+  resize: both;
+}
+.byte-value {
+  display: block;
+  /* One line and its padding, until the card is pulled taller. */
+  flex: 1 0 calc(1.5em + 2 * var(--space-2));
+  min-height: 0;
+  /* Borders above and below, not padding, which the next line would show in. */
+  padding: 0 var(--space-3);
+  border: solid transparent;
+  border-width: var(--space-2) 0;
+  background: var(--surface);
+  line-height: 1.5;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.byte-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+  /* The corner at the right is the grip that resizes the card. */
+  padding: 2px var(--space-5) 2px 2px;
+  border-top: 1px solid var(--border);
+}
+.byte-count { font-size: var(--text-sm); }
+select.byte-format {
+  width: auto;
+  min-height: 22px;
+  padding: 2px var(--space-6) 2px var(--space-2);
+  border-color: var(--border);
+  border-radius: var(--radius-sm);
+  background-position: calc(100% - 12px) 50%, calc(100% - 7px) 50%;
+  font-size: var(--text-sm);
+}
+.sign-status > .inspect-detail { margin-left: auto; }
+.sign-status > .inspect-detail > .tab { min-height: 24px; font-size: var(--text-sm); }
 
 /* An instruction's raw data: hex behind a small "Data" disclosure. */
 .ix-data { min-width: 0; }

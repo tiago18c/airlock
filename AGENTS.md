@@ -17,10 +17,10 @@ The browser request modal and other desktop-only screens can be driven without a
 
 ```bash
 cargo build -p airlock -p bridge-host
-node scripts/drive-desktop.mjs <outdir> [transfer|unread|batch|realms|wallets|add-wallet|vector-close|xmss-restored ...]
+node scripts/drive-desktop.mjs <outdir> [transfer|unread|batch|realms|vectorWithdraw|wallets|add-wallet|vector-close|xmss-restored ...]
 ```
 
-It sends one `signTransaction` request per scenario, screenshots the modal into `<outdir>/<scenario>.png`, prints its buttons and rejects the request. With `DRIVE_REVIEW=1` it also opens each request on Review and Sign and screenshots that page into `<outdir>/<scenario>-review.png`. Add a scenario to its `scenarios` table for a transaction of your own. For the before screenshots, build `main` and run it into another folder.
+It sends one `signTransaction` request per scenario, screenshots the modal into `<outdir>/<scenario>.png`, prints its buttons and rejects the request. With `DRIVE_REVIEW=1` it also opens each request on Review and Sign and screenshots that page into `<outdir>/<scenario>-review.png`, then its Inspect view, each instruction with the fields its IDL shows, into `<scenario>-inspect.png` (and `-inspect-2.png` onwards when the instructions take more than one), and the same with Detailed chosen, everything each instruction holds, into `<scenario>-inspect-detailed.png`. A request with a byte field longer than its card's one line also gets `<scenario>-inspect-bytes.png`: that field written in hex, its card pulled taller. The `vector…` scenarios send one of each instruction of the Vector program and a `Verify` of each of its verifiers. Add a scenario to its `scenarios` table for a transaction of your own. Or set `DRIVE_WIRES` to a JSON file, an array of `{ name, wire }` with each transaction as it is on the wire in base64 (one that landed, read back from a node, for instance): each is one more scenario, on devnet. `DRIVE_SEED`, 64 hex digits, makes the wallet the app holds the key of that seed, for transactions another key paid. For the before screenshots, build `main` and run it into another folder.
 
 Every run listens on its own debugging port, `DRIVE_PORT` (9555 when unset): give each run that may overlap another one of its own, or the second drives the first one's window. An unknown scenario name is refused with the list of them.
 

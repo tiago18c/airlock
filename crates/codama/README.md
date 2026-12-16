@@ -171,6 +171,8 @@ Left on the TypeScript side on purpose:
 
 Display never changes signed bytes. Codecs walk the type tree and ignore display nodes. `skip: always` removes a member from the field list only.
 
+The display carries three things the TypeScript one does not, for a reader that writes bytes its own way or lists everything: a field's `raw` bytes when its type is a byte string (`bytes`, or an array of plain `u8`), the members a `skip` leaves out of `fields` (`hidden`), and which accounts it leaves out (`hidden_accounts` by name, `hidden_remaining` by address).
+
 ## Future work
 
 - Spec 2.0, once an IDL we need is `version: "2.0.0"` and `codama-nodes` on crates.io speaks that schema. Until then, keep diffing `1.x`.
