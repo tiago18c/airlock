@@ -422,8 +422,9 @@ impl SchemeId {
     }
 
     /// What names a key of this scheme that is not an Ed25519 key: the
-    /// SHA-256 of its public key, as its holder has it. It is no address:
-    /// the chain has not said what the address of such a key will be.
+    /// SHA-256 of its public key, as its holder has it. It is no address.
+    /// An ML-DSA-44 key has one under a proposal, as a wallet of its own
+    /// (`typed_signer_address`, SIMD-0759), which is not this hash.
     pub fn key_hash(key: &[u8]) -> [u8; 32] {
         Sha256::digest(key).into()
     }

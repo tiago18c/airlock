@@ -38,6 +38,24 @@ pub(in crate::ui) fn WalletRow(
     // name's line: see [`WalletFoot`].
     let phone = app_ui_kit::ui::use_phone_layout();
     let can_send = show_balances && pubkey.is_some();
+    // A typed signer on a network that does not take its signatures: a
+    // note, no balance and Send disabled, as every wallet that cannot act.
+    let typed_note = show_balances
+        .then(|| super::kinds::typed_cannot_act(wallet.typed_signer.as_ref(), &session.cluster()))
+        .flatten();
+    let cannot_send = typed_note
+        .is_some()
+        .then_some(super::kinds::TYPED_CANNOT_SEND);
+    let lamports = lamports.filter(|_| typed_note.is_none());
+    let notes = typed_note.map(|text| {
+        rsx! {
+            crate::ui::NoteTip {
+                label: super::kinds::TYPED_CANNOT_ACT,
+                text,
+                tone: crate::ui::NoteTone::Warn,
+            }
+        }
+    });
     let show_on_device = on_device.and(pubkey);
     let send_title = "Send SOL or a token from this wallet";
     let send = move |_| {
@@ -48,7 +66,7 @@ pub(in crate::ui) fn WalletRow(
     };
     let buttons = rsx! {
         if phone && can_send {
-            WalletSend { send_title, on_send: send }
+            WalletSend { send_title, cannot_send, on_send: send }
         }
         if let Some(address) = show_on_device {
             button { class: "sm",
@@ -90,9 +108,10 @@ pub(in crate::ui) fn WalletRow(
                 pubkey,
                 lamports,
                 show_balance: can_send,
+                notes,
                 buttons: rsx! {
                     if can_send {
-                        WalletSend { send_title, on_send: send }
+                        WalletSend { send_title, cannot_send, on_send: send }
                     }
                     if let Some(address) = show_on_device {
                         button { class: "sm",
@@ -130,14 +149,14 @@ pub(in crate::ui) fn WalletRow(
                             WalletFoot {
                                 balance: rsx! {
                                     if can_send {
-                                        WalletBalance { lamports, send_title, on_send: send }
+                                        WalletBalance { lamports, send_title, cannot_send, on_send: send }
                                     }
                                 },
                                 {buttons.clone()}
                             }
                         }
                     } else if can_send {
-                        WalletBalance { lamports, send_title, on_send: send }
+                        WalletBalance { lamports, send_title, cannot_send, on_send: send }
                     }
                 }
                 div { class: "wallet-end",

@@ -13,6 +13,7 @@ use crate::wallets::import::NewSigner;
 use crate::wallets::record::{Authority, KeyPhrase, Protocol, WalletKind, WalletRecord};
 use crate::wallets::roster::RosterError;
 use crate::wallets::seeds::{SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
+use crate::wallets::typed_signer::{typed_scheme, TypedSignerError};
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::{self, SchemeId};
 use solana_pubkey::Pubkey;
@@ -117,7 +118,8 @@ impl VaultData {
     }
 
     /// Remove the key of `scheme` at number `sub` of the account. Refused
-    /// while a wallet here is of it: its Vector wallet, which goes first.
+    /// while a wallet here is of it: its Vector wallet, or its own wallet
+    /// at its typed signer address, which go first.
     /// It can be added again from the same phrase, and is the same key. A
     /// key not added is no change.
     pub fn remove_key(
@@ -131,16 +133,23 @@ impl VaultData {
             SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {}
         }
         self.seed_record(seed)?;
-        if let Some(wallet) = self.seed_wallet(seed, sub, SeedKind::Vector { scheme }) {
-            let label = self
-                .wallets
+        let label_of = |wallet: WalletId| {
+            self.wallets
                 .iter()
                 .find(|record| record.id == wallet)
                 .map(|record| record.label.clone())
-                .unwrap_or_default();
+                .unwrap_or_default()
+        };
+        if let Some(wallet) = self.seed_wallet(seed, sub, SeedKind::Vector { scheme }) {
             return Err(RosterError::KeyInUse {
                 key: scheme.label(),
-                wallet: label,
+                wallet: label_of(wallet),
+            });
+        }
+        if let Some(wallet) = self.seed_wallet(seed, sub, SeedKind::TypedSigner { scheme }) {
+            return Err(RosterError::KeyHasWallet {
+                key: scheme.label(),
+                wallet: label_of(wallet),
             });
         }
         if let Some(open) = self.seed_record_mut(seed)?.sub_mut(sub) {
@@ -212,7 +221,8 @@ impl VaultData {
     /// Add the wallet of `kind` at number `sub` of the account, opening the
     /// number when it is not open. `label` names that wallet. A Vector
     /// wallet is of a key: the key of its scheme is added first when it is
-    /// not, and the wallet keeps its own copy of it to sign with. A Signer and
+    /// not, and the wallet keeps its own copy of it to sign with. So is a
+    /// key's own wallet at its typed signer address, of the same key. A Signer and
     /// a Vector · Ed25519 wallet need the Key's wallet: one is added first,
     /// under its default name ([`SeedRecord::default_label`]), when it is not
     /// here. Answers the wallets added, the Key first.
@@ -275,6 +285,14 @@ impl VaultData {
     ) -> Result<Vec<WalletId>, RosterError> {
         let schemes: Vec<SchemeId> = match kind {
             SeedKind::Vector { scheme } if scheme != SchemeId::Ed25519 => vec![scheme],
+            SeedKind::TypedSigner { scheme } => {
+                if typed_scheme(scheme).is_none() {
+                    return Err(RosterError::BadKey(
+                        TypedSignerError::NoAddress(scheme).to_string(),
+                    ));
+                }
+                vec![scheme]
+            }
             SeedKind::Vector { .. } | SeedKind::Key | SeedKind::Signer => Vec::new(),
         };
         self.open_sub_with(seed, sub, &schemes)?;
@@ -298,10 +316,13 @@ impl VaultData {
                 .seed_wallet(seed, sub, SeedKind::Key)
                 .is_none()
                 .then_some(key_label),
-            SeedKind::Vector { .. } => None,
+            SeedKind::Vector { .. } | SeedKind::TypedSigner { .. } => None,
         };
         if let Some(key_label) = key {
             added.push(self.add_seed_key(&tree, &source, open.ed25519, &key_label)?);
+        }
+        if let SeedKind::TypedSigner { scheme } = kind {
+            added.push(self.add_typed_signer(&tree, &source, &open, scheme, label)?);
         }
         let key_wallet = || {
             self.seed_wallet(seed, sub, SeedKind::Key)
@@ -309,7 +330,7 @@ impl VaultData {
         };
 
         let wallet = match kind {
-            SeedKind::Key => None,
+            SeedKind::Key | SeedKind::TypedSigner { .. } => None,
             SeedKind::Signer => Some(WalletRecord::programmatic(
                 label,
                 open.ed25519,
@@ -428,6 +449,41 @@ impl VaultData {
         let mut wallet = WalletRecord::from_keypair_seed(label, *secret);
         wallet.source = Some(source.clone());
         let id = wallet.id;
+        self.add_signers(&[NewSigner {
+            wallet,
+            pubkey,
+            label: label.to_string(),
+            origin: Origin::Derived,
+        }])?;
+        Ok(id)
+    }
+
+    /// Add the wallet of the key of `scheme` at number `source.sub` itself,
+    /// at its typed signer address. The key is the one the number already
+    /// has: it is made from the seed again, for its private half, and must
+    /// be the public key kept at the number.
+    fn add_typed_signer(
+        &mut self,
+        tree: &Bip39Seed,
+        source: &SeedSource,
+        open: &SubAccount,
+        scheme: SchemeId,
+        label: &str,
+    ) -> Result<WalletId, RosterError> {
+        let (public, secret) = vector::tree_key(tree, scheme, source.sub, 0).map_err(derive_err)?;
+        if open.key(scheme) != Some(public.as_slice()) {
+            return Err(RosterError::Derive(format!(
+                "The {} key this account makes at this number is not the one kept for it.",
+                scheme.label()
+            )));
+        }
+        let mut wallet = WalletRecord::typed_signer(label, scheme, public, &secret)
+            .map_err(|err| RosterError::BadKey(err.to_string()))?;
+        wallet.source = Some(source.clone());
+        let id = wallet.id;
+        let pubkey = wallet
+            .address()
+            .ok_or_else(|| RosterError::BadKey(TypedSignerError::BadKey(scheme).to_string()))?;
         self.add_signers(&[NewSigner {
             wallet,
             pubkey,

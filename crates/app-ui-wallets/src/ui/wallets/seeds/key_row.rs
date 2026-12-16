@@ -2,10 +2,13 @@
 //! inside it (D27), and the dialog that asks whether to add a post-quantum
 //! key's Vector wallet once it is added.
 //!
-//! A post-quantum key is not a wallet: the chain has no address for it yet, so it has no
-//! balance and no Send, and is never a default wallet. It is shown by the
-//! SHA-256 of its public key, in hex and in full ([`SchemeId::show_key`]):
-//! base58 would read as an address, and SOL sent to one would be lost.
+//! A post-quantum key is not a wallet: it has no balance and no Send, and
+//! is never a default wallet. It is shown by the SHA-256 of its public key,
+//! in hex and in full ([`SchemeId::show_key`]): base58 would read as an
+//! address, and SOL sent to one would be lost. An ML-DSA-44 key can be made
+//! a wallet of its own (`SeedKind::TypedSigner`, SIMD-0759), which then
+//! heads its row with its address; the key's line, by its hash, stays
+//! under it.
 
 use super::number::{add_wallet, number_name, sub_label_of};
 use super::*;
@@ -74,6 +77,10 @@ pub(in crate::ui) fn KeyRowItem(
         .wallets
         .iter()
         .any(|(kind, _)| matches!(kind, SeedKind::Vector { .. }));
+    let own = row
+        .wallets
+        .iter()
+        .any(|(kind, _)| matches!(kind, SeedKind::TypedSigner { .. }));
     let line = |chips: Vec<LineChip>, offer_add: bool| {
         row.public.clone().map(|public| {
             rsx! {
@@ -86,6 +93,7 @@ pub(in crate::ui) fn KeyRowItem(
                     chips,
                     name: name.clone(),
                     vector,
+                    own,
                     closed,
                     held,
                     offer_add,
@@ -136,6 +144,8 @@ fn KeyLine(
     name: String,
     /// Its Vector wallet is here.
     vector: bool,
+    /// Its own wallet is here: the address the key signs for itself.
+    own: bool,
     /// Its Vector wallet was closed from here, and is not added again.
     closed: bool,
     /// This device holds the account's seed.
@@ -178,9 +188,11 @@ fn KeyLine(
             if held && !locked {
                 button { class: "{class} danger",
                     role,
-                    disabled: vector,
+                    disabled: vector || own,
                     title: if vector {
                         "Its Vector wallet is here. Remove that wallet first."
+                    } else if own {
+                        "The key's own wallet is here. Remove that wallet first."
                     } else {
                         "Remove this key from this device. It can be added again from the same recovery phrase, and is the same key."
                     },
@@ -308,6 +320,7 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
     };
     let sub_label = sub_label_of(&(session.wallets)().seeds, seed, index);
     let name = number_name(&account_label, index, sub_label.as_deref());
+    let own_label = Addable::Wallet(SeedKind::TypedSigner { scheme }).label();
     let not_now = move |_| work.ask(None);
     let label = account_label.clone();
     let add = move |_| {
@@ -384,6 +397,11 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
                     }
                     p {
                         "The chain cannot check {scheme.label()} signatures by itself yet. A Vector wallet is an account on chain that this key controls: it holds funds, and this key signs for it."
+                    }
+                    if wallet_core::TYPED_SIGNER_SCHEMES.contains(&scheme) {
+                        p { class: "muted",
+                            "A proposal ({wallet_core::TYPED_SIGNER_PROPOSAL}) would let this key sign for an address of its own. No public network takes it yet. The + adds that wallet too, as {own_label}."
+                        }
                     }
                     if let Some(chain) = chain {
                         p { class: "muted", role: "status", "{chain}" }

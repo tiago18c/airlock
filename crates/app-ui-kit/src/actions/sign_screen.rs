@@ -1294,9 +1294,11 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
             return;
         }
         let signers = session.local_signers_for(&wire);
+        let typed = session.typed_signers_for(&wire);
         let signers: Vec<&dyn WalletSigner> = signers
             .iter()
             .map(|signer| signer as &dyn WalletSigner)
+            .chain(typed.iter().map(|signer| signer as &dyn WalletSigner))
             .collect();
         let floors = if known_is_current {
             FloorsFrom::Chain

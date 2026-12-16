@@ -120,8 +120,13 @@ fn wipe(value: &mut serde_json::Value) {
 /// Format 4 adds accounts: its shape is format 3's with fields that default,
 /// so this shape reads both, and a format 3 vault is grouped into accounts
 /// once, as it is brought up (see `seed_adopt`).
+/// Format 5 adds a kind of wallet, the typed signer (`WalletKind::TypedSigner`,
+/// and `SeedKind::TypedSigner` among an account's kinds). Its shape reads
+/// format 4 as it is, so that upgrade changes nothing but the number: the
+/// number is what keeps a build from before, which cannot read such a
+/// record, from opening a vault that may hold one.
 impl wallet_vault::Document for VaultData {
-    const FORMAT: u32 = 4;
+    const FORMAT: u32 = 5;
     const READS: u32 = 3;
 
     fn upgrade(&mut self, from: u32) {
@@ -259,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn a_format_3_vault_is_grouped_on_unlock_and_saved_as_format_4() {
+    fn a_format_3_vault_is_grouped_on_unlock_and_saved_as_format_5() {
         let (store, pubkey) = written::<3>();
         let mut vault: Vault<_> = Vault::new(store.clone());
         vault.unlock("pw").unwrap();
@@ -277,11 +282,11 @@ mod tests {
         assert!(matches!(
             older.unlock("pw"),
             Err(wallet_vault::VaultError::OtherFormat {
-                found: 4,
+                found: 5,
                 expected: 3
             })
         ));
-        let mut saved: wallet_vault::Vault<_, Written<4>> = wallet_vault::Vault::new(store);
+        let mut saved: wallet_vault::Vault<_, Written<5>> = wallet_vault::Vault::new(store);
         saved.unlock("pw").unwrap();
         let text = saved.data().unwrap().0.to_string();
         assert!(
@@ -298,7 +303,7 @@ mod tests {
             let mut vault: Vault<_> = Vault::new(store.clone());
             assert!(matches!(
                 vault.unlock("pw"),
-                Err(wallet_vault::VaultError::OtherFormat { found: f, expected: 4 }) if f == found
+                Err(wallet_vault::VaultError::OtherFormat { found: f, expected: 5 }) if f == found
             ));
             assert_eq!(store.load().unwrap(), file);
         }
@@ -369,7 +374,7 @@ mod tests {
         // The next save leaves it out.
         vault.save().unwrap();
         vault.lock();
-        let mut saved: wallet_vault::Vault<_, Written<4>> = wallet_vault::Vault::new(store);
+        let mut saved: wallet_vault::Vault<_, Written<5>> = wallet_vault::Vault::new(store);
         saved.unlock("pw").unwrap();
         let text = saved.data().unwrap().0.to_string();
         assert!(

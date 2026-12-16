@@ -11,6 +11,7 @@ use crate::wallets::record::{
     Authority, OfflinePath, Protocol, WalletClass, WalletKind, WalletRecord,
 };
 use crate::wallets::seeds::{SeedKind, SeedSource};
+use crate::wallets::typed_signer::TypedKey;
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::SchemeId;
 use solana_pubkey::Pubkey;
@@ -28,6 +29,9 @@ pub struct WalletSummary {
     /// The settings of a programmatic signer or a multisig. `None` for a
     /// wallet that holds a secret.
     pub contract: Option<WalletKind>,
+    /// A typed signer's scheme, bump and public key. `None` for any other
+    /// wallet.
+    pub typed_signer: Option<TypedKey>,
     /// The hot wallet chosen to pay this wallet's fees.
     pub fee_payer: Option<WalletId>,
     /// The account this wallet was made from, and the number under it.
@@ -103,6 +107,8 @@ pub enum RosterError {
     KeyAlwaysThere,
     #[error("{wallet} is the Vector wallet of this {key} key. Remove that wallet first.")]
     KeyInUse { key: &'static str, wallet: String },
+    #[error("{wallet} is the wallet of this {key} key. Remove that wallet first.")]
+    KeyHasWallet { key: &'static str, wallet: String },
     #[error("Number 0 is the account itself, not a sub-account.")]
     NotASub,
     #[error("Sub-account {0} is already here.")]
@@ -194,10 +200,11 @@ impl VaultData {
                 WalletKind::Hardware { vendor, .. } => format!("{name} · {}", vendor.label()),
                 WalletKind::Keypair { .. }
                 | WalletKind::Seed { .. }
+                | WalletKind::TypedSigner { .. }
                 | WalletKind::Programmatic { .. }
                 | WalletKind::Squads { .. } => name,
             },
-            SeedKind::Signer | SeedKind::Vector { .. } => {
+            SeedKind::Signer | SeedKind::Vector { .. } | SeedKind::TypedSigner { .. } => {
                 format!("{name} · {}", wallet.summary())
             }
         })
@@ -219,6 +226,7 @@ impl VaultData {
                     WalletKind::Programmatic { .. } | WalletKind::Squads { .. }
                 )
                 .then(|| wallet.without_secrets().kind),
+                typed_signer: wallet.kind.typed_signer().map(|facts| facts.to_owned()),
                 fee_payer: wallet.kind.fee_payer(),
                 source: wallet.source.clone(),
                 seed_kind: wallet.seed_kind(),
@@ -463,7 +471,9 @@ pub fn shareable_accounts(
     {
         let contract = wallet.kind.class() == WalletClass::SmartContract;
         let on_device = wallet.kind.hardware_vendor();
-        if !wallet.kind.can_sign() && !contract && on_device.is_none() {
+        // A typed signer is not shown to a site: Wallet Standard takes an
+        // account for an Ed25519 key and its signatures for 64 bytes.
+        if !wallet.kind.signs_ed25519() && !contract && on_device.is_none() {
             continue;
         }
         if let Some(pubkey) = wallet.address() {
@@ -486,6 +496,14 @@ pub fn shareable_accounts(
         // An entry left tied to a wallet that is no longer listed names a
         // key this device does not hold.
         if vault.is_some_and(|data| !data.wallets.iter().any(|wallet| wallet.id == wallet_id)) {
+            continue;
+        }
+        // Nor is a typed signer's entry an account for a site: see above.
+        if vault.is_some_and(|data| {
+            data.wallets.iter().any(|wallet| {
+                wallet.id == wallet_id && matches!(wallet.kind, WalletKind::TypedSigner { .. })
+            })
+        }) {
             continue;
         }
         if !out.iter().any(|known| known.pubkey == row.entry.pubkey) {

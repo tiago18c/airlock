@@ -5,8 +5,8 @@ use crate::state::session::{Session, Tab};
 use dioxus::prelude::*;
 use wallet_core::edit::{idl_draft_for, open_for_edit, OpenedIx, RawDraft};
 use wallet_core::{
-    compile_draft, compile_probe, pinned_program, ChainSnapshot, CompiledTx, DecodedTx, IdlDraft,
-    IdlRecord, Instruction, Lifetime, PinnedProgram,
+    compile_draft_for_signers, compile_probe_for_signers, pinned_program, ChainSnapshot,
+    CompiledTx, DecodedTx, IdlDraft, IdlRecord, Instruction, Lifetime, PinnedProgram,
 };
 use wallet_flows::compile::{compile_with_defaults, Draft};
 
@@ -243,15 +243,19 @@ pub(crate) fn compile_instructions(
         .rpc()
         .ok()
         .filter(|_| settings.wants_blockhash() || settings.wants_limits());
+    // A typed signer of the vault that pays or signs makes it a v2
+    // transaction (SIMD-0759).
+    let typed = session.typed_signers();
     let Some(rpc) = rpc else {
-        match compile_draft(fee_payer, instructions, &settings) {
+        match compile_draft_for_signers(fee_payer, instructions, &settings, &typed) {
             Ok(tx) => review_compiled(&session, tx, template.as_deref(), "", None),
             Err(err) => error.set(Some(err.to_string())),
         }
         return;
     };
     // Check what was typed before asking the node anything.
-    let probe = match compile_probe(fee_payer, instructions.clone(), &settings) {
+    let probe = match compile_probe_for_signers(fee_payer, instructions.clone(), &settings, &typed)
+    {
         Ok(tx) => tx,
         Err(err) => {
             error.set(Some(err.to_string()));
@@ -264,6 +268,7 @@ pub(crate) fn compile_instructions(
             fee_payer,
             instructions,
             settings,
+            typed,
         };
         match compile_with_defaults(rpc.as_ref(), draft, &probe).await {
             Ok((tx, note, height)) => {

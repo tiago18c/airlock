@@ -101,7 +101,7 @@ pub fn chosen_members(
                 protocol: Protocol::Vector { .. },
                 ..
             } => MemberKind::Vector,
-            WalletKind::Squads { .. } => return None,
+            WalletKind::Squads { .. } | WalletKind::TypedSigner { .. } => return None,
         };
         let address = wallet.address()?;
         // Membership is what the chain says, not what the wallet remembers.

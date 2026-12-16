@@ -31,7 +31,8 @@
 //! built here whole, with nothing from a site in it.
 
 use super::*;
-use crate::tx::builder::{compile_message, compile_message_for};
+use crate::keys::typed::TypedSigners;
+use crate::tx::builder::compile_message_for;
 use crate::tx::decode::TxBudget;
 use crate::wallets::programmatic::ED25519_SIGNER_PROGRAM_ID;
 use crate::wallets::vector::{
@@ -136,6 +137,29 @@ pub fn wrap_for_vector(
     relay_payer: Pubkey,
     blockhash: Hash,
     slot: u64,
+) -> Result<Vec<u8>, WrapError> {
+    wrap_for_vector_for_signers(
+        tx,
+        accounts,
+        relay_payer,
+        blockhash,
+        slot,
+        &TypedSigners::new(),
+    )
+}
+
+/// [`wrap_for_vector`], where `relay_payer` may be one of the typed signers
+/// of `signers`, a key of a scheme other than Ed25519: the new transaction
+/// is then a v2 one (SIMD-0759), with that signer's entry laid out. With
+/// none among its signers it is what [`wrap_for_vector`] makes, byte for
+/// byte.
+pub fn wrap_for_vector_for_signers(
+    tx: &DecodedTx,
+    accounts: &[VectorWrap],
+    relay_payer: Pubkey,
+    blockhash: Hash,
+    slot: u64,
+    signers: &TypedSigners,
 ) -> Result<Vec<u8>, WrapError> {
     if tx.uses_durable_nonce {
         return Err(WrapError::DurableNonce);
@@ -248,7 +272,7 @@ pub fn wrap_for_vector(
         &instructions,
         blockhash,
         config,
-        &tx.typed_signers(),
+        &signers.clone().with(&tx.typed_signers()),
     )?
     .wire)
 }
@@ -287,6 +311,26 @@ pub fn wrap_close(
     blockhash: Hash,
     slot: u64,
 ) -> Result<Vec<u8>, WrapError> {
+    wrap_close_for_signers(
+        wrap,
+        receiver,
+        relay_payer,
+        blockhash,
+        slot,
+        &TypedSigners::new(),
+    )
+}
+
+/// [`wrap_close`], where `relay_payer` may be one of the typed signers of
+/// `signers`: see [`wrap_for_vector_for_signers`].
+pub fn wrap_close_for_signers(
+    wrap: &VectorWrap,
+    receiver: Pubkey,
+    relay_payer: Pubkey,
+    blockhash: Hash,
+    slot: u64,
+    signers: &TypedSigners,
+) -> Result<Vec<u8>, WrapError> {
     let wraps = std::slice::from_ref(wrap);
     refuse_payer(wraps, relay_payer)?;
     if receiver == wrap.account || receiver == wrap.address() {
@@ -297,7 +341,7 @@ pub fn wrap_close(
     let instructions = authorize(&[wrap], body, relay_payer, slot)?;
     let limit = compute_limit(CLOSE_CU, &[wrap], 1);
     let config = TxBudget::default().rebuilt_config(limit);
-    Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
+    Ok(compile_message_for(&relay_payer, &instructions, blockhash, config, signers)?.wire)
 }
 
 /// The transaction that moves the account of `wrap` to `key` of `scheme`:
@@ -329,6 +373,28 @@ pub fn wrap_migrate(
     blockhash: Hash,
     slot: u64,
 ) -> Result<Vec<u8>, WrapError> {
+    wrap_migrate_for_signers(
+        wrap,
+        scheme,
+        key,
+        relay_payer,
+        blockhash,
+        slot,
+        &TypedSigners::new(),
+    )
+}
+
+/// [`wrap_migrate`], where `relay_payer` may be one of the typed signers of
+/// `signers`: see [`wrap_for_vector_for_signers`].
+pub fn wrap_migrate_for_signers(
+    wrap: &VectorWrap,
+    scheme: SchemeId,
+    key: &[u8],
+    relay_payer: Pubkey,
+    blockhash: Hash,
+    slot: u64,
+    signers: &TypedSigners,
+) -> Result<Vec<u8>, WrapError> {
     let wraps = std::slice::from_ref(wrap);
     refuse_payer(wraps, relay_payer)?;
     let inner = migrate(&relay_payer, &wrap.account, scheme, key)?;
@@ -336,7 +402,7 @@ pub fn wrap_migrate(
     let instructions = authorize(&[wrap], body, relay_payer, slot)?;
     let limit = compute_limit(scheme.migrate_cu(), &[wrap], 1);
     let config = TxBudget::default().rebuilt_config(limit);
-    Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
+    Ok(compile_message_for(&relay_payer, &instructions, blockhash, config, signers)?.wire)
 }
 
 /// A fee payer that is one of `accounts`, or one's address, cannot sign:

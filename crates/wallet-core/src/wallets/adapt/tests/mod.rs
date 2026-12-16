@@ -179,4 +179,5 @@ mod refill;
 mod refusals;
 mod squads;
 mod squads_sync;
+mod typed;
 mod vector;

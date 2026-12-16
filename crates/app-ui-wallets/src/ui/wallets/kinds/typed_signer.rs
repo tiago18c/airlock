@@ -1,0 +1,206 @@
+//! A typed signer wallet on the Wallets screen: an ML-DSA-44 key that is a
+//! wallet of its own, at an address it signs for itself in v2 transactions
+//! (SIMD-0759). What its row says where it cannot act, and the facts its
+//! Settings list.
+//!
+//! No public network takes v2 transactions yet. There the wallet says so as
+//! every wallet that cannot act does (`NotSetUp`): a note beside its chips,
+//! no balance, and Send disabled.
+
+use crate::state::session::Session;
+use dioxus::prelude::*;
+use wallet_core::vector::SchemeId;
+use wallet_core::{cannot_act_note, Cluster, TypedKey, MAX_V2_TRANSACTION_SIZE};
+
+/// The name of its row's note, for a screen reader.
+pub(in crate::ui) const TYPED_CANNOT_ACT: &str = "Cannot act on this network";
+
+/// Why Send is disabled.
+pub(in crate::ui) const TYPED_CANNOT_SEND: &str =
+    "This wallet cannot send on this network: it does not take ML-DSA-44 signatures yet (SIMD-0759).";
+
+/// What is said wherever the wallet is made or its address is shown to be
+/// sent to: its format is a proposal.
+pub(in crate::ui) const TYPED_PROPOSAL_NOTE: &str =
+    "SIMD-0759 is a proposal that may still change, the way this address is made from the key included. What is sent to it on a real network could stay there for good.";
+
+/// The note of a typed signer's row on `cluster`: `None` for a wallet that
+/// is no typed signer, and where the network takes its signatures.
+pub(in crate::ui) fn typed_cannot_act(key: Option<&TypedKey>, cluster: &Cluster) -> Option<String> {
+    let key = key?;
+    (!cluster.takes_typed_signers()).then(|| cannot_act_note(key.scheme))
+}
+
+/// A number with its thousands apart: "2,420".
+fn grouped(n: usize) -> String {
+    wallet_core::group_thousands(&n.to_string())
+}
+
+/// The facts its Settings list, each a name and what it is. The address
+/// and the SHA-256 are in monospace (`mono`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ui) struct TypedFact {
+    pub name: &'static str,
+    pub value: String,
+    pub mono: bool,
+}
+
+pub(in crate::ui) fn typed_facts(key: &TypedKey, cluster: &Cluster) -> Vec<TypedFact> {
+    let facts = key.facts();
+    let fact = |name, value: String, mono| TypedFact { name, value, mono };
+    vec![
+        fact("Scheme", key.scheme.label().to_string(), false),
+        fact(
+            "Address",
+            facts
+                .address()
+                .map(|address| address.to_string())
+                .unwrap_or_default(),
+            true,
+        ),
+        fact("Bump", key.bump.to_string(), false),
+        fact(
+            "SHA-256 of its public key",
+            hex::encode(SchemeId::key_hash(&key.key.0)),
+            true,
+        ),
+        fact(
+            "Key size",
+            format!(
+                "{} byte public key, {} byte signatures",
+                grouped(key.key.0.len()),
+                grouped(facts.signature_len())
+            ),
+            false,
+        ),
+        fact(
+            "Signs",
+            format!(
+                "v2 transactions (SIMD-0759), up to {} bytes, of which its signature takes {}",
+                grouped(MAX_V2_TRANSACTION_SIZE),
+                grouped(facts.entry_len())
+            ),
+            false,
+        ),
+        fact(
+            "This network",
+            if cluster.takes_typed_signers() {
+                "A custom network, taken to accept v2 transactions: the wallet can send here".into()
+            } else {
+                cannot_act_note(key.scheme)
+            },
+            false,
+        ),
+        fact(
+            "Fees",
+            "Pays its own, and can pay for the other wallets here, which then need no Ed25519 key"
+                .into(),
+            false,
+        ),
+        fact(
+            "Sites",
+            "Never offered to a site that connects: sites ask for Ed25519 signatures".into(),
+            false,
+        ),
+    ]
+}
+
+/// The facts of a typed signer in its Settings, then that its format is a
+/// proposal.
+#[component]
+pub(in crate::ui) fn TypedSignerFacts(typed: TypedKey) -> Element {
+    let session = use_context::<Session>();
+    let cluster = session.cluster();
+    rsx! {
+        div { class: "settings-grid wallet-facts typed-signer-facts",
+            for fact in typed_facts(&typed, &cluster) {
+                div { class: "setting-row", key: "{fact.name}",
+                    span { class: "setting-label", "{fact.name}" }
+                    div { class: "setting-value",
+                        if fact.mono {
+                            span { class: "mono key-hash-text", "{fact.value}" }
+                        } else {
+                            span { "{fact.value}" }
+                        }
+                    }
+                }
+            }
+        }
+        p { class: "warn", role: "note", "{TYPED_PROPOSAL_NOTE}" }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wallet_core::{typed_signer_address, PublicBytes};
+
+    fn key() -> TypedKey {
+        let public = vec![7u8; 1312];
+        let (_, bump) = typed_signer_address(SchemeId::MlDsa44, &public).unwrap();
+        TypedKey {
+            scheme: SchemeId::MlDsa44,
+            key: PublicBytes(public),
+            bump,
+        }
+    }
+
+    fn custom() -> Cluster {
+        Cluster::Custom {
+            name: "Local".into(),
+            rpc_url: "http://127.0.0.1:8899".into(),
+            known: None,
+        }
+    }
+
+    #[test]
+    fn it_says_it_cannot_act_on_every_public_network_and_nothing_on_a_custom_one() {
+        let key = key();
+        for cluster in [Cluster::MainnetBeta, Cluster::Devnet, Cluster::Testnet] {
+            assert_eq!(
+                typed_cannot_act(Some(&key), &cluster).as_deref(),
+                Some("This network does not take ML-DSA-44 signatures yet (SIMD-0759). Nothing sent to this address can be moved until it does."),
+                "{cluster:?}"
+            );
+        }
+        assert_eq!(typed_cannot_act(Some(&key), &custom()), None);
+        // Any other wallet has no such note.
+        assert_eq!(typed_cannot_act(None, &Cluster::MainnetBeta), None);
+        assert!(TYPED_CANNOT_SEND.contains("cannot send"));
+    }
+
+    #[test]
+    fn its_settings_list_its_address_bump_hash_and_sizes() {
+        let key = key();
+        let facts = typed_facts(&key, &Cluster::Devnet);
+        let of = |name: &str| {
+            facts
+                .iter()
+                .find(|fact| fact.name == name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .value
+                .clone()
+        };
+        assert_eq!(of("Scheme"), "ML-DSA-44");
+        let (address, bump) = typed_signer_address(SchemeId::MlDsa44, &key.key.0).unwrap();
+        assert_eq!(of("Address"), address.to_string());
+        assert_eq!(of("Bump"), bump.to_string());
+        assert_eq!(of("SHA-256 of its public key").len(), 64);
+        assert_eq!(
+            of("Key size"),
+            "1,312 byte public key, 2,420 byte signatures"
+        );
+        assert_eq!(
+            of("Signs"),
+            "v2 transactions (SIMD-0759), up to 8,192 bytes, of which its signature takes 3,734"
+        );
+        assert!(of("This network").contains("does not take ML-DSA-44 signatures yet"));
+        assert!(typed_facts(&key, &custom())
+            .iter()
+            .any(|fact| fact.name == "This network" && fact.value.contains("can send here")));
+        assert!(of("Sites").contains("Never offered to a site"));
+        assert_eq!(grouped(7), "7");
+        assert_eq!(grouped(1000), "1,000");
+        assert_eq!(grouped(1234567), "1,234,567");
+    }
+}

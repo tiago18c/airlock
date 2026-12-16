@@ -128,7 +128,7 @@ pub fn held_vector_accounts(wallets: &[WalletRecord]) -> Vec<Pubkey> {
                     settings.scheme == SchemeId::Ed25519
                         && wallets
                             .iter()
-                            .any(|other| other.id == *authority && other.kind.can_sign())
+                            .any(|other| other.id == *authority && other.kind.signs_ed25519())
                 }
                 Authority::Outside => false,
             };

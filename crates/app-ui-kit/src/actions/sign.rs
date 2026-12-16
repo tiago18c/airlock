@@ -163,9 +163,12 @@ pub async fn prepare_request(
         onto_offline_nonce(session, wire, adapted.as_ref(), last_valid_height, flow).await;
     let onto_nonce = wire != rebuilt;
     still_signs(&wire, &one_time)?;
+    // A typed signer of the vault that pays for it makes the rewrite a v2
+    // transaction (SIMD-0759).
+    let format = decode_v1_like_transaction(&wire).map_or(TxFormat::V1, |tx| tx.format);
     Ok(PreparedRequest {
         wire,
-        format: TxFormat::V1,
+        format,
         tables: LookupTables::new(),
         adapted,
         converted: Some(converted),
@@ -383,7 +386,13 @@ pub async fn offer_paid_here(session: Session, wire: Vec<u8>, flow: u64) -> Opti
     let from_message = hex::encode(sha256_bytes(&tx.message));
     let swap = session.plan_payer_swap(&tx)?;
     let rpc = session.rpc().ok()?;
-    let swapped = wallet_flows::adapt::swap_payer_if_it_works(rpc.as_ref(), &tx, &swap).await?;
+    let swapped = wallet_flows::adapt::swap_payer_if_it_works(
+        rpc.as_ref(),
+        &tx,
+        &swap,
+        &session.typed_signers(),
+    )
+    .await?;
     let (wire, adapted, _) = rebuild_quietly(session, swapped.clone(), true).await.ok()?;
     Some(PaidHere {
         from: swap.from,

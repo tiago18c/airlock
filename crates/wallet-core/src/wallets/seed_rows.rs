@@ -2,8 +2,9 @@
 //! (D27).
 //!
 //! A number's keys each have the wallets made of them: the Ed25519 key its
-//! own wallet, its programmatic signer and its Vector wallet; a post-quantum
-//! key its Vector wallet. Each key with a wallet has a **default**, the one
+//! own wallet, its programmatic signer and its Vector wallet; an ML-DSA-44
+//! key its own wallet, at its typed signer address, and its Vector wallet;
+//! any other post-quantum key its Vector wallet. Each key with a wallet has a **default**, the one
 //! that stands for it: the one chosen ([`SubAccount::key_defaults`]) while
 //! it is here, else the key's own wallet, else the first of its wallets.
 //!
@@ -28,7 +29,13 @@ use crate::wallets::vector::SchemeId;
 pub fn key_kinds(scheme: SchemeId) -> Vec<SeedKind> {
     match scheme {
         SchemeId::Ed25519 => vec![SeedKind::Key, SeedKind::Signer, SeedKind::Vector { scheme }],
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
+        // The key's own wallet, at its typed signer address, then the
+        // Vector wallet it controls.
+        SchemeId::MlDsa44 => vec![
+            SeedKind::TypedSigner { scheme },
+            SeedKind::Vector { scheme },
+        ],
+        SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
             vec![SeedKind::Vector { scheme }]
         }
     }

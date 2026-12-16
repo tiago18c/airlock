@@ -5,7 +5,8 @@ use crate::error::FlowError;
 use crate::simulate::{measure, simulate};
 use solana_pubkey::Pubkey;
 use wallet_core::adapt::{
-    swap_fee_payer, AdaptError, AdaptPlan, Adapted, AdaptedStep, AskedWallet, HeldBack, PayerSwap,
+    swap_fee_payer_for_signers, AdaptError, AdaptPlan, Adapted, AdaptedStep, AskedWallet, HeldBack,
+    PayerSwap,
 };
 #[cfg(test)]
 use wallet_core::decode_v1_transaction;
@@ -231,8 +232,9 @@ pub async fn swap_payer_if_it_works(
     rpc: &dyn SolanaRpc,
     tx: &DecodedTx,
     swap: &PayerSwap,
+    typed: &wallet_core::TypedSigners,
 ) -> Option<Vec<u8>> {
-    let swapped = swap_fee_payer(tx, swap).ok()?;
+    let swapped = swap_fee_payer_for_signers(tx, swap, typed).ok()?;
     let simulation = simulate(rpc, &decode_v1_like_transaction(&swapped).ok()?)
         .await
         .ok()?;

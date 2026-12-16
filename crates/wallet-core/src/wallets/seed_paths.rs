@@ -52,6 +52,7 @@ impl VaultData {
                 | WalletKind::Keypair { .. }
                 | WalletKind::Offline { .. }
                 | WalletKind::Hardware { .. }
+                | WalletKind::TypedSigner { .. }
                 | WalletKind::Programmatic { .. }
                 | WalletKind::Squads { .. } => {
                     stored.push(signer.clone());

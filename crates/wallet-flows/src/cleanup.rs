@@ -220,6 +220,7 @@ mod tests {
             }],
             fee_payer: None,
             durable_nonce: None,
+            typed: Default::default(),
         }
     }
 
@@ -345,6 +346,7 @@ mod tests {
             }],
             fee_payer: Some((WalletId::new(), pk(6))),
             durable_nonce: None,
+            typed: Default::default(),
         };
         assert_eq!(limits(&route), Limits::WRAPPED);
         let parties = parties(&route).unwrap();

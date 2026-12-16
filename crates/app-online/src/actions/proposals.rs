@@ -44,7 +44,7 @@ pub async fn open_request(
     offline_nonce: Option<Pubkey>,
 ) -> Result<(), String> {
     let rpc = session.rpc().map_err(sentence)?;
-    let (wire, last_valid_height) = wallet_flows::squads::compile_request(
+    let (wire, last_valid_height) = wallet_flows::squads::compile_request_for(
         rpc.as_ref(),
         squad,
         entry,
@@ -52,6 +52,7 @@ pub async fn open_request(
         payer,
         |tx| session.offline_nonce_for(tx),
         offline_nonce,
+        &session.typed_signers(),
     )
     .await
     .map_err(sentence)?;

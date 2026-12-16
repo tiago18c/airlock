@@ -576,7 +576,7 @@ if (process.env.DRIVE_WIRES) {
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "vector-migrate", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "vector-migrate", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename", "typed-signer"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -4084,6 +4084,290 @@ const xmssRestoredScreen = async () => {
   console.log(`${name}: ${name}-ask, ${name}-uninitialized, ${name}-row, ${name}-settings, ${name}-rotate, ${name}-row-landed, ${name}-landed, ${name}-fresh-row, ${name}-fresh-settings`);
 };
 
+// ---- typed-signer: an account's ML-DSA-44 key as a wallet of its own (SIMD-0759) ----
+
+// What the scenario reads, beside WALLETS, VECTOR and REFILL. The pull
+// requests that change them change this table.
+const TYPED = {
+  key: "ML-DSA-44", // the key, in the +, and the wallet's chip on its row
+  own: "ML-DSA-44 · own address", // the wallet, in the +
+  vector: "Vector · ML-DSA-44", // the same key's Vector wallet, in the +
+  ask: ".modal.typed-ask", // what is said before it is added
+  add: "Add wallet", // its button
+  proposal: "still a proposal", // what the dialog must say
+  note: "Cannot act on this network", // its row's note, by name
+  noteText: "This network does not take ML-DSA-44 signatures yet (SIMD-0759). Nothing sent to this address can be moved until it does.",
+  cannotSend: "cannot send on this network", // why its Send is disabled
+  facts: ".typed-signer-facts", // its Settings' facts
+  v2: "v2 format (SIMD-0759)", // Review and Sign's line about the format
+  refused: "A v2 transaction cannot be sent from here yet", // what Submit says
+  back: "Back to review", // its button
+  signed: "signed · 2,420 bytes", // the row of a signature of its key that is in
+  inspect: "Inspect", // Review and Sign's other view
+  size: "/ 8,192 bytes", // its size, against what a v2 transaction holds
+};
+
+const typedSignerScreen = async () => {
+  const name = "typed-signer";
+  const t = JSON.stringify({ ...VECTOR, ...WALLETS, ...REFILL, ...TYPED, settingsOf: undefined });
+  const pre = `
+    const t = ${t};
+    const first = (names, root) => names.map((n) => field(n, root)).find(Boolean);
+    const nav = (name) => [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === name);
+    const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(${JSON.stringify(ACCOUNT)}));
+    const own = (row) => [...(row?.querySelectorAll('button') ?? [])].filter((b) => b.closest(t.row) === row);
+    // A wallet's line by its chip.
+    const rowOf = (chip) => [...(account()?.querySelectorAll(t.row) ?? [])].find((r) => !r.classList.contains('key-line') && r.querySelector(t.rowKind)?.innerText.trim() === chip);
+    // An item of the account's +, opened: null when it is not there.
+    const item = async (text) => {
+      account().querySelector(t.accountHead + ' ' + t.plus)?.click();
+      const found = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === text), 5000);
+      if (!found || found.disabled) { document.querySelector('.pane-menu-backdrop')?.click(); await w(200); return null; }
+      return found;
+    };
+  `;
+  const step = async (what, body) => {
+    const got = await run(`${pre} ${body}`);
+    console.log(`${name} ${what}: ${got}`);
+    if (!String(got).startsWith("ok")) {
+      await shotPage(join(out, `${name}-failed-${what.replace(/\W+/g, "-")}.png`));
+      stop(1);
+    }
+    return got;
+  };
+  /** The page as tall as the list, so a shot holds all of it. */
+  const tall = async () => {
+    const height = await evaluate(`Math.min(3000, Math.max(900, document.querySelector('section.page')?.scrollHeight + 120 || 0))`);
+    await resize({ width: VIEW.width, height });
+    await sleep(500);
+  };
+
+  // An account of the public test phrase, typed in.
+  await step("account", `
+    nav(t.walletsNav).click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    if (!dialog) return 'no dialog';
+    button(t.existing, dialog)?.click();
+    await w(300);
+    button(t.seedKind, dialog.querySelector('.segmented') ?? dialog)?.click();
+    if (!await until(() => first(t.phrase, dialog)?.querySelector('textarea'))) return 'no ' + t.phrase + ' field';
+    type(first(t.label, dialog).querySelector('input'), ${JSON.stringify(ACCOUNT)});
+    type(first(t.phrase, dialog).querySelector('textarea'), ${JSON.stringify(PHRASE)});
+    const boxes = await until(() => { const b = dialog.querySelectorAll(t.derived); return b.length >= 1 && b; });
+    if (!boxes) return 'no derived accounts';
+    if (!boxes[0].checked) boxes[0].click();
+    await w(300);
+    t.save.map((n) => button(n, dialog)).find(Boolean).click();
+    if (!await until(() => !document.querySelector(t.dialog), 30000)) return 'dialog stayed open: ' + (dialog.querySelector('.error')?.innerText ?? buttons());
+    await w(1000);
+    return 'ok';
+  `);
+  // Its ML-DSA-44 key, from the +: the dialog that follows says the key can
+  // also be a wallet of its own. Not now.
+  await step("key", `
+    const key = await item(t.key);
+    if (!key) return 'no ' + t.key + ' in the +';
+    key.click();
+    const ask = await until(() => document.querySelector(t.keyAsk), 60000);
+    if (!ask) return 'no dialog after the key';
+    await w(1500);
+    return ask.innerText.includes(t.own) ? 'ok' : 'the dialog does not name ' + t.own + ': ' + ask.innerText.slice(0, 600);
+  `);
+  await shotPage(join(out, `${name}-key-ask.png`));
+  await step("key alone", `
+    button(t.notNow, document.querySelector(t.keyAsk)).click();
+    await until(() => !document.querySelector(t.keyAsk));
+    await w(800);
+    return account().querySelector(t.keyLine) ? 'ok' : 'no key line';
+  `);
+  // The + now offers the key's own wallet, before its Vector wallet.
+  await step("plus", `
+    account().querySelector(t.accountHead + ' ' + t.plus)?.click();
+    const names = await until(() => { const k = [...document.querySelectorAll('.pane-menu-list ' + t.kindName)].map((k) => k.innerText.trim()); return k.length && k; }, 5000);
+    if (!names) return 'the + did not open';
+    await w(1500);
+    const at = names.indexOf(t.own), vector = names.indexOf(t.vector);
+    return at >= 0 && at < vector ? 'ok: ' + names.join(', ') : 'not offered before its Vector wallet: ' + names.join(', ');
+  `);
+  await shotPage(join(out, `${name}-plus.png`));
+  // Picking it adds nothing yet: the dialog says what it is, and that its
+  // format is a proposal.
+  await step("ask", `
+    const kind = [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === t.own);
+    kind.click();
+    const ask = await until(() => document.querySelector(t.ask));
+    if (!ask) return 'no dialog before it is added';
+    await w(600);
+    if (rowOf(t.key)) return 'added before the dialog was answered';
+    return ask.innerText.includes(t.proposal) ? 'ok: ' + ask.querySelector('h3').innerText : 'the dialog does not say ' + t.proposal;
+  `);
+  await shotPage(join(out, `${name}-ask.png`));
+  await phoneShot(TYPED.ask, `${name}-ask-phone.png`);
+  await step("add", `
+    button(t.add, document.querySelector(t.ask)).click();
+    if (!await until(() => rowOf(t.key), 60000)) return 'not added: ' + (account().querySelector('.error')?.innerText ?? buttons());
+    await w(2500);
+    return 'ok: ' + rowOf(t.key).getAttribute('aria-label') + ' at ' + rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();
+  `);
+  // On a public network it cannot act, and says so as every wallet that
+  // cannot: a note, no balance, Send disabled. On DRIVE_RPC's it can.
+  const row = `
+    const row = rowOf(t.key);
+    const note = [...row.querySelectorAll(t.noteTip)].find((n) => n.getAttribute('aria-label') === t.note);
+    const send = own(row).find((b) => b.classList.contains('wallet-send'));
+  `;
+  await step("row", `
+    ${row}
+    if (!note) return 'no note named ' + t.note;
+    if (note.getAttribute('data-tip') !== t.noteText) return 'its note says: ' + note.getAttribute('data-tip');
+    if (row.querySelector('.balance')) return 'it shows a balance: ' + row.querySelector('.balance').innerText;
+    if (!send?.disabled) return 'Send is not disabled';
+    if (!send.title.includes(t.cannotSend)) return 'Send says: ' + send.title;
+    // The key's own line, by its hash, stays under its wallet.
+    if (!account().querySelector(t.keyInside + ' ' + t.keyLine)) return 'no key line under its wallet';
+    return 'ok';
+  `);
+  await tall();
+  await shotPage(join(out, `${name}-row.png`));
+  await step("note", `${row} note.click(); await w(600); return 'ok';`);
+  await shotPage(join(out, `${name}-note.png`));
+  await run(`${pre} ${row} note.click(); note.blur(); await w(300); return 1;`);
+  await phoneShot(WALLETS.account, `${name}-row-phone.png`);
+  // Its Settings: its scheme, address, bump, hash and sizes, and the network.
+  await step("settings", `
+    ${row}
+    const gear = own(row).find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Settings of') && visible(b));
+    if (!gear) return 'no Settings on its row';
+    gear.click();
+    const facts = await until(() => document.querySelector('.wallet-dialog ' + t.facts));
+    if (!facts) return 'no facts in its Settings';
+    await w(800);
+    const said = document.querySelector('.wallet-dialog').innerText;
+    for (const needed of ['Scheme', 'Address', 'Bump', 'SHA-256 of its public key', '1,312 byte public key, 2,420 byte signatures', '8,192 bytes', t.noteText, 'proposal']) {
+      if (!said.includes(needed)) return 'its Settings do not say: ' + needed;
+    }
+    return 'ok';
+  `);
+  await shotPage(join(out, `${name}-settings.png`));
+  await phoneShot(".modal.wallet-dialog-modal", `${name}-settings-phone.png`);
+  await step("settings closed", `button(t.cancel, document.querySelector('.wallet-dialog'))?.click(); await until(() => !document.querySelector('.wallet-dialog')); await w(400); return 'ok';`);
+  // The same key's Vector wallet, beside it: one key, two wallets, two
+  // addresses. Its key cannot be removed while either is here.
+  await step("vector", `
+    const kind = await item(t.vector);
+    if (!kind) return 'no ' + t.vector + ' in the +';
+    kind.click();
+    if (!await until(() => rowOf(t.vector), 60000)) return 'not added: ' + (account().querySelector('.error')?.innerText ?? buttons());
+    await notNowInit();
+    await w(1500);
+    const a = rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();
+    const b = rowOf(t.vector).querySelector('.addr-full code')?.innerText.trim();
+    if (!a || a === b) return 'the two wallets share an address: ' + a;
+    return 'ok: ' + a + ' and ' + b;
+  `);
+  await tall();
+  await shotPage(join(out, `${name}-with-vector.png`));
+  await resize(VIEW);
+  if (!rpcUrl) {
+    console.log(`${name}: a network that takes it not driven (no DRIVE_RPC)`);
+    console.log(`${name}: ${name}-key-ask, ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-settings, ${name}-settings-phone, ${name}-with-vector`);
+    return;
+  }
+  // DRIVE_RPC as the cluster, as a person sets it: a custom network, where
+  // the wallet has no note, shows its balance and can send.
+  await step("custom network", `
+    nav(t.settingsNav).click();
+    const select = await until(() => [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === t.customRpc)));
+    if (!select) return 'no cluster select';
+    select.value = t.customRpc;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const url = await until(() => field(t.rpcUrl)?.querySelector('input'));
+    if (!url) return 'no ' + t.rpcUrl + ' field';
+    type(url, ${JSON.stringify(rpcUrl)});
+    await w(300);
+    button(t.useRpc)?.click();
+    await w(2000);
+    nav(t.walletsNav).click();
+    if (!await until(() => rowOf(t.key))) return 'no row';
+    await w(1500);
+    return 'ok: ' + rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();
+  `);
+  const address = (await run(`${pre} return rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();`)) ?? "";
+  if (!(await airdrop(address, 2))) {
+    console.error(`${name}: no airdrop from ${rpcUrl}`);
+    stop(1);
+  }
+  await step("row on a custom network", `
+    nav(t.settingsNav).click();
+    await w(500);
+    nav(t.walletsNav).click();
+    const ready = await until(() => { const r = rowOf(t.key); return r?.querySelector('.balance') && r; }, 40000);
+    if (!ready) return 'no balance on its row';
+    ${row}
+    if (note) return 'it still has its note';
+    if (!send || send.disabled) return 'Send is disabled';
+    return 'ok: ' + row.querySelector('.balance').innerText;
+  `);
+  await tall();
+  await shotPage(join(out, `${name}-custom-row.png`));
+  await resize(VIEW);
+  // A send it pays for itself: a v2 transaction on Review and Sign.
+  await step("send", `
+    ${row}
+    send.click();
+    const to = await until(() => modal() && field(t.to, modal())?.querySelector('input'), 20000);
+    if (!to) return 'no ' + t.to + ' field';
+    type(to, ${JSON.stringify(b58encode(payer))});
+    await w(500);
+    to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    to.blur();
+    await w(500);
+    type(field(t.amount, modal())?.querySelector('input'), '0.01');
+    await w(500);
+    button(t.review, modal())?.click();
+    if (!await until(() => document.body.innerText.includes(t.reviewed), 60000)) return 'not on Review: ' + (modal()?.querySelector('.error')?.innerText ?? buttons());
+    await until(() => !document.body.innerText.includes('Looking for the IDLs'), 30000);
+    await w(2500);
+    return document.body.innerText.includes(t.v2) ? 'ok' : 'Review does not say ' + t.v2;
+  `);
+  await tall();
+  await shotPage(join(out, `${name}-review.png`));
+  // Its key signs it here. Nothing submits a v2 transaction yet, and Submit
+  // says so.
+  await step("sign and submit", `
+    for (let i = 0; i < 20; i++) {
+      if (document.body.innerText.includes(t.refused)) return 'ok';
+      const enabled = [...document.querySelectorAll('button')].filter((b) => visible(b) && !b.disabled && !b.closest('nav'));
+      const submit = enabled.find((b) => b.innerText.trim() === t.submit);
+      const sign = enabled.find((b) => /^Sign( transaction)?( and submit)?( \\(\\d+\\))?$/.test(b.innerText.trim()));
+      (submit ?? sign)?.click();
+      await w(1500);
+    }
+    return 'Submit did not say: ' + t.refused + ' | ' + buttons();
+  `);
+  await shotPage(join(out, `${name}-submit.png`));
+  // Back on Review: its signature is in, and says how long it is.
+  await step("signed", `
+    button(t.back)?.click();
+    await w(1000);
+    const chip = [...document.querySelectorAll('.signer-row .chip')].map((c) => c.innerText.trim());
+    return chip.includes(t.key) && chip.includes(t.signed) ? 'ok: ' + chip.join(', ') : 'its row says: ' + chip.join(', ');
+  `);
+  await shotPage(join(out, `${name}-signed.png`));
+  // Inspect: the format, and its size against what a v2 transaction holds.
+  await step("inspect", `
+    button(t.inspect)?.click();
+    await w(1500);
+    return document.body.innerText.includes(t.size) ? 'ok' : 'Inspect does not say ' + t.size;
+  `);
+  await tall();
+  await shotPage(join(out, `${name}-inspect.png`));
+  await resize(VIEW);
+  console.log(`${name}: ${name}-key-ask, ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-custom-row, ${name}-review, ${name}-submit, ${name}-signed, ${name}-inspect`);
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) {
     await walletsScreen();
@@ -4098,6 +4382,7 @@ if (!signing.length) {
   if (chosen.includes("init-ask")) await initAskScreen();
   if (chosen.includes("xmss-restored")) await xmssRestoredScreen();
   if (chosen.includes("rename")) await renameScreen();
+  if (chosen.includes("typed-signer")) await typedSignerScreen();
   // `offered` sends its requests through bridge-host, started below.
   if (!chosen.includes("offered")) stop(0);
 }
