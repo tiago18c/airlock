@@ -7,7 +7,8 @@ Airlock is a cross-platform Solana wallet for Android, the desktop, and a deskto
 
 ## Features
 
-- **Signing apart from preparing.** An online device builds, reviews and submits a transaction. A second device, which may never connect to a network, reviews the same transaction on its own and signs it. The two pass transactions and signatures as QR codes or pasted text.
+- **Signing apart from preparing.** An online device builds, reviews and submits a transaction. A second device, which may never connect to a network, reviews the same transaction on its own and signs it.
+- **Transactions and signatures shared between devices.** They move from one device to another as QR codes or as base64 text. Keys can stay on an airgapped device, which signs, while an online device relays the transaction to the network.
 - **Post-quantum keys.** A Vector wallet is controlled by an ML-DSA-44, Falcon-512, MAYO-2 or XMSS key, or an Ed25519 one. Devnet only.
 - **Durable nonces.** A transaction built on a durable nonce stays valid until it is submitted, so a signature from an offline device, or from several signers in turn, is not a race against the blockhash. A programmatic signer authorizes instructions against a nonce account of its own. Devnet only.
 - **Browser extension.** On the desktop, an extension forwards a site's requests to the app. The site sees a normal Wallet Standard wallet, and the keys never leave the app. On Android, other apps and sites reach Airlock through Mobile Wallet Adapter.
