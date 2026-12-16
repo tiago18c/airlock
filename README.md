@@ -1,8 +1,20 @@
 # Airlock
 
-A Solana wallet that keeps preparing a transaction apart from signing it. An online device builds, reviews and submits. Another device, which may never connect to a network, reviews the same transaction on its own and signs it. Transactions and signatures move between the two as QR codes or pasted text. The same Dioxus app runs on the desktop, in a browser and on Android phones, and can play either role. Keys are kept in a password-sealed vault, or on a hardware wallet. On desktop, a browser extension can forward a site's request to the app, so the site gets a normal Wallet Standard wallet while the keys stay in the app; on Android, other apps and sites reach it through Mobile Wallet Adapter. Templates on Build write common transactions from a few answers, and the IDLs of over 90 programs ship with the app to explain their instructions before they are signed.
+> [!WARNING]
+> **Airlock is experimental: not ready for production, and not formally audited.** Do not use it to hold or move real funds. Vector wallets and programmatic signers work on devnet only, because their programs are deployed only there. Do not send mainnet funds to their addresses. Read the [disclaimer](#disclaimer) first.
 
-**Not ready for production, and not formally audited.** This is a prototype that handles private keys and signs transactions. Do not use it to hold or move real funds. Read the [disclaimer](#disclaimer) first.
+Airlock is a cross-platform Solana wallet for Android, the desktop, and a desktop kept offline.
+
+## Features
+
+- **Signing apart from preparing.** An online device builds, reviews and submits a transaction. A second device, which may never connect to a network, reviews the same transaction on its own and signs it. The two pass transactions and signatures as QR codes or pasted text.
+- **Post-quantum keys.** A Vector wallet is controlled by an ML-DSA-44, Falcon-512, MAYO-2 or XMSS key, or an Ed25519 one. Devnet only.
+- **Durable nonces.** A transaction built on a durable nonce stays valid until it is submitted, so a signature from an offline device, or from several signers in turn, is not a race against the blockhash. A programmatic signer authorizes instructions against a nonce account of its own. Devnet only.
+- **Browser extension.** On the desktop, an extension forwards a site's requests to the app. The site sees a normal Wallet Standard wallet, and the keys never leave the app. On Android, other apps and sites reach Airlock through Mobile Wallet Adapter.
+- **Clear signing.** The IDLs of over 90 programs ship with the app, so each instruction is explained before it is signed, on the offline device too.
+- **Templates.** Build writes common transactions, such as creating a token, an NFT or a pool, from a few answers.
+- **Multisigs and hardware wallets.** Squads multisigs (v4 and smart account), Ledger, Trezor and Keystone devices (pre-release, turned on in Settings), and the Seed Vault of a Saga or Seeker.
+- **Accounts.** One recovery phrase, kept once in a password-sealed vault, gives the keys of every scheme and their wallets.
 
 **Download:** [the latest release](https://github.com/tiago18c/airlock/releases/latest). Its page says which file is for which computer or phone, and how to install each. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

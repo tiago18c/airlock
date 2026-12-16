@@ -141,6 +141,9 @@ pub fn WalletsPanel() -> Element {
                         }
                     }
                 }
+                p { class: "warn",
+                    "Airlock is experimental. Vector wallets and programmatic signers work on devnet only: do not send mainnet funds to their addresses."
+                }
                 if locked {
                     crate::ui::lock::LockedNote {}
                 }
