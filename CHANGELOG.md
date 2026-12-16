@@ -78,6 +78,10 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **secp256k1 and Ethereum (EIP-191) Vector wallets.** Their verifier programs are not deployed, so Add wallet no longer offers them, and Review and Sign no longer takes an Ethereum `personal_sign` signature.
 - **Winternitz Vector wallets.** The next version of the Vector program has no Winternitz verifier, so Add wallet no longer offers them, and Show next key is gone from a Vector wallet's Settings. A vault that holds a Winternitz wallet still opens, with every other wallet as it was: the Winternitz wallet is left out, and so is anything that named it, such as a fee payer, and the vault is next saved without it. Airlock cannot sign for it any more, so move what it holds out of it with the version you have now before you update. Vector wallets of Ed25519, ML-DSA-44, Falcon-512 and XMSS work as before.
 
+### Security
+
+- **The ML-DSA-44 library is updated to 0.5.1**, which fixes a possible arithmetic overflow when checking a signature or reading a public key from a private key (RUSTSEC-2026-0682). No input that triggers it is known.
+
 ## [0.4.0] - 2026-11-19
 
 ### Added
