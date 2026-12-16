@@ -11625,6 +11625,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-transaction"
+version = "0.5.1"
+dependencies = [
+ "curve25519-dalek",
+ "fips204",
+ "getrandom 0.2.17",
+ "getrandom 0.4.4",
+ "sha2 0.11.3",
+ "solana-address 2.8.0",
+ "solana-hash",
+ "solana-instruction 4.0.0",
+ "solana-keypair",
+ "solana-message",
+ "solana-ml-dsa",
+ "solana-sanitize",
+ "solana-sdk-ids",
+ "solana-signature",
+ "solana-signer",
+ "solana-transaction",
+ "thiserror 2.0.21",
+ "wincode",
+ "zeroize",
+]
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
