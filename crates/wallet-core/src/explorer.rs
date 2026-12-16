@@ -2,15 +2,18 @@
 //! host is loopback (no API key there).
 
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 
 use crate::cluster::{Cluster, KnownCluster};
+use crate::ids::TxId;
 
 const BASE: &str = "https://explorer.solana.com";
 
 /// Explorer URL for a transaction on `cluster`, or `None` when the cluster's
 /// RPC URL must not leave the app (custom with a query, or an unknown remote).
-pub fn tx_url(signature: &Signature, cluster: &Cluster) -> Option<String> {
+/// `None` too for a v2 transaction, named by the hash of its message: no
+/// explorer finds a transaction by that, so a link would lead nowhere.
+pub fn tx_url(id: &TxId, cluster: &Cluster) -> Option<String> {
+    let signature = id.signature()?;
     link("tx", &signature.to_string(), cluster)
 }
 
@@ -94,10 +97,20 @@ mod tests {
     use crate::cluster::{KnownCluster, LOCAL_RPC_URL, MAINNET_BETA_GENESIS};
     use crate::Cluster;
     use solana_hash::Hash;
+    use solana_signature::Signature;
     use std::str::FromStr;
 
-    fn sig() -> Signature {
-        Signature::from([7u8; 64])
+    fn sig() -> TxId {
+        TxId::Signature(Signature::from([7u8; 64]))
+    }
+
+    #[test]
+    fn a_v2_transaction_has_no_link() {
+        let id = TxId::of_v2_message(&[0x82, 1, 2, 3]);
+        let local = Cluster::custom("surfpool", LOCAL_RPC_URL).unwrap();
+        for cluster in [Cluster::MainnetBeta, Cluster::Devnet, local] {
+            assert_eq!(tx_url(&id, &cluster), None);
+        }
     }
 
     fn sig_str() -> String {

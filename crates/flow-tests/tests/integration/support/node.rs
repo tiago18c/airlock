@@ -10,7 +10,7 @@ use wallet_core::simulate::{SimulationReply, SimulationRequest};
 use wallet_core::spl::{Mint, TokenAccount};
 use wallet_core::stake::{EpochInfo, StakeReward};
 use wallet_core::{
-    DiscoveredTokenAccount, RawAccount, RpcError, SignatureStatus, SolanaRpc,
+    DiscoveredTokenAccount, RawAccount, RpcError, SignatureStatus, SolanaRpc, TxId,
     TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
 };
 
@@ -144,7 +144,7 @@ impl SolanaRpc for Node {
         Ok(true)
     }
 
-    async fn send_transaction(&self, wire: &[u8]) -> Result<Signature, RpcError> {
+    async fn send_transaction(&self, wire: &[u8]) -> Result<TxId, RpcError> {
         // A node answers with the fee payer's signature: the first after the message.
         let message = wallet_core::decode_v1_transaction(wire)
             .map_err(|err| RpcError::Message(err.to_string()))?
@@ -155,13 +155,13 @@ impl SolanaRpc for Node {
             .unwrap_or_default();
         self.chain()
             .send_wire(wire)
-            .map(|_| first)
+            .map(|_| TxId::Signature(first))
             .map_err(|failure| RpcError::Message(logs(&failure)))
     }
 
     async fn get_signature_statuses(
         &self,
-        _signatures: &[Signature],
+        _signatures: &[TxId],
     ) -> Result<Vec<Option<SignatureStatus>>, RpcError> {
         not_served("signature statuses")
     }
@@ -172,9 +172,9 @@ impl SolanaRpc for Node {
         &self,
         address: &Pubkey,
         limit: usize,
-    ) -> Result<Vec<Signature>, RpcError> {
+    ) -> Result<Vec<TxId>, RpcError> {
         Ok(match self.chain().account(address) {
-            Some(_) => vec![Signature::default(); limit.min(1)],
+            Some(_) => vec![TxId::Signature(Signature::default()); limit.min(1)],
             None => Vec::new(),
         })
     }
@@ -185,14 +185,14 @@ impl SolanaRpc for Node {
         &self,
         address: &Pubkey,
         limit: usize,
-        before: Option<&Signature>,
+        before: Option<&TxId>,
     ) -> Result<Vec<wallet_core::AddressSignature>, RpcError> {
         let chain = self.chain();
         let newest_first = chain.landed.iter().enumerate().rev();
         let mut listed: Vec<wallet_core::AddressSignature> = newest_first
             .filter(|(_, (_, _, named))| named.contains(address))
             .map(|(slot, (signature, _, _))| wallet_core::AddressSignature {
-                signature: *signature,
+                signature: TxId::Signature(*signature),
                 slot: slot as u64,
                 block_time: None,
                 err: None,
@@ -209,14 +209,14 @@ impl SolanaRpc for Node {
     /// A transaction that landed, as a node keeps it.
     async fn get_landed_transaction(
         &self,
-        signature: &Signature,
+        signature: &TxId,
     ) -> Result<Option<wallet_core::LandedTx>, RpcError> {
         let chain = self.chain();
         Ok(chain
             .landed
             .iter()
             .enumerate()
-            .find(|(_, (landed, _, _))| landed == signature)
+            .find(|(_, (landed, _, _))| TxId::Signature(*landed) == *signature)
             .map(|(slot, (_, wire, _))| wallet_core::LandedTx {
                 slot: slot as u64,
                 block_time: None,

@@ -701,7 +701,11 @@ pub fn KeyImportForm(on_done: EventHandler<()>) -> Element {
     let session = use_context::<Session>();
     let view = (session.wallets)();
     let wallets = view.summaries.clone();
-    let payer_wallets = payers(&wallets, crate::state::use_network().is_none());
+    let payer_wallets = payers(
+        &wallets,
+        crate::state::use_network().is_none(),
+        &session.cluster(),
+    );
     let mut rows = use_signal(Vec::<ImportRow>::new);
     let mut account = use_signal(|| None::<AccountImport>);
     let mut pasted = use_signal(String::new);

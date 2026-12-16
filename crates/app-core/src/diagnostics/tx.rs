@@ -85,7 +85,7 @@ impl<'a> TxLog<'a> {
 }
 
 /// A tracker (or any status update) logs the outcome under `airlock::tx`.
-pub fn log_status(flow: u64, signature: &Signature, status: &crate::notices::TxStatus) {
+pub fn log_status(flow: u64, signature: &wallet_core::TxId, status: &crate::notices::TxStatus) {
     let _span = info_span!(target: "airlock::tx", "tx", flow).entered();
     info!(
         target: "airlock::tx",

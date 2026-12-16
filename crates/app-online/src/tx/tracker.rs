@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use app_core::{NoticeKind, PublicCore, TxStatus};
-use solana_signature::Signature;
 use tracing::info;
+use wallet_core::TxId;
 use wallet_core::{Cluster, SolanaRpc};
 use wallet_flows::track::{self, TrackResult, POLL_INTERVAL, TRACK_TIMEOUT};
 
@@ -37,7 +37,7 @@ struct Node {
 
 #[derive(Clone, Copy)]
 struct Followed {
-    signature: Signature,
+    signature: TxId,
     last_valid_height: Option<u64>,
     deadline_ms: u64,
 }
@@ -118,7 +118,7 @@ impl Tracker {
         &self,
         rpc: Arc<dyn SolanaRpc>,
         cluster: &Cluster,
-        signature: Signature,
+        signature: TxId,
         last_valid_height: Option<u64>,
         deadline_ms: u64,
     ) {
@@ -165,7 +165,7 @@ impl Tracker {
                 return;
             };
             if let Ok(results) = track::poll_many(rpc.as_ref(), &watched).await {
-                let done: Vec<(Signature, TrackResult)> = watched
+                let done: Vec<(TxId, TrackResult)> = watched
                     .iter()
                     .zip(results)
                     .filter_map(|((signature, _), result)| Some((*signature, result?)))
@@ -189,7 +189,7 @@ impl Tracker {
         &self,
         key: usize,
         now_ms: u64,
-    ) -> Option<(Arc<dyn SolanaRpc>, Vec<(Signature, Option<u64>)>)> {
+    ) -> Option<(Arc<dyn SolanaRpc>, Vec<(TxId, Option<u64>)>)> {
         let mut expired = Vec::new();
         let due = {
             let mut nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
@@ -235,7 +235,7 @@ impl Tracker {
         false
     }
 
-    fn finish(&self, key: usize, signature: Signature, status: TxStatus) {
+    fn finish(&self, key: usize, signature: TxId, status: TxStatus) {
         let cluster = {
             let mut nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
             nodes.get_mut(&key).map(|node| {

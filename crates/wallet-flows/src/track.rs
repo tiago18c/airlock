@@ -1,11 +1,13 @@
-//! Poll a submitted signature until it confirms, fails, expires, or times out.
+//! Poll a submitted transaction, by its id, until it confirms, fails,
+//! expires, or times out. The id is a signature, or for a v2 transaction
+//! (SIMD-0759) the hash of its message: how a node is asked about that one
+//! is `wallet-rpc`'s to know.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use solana_signature::Signature;
-use wallet_core::{RpcError, SolanaRpc};
+use wallet_core::{RpcError, SolanaRpc, TxId};
 
 /// Sleep future: `Send` on native (tokio), not on wasm.
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,7 +42,7 @@ const SIGNATURES_PER_REQUEST: usize = 256;
 /// Returns `Ok(None)` when the signature is still pending.
 pub async fn poll_once(
     rpc: &dyn SolanaRpc,
-    signature: &Signature,
+    signature: &TxId,
     last_valid_height: Option<u64>,
 ) -> Result<Option<TrackResult>, RpcError> {
     let mut done = poll_many(rpc, &[(*signature, last_valid_height)]).await?;
@@ -53,11 +55,11 @@ pub async fn poll_once(
 /// can expire. Answers in the order asked, `None` for one still pending.
 pub async fn poll_many(
     rpc: &dyn SolanaRpc,
-    watched: &[(Signature, Option<u64>)],
+    watched: &[(TxId, Option<u64>)],
 ) -> Result<Vec<Option<TrackResult>>, RpcError> {
     let mut statuses = Vec::with_capacity(watched.len());
     for batch in watched.chunks(SIGNATURES_PER_REQUEST) {
-        let signatures: Vec<Signature> = batch.iter().map(|(signature, _)| *signature).collect();
+        let signatures: Vec<TxId> = batch.iter().map(|(signature, _)| *signature).collect();
         let mut answered = rpc.get_signature_statuses(&signatures).await?;
         answered.resize(batch.len(), None);
         statuses.extend(answered);
@@ -95,7 +97,7 @@ pub async fn poll_many(
 /// the deadline stops the loop.
 pub async fn track(
     rpc: &dyn SolanaRpc,
-    signature: &Signature,
+    signature: &TxId,
     last_valid_height: Option<u64>,
     deadline_ms: u64,
     mut sleep: impl FnMut(Duration) -> SleepFut,
@@ -120,7 +122,7 @@ pub async fn track(
 /// or not. A poll the node does not answer finds nothing.
 pub async fn watch_landed(
     rpc: &dyn SolanaRpc,
-    signatures: &[Signature],
+    signatures: &[TxId],
     window: Duration,
     every: Duration,
     mut sleep: impl FnMut(Duration) -> SleepFut,
@@ -132,7 +134,7 @@ pub async fn watch_landed(
             sleep(every).await;
         }
         let pending: Vec<usize> = (0..signatures.len()).filter(|&i| !seen[i]).collect();
-        let asked: Vec<Signature> = pending.iter().map(|&i| signatures[i]).collect();
+        let asked: Vec<TxId> = pending.iter().map(|&i| signatures[i]).collect();
         if let Ok(statuses) = rpc.get_signature_statuses(&asked).await {
             for (index, status) in pending.into_iter().zip(statuses) {
                 seen[index] |= status.is_some();
@@ -152,8 +154,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use wallet_core::{ConfirmationLevel, SignatureStatus};
 
-    fn sig(n: u8) -> Signature {
-        Signature::from([n; 64])
+    fn sig(n: u8) -> TxId {
+        TxId::Signature(solana_signature::Signature::from([n; 64]))
     }
 
     /// Sleep that advances a shared elapsed-ms counter.
@@ -182,6 +184,48 @@ mod tests {
         );
         let done = pollster::block_on(poll_once(&rpc, &sig(1), None)).unwrap();
         assert_eq!(done, Some(TrackResult::Confirmed { slot: 9 }));
+    }
+
+    /// A v2 transaction is followed by the hash of its message, beside the
+    /// ones followed by a signature, to the same outcomes.
+    #[test]
+    fn a_v2_transaction_is_tracked_to_confirmed_by_its_message_hash() {
+        let v2 = TxId::of_v2_message(&[0x82, 1, 2, 3]);
+        let rpc = FakeRpc::default().with_block_height(100);
+        // Not seen yet: pending, then expired once its blockhash is.
+        assert_eq!(
+            pollster::block_on(poll_many(&rpc, &[(v2, Some(150)), (sig(1), None)])).unwrap(),
+            [None, None]
+        );
+        rpc.set_signature_status(
+            v2,
+            Some(SignatureStatus {
+                slot: 12,
+                err: None,
+                confirmation: Some(ConfirmationLevel::Confirmed),
+            }),
+        );
+        let elapsed = Arc::new(Mutex::new(0));
+        let (sleep, now) = manual(elapsed);
+        let done = pollster::block_on(track(&rpc, &v2, Some(150), 60_000, sleep, now));
+        assert_eq!(done, TrackResult::Confirmed { slot: 12 });
+
+        let other = TxId::of_v2_message(&[0x82, 9]);
+        rpc.set_block_height(151);
+        assert_eq!(
+            pollster::block_on(poll_once(&rpc, &other, Some(150))).unwrap(),
+            Some(TrackResult::Expired)
+        );
+        assert_eq!(
+            pollster::block_on(watch_landed(
+                &rpc,
+                &[v2, other],
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+                |_| Box::pin(async {}) as SleepFut,
+            )),
+            [true, false]
+        );
     }
 
     #[test]

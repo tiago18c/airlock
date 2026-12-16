@@ -64,27 +64,29 @@ pub fn find_id(wallets: &[WalletSummary], value: &str) -> Option<WalletId> {
         .map(|wallet| wallet.id)
 }
 
-pub(in crate::ui) fn hot(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
+/// Wallets that can pay fees for another on `cluster`. In the offline app,
+/// which never submits, an offline wallet can too: its key is on the online
+/// device, which signs as the fee payer and submits.
+///
+/// A key's own wallet (SIMD-0759) pays with a v2 transaction, so it is
+/// offered only where the network takes one
+/// ([`wallet_core::Cluster::takes_typed_signers`]): anywhere else what it paid for would
+/// be refused by the node.
+pub(in crate::ui) fn payers(
+    wallets: &[WalletSummary],
+    offline_app: bool,
+    cluster: &wallet_core::Cluster,
+) -> Vec<WalletSummary> {
     wallets
         .iter()
-        .filter(|wallet| wallet.class == WalletClass::Hot)
+        .filter(|wallet| match wallet.class {
+            WalletClass::Hot => true,
+            WalletClass::Offline => offline_app,
+            _ => false,
+        })
+        .filter(|wallet| wallet.typed_signer.is_none() || cluster.takes_typed_signers())
         .cloned()
         .collect()
-}
-
-/// Wallets that can pay fees for another. In the offline app, which never
-/// submits, an offline wallet can too: its key is on the online device,
-/// which signs as the fee payer and submits.
-pub(in crate::ui) fn payers(wallets: &[WalletSummary], offline_app: bool) -> Vec<WalletSummary> {
-    if offline_app {
-        wallets
-            .iter()
-            .filter(|wallet| matches!(wallet.class, WalletClass::Hot | WalletClass::Offline))
-            .cloned()
-            .collect()
-    } else {
-        hot(wallets)
-    }
 }
 
 /// Wallets that are an Ed25519 key, which can be the authority of a

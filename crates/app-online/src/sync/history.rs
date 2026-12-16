@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use app_core::PublicCore;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use wallet_core::SolanaRpc;
+use wallet_core::TxId;
 use wallet_flows::history::{list, list_older, read, DETAILS_PER_READ, HISTORY_PAGE};
 
 use super::balances::{note_answered, note_reach, wallet_addresses, RpcFn};
@@ -117,7 +117,7 @@ pub async fn load_older(
     addresses: &[Pubkey],
 ) -> Result<usize, String> {
     let cluster = core.slices().network.get().cluster.clone();
-    let from: Vec<(Pubkey, Signature)> = {
+    let from: Vec<(Pubkey, TxId)> = {
         let history = core.slices().history.get();
         addresses
             .iter()
@@ -129,7 +129,7 @@ pub async fn load_older(
         return Ok(0);
     }
     let listed = list_older(rpc.as_ref(), &from, HISTORY_PAGE).await;
-    let found: Vec<Signature> = listed
+    let found: Vec<TxId> = listed
         .addresses
         .iter()
         .flat_map(|(_, items)| items.iter().map(|item| item.signature))
@@ -143,7 +143,7 @@ pub async fn load_older(
         changed
     });
 
-    let wanted: Vec<Signature> = {
+    let wanted: Vec<TxId> = {
         let history = core.slices().history.get();
         found
             .iter()

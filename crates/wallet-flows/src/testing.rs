@@ -5,7 +5,6 @@ use solana_hash::Hash;
 use solana_nonce::state::{Data, DurableNonce, State};
 use solana_nonce::versions::Versions;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use solana_stake_interface::stake_history::StakeHistory;
 use solana_stake_interface::state::{Authorized, Lockup, Meta, StakeStateV2};
 use std::collections::HashMap;
@@ -18,7 +17,7 @@ use wallet_core::squads::{SquadState, SquadsProgram};
 use wallet_core::stake::{EpochInfo, StakeReward};
 use wallet_core::{
     compile_v1, decode_v1_transaction, AddressSignature, DecodedTx, DiscoveredTokenAccount,
-    LandedTx, RawAccount, RpcError, SignatureStatus, SolanaRpc, STAKE_PROGRAM_ID,
+    LandedTx, RawAccount, RpcError, SignatureStatus, SolanaRpc, TxId, STAKE_PROGRAM_ID,
     SYSTEM_PROGRAM_ID,
 };
 
@@ -150,12 +149,12 @@ pub struct FakeRpc {
     /// What each address's history lists, newest first.
     pub history: HashMap<Pubkey, Vec<AddressSignature>>,
     /// Landed transactions by signature. Any other is not found.
-    pub landed: HashMap<Signature, LandedTx>,
+    pub landed: HashMap<TxId, LandedTx>,
     /// The signatures whose transaction was read, in order.
-    pub landed_asked: Mutex<Vec<Signature>>,
+    pub landed_asked: Mutex<Vec<TxId>>,
     pub rewards: Vec<StakeReward>,
     /// Statuses returned by [`SolanaRpc::get_signature_statuses`].
-    pub signature_statuses: Mutex<HashMap<Signature, Option<SignatureStatus>>>,
+    pub signature_statuses: Mutex<HashMap<TxId, Option<SignatureStatus>>>,
     /// Block height returned by [`SolanaRpc::get_block_height`].
     pub block_height: AtomicU64,
     /// The newest slot the node has seen. A read that asks for a later one
@@ -204,7 +203,7 @@ impl FakeRpc {
         self
     }
 
-    pub fn with_signature_status(self, signature: Signature, status: SignatureStatus) -> Self {
+    pub fn with_signature_status(self, signature: TxId, status: SignatureStatus) -> Self {
         self.set_signature_status(signature, Some(status));
         self
     }
@@ -223,7 +222,7 @@ impl FakeRpc {
     }
 
     /// Update a signature's status while a tracker is polling.
-    pub fn set_signature_status(&self, signature: Signature, status: Option<SignatureStatus>) {
+    pub fn set_signature_status(&self, signature: TxId, status: Option<SignatureStatus>) {
         self.signature_statuses
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -271,6 +270,11 @@ impl FakeRpc {
             .copied()
             .or_else(|| self.accounts.get(pubkey).map(|account| account.lamports))
     }
+}
+
+/// The all-zeros signature, as an id.
+fn no_signature() -> TxId {
+    TxId::Signature(solana_signature::Signature::default())
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -423,7 +427,9 @@ impl SolanaRpc for FakeRpc {
         Ok(true)
     }
 
-    async fn send_transaction(&self, _wire: &[u8]) -> Result<Signature, RpcError> {
+    /// Answers a v2 transaction with the hash of its message, and any other
+    /// with the all-zeros signature.
+    async fn send_transaction(&self, wire: &[u8]) -> Result<TxId, RpcError> {
         self.count()?;
         let fails = self
             .send_fails
@@ -432,13 +438,16 @@ impl SolanaRpc for FakeRpc {
             .clone();
         match fails {
             Some(err) => Err(err),
-            None => Ok(Signature::default()),
+            None => Ok(wallet_core::parse_wire(wire)
+                .ok()
+                .and_then(|view| view.message_hash())
+                .unwrap_or_else(no_signature)),
         }
     }
 
     async fn get_signature_statuses(
         &self,
-        signatures: &[Signature],
+        signatures: &[TxId],
     ) -> Result<Vec<Option<SignatureStatus>>, RpcError> {
         self.count()?;
         let statuses = self
@@ -455,10 +464,10 @@ impl SolanaRpc for FakeRpc {
         &self,
         address: &Pubkey,
         limit: usize,
-    ) -> Result<Vec<Signature>, RpcError> {
+    ) -> Result<Vec<TxId>, RpcError> {
         self.count()?;
         Ok(if self.used.contains(address) {
-            vec![Signature::default(); limit.min(1)]
+            vec![no_signature(); limit.min(1)]
         } else {
             Vec::new()
         })
@@ -468,7 +477,7 @@ impl SolanaRpc for FakeRpc {
         &self,
         address: &Pubkey,
         limit: usize,
-        before: Option<&Signature>,
+        before: Option<&TxId>,
     ) -> Result<Vec<AddressSignature>, RpcError> {
         self.count()?;
         let mut listed = self.history.get(address).cloned().unwrap_or_default();
@@ -483,10 +492,7 @@ impl SolanaRpc for FakeRpc {
         Ok(listed)
     }
 
-    async fn get_landed_transaction(
-        &self,
-        signature: &Signature,
-    ) -> Result<Option<LandedTx>, RpcError> {
+    async fn get_landed_transaction(&self, signature: &TxId) -> Result<Option<LandedTx>, RpcError> {
         self.count()?;
         self.landed_asked
             .lock()
@@ -686,4 +692,26 @@ pub fn legacy_transfer(from: Pubkey, to: Pubkey) -> Vec<u8> {
     wire.extend_from_slice(&2u32.to_le_bytes());
     wire.extend_from_slice(&5u64.to_le_bytes());
     wire
+}
+
+/// A v2 transfer (SIMD-0759) to `to`, paid and signed by the ML-DSA-44 key
+/// of `seed` at its own address: the transaction a typed signer wallet
+/// sends, named by the hash of its message.
+pub fn v2_transfer(seed: u8, to: Pubkey) -> Vec<u8> {
+    use wallet_core::{MlDsa44Keypair, MlDsa44Signer, TypedSigners, WalletSigner};
+    let key = MlDsa44Signer::from_keypair(MlDsa44Keypair::from_seed(&[seed; 32]).unwrap());
+    let mut typed = TypedSigners::new();
+    typed.insert(key.description()).unwrap();
+    let unsigned = wallet_core::compile_for_signers(
+        key.pubkey(),
+        vec![transfer_instruction(key.pubkey(), to)],
+        None,
+        Some(Hash::new_from_array([1; 32])),
+        wallet_core::ComputeBudgetSpec::default(),
+        &typed,
+    )
+    .unwrap()
+    .wire;
+    let signers: [&dyn WalletSigner; 1] = [&key];
+    wallet_core::apply_local_signatures(&unsigned, &signers).unwrap()
 }

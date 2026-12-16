@@ -8,7 +8,7 @@ use crate::keys::derive::Bip39Seed;
 use crate::keys::signer::WalletSigner;
 use crate::wallets::record::{Authority, WalletClass};
 use crate::wallets::roster::{shareable_accounts, RosterError};
-use crate::wallets::route::{signing_route, RouteError, RouteStep};
+use crate::wallets::route::{refuse_payer_not_taken, signing_route, RouteError, RouteStep};
 use crate::wallets::seed_rows::key_kinds;
 use crate::wallets::seed_status::candidates;
 use crate::wallets::seeds::SeedKind;
@@ -590,6 +590,52 @@ fn it_acts_on_a_custom_network_only() {
         cannot_act_note(SchemeId::MlDsa44),
         "This network does not take ML-DSA-44 signatures yet (SIMD-0759). Nothing sent to this address can be moved until it does."
     );
+}
+
+/// A wallet whose fee payer is a typed signer is refused where the network
+/// takes no v2 transaction, when its route is resolved: before anything is
+/// built or signed. On a custom network, and with another payer, it goes on.
+#[test]
+fn a_typed_fee_payer_is_refused_where_the_network_does_not_take_it() {
+    let (mut data, seed_id, id) = with_typed(0);
+    let vector = data.open_kind(seed_id, 0, VECTOR, "Vector").unwrap()[0];
+    let custom = Cluster::custom("lab", "http://127.0.0.1:8899").unwrap();
+
+    // No payer set: nothing to refuse.
+    let unpaid = signing_route(&data.wallets, vector).unwrap();
+    assert_eq!(
+        refuse_payer_not_taken(&data.wallets, &unpaid, &Cluster::Devnet),
+        Ok(())
+    );
+
+    data.wallets
+        .iter_mut()
+        .find(|wallet| wallet.id == vector)
+        .unwrap()
+        .kind
+        .set_fee_payer(Some(id));
+    let paid = signing_route(&data.wallets, vector).unwrap();
+    let own = signing_route(&data.wallets, id).unwrap();
+    for route in [&paid, &own] {
+        assert_eq!(
+            refuse_payer_not_taken(&data.wallets, route, &custom),
+            Ok(())
+        );
+        for cluster in [Cluster::MainnetBeta, Cluster::Devnet, Cluster::Testnet] {
+            let refused = refuse_payer_not_taken(&data.wallets, route, &cluster).unwrap_err();
+            assert_eq!(
+                refused,
+                RouteError::PayerNotTaken {
+                    payer: "Quantum".into(),
+                    scheme: "ML-DSA-44",
+                }
+            );
+            assert_eq!(
+                refused.to_string(),
+                "Quantum pays the fees here, and it cannot on this network, which does not take ML-DSA-44 signatures yet (SIMD-0759). Choose another fee payer in the wallet's Settings."
+            );
+        }
+    }
 }
 
 #[test]

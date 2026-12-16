@@ -595,7 +595,7 @@ impl Session {
     }
 
     /// Open `signature` on the History screen and go there.
-    pub fn open_in_history(&self, signature: solana_signature::Signature) {
+    pub fn open_in_history(&self, signature: wallet_core::TxId) {
         let form = self.forms.history;
         let (mut selected, mut view, mut wallet) = (form.selected, form.view, form.wallet);
         selected.set(Some(signature));
@@ -624,7 +624,7 @@ impl Session {
     }
 
     /// What the notices say became of `signature`, sent from here.
-    pub fn tx_status(&self, signature: &solana_signature::Signature) -> Option<app_core::TxStatus> {
+    pub fn tx_status(&self, signature: &wallet_core::TxId) -> Option<app_core::TxStatus> {
         self.notices
             .read()
             .items()

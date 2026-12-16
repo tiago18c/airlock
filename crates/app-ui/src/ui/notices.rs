@@ -300,6 +300,8 @@ fn TxNoticeDetail(notice: Notice) -> Element {
     };
 
     let sig = signature.to_string();
+    // A v2 transaction is named by the hash of its message, not a signature.
+    let copy_label = signature.copy_label();
     let explorer_url = explorer::tx_url(signature, cluster);
     let (chip_class, chip_label, spinning) = tx_status_chip(status);
     let cluster_name = cluster.name().to_string();
@@ -318,6 +320,9 @@ fn TxNoticeDetail(notice: Notice) -> Element {
                     "{chip_label}"
                 }
                 span { class: "chip", "{cluster_name}" }
+            }
+            if signature.message_hash().is_some() {
+                span { class: "muted notice-id-label", "{signature.label()}" }
             }
             code { class: "mono notice-sig", "{sig}" }
             div { class: "btn-row",
@@ -346,7 +351,7 @@ fn TxNoticeDetail(notice: Notice) -> Element {
                 }
                 CopyButton {
                     text: sig.clone(),
-                    label: "Copy signature",
+                    label: copy_label,
                     class: "ghost sm",
                 }
             }
@@ -362,7 +367,7 @@ fn TxNoticeDetail(notice: Notice) -> Element {
 
 /// Whether History has `signature`, which ran on chain, to open. A build
 /// without History lists none.
-pub(crate) fn shows_in_history(session: &Session, signature: &solana_signature::Signature) -> bool {
+pub(crate) fn shows_in_history(session: &Session, signature: &wallet_core::TxId) -> bool {
     session.history.read().get(signature).is_some()
 }
 

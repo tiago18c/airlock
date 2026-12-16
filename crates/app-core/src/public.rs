@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use solana_signature::Signature;
 use tokio::sync::broadcast;
+use wallet_core::TxId;
 use wallet_core::{Holdings, Workspace};
 
 use crate::bridge::{BridgeRefused, BridgeReply, BridgeRequest, SiteConnect, SiteSign};
@@ -147,7 +147,7 @@ impl PublicCore {
     }
 
     /// Move a transaction notice's status forward (ignored if it would regress).
-    pub fn notices_set_tx_status(&self, signature: Signature, status: TxStatus) -> bool {
+    pub fn notices_set_tx_status(&self, signature: TxId, status: TxStatus) -> bool {
         self.inner.notices_set_tx_status(signature, status)
     }
 

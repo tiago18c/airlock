@@ -9,7 +9,7 @@ use app_ui_kit::TxSubmit;
 use solana_signature::Signature;
 use wallet_core::{
     apply_local_signatures, parse_wire, Cluster, ConfirmationLevel, KeypairSigner, RpcError,
-    SignatureStatus, SolanaRpc, WalletSigner,
+    SignatureStatus, SolanaRpc, TxId, WalletSigner,
 };
 use wallet_flows::send::SendFailure;
 use wallet_flows::testing::{legacy_transfer, pk, transfer, FakeRpc};
@@ -17,11 +17,11 @@ use wallet_flows::track::{POLL_INTERVAL, SITE_SEND_POLL, SITE_SEND_WINDOW, TRACK
 
 use super::{Submitter, Tracker};
 
-fn sig(n: u8) -> Signature {
-    Signature::from([n; 64])
+fn sig(n: u8) -> TxId {
+    TxId::Signature(Signature::from([n; 64]))
 }
 
-fn status_of(kit: &app_core::testing::Kit, signature: Signature) -> Option<TxStatus> {
+fn status_of(kit: &app_core::testing::Kit, signature: TxId) -> Option<TxStatus> {
     kit.core
         .slices()
         .notices
@@ -307,6 +307,32 @@ async fn submitter_is_the_only_send_path() {
     }
 }
 
+/// A typed signer wallet's v2 transaction (SIMD-0759) has no signature
+/// that names it: it is sent, noticed and followed to confirmed by the hash
+/// of its message.
+#[tokio::test]
+async fn a_v2_transaction_is_sent_and_followed_by_its_message_hash() {
+    let kit = kit();
+    let rpc = Arc::new(FakeRpc::default());
+    let wire = wallet_flows::testing::v2_transfer(7, pk(2));
+    let id = parse_wire(&wire).unwrap().id().unwrap();
+    assert!(matches!(id, TxId::MessageHash(_)), "{id}");
+
+    let tracker = Tracker::new(kit.core.public());
+    let submitter = Submitter::new(kit.core.public(), tracker);
+    let sent = submitter
+        .send(rpc.clone(), &wire, 7, "Transfer", &Cluster::Devnet, None)
+        .await
+        .unwrap();
+    assert_eq!(sent, id);
+    settle().await;
+    assert_eq!(status_of(&kit, id), Some(TxStatus::Sent));
+
+    rpc.set_signature_status(id, confirmed());
+    advance_polls(&kit.clock, 1).await;
+    assert_eq!(status_of(&kit, id), Some(TxStatus::Confirmed { slot: 9 }));
+}
+
 fn confirmed() -> Option<SignatureStatus> {
     Some(SignatureStatus {
         slot: 9,
@@ -475,10 +501,10 @@ async fn signatures_on_one_node_share_each_poll() {
 }
 
 /// A legacy transfer `payer` pays for and has signed, and its signature.
-fn signed_legacy(payer: &KeypairSigner) -> (Vec<u8>, Signature) {
+fn signed_legacy(payer: &KeypairSigner) -> (Vec<u8>, TxId) {
     let signers: [&dyn WalletSigner; 1] = [payer];
     let wire = apply_local_signatures(&legacy_transfer(payer.pubkey(), pk(9)), &signers).unwrap();
-    let signature = parse_wire(&wire).unwrap().signature().unwrap();
+    let signature = parse_wire(&wire).unwrap().id().unwrap();
     (wire, signature)
 }
 

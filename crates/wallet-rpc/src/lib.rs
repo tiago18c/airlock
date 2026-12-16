@@ -6,6 +6,10 @@
 //! types of `wallet-core`, so nothing above this crate knows which one is in
 //! use. This crate only asks and translates: what the app does with the
 //! answers is in `wallet-flows`.
+//!
+//! A v2 transaction (SIMD-0759) is not named by a signature, and no client
+//! reads one. [`v2`] asks about it by its bytes and its id, and [`naming`]
+//! holds every guess about how a node writes that id.
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "activity_native.rs"]
@@ -20,20 +24,22 @@ mod backend;
 #[path = "web.rs"]
 mod backend;
 mod convert;
+pub mod naming;
+mod v2;
 
 pub use activity::{subscribe_activity, ActivityStream};
+pub use naming::{TxNameForm, TxNaming};
 
 use backend::Backend;
 use solana_hash::Hash;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use std::sync::Arc;
 use std::time::Duration;
 use wallet_core::simulate::{SimulationReply, SimulationRequest};
 use wallet_core::stake::{EpochInfo, StakeReward};
 use wallet_core::{
     AddressSignature, DiscoveredTokenAccount, LandedTx, RawAccount, RpcError, SignatureStatus,
-    SolanaRpc, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
+    SolanaRpc, TxId, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
 };
 
 /// How long the probe that decides online or offline may take.
@@ -51,7 +57,8 @@ pub enum Activity {
     /// A transaction mentions the address.
     Transaction {
         address: Pubkey,
-        signature: Signature,
+        /// The transaction, as the node names it.
+        signature: String,
         /// The transaction landed but failed.
         failed: bool,
         slot: u64,
@@ -84,6 +91,8 @@ impl Activity {
 pub struct Rpc {
     url: Arc<str>,
     backend: Arc<Backend>,
+    /// How this node names v2 transactions, as far as it has shown.
+    naming: Arc<TxNaming>,
 }
 
 impl Rpc {
@@ -91,7 +100,25 @@ impl Rpc {
         Self {
             url: url.into(),
             backend: Arc::new(Backend::new(url, RPC_TIMEOUT)),
+            naming: TxNaming::of_node(url),
         }
+    }
+
+    /// How this node names v2 transactions, as far as it has shown: what
+    /// it answered a send with, and the form it is known to take.
+    pub fn naming(&self) -> &TxNaming {
+        &self.naming
+    }
+
+    /// Any request, by its method and parameters, answered with the node's
+    /// `result` as it wrote it. For what [`SolanaRpc`] does not ask, and for
+    /// a test that has to see a node's own words.
+    pub async fn raw(
+        &self,
+        method: &'static str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, RpcError> {
+        self.backend.raw(v2::Raw::Other(method), params).await
     }
 
     pub fn url(&self) -> &str {
@@ -234,51 +261,73 @@ impl SolanaRpc for Rpc {
         self.backend.blockhash_valid(blockhash).await
     }
 
-    async fn send_transaction(&self, wire: &[u8]) -> Result<Signature, RpcError> {
-        // A node answers a send with the transaction's first signature. A v2
-        // transaction (SIMD-0759) is not named by one, so it is refused
-        // until a send can be followed by its own id.
-        if wire.first() == Some(&wallet_core::V2_PREFIX) {
-            return Err(RpcError::Message(
-                "A v2 transaction cannot be sent from here yet: it is not named by a signature, and nothing follows it by its own id."
-                    .into(),
-            ));
+    async fn send_transaction(&self, wire: &[u8]) -> Result<TxId, RpcError> {
+        if v2::is_v2(wire) {
+            return v2::send(&self.backend, &self.naming, wire).await;
         }
-        self.backend.send(wire).await
+        self.backend.send(wire).await.map(TxId::Signature)
     }
 
+    /// The transactions named by a signature are asked about together, as
+    /// ever. A v2 transaction is asked about on its own, by the names
+    /// [`naming`] gives.
     async fn get_signature_statuses(
         &self,
-        signatures: &[Signature],
+        signatures: &[TxId],
     ) -> Result<Vec<Option<SignatureStatus>>, RpcError> {
-        self.backend.signature_statuses(signatures).await
+        let by_signature: Vec<_> = signatures.iter().filter_map(TxId::signature).collect();
+        let mut answered = if by_signature.is_empty() {
+            Vec::new()
+        } else {
+            self.backend.signature_statuses(&by_signature).await?
+        }
+        .into_iter();
+        let mut out = Vec::with_capacity(signatures.len());
+        for id in signatures {
+            out.push(match id {
+                TxId::Signature(_) => answered.next().flatten(),
+                TxId::MessageHash(hash) => v2::status(&self.backend, &self.naming, hash).await?,
+            });
+        }
+        Ok(out)
     }
 
     async fn get_signatures_for_address(
         &self,
         address: &Pubkey,
         limit: usize,
-    ) -> Result<Vec<Signature>, RpcError> {
-        self.backend.signatures_for_address(address, limit).await
+    ) -> Result<Vec<TxId>, RpcError> {
+        self.backend
+            .signatures_for_address(&self.naming, address, limit)
+            .await
     }
 
     async fn get_address_history(
         &self,
         address: &Pubkey,
         limit: usize,
-        before: Option<&Signature>,
+        before: Option<&TxId>,
     ) -> Result<Vec<AddressSignature>, RpcError> {
-        self.backend.address_history(address, limit, before).await
+        if let Some(TxId::MessageHash(before)) = before {
+            return v2::history_before(&self.backend, &self.naming, address, limit, before).await;
+        }
+        let before = before.and_then(TxId::signature);
+        self.backend
+            .address_history(&self.naming, address, limit, before.as_ref())
+            .await
     }
 
-    async fn get_landed_transaction(
-        &self,
-        signature: &Signature,
-    ) -> Result<Option<LandedTx>, RpcError> {
-        self.backend.landed_transaction(signature).await
+    async fn get_landed_transaction(&self, signature: &TxId) -> Result<Option<LandedTx>, RpcError> {
+        match signature {
+            TxId::Signature(signature) => self.backend.landed_transaction(signature).await,
+            TxId::MessageHash(hash) => v2::landed(&self.backend, &self.naming, hash).await,
+        }
     }
 
     async fn simulate(&self, request: &SimulationRequest) -> Result<SimulationReply, RpcError> {
+        if v2::is_v2(&request.wire) {
+            return v2::simulate(&self.backend, request).await;
+        }
         self.backend.simulate(request).await
     }
 
@@ -302,3 +351,6 @@ impl SolanaRpc for Rpc {
         self.backend.inflation_rewards(accounts, epoch).await
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

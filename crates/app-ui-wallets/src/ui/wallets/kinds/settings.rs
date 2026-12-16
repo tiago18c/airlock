@@ -46,6 +46,26 @@ pub(in crate::ui) fn vector_facts(
 
 /// The label of the wallet that ends up paying when a wallet leaves the
 /// choice to `next`, the next along its chain.
+/// The wallet chosen to pay fees, when it is a key's own wallet (SIMD-0759)
+/// and `cluster` takes no v2 transaction, with what is said of it: the
+/// words Review and Sign refuses with ([`wallet_core::RouteError::PayerNotTaken`]).
+pub(in crate::ui) fn payer_not_taken(
+    wallets: &[WalletSummary],
+    chosen: Option<WalletId>,
+    cluster: &wallet_core::Cluster,
+) -> Option<(WalletSummary, String)> {
+    if cluster.takes_typed_signers() {
+        return None;
+    }
+    let payer = wallets.iter().find(|wallet| Some(wallet.id) == chosen)?;
+    let scheme = payer.typed_signer.as_ref()?.scheme;
+    let why = wallet_core::RouteError::PayerNotTaken {
+        payer: payer.label.clone(),
+        scheme: scheme.label(),
+    };
+    Some((payer.clone(), why.to_string()))
+}
+
 fn pays_through(
     session: Session,
     wallets: &[WalletSummary],
@@ -250,10 +270,21 @@ pub(in crate::ui) fn WalletSettingsDialog(
         Some(payer) => format!("{none_payer} · {payer}"),
         None => none_payer.to_string(),
     };
-    let payer_options: Vec<WalletSummary> = payers(&wallets, offline_app)
+    let cluster = session.cluster();
+    let mut payer_options: Vec<WalletSummary> = payers(&wallets, offline_app, &cluster)
         .into_iter()
         .filter(|other| other.id != id)
         .collect();
+    // A payer chosen where it could pay, which cannot on this network (a
+    // key's own wallet, SIMD-0759), stays listed, to be changed, and says
+    // why nothing it pays for can be sent here.
+    let payer_not_taken = payer_not_taken(&wallets, payer(), &cluster);
+    if let Some((kept, _)) = &payer_not_taken {
+        if !payer_options.iter().any(|other| other.id == kept.id) {
+            payer_options.push(kept.clone());
+        }
+    }
+    let payer_not_taken = payer_not_taken.map(|(_, why)| why);
 
     // A multisig's approvers, from the choices as they stand. One ticked
     // before the chain said it is not a member stays listed, to be unticked.
@@ -316,6 +347,9 @@ pub(in crate::ui) fn WalletSettingsDialog(
                             selected: payer(),
                             none_label: none_payer,
                             on_change: move |choice| payer.set(choice),
+                        }
+                        if let Some(why) = payer_not_taken {
+                            p { class: "note payer-not-taken", role: "status", "{why}" }
                         }
                         if is_squads {
                             WalletPicker {
@@ -1364,7 +1398,9 @@ mod tests {
 
     #[test]
     fn after_a_close_landed_the_wallet_can_be_removed() {
-        let offer = close_offer(&VectorClose::Closed([2; 64].into()));
+        let offer = close_offer(&VectorClose::Closed(wallet_core::TxId::Signature(
+            [2; 64].into(),
+        )));
         assert!(offer.shown && offer.remove);
         assert!(!offer.close && !offer.move_out);
     }

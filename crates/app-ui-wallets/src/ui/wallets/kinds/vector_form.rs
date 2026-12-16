@@ -93,7 +93,11 @@ fn added_from_account(
 pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let session = use_context::<Session>();
     let wallets = (session.wallets)().summaries.clone();
-    let payer_wallets = payers(&wallets, crate::state::use_network().is_none());
+    let payer_wallets = payers(
+        &wallets,
+        crate::state::use_network().is_none(),
+        &session.cluster(),
+    );
     let key_wallets = keys(&wallets);
     let mut label = use_signal(String::new);
     let mut scheme = use_signal(|| SchemeId::Ed25519);
