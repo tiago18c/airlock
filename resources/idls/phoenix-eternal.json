@@ -10585,6 +10585,232 @@
       },
       {
         "kind": "instructionNode",
+        "name": "cancelExcessReduceOnly",
+        "docs": [
+          "Permissionless cancellation of reduce-only parents with attached conditionals, followed by reduction of aggregate reduce-only quantities to the current opposing position, least aggressive first."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix Eternal program id; logged to assert the correct executable is invoked."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixLogAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix log authority PDA used for emitting on-chain market events."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "phoenixLogAuthority",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "dRVG",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalConfiguration",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global configuration PDA that stores mutable exchange-wide configuration."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "globalConfiguration",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "tW7TWygF",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "signer",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Any signer; the crank is permissionless."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Signer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "traderAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Trader account PDA that holds position and order state."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Trader Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "perpAssetMap",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Perp asset map account used for risk and market metadata validation."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalTraderIndex",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global trader index header account; trailing arena accounts may follow in the transaction."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "activeTraderBuffer",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Active trader buffer header account; trailing arena accounts may follow in the transaction."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderbook",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Market orderbook account that stores resting liquidity."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Market"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "splines",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Spline collection account for this market."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "c55f33809867e3e9",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Cancel excess reduce-only orders",
+          "interpolatedIntent": "Cancels the reduce-only orders of trader account ${accounts.traderAccount} on market ${accounts.orderbook} that exceed its position"
+        }
+      },
+      {
+        "kind": "instructionNode",
         "name": "createConditionalOrdersAccount",
         "docs": [
           "Allocates the trader's conditional-orders PDA so further conditional-order placements can store entries."
@@ -12839,6 +13065,246 @@
           "kind": "instructionDisplayNode",
           "intent": "Force cancel on a closed market",
           "interpolatedIntent": "${accounts.authority} cancels all orders and conditional orders of trader account ${accounts.traderAccount} on closed market ${accounts.orderbook}"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "forceCancelReduceOnlyTrader",
+        "docs": [
+          "Cancels every resting order of a trader in reduce-only mode on one market and voids its stop losses there. The trader must already be in reduce-only mode, so it can follow SetTraderCapability in the same transaction."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix Eternal program id; logged to assert the correct executable is invoked."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "phoenixLogAuthority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Phoenix log authority PDA used for emitting on-chain market events."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "phoenixLogAuthority",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "dRVG",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalConfiguration",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global configuration PDA used to validate exchange-wide account relationships."
+            ],
+            "defaultValue": {
+              "kind": "pdaValueNode",
+              "pda": {
+                "kind": "pdaNode",
+                "name": "globalConfiguration",
+                "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+                "seeds": [
+                  {
+                    "kind": "constantPdaSeedNode",
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    },
+                    "value": {
+                      "kind": "bytesValueNode",
+                      "data": "tW7TWygF",
+                      "encoding": "base58"
+                    }
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Risk authority or trader-management delegate."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Authority"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "maybePermissionAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Permission account used for delegated authority validation."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Permission Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "traderAccount",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Trader account PDA that holds position and order state."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Trader Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "perpAssetMap",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Perp asset map account used for risk and market metadata validation."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "globalTraderIndex",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Global trader index header account; trailing arena accounts may follow in the transaction."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "activeTraderBuffer",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Active trader buffer header account; trailing arena accounts may follow in the transaction."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "orderbook",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Market orderbook account that stores resting liquidity."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Market"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "splines",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Spline collection account for this market."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "a862a4969947696d",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Force cancel a reduce-only trader",
+          "interpolatedIntent": "${accounts.authority} cancels all orders and stop losses of reduce-only trader account ${accounts.traderAccount} on market ${accounts.orderbook}"
         }
       },
       {
@@ -21441,6 +21907,18 @@
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "params",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "settleClosedMarketPositionParams"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "flatten": true
             }
           }
         ],
@@ -31033,6 +31511,30 @@
       },
       {
         "kind": "definedTypeNode",
+        "name": "settleClosedMarketPositionParams",
+        "docs": [
+          "Parameters for settling a long and a short position in a closed market."
+        ],
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "amount",
+              "type": {
+                "kind": "definedTypeLinkNode",
+                "name": "baseLots"
+              },
+              "display": {
+                "kind": "structFieldDisplayNode",
+                "label": "Size (Base Lots)"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
         "name": "multipleOrderPacket",
         "docs": [
           "Batch order packet for placing multiple post-only limit orders in a single transaction."
@@ -33936,6 +34438,10 @@
             {
               "kind": "enumEmptyVariantTypeNode",
               "name": "stopLossCascade"
+            },
+            {
+              "kind": "enumEmptyVariantTypeNode",
+              "name": "reduceOnlyUnfillable"
             }
           ],
           "size": {
@@ -56062,6 +56568,15 @@
       },
       {
         "kind": "errorNode",
+        "name": "traderNotReduceOnly",
+        "code": 16418,
+        "message": "Trader is not in reduce-only mode",
+        "docs": [
+          "TraderNotReduceOnly: Trader is not in reduce-only mode"
+        ]
+      },
+      {
+        "kind": "errorNode",
         "name": "marginInsufficient",
         "code": 20481,
         "message": "Insufficient margin",
@@ -56796,6 +57311,15 @@
         "message": "Liquidator deposit exceeds the permitted liquidation ceiling",
         "docs": [
           "LiquidationDepositAboveCeiling: Liquidator deposit exceeds the permitted liquidation ceiling"
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "liquidationPartialTransferNotAllowed",
+        "code": 28943,
+        "message": "Only the backstop authority may transfer part of the position in market <asset_id>",
+        "docs": [
+          "LiquidationPartialTransferNotAllowed: Only the backstop authority may transfer part of the position in market <asset_id>"
         ]
       },
       {

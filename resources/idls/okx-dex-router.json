@@ -6583,8 +6583,31 @@
               "name": "aldrinExchangeV2"
             },
             {
-              "kind": "enumEmptyVariantTypeNode",
-              "name": "lifinityV1"
+              "kind": "enumStructVariantTypeNode",
+              "name": "flintV2",
+              "struct": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "baseHookCount",
+                    "type": {
+                      "kind": "numberTypeNode",
+                      "format": "u8",
+                      "endian": "le"
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "quoteHookCount",
+                    "type": {
+                      "kind": "numberTypeNode",
+                      "format": "u8",
+                      "endian": "le"
+                    }
+                  }
+                ]
+              }
             },
             {
               "kind": "enumEmptyVariantTypeNode",
@@ -6848,7 +6871,7 @@
             },
             {
               "kind": "enumEmptyVariantTypeNode",
-              "name": "oneDexSwap"
+              "name": "floorLaunchpad"
             },
             {
               "kind": "enumEmptyVariantTypeNode",
@@ -7970,6 +7993,33 @@
             {
               "kind": "enumEmptyVariantTypeNode",
               "name": "meteoraDlmmPro"
+            },
+            {
+              "kind": "enumStructVariantTypeNode",
+              "name": "magpi",
+              "struct": {
+                "kind": "structTypeNode",
+                "fields": [
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "anchorLen",
+                    "type": {
+                      "kind": "numberTypeNode",
+                      "format": "u8",
+                      "endian": "le"
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "pageCount",
+                    "type": {
+                      "kind": "numberTypeNode",
+                      "format": "u8",
+                      "endian": "le"
+                    }
+                  }
+                ]
+              }
             }
           ],
           "size": {
