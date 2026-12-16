@@ -60,17 +60,20 @@ mod tests;
 mod verify_tests;
 
 pub use crate::error::VectorError;
-pub use account::{moved, unfinished_at, VectorAccount, WalletAccount};
+pub use account::{
+    moved, unfinished_at, verifier_and_identity, VectorAccount, WalletAccount, WalletKeys,
+};
 pub use advance::{
     advance_accounts, advance_valid_until, name_message, read_advance, ReadAdvance, ReadSigner,
     VERIFY_KEEPS_KEY, VERIFY_NEXT_KEY,
 };
 pub use digest::{advance_message, demoted_writable, signed_nonce};
 pub use instructions::{
-    account_passthrough, advance, close, initialize, initialize_from, initialize_from_of,
-    multi_passthrough, passthrough, passthrough_fits, rotation, rotation_message, verify_data,
-    withdraw, AdvanceEntry, INITIALIZE_DISCRIMINATOR, MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS,
-    MAX_PASSTHROUGH_SIGNERS, PENDING_MESSAGE,
+    account_passthrough, advance, close, initialize, initialize_at, initialize_from,
+    initialize_from_of, migrate, multi_passthrough, passthrough, passthrough_fits, rotation,
+    rotation_message, verify_data, withdraw, AdvanceEntry, INITIALIZE_DISCRIMINATOR,
+    MAX_INNER_ACCOUNTS, MAX_INSTRUCTION_ACCOUNTS, MAX_PASSTHROUGH_SIGNERS, MIGRATE_DISCRIMINATOR,
+    PENDING_MESSAGE,
 };
 pub use keys::{
     new_falcon512_authority, new_held_key, new_mayo2_authority, new_mldsa44_authority,
@@ -87,7 +90,7 @@ pub use phrase::{
 };
 pub use scheme::{
     address, address_of_initial_key, initial_key, seed, split_xmss, stored_identity,
-    stored_identity_shared, wallet_address, xmss_next_key, SchemeId, HEADER_LEN, HEAD_LEN,
+    stored_identity_shared, wallet_address, xmss_next_key, Origin, SchemeId, HEADER_LEN, HEAD_LEN,
     VECTOR_SEED,
 };
 pub use sign::{signed_message, verifier_check, verify, VectorKey, VectorSigner};
@@ -117,6 +120,7 @@ pub use crate::wallets::vector_wallets::{
     reserve_leaf, reserve_named_leaf, reserve_recovery_leaf, sign_rotation, FloorsFrom, LeafError,
     LeafFor, LeafMarks, Reserved, RotationError, LEAVES_SKIPPED_WITHOUT_MARK,
 };
+pub use crate::wallets::vector_wallets::{moved_to, MigrationCandidate, MigrationTarget};
 
 /// Our deployment of the Vector program, on devnet. A wallet's record keeps
 /// the program it was made under, so this is only what a new one is made

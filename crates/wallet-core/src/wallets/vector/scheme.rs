@@ -396,6 +396,18 @@ impl SchemeId {
         }
     }
 
+    /// Compute units the program's `Migrate` to a key of this scheme takes
+    /// besides the signature and the `Passthrough` around it, with margin:
+    /// one call of the verifier's `Expand`, as one `Initialize` makes. Up
+    /// to about 605K for MAYO-2's and 375K for ML-DSA-44's; the others
+    /// expand nothing, and the rest is the rent it tops up.
+    pub const fn migrate_cu(self) -> u32 {
+        match self {
+            Self::MlDsa44 | Self::Mayo2 => 700_000,
+            Self::Ed25519 | Self::Falcon512 | Self::Xmss => 100_000,
+        }
+    }
+
     /// A key of this scheme signs a limited number of times, and a device
     /// has to remember how many it has used (or rotate every time).
     pub const fn is_stateful(self) -> bool {
@@ -452,7 +464,7 @@ impl SchemeId {
     /// encoding, and a Falcon-512 key prepares. The program stores any
     /// identity it is given and nothing checks it until the account signs,
     /// so an account made for any other key would be stranded.
-    pub(super) fn check_creatable(self, key: &[u8]) -> Result<(), VectorError> {
+    pub fn check_creatable(self, key: &[u8]) -> Result<(), VectorError> {
         self.check_key(key)?;
         let refused = VectorError::KeyRefused {
             scheme: self.label(),
@@ -650,6 +662,11 @@ pub fn seed(scheme: SchemeId, initial_key: &[u8]) -> [u8; 32] {
         .finalize()
         .into()
 }
+
+/// What names a Vector account for life once the program's `Migrate` gave
+/// it another key: the scheme and the key it was created with, as its holder
+/// has it (for XMSS, the first key). Its address and seed are theirs.
+pub type Origin<'a> = (SchemeId, &'a [u8]);
 
 /// The account of `key` under `scheme`, in the Vector program at `program`.
 /// `key` is as its holder has it. For XMSS that is the first

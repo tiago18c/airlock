@@ -256,8 +256,11 @@ struct ProgrammaticPlan {
 struct VectorPlan {
     label: String,
     scheme: SchemeId,
-    /// The key the account was created with.
+    /// The key the account was created with, or moved to.
     key: Vec<u8>,
+    /// The scheme and key the account was created with, when the program's
+    /// `Migrate` moved it to `scheme` and `key` since.
+    origin: Option<(SchemeId, Vec<u8>)>,
     /// The program's account, which the `Advance` lists.
     account: Pubkey,
     /// Its system PDA, the wallet's address, which signs what it runs.
@@ -448,6 +451,7 @@ fn vector_plan(wallet: &WalletRecord) -> Result<Option<VectorPlan>, AdaptError> 
                 scheme,
                 program,
                 key,
+                origin,
                 ..
             },
         ..
@@ -462,6 +466,9 @@ fn vector_plan(wallet: &WalletRecord) -> Result<Option<VectorPlan>, AdaptError> 
         label: wallet.label.clone(),
         scheme: *scheme,
         key: key.0.clone(),
+        origin: origin
+            .as_ref()
+            .map(|origin| (origin.scheme, origin.key.0.clone())),
         account: wallet.vector_account().unwrap_or_default(),
         address: wallet.address().unwrap_or_default(),
         next_key: wallet.vector_next_pubkey().map(<[u8]>::to_vec),

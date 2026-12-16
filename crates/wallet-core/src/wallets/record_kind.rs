@@ -276,16 +276,38 @@ impl WalletKind {
     pub fn vector_settings(&self) -> Option<VectorSettings<'_>> {
         match self {
             Self::Programmatic {
-                protocol: Protocol::Vector { scheme, key, .. },
+                protocol:
+                    Protocol::Vector {
+                        scheme,
+                        key,
+                        origin,
+                        ..
+                    },
                 authority,
                 ..
             } => Some(VectorSettings {
                 scheme: *scheme,
                 key: &key.0,
                 authority,
+                origin: origin
+                    .as_ref()
+                    .map(|origin| (origin.scheme, origin.key.0.as_slice())),
             }),
             _ => None,
         }
+    }
+
+    /// [`Self::vector_settings`] with the account, owned: what the chain
+    /// reads and the builders of a Vector wallet take. `None` for any other
+    /// wallet, or one whose key or origin names no account.
+    pub fn vector_keys(&self) -> Option<crate::wallets::vector::WalletKeys> {
+        let settings = self.vector_settings()?;
+        Some(crate::wallets::vector::WalletKeys {
+            account: self.vector_account()?,
+            scheme: settings.scheme,
+            key: settings.key.to_vec(),
+            origin: settings.origin.map(|(scheme, key)| (scheme, key.to_vec())),
+        })
     }
 
     /// A Vector wallet's account: the program's account that keeps its key
@@ -295,15 +317,12 @@ impl WalletKind {
     pub fn vector_account(&self) -> Option<Pubkey> {
         match self {
             Self::Programmatic {
-                protocol:
-                    Protocol::Vector {
-                        scheme,
-                        program,
-                        key,
-                        ..
-                    },
+                protocol: Protocol::Vector { program, .. },
                 ..
-            } => crate::wallets::vector::address(program, *scheme, &key.0).ok(),
+            } => {
+                let (scheme, key) = self.vector_settings()?.named_by();
+                crate::wallets::vector::address(program, scheme, key).ok()
+            }
             _ => None,
         }
     }

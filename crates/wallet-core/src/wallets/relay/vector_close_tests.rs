@@ -11,8 +11,8 @@ use crate::tx::builder::{compile_message, compile_v1};
 use crate::tx::decode::TxBudget;
 use crate::wallets::vector::{
     address, advance_message, new_held_key, parse_passthrough, read_advance, stored_identity,
-    system_pda, valid_until, verify, xmss_from_seed, PassthroughSigner, SchemeId, VectorError,
-    VectorKey, VectorSigner, AUTHORIZATION_SLOTS, NEVER_EXPIRES, PROGRAM_ID,
+    system_pda, valid_until, verify, xmss_from_seed, PassthroughSigner, SchemeId, VectorKey,
+    VectorSigner, AUTHORIZATION_SLOTS, NEVER_EXPIRES, PROGRAM_ID,
 };
 use solana_instruction::{AccountMeta, Instruction};
 
@@ -53,7 +53,6 @@ impl Holder {
         VectorWrap {
             account: self.account,
             scheme: self.scheme,
-            key: self.key.clone(),
             nonce: NONCE,
             next_key: self.next_key.clone(),
         }
@@ -289,12 +288,6 @@ fn a_close_refuses_a_payer_or_receiver_that_is_the_account() {
         wrap_close(&bare, pk(9), pk(1), blockhash(2), SLOT).unwrap_err(),
         WrapError::Vector(_)
     ));
-    let mut key = holder.wrap();
-    key.key.pop();
-    assert!(matches!(
-        wrap_close(&key, pk(9), pk(1), blockhash(2), SLOT).unwrap_err(),
-        WrapError::Vector(VectorError::KeyLength { .. })
-    ));
 }
 
 /// Only the app's own close runs as the account. A transaction from a site,
@@ -305,7 +298,7 @@ fn a_close_refuses_a_payer_or_receiver_that_is_the_account() {
 fn a_close_from_elsewhere_is_never_wrapped_as_the_account() {
     let holder = Holder::new(SchemeId::Ed25519);
     let wallet = system_pda(&holder.account);
-    let mut close = crate::wallets::vector::close(holder.scheme, &holder.key, &pk(9)).unwrap();
+    let mut close = crate::wallets::vector::close(&holder.account, &pk(9));
     close.accounts[0].is_signer = true;
     let decoded = |instructions: Vec<Instruction>| {
         let wire = compile_v1(pk(1), instructions, None, Some(blockhash(1)))

@@ -496,16 +496,15 @@ impl Directory {
 /// The account of a Vector wallet, when `wallet` is one.
 fn vector_account(wallet: &WalletSummary) -> Option<Pubkey> {
     match &wallet.contract {
-        Some(WalletKind::Programmatic {
-            protocol:
-                Protocol::Vector {
-                    scheme,
-                    program,
-                    key,
-                    ..
-                },
-            ..
-        }) => vector::address(program, *scheme, &key.0).ok(),
+        Some(
+            kind @ WalletKind::Programmatic {
+                protocol: Protocol::Vector { program, .. },
+                ..
+            },
+        ) => {
+            let (scheme, key) = kind.vector_settings()?.named_by();
+            vector::address(program, scheme, key).ok()
+        }
         _ => None,
     }
 }

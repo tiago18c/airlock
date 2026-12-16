@@ -40,7 +40,6 @@ impl Owner {
         VectorWrap {
             account: self.account,
             scheme: SchemeId::Ed25519,
-            key: self.key.pubkey().to_bytes().to_vec(),
             nonce: NONCE,
             next_key: None,
         }
@@ -243,14 +242,12 @@ fn two_mldsa44_signatures_do_not_fit_in_a_v1_transaction() {
         VectorWrap {
             account: a_account,
             scheme: SchemeId::MlDsa44,
-            key: a,
             nonce: NONCE,
             next_key: None,
         },
         VectorWrap {
             account: b_account,
             scheme: SchemeId::MlDsa44,
-            key: b,
             nonce: NONCE,
             next_key: None,
         },
@@ -276,7 +273,6 @@ fn signers_whose_signatures_take_more_than_a_transaction_may_are_refused_by_name
         VectorWrap {
             account: address(&PROGRAM_ID, scheme, &key).unwrap(),
             scheme,
-            key,
             nonce: NONCE,
             next_key: None,
         }
@@ -382,19 +378,34 @@ fn a_signature_goes_where_its_verify_says_whatever_the_context() {
         &[
             AdvanceEntry {
                 scheme: SchemeId::Ed25519,
-                key: &ed,
+                account: crate::wallets::vector::address(
+                    &crate::wallets::vector::PROGRAM_ID,
+                    SchemeId::Ed25519,
+                    &ed,
+                )
+                .unwrap(),
                 next_key: &[],
                 signature: &ed_zeros,
             },
             AdvanceEntry {
                 scheme: SchemeId::Falcon512,
-                key: &falcon,
+                account: crate::wallets::vector::address(
+                    &crate::wallets::vector::PROGRAM_ID,
+                    SchemeId::Falcon512,
+                    &falcon,
+                )
+                .unwrap(),
                 next_key: &[],
                 signature: &falcon_zeros,
             },
             AdvanceEntry {
                 scheme: SchemeId::Xmss,
-                key: &xmss,
+                account: crate::wallets::vector::address(
+                    &crate::wallets::vector::PROGRAM_ID,
+                    SchemeId::Xmss,
+                    &xmss,
+                )
+                .unwrap(),
                 next_key: &next,
                 signature: &xmss_zeros,
             },
@@ -620,19 +631,34 @@ fn a_note_moves_the_nonce_and_floor_and_the_scheme_is_the_transactions() {
             &[
                 AdvanceEntry {
                     scheme: SchemeId::Xmss,
-                    key: &xmss,
+                    account: crate::wallets::vector::address(
+                        &crate::wallets::vector::PROGRAM_ID,
+                        SchemeId::Xmss,
+                        &xmss,
+                    )
+                    .unwrap(),
                     next_key: &next,
                     signature: &xz,
                 },
                 AdvanceEntry {
                     scheme: SchemeId::Falcon512,
-                    key: &falcon,
+                    account: crate::wallets::vector::address(
+                        &crate::wallets::vector::PROGRAM_ID,
+                        SchemeId::Falcon512,
+                        &falcon,
+                    )
+                    .unwrap(),
                     next_key: &[],
                     signature: &fz,
                 },
                 AdvanceEntry {
                     scheme: SchemeId::Ed25519,
-                    key: &ed,
+                    account: crate::wallets::vector::address(
+                        &crate::wallets::vector::PROGRAM_ID,
+                        SchemeId::Ed25519,
+                        &ed,
+                    )
+                    .unwrap(),
                     next_key: &[],
                     signature: &ez,
                 },
@@ -830,7 +856,6 @@ fn an_xmss_account_is_named_at_the_leaf_its_key_device_asked_for() {
     let xmss = VectorWrap {
         account,
         scheme: SchemeId::Xmss,
-        key: key.clone(),
         nonce: NONCE,
         next_key: Some(xmss_keep(&key, 3).unwrap()),
     };

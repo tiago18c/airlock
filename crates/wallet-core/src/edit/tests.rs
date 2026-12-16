@@ -256,7 +256,6 @@ fn a_vector_passthrough_is_written_again_around_its_edit() {
     let wrap = VectorWrap {
         account,
         scheme: SchemeId::Ed25519,
-        key: key.pubkey().to_bytes().to_vec(),
         nonce: [0; 32],
         next_key: None,
     };

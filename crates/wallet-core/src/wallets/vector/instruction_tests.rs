@@ -52,7 +52,7 @@ fn entry<'a>(
 ) -> AdvanceEntry<'a> {
     AdvanceEntry {
         scheme,
-        key,
+        account: address(&PROGRAM_ID, scheme, key).unwrap(),
         next_key,
         signature,
     }
@@ -70,16 +70,6 @@ fn a_key_of_the_wrong_length_is_refused_by_every_builder() {
     assert_eq!(initialize(&pk(1), ed, &short).unwrap_err(), wrong);
     assert_eq!(passthrough(ed, &short, &[]).unwrap_err(), wrong);
     assert_eq!(withdraw(ed, &short, &pk(1), 1).unwrap_err(), wrong);
-    assert_eq!(close(ed, &short, &pk(1)).unwrap_err(), wrong);
-    assert_eq!(
-        advance(
-            &PENDING_MESSAGE,
-            u64::MAX,
-            &[entry(ed, &short, &[], &[0; 64])]
-        )
-        .unwrap_err(),
-        wrong
-    );
     assert_eq!(address(&PROGRAM_ID, ed, &short).unwrap_err(), wrong);
     assert!(matches!(
         initialize(&pk(1), SchemeId::MlDsa44, &[5; 1311]),

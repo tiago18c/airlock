@@ -33,6 +33,7 @@ mod settings;
 mod squads_form;
 mod switcher;
 mod vector_form;
+mod vector_migrate;
 mod vector_row;
 
 use account_source::*;
@@ -49,6 +50,7 @@ pub(in crate::ui) use settings::*;
 pub use squads_form::*;
 pub use switcher::*;
 pub use vector_form::*;
+use vector_migrate::VectorMigrateSection;
 pub use vector_row::use_vector_reads;
 use vector_row::VectorFacts;
 pub(in crate::ui) use vector_row::{rent_note, still_to_come, VectorReads};

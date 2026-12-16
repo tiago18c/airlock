@@ -1427,6 +1427,36 @@ impl Session {
         })
     }
 
+    /// The keys the Vector wallet `wallet`'s account can be moved to: those
+    /// this vault holds that no Vector wallet signs with yet
+    /// (`VaultData::migration_targets`). While the vault is locked, only the
+    /// wallets' Ed25519 keys: an account's post-quantum keys need its seed.
+    pub fn migration_targets(
+        &self,
+        wallet: WalletId,
+    ) -> Vec<wallet_core::vector::MigrationCandidate> {
+        self.core().with_wallets(|data| {
+            data.map(|data| data.migration_targets(wallet))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Give the Vector wallet `wallet` the key of `target`, which the chain
+    /// shows its account was moved to (`VaultData::install_migration`).
+    /// Made away from the window: an XMSS key takes seconds.
+    pub async fn install_migration(
+        &self,
+        wallet: WalletId,
+        target: wallet_core::vector::MigrationTarget,
+    ) -> Result<(), EnrollError> {
+        let prepared = self
+            .prepare_off_window(move |data| data.install_migration(wallet, target))
+            .await?;
+        self.change_seeds("install_migration", |data| {
+            prepared.apply(data, |data| data.install_migration(wallet, target))
+        })
+    }
+
     /// Choose the kind that stands for number `sub` of the account. `None`
     /// is the Key.
     pub fn set_default(

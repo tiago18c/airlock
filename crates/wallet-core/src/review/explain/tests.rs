@@ -520,7 +520,12 @@ fn vector_wrapped(
         valid_until,
         &[AdvanceEntry {
             scheme,
-            key,
+            account: crate::wallets::vector::address(
+                &crate::wallets::vector::PROGRAM_ID,
+                scheme,
+                key,
+            )
+            .unwrap(),
             next_key,
             signature: &signature,
         }],
@@ -3186,7 +3191,6 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
         let wrap = VectorWrap {
             account,
             scheme,
-            key,
             nonce: [4; 32],
             next_key: next_key.clone(),
         };
@@ -3230,7 +3234,8 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
     // Carried for another transaction, with no `Verify` to name the key,
     // it is still told.
     let (key, _) = new_held_key(SchemeId::Xmss);
-    let close = crate::wallets::vector::close(SchemeId::Xmss, &key, &receiver).unwrap();
+    let account = crate::wallets::vector::address(&PROGRAM_ID, SchemeId::Xmss, &key).unwrap();
+    let close = crate::wallets::vector::close(&account, &receiver);
     let carried = explain_instructions(&store, &[close]);
     assert_eq!(crate::review::risks_told_carried(&carried).len(), 1);
 }

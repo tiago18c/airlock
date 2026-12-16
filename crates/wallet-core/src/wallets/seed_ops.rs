@@ -41,14 +41,14 @@ fn derive_err(err: impl std::fmt::Display) -> RosterError {
 }
 
 impl VaultData {
-    fn seed_record(&self, seed: SeedId) -> Result<&SeedRecord, RosterError> {
+    pub(crate) fn seed_record(&self, seed: SeedId) -> Result<&SeedRecord, RosterError> {
         self.seeds
             .iter()
             .find(|record| record.id == seed)
             .ok_or(RosterError::NoSuchSeed)
     }
 
-    fn seed_record_mut(&mut self, seed: SeedId) -> Result<&mut SeedRecord, RosterError> {
+    pub(crate) fn seed_record_mut(&mut self, seed: SeedId) -> Result<&mut SeedRecord, RosterError> {
         self.seeds
             .iter_mut()
             .find(|record| record.id == seed)
@@ -56,7 +56,7 @@ impl VaultData {
     }
 
     /// The seed of an account, which has to be on this device.
-    fn seed_of(&self, seed: SeedId) -> Result<Bip39Seed, RosterError> {
+    pub(crate) fn seed_of(&self, seed: SeedId) -> Result<Bip39Seed, RosterError> {
         let record = self.seed_record(seed)?;
         record
             .seed()
@@ -388,7 +388,7 @@ impl VaultData {
     /// The wallet that pays the fees of a wallet of number `sub` that holds
     /// its own key: that number's Key, or the account's own at number 0,
     /// whichever is here first. `None` when neither is.
-    fn seed_fee_payer(&self, seed: SeedId, sub: u32) -> Option<WalletId> {
+    pub(crate) fn seed_fee_payer(&self, seed: SeedId, sub: u32) -> Option<WalletId> {
         [sub, 0].into_iter().find_map(|number| {
             let id = self.seed_wallet(seed, number, SeedKind::Key)?;
             self.wallets
@@ -541,7 +541,7 @@ impl VaultData {
 
 /// Give a Vector XMSS wallet of an account its phrase: no words, since the
 /// keys come from the account's seed, and key number 0.
-fn set_phrase(wallet: &mut WalletRecord, restored: bool) {
+pub(crate) fn set_phrase(wallet: &mut WalletRecord, restored: bool) {
     if let WalletKind::Programmatic {
         protocol: Protocol::Vector { phrase, .. },
         ..

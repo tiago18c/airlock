@@ -744,8 +744,7 @@ fn the_key_device_rotates_an_xmss_account_without_a_node_and_signs_with_the_next
     let prepared = run(wallet_flows::vector::rotate(
         &desk.node,
         desk.payer.pubkey(),
-        SchemeId::Xmss,
-        &first_key,
+        &wallet_core::vector::WalletKeys::new(SchemeId::Xmss, &first_key).unwrap(),
         &carried,
     ))
     .unwrap();
@@ -768,8 +767,7 @@ fn the_key_device_rotates_an_xmss_account_without_a_node_and_signs_with_the_next
     assert!(run(wallet_flows::vector::rotate(
         &desk.node,
         desk.payer.pubkey(),
-        SchemeId::Xmss,
-        &first_key,
+        &wallet_core::vector::WalletKeys::new(SchemeId::Xmss, &first_key).unwrap(),
         &carried,
     ))
     .is_err());
@@ -825,8 +823,7 @@ fn a_rotation_signed_before_the_account_moved_on_is_refused_online() {
     assert!(run(wallet_flows::vector::rotate(
         &desk.node,
         desk.payer.pubkey(),
-        SchemeId::Xmss,
-        &first_key,
+        &wallet_core::vector::WalletKeys::new(SchemeId::Xmss, &first_key).unwrap(),
         &rotation,
     ))
     .is_err());
@@ -848,8 +845,7 @@ fn rotate_and_land(desk: &mut Desk, wallet: wallet_core::WalletId) -> Vec<u8> {
     let prepared = run(wallet_flows::vector::rotate(
         &desk.node,
         desk.payer.pubkey(),
-        SchemeId::Xmss,
-        &first_key,
+        &wallet_core::vector::WalletKeys::new(SchemeId::Xmss, &first_key).unwrap(),
         &rotation,
     ))
     .unwrap();
@@ -923,8 +919,7 @@ fn a_key_device_that_sees_only_the_nonce_of_its_landed_move_signs_nothing_until_
     let prepared = run(wallet_flows::vector::rotate(
         &desk.node,
         desk.payer.pubkey(),
-        SchemeId::Xmss,
-        &first_key,
+        &wallet_core::vector::WalletKeys::new(SchemeId::Xmss, &first_key).unwrap(),
         &rotation,
     ))
     .unwrap();
@@ -988,8 +983,7 @@ fn a_move_another_copy_signed_comes_in_restored_on_the_device_that_did_not() {
     let prepared = run(wallet_flows::vector::rotate(
         &desk.node,
         desk.payer.pubkey(),
-        SchemeId::Xmss,
-        &first_key,
+        &wallet_core::vector::WalletKeys::new(SchemeId::Xmss, &first_key).unwrap(),
         &rotation,
     ))
     .unwrap();
@@ -1053,8 +1047,7 @@ fn a_wallet_restored_from_its_phrase_finds_its_key_and_rotates_at_the_last_leaf(
     let prepared = run(wallet_flows::vector::rotate(
         &desk.node,
         desk.payer.pubkey(),
-        SchemeId::Xmss,
-        &first_key,
+        &wallet_core::vector::WalletKeys::new(SchemeId::Xmss, &first_key).unwrap(),
         &rotation,
     ))
     .unwrap();
@@ -1117,8 +1110,7 @@ fn a_restored_wallet_beaten_to_the_nonce_signs_again_with_the_leaf_below() {
         run(wallet_flows::vector::rotate(
             &desk.node,
             desk.payer.pubkey(),
-            SchemeId::Xmss,
-            &key,
+            &wallet_core::vector::WalletKeys::new(SchemeId::Xmss, &key).unwrap(),
             rotation,
         ))
     };

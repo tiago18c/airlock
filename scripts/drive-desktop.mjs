@@ -576,7 +576,7 @@ if (process.env.DRIVE_WIRES) {
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "vector-migrate", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -1643,6 +1643,11 @@ const VECTOR = {
   goOn: "Continue", // its button for an account part way
   notNow: "Not now",
   addVector: "Add Vector wallet",
+  migrateSection: "section.vector-migrate", // Move to another key, in a Vector wallet's Settings
+  migrateKey: "#vector-migrate-key", // its key select
+  migrateTo: "Move to this key", // its first button
+  migrateSign: "Move and sign", // and the one after it, which opens Review and Sign
+  migrateRow: "Migrate vector", // the IDL's words for a Migrate, on Review and Sign
 };
 const rpcUrl = process.env.DRIVE_RPC;
 // The account the second pass adds, of the public test phrase.
@@ -1674,7 +1679,10 @@ const shotSettings = async (name, phone = false) => {
   await shotPage(join(out, `${name}${phone ? "-phone" : ""}.png`));
 };
 
-const vectorCloseScreen = async () => {
+/** What the Vector screens share: DRIVE_RPC used (and Vector turned on, in
+ * a build from before it was always offered), the payer funded, and the
+ * steps they take, each logging under `tag`. */
+const vectorHelpers = async (tag) => {
   const t = `const t = ${JSON.stringify({ ...VECTOR, settingsOf: undefined })}; const settingsOf = ${VECTOR.settingsOf.toString()};`;
   const nav = (name) => `[...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === ${JSON.stringify(name)})`;
   // Use DRIVE_RPC when set. A build from before Vector was always offered
@@ -1703,11 +1711,11 @@ const vectorCloseScreen = async () => {
     return 'ok';
   `);
   if (turnedOn !== "ok") {
-    console.error(`vector-close: ${turnedOn}`);
+    console.error(`${tag}: ${turnedOn}`);
     stop(1);
   }
   if (rpcUrl && !(await airdrop(b58encode(payer), 10))) {
-    console.error(`vector-close: no airdrop from ${rpcUrl}`);
+    console.error(`${tag}: no airdrop from ${rpcUrl}`);
     stop(1);
   }
   /** Add a Vector wallet `label` of the Ed25519 key of wallet `keyOf`. */
@@ -1745,7 +1753,7 @@ const vectorCloseScreen = async () => {
       return 'ok';
     `);
     if (added !== "ok") {
-      console.error(`vector-close: ${label}: ${added}`);
+      console.error(`${tag}: ${label}: ${added}`);
       stop(1);
     }
   };
@@ -1801,18 +1809,118 @@ const vectorCloseScreen = async () => {
       await w(500);
       return 'ok';
     `);
-    console.log(`vector-close: ${name}: ${where}`);
+    console.log(`${tag}: ${name}: ${where}`);
     await shotPage(join(out, `${name}.png`));
   };
   const must = async (what, said) => {
     if (said !== "ok") {
-      console.error(`vector-close: ${what}: ${said}`);
+      console.error(`${tag}: ${what}: ${said}`);
       // What the window showed, for the failure.
       await shotPage(join(out, "vector-close-failed.png"));
       stop(1);
     }
   };
 
+  return { t, nav, addVector, openSettings, closeSettings, signAndSubmit, shotReview, must };
+};
+
+// ---- vector-migrate: a Vector wallet moved to another key ----
+
+const vectorMigrateScreen = async () => {
+  if (!rpcUrl) {
+    console.error("vector-migrate: needs DRIVE_RPC, a local validator as for vector-close: only a created account can be moved");
+    stop(1);
+  }
+  const { t, nav, addVector, openSettings, closeSettings, signAndSubmit, shotReview, must } = await vectorHelpers("vector-migrate");
+  /** Screenshot the open Settings, Move to another key scrolled into view. */
+  const shotMigrate = async (name, phone = false) => {
+    await evaluate(`(() => { const d = document.querySelector('.wallet-dialog'); const s = document.querySelector(${JSON.stringify(VECTOR.migrateSection)}); if (d && s) d.scrollTop = Math.max(0, s.offsetTop - d.offsetTop - 24); return 1; })()`);
+    await sleep(300);
+    await shotPage(join(out, `${name}${phone ? "-phone" : ""}.png`));
+  };
+  /** The keys Move to another key offers, as its select lists them. */
+  const offered = () => run(`
+    ${t}
+    const select = await until(() => document.querySelector(t.migrateKey), 15000);
+    return select ? [...select.options].map((o) => o.innerText.trim()).filter((o) => o && !o.endsWith('…')).join(' | ') : 'no ' + t.migrateKey;
+  `);
+
+  await addVector("Vector", "Main");
+  await must("settings", await openSettings("Vector"));
+  await must("initialize", await run(`${t} button(t.initialize, document.querySelector('.wallet-dialog'))?.click(); await w(1500); return 1;`) && "ok");
+  await must("initialize", await signAndSubmit());
+  // The key it moves to: a hot wallet of a public test key, 32 bytes of 3.
+  await must("other key", await run(`
+    ${t}
+    ${nav(VECTOR.walletsNav)}.click();
+    if (!await until(() => button(t.add))) return 'no ' + t.add;
+    button(t.add).click();
+    const dialog = await until(() => document.querySelector(t.dialog));
+    button('Private key', dialog)?.click();
+    await w(300);
+    type(field('Label', dialog).querySelector('input'), 'Other');
+    type(field('Private key', dialog).querySelector('textarea'), '${Buffer.alloc(32, 3).toString("hex")}');
+    await w(300);
+    button('Save wallet', dialog).click();
+    return await until(() => !document.querySelector(t.dialog)) ? 'ok' : 'dialog stayed open';
+  `));
+  // The program moves an account only in a later slot than it was made in.
+  await sleep(2000);
+  await run(`${nav(VECTOR.walletsNav)}.click(); await w(1500); return 1;`);
+  await shotPage(join(out, "vector-migrate-before.png"));
+  await must("settings", await openSettings("Vector"));
+  console.log(`vector-migrate: offered before: ${await offered()}`);
+  await shotMigrate("vector-migrate-settings");
+  await must("choose", await run(`
+    ${t}
+    const select = document.querySelector(t.migrateKey);
+    const option = [...select.options].find((o) => o.innerText.includes('Other'));
+    if (!option) return 'Other is not offered: ' + [...select.options].map((o) => o.innerText).join(' | ');
+    select.value = option.value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await w(400);
+    const go = button(t.migrateTo, document.querySelector(t.migrateSection));
+    if (!go || go.disabled) return 'no ' + t.migrateTo;
+    go.click();
+    await w(400);
+    return 'ok';
+  `));
+  await shotMigrate("vector-migrate-confirm");
+  await resize(PHONE);
+  await shotMigrate("vector-migrate-confirm", true);
+  await resize(VIEW);
+  await must("move", await run(`
+    ${t}
+    button(t.migrateSign, document.querySelector(t.migrateSection))?.click();
+    if (!await until(() => !document.querySelector('.wallet-dialog'), 20000)) return document.querySelector(t.migrateSection)?.querySelector('.error')?.innerText ?? 'Settings stayed open';
+    return 'ok';
+  `));
+  await shotReview("vector-migrate-review", VECTOR.migrateRow);
+  await must("move", await signAndSubmit());
+  // The Wallets list reads the account moved to Other's key and lists the
+  // wallet under it; Main's key is then free to take it.
+  let after = "";
+  for (let i = 0; i < 10 && !after.includes("Main"); i++) {
+    await run(`${nav(VECTOR.walletsNav)}.click(); await w(3000); return 1;`);
+    await must("settings", await openSettings("Vector"));
+    after = await offered();
+    await closeSettings();
+  }
+  console.log(`vector-migrate: offered after: ${after}`);
+  if (!after.includes("Main") || after.includes("Other")) {
+    console.error("vector-migrate: the wallet did not take Other's key");
+    stop(1);
+  }
+  await run(`${nav(VECTOR.walletsNav)}.click(); await w(1500); return 1;`);
+  await shotPage(join(out, "vector-migrate-moved.png"));
+  await must("settings", await openSettings("Vector"));
+  await shotMigrate("vector-migrate-after");
+  await closeSettings();
+  console.log("vector-migrate: vector-migrate-before, vector-migrate-settings, vector-migrate-confirm (with -phone), vector-migrate-review, vector-migrate-moved, vector-migrate-after");
+};
+
+const vectorCloseScreen = async () => {
+  const { t, nav, addVector, openSettings, closeSettings, signAndSubmit, shotReview, must } = await vectorHelpers("vector-close");
   await addVector("Vector", "Main");
   await must("settings", await openSettings("Vector"));
   await shotSettings("vector-settings-new");
@@ -3983,6 +4091,7 @@ if (!signing.length) {
   }
   if (chosen.includes("add-wallet")) await addWalletScreen();
   if (chosen.includes("vector-close")) await vectorCloseScreen();
+  if (chosen.includes("vector-migrate")) await vectorMigrateScreen();
   if (chosen.includes("other-paths")) await otherPathsScreen();
   if (chosen.includes("sub-accounts")) await subAccountsScreen();
   if (chosen.includes("fee-refill")) await feeRefillScreen();
@@ -4199,5 +4308,6 @@ if (chosen.includes("wallets")) {
 }
 if (chosen.includes("add-wallet")) await addWalletScreen();
 if (chosen.includes("vector-close")) await vectorCloseScreen();
+if (chosen.includes("vector-migrate")) await vectorMigrateScreen();
 if (chosen.includes("other-paths")) await otherPathsScreen();
 stop(0);

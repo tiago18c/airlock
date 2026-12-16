@@ -270,7 +270,6 @@ fn a_vector_authority_row_names_the_key_then_the_account() {
         &[VectorWrap {
             account,
             scheme: SchemeId::Ed25519,
-            key: authority.pubkey().to_bytes().to_vec(),
             nonce: [3; 32],
             next_key: None,
         }],

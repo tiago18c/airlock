@@ -59,7 +59,6 @@ impl Holder {
         VectorWrap {
             account: self.account,
             scheme: self.scheme,
-            key: self.key.clone(),
             nonce: [1; 32],
             next_key,
         }

@@ -560,8 +560,11 @@ fn an_xmss_and_a_falcon_member_sign_after_the_programmatic_authority_offline() {
             let prepared = run(wallet_flows::vector::rotate(
                 &desk.node,
                 desk.payer.pubkey(),
-                wallet_core::vector::SchemeId::Xmss,
-                &first_key,
+                &wallet_core::vector::WalletKeys::new(
+                    wallet_core::vector::SchemeId::Xmss,
+                    &first_key,
+                )
+                .unwrap(),
                 &rotation,
             ))
             .unwrap();

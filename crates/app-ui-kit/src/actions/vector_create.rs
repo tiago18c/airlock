@@ -29,9 +29,9 @@ async fn go_on(
     let Some((_, payer)) = route.fee_payer else {
         return Err("Pick a hot wallet to pay fees first.".into());
     };
-    let (scheme, key) = super::wallets::vector_key_of(&session, id)?;
+    let keys = super::wallets::vector_key_of(&session, id)?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let step = wallet_flows::vector::initialize_step(rpc.as_ref(), payer, scheme, &key, so_far)
+    let step = wallet_flows::vector::initialize_step(rpc.as_ref(), payer, &keys, so_far)
         .await
         .map_err(|err| err.to_string())?
         .ok_or_else(|| "This Vector wallet is already initialized on this cluster.".to_string())?;
@@ -156,7 +156,7 @@ pub async fn next(session: Session) -> Result<(), NotNext> {
 /// or after waiting [`CATCH_UP`]. A node that cannot be asked, or a wallet
 /// that cannot be read, is not waited for: [`start`] says what is wrong.
 async fn caught_up(session: Session, run: &VectorCreateRun) -> bool {
-    let (Ok((scheme, key)), Ok(rpc)) = (
+    let (Ok(keys), Ok(rpc)) = (
         super::wallets::vector_key_of(&session, run.wallet),
         session.rpc(),
     ) else {
@@ -166,7 +166,7 @@ async fn caught_up(session: Session, run: &VectorCreateRun) -> bool {
         if wait > 0 {
             crate::rt::sleep(std::time::Duration::from_millis(wait)).await;
         }
-        match wallet_flows::vector::landed_past(rpc.as_ref(), scheme, &key, run.from_len).await {
+        match wallet_flows::vector::landed_past(rpc.as_ref(), &keys, run.from_len).await {
             Ok(false) => continue,
             Ok(true) | Err(_) => return true,
         }

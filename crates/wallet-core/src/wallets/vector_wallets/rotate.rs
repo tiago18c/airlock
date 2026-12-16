@@ -60,7 +60,7 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
         .find(|record| record.id == wallet)
         .ok_or(LeafError::NoWallet)?;
     let label = record.label.clone();
-    let (account, created_with) = held_xmss(record)?;
+    let account = held_xmss(record)?;
     let mut nonces = rotation_nonces(marks, &account);
     let restored = record.vector_phrase().is_some_and(|phrase| phrase.restored);
     if nonces.is_empty() {
@@ -113,7 +113,7 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
     let named = xmss_next_key(&next_key, 0).map_err(|err| LeafError::Rotation(err.to_string()))?;
     let digests: Vec<[u8; 32]> = nonces
         .iter()
-        .map(|nonce| rotation_message(SchemeId::Xmss, &created_with, &named, nonce))
+        .map(|nonce| rotation_message(SchemeId::Xmss, account, &named, nonce))
         .collect::<Result<_, _>>()
         .map_err(|err| LeafError::Rotation(err.to_string()))?;
     marks
@@ -163,9 +163,8 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
     })
 }
 
-/// The account of `record`, an XMSS wallet whose key is kept here, and the
-/// key it was created with.
-fn held_xmss(record: &WalletRecord) -> Result<(Pubkey, Vec<u8>), LeafError> {
+/// The account of `record`, an XMSS wallet whose key is kept here.
+fn held_xmss(record: &WalletRecord) -> Result<Pubkey, LeafError> {
     let label = || record.label.clone();
     let account = record.vector_account().ok_or(LeafError::NoWallet)?;
     let settings = record
@@ -175,7 +174,7 @@ fn held_xmss(record: &WalletRecord) -> Result<(Pubkey, Vec<u8>), LeafError> {
     if settings.scheme != SchemeId::Xmss || !matches!(settings.authority, Authority::Held { .. }) {
         return Err(LeafError::NotStateful(label()));
     }
-    Ok((account, settings.key.to_vec()))
+    Ok(account)
 }
 
 /// The nonces a rotation of `account` is signed at here: those its own
@@ -304,7 +303,7 @@ pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
         .find(|record| record.id == wallet)
         .ok_or(LeafError::NoWallet)?;
     let label = record.label.clone();
-    let (account, _) = held_xmss(record)?;
+    let account = held_xmss(record)?;
     if read.account != account.to_bytes() {
         return Err(LeafError::Rotation(format!(
             "The account read is not the account of {label}. Nothing was signed."

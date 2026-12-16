@@ -67,7 +67,6 @@ impl Press for Device {
         let wrap = VectorWrap {
             account: self.account,
             scheme: SchemeId::Xmss,
-            key: vec![7; SchemeId::Xmss.key_len()],
             nonce: NONCE,
             next_key: Some(xmss_keep(&current, floor).unwrap()),
         };
@@ -213,7 +212,6 @@ fn a_hand_over_to_a_key_not_made_here_records_nothing() {
     let wrap = VectorWrap {
         account: device.account,
         scheme: SchemeId::Xmss,
-        key: vec![7; SchemeId::Xmss.key_len()],
         nonce: NONCE,
         // Someone else's key.
         next_key: Some(xmss_next_key(&[9; 41], 0).unwrap()),
@@ -343,7 +341,6 @@ fn a_close_reserves_its_leaf_and_signs_like_any_wrap() {
     let wrap = VectorWrap {
         account: device.account,
         scheme: SchemeId::Xmss,
-        key: vec![7; SchemeId::Xmss.key_len()],
         nonce: NONCE,
         next_key: Some(xmss_keep(&device_key(), 0).unwrap()),
     };

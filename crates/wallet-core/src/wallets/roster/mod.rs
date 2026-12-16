@@ -111,6 +111,8 @@ pub enum RosterError {
     SubHasWallets(usize),
     #[error("Its {0} wallet was closed on chain, and the sub-account stays so that key is not used again.")]
     SubClosed(String),
+    #[error("That key cannot take this Vector wallet's account: it is not a key of this vault, or a Vector wallet signs with it already.")]
+    NotMigrationTarget,
 }
 
 impl VaultData {

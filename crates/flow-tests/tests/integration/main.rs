@@ -36,5 +36,6 @@ mod use_cases;
 mod vector;
 mod vector_arrival;
 mod vector_close;
+mod vector_migrate;
 mod vector_squads;
 mod vector_wallets;

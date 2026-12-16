@@ -7,6 +7,7 @@
 mod arrival;
 mod held;
 mod leaves;
+mod migration;
 mod moves;
 mod rotate;
 mod rotation;
@@ -19,6 +20,8 @@ mod held_tests;
 mod keys_to_sign_tests;
 #[cfg(test)]
 mod leaves_tests;
+#[cfg(test)]
+mod migration_tests;
 #[cfg(test)]
 mod rotate_tests;
 #[cfg(test)]
@@ -34,6 +37,7 @@ pub use leaves::{
     recovery_attempts_left, reserve, reserve_leaf, reserve_named_leaf, reserve_recovery_leaf,
     FloorsFrom, LeafError, LeafFor, LeafMarks, MoveSeen, Reserved, LEAVES_SKIPPED_WITHOUT_MARK,
 };
+pub use migration::{moved_to, MigrationCandidate, MigrationTarget};
 pub use moves::{
     fresh_after_move, move_proof, move_signature_sha256, moved_by_own_signature, MoveUnproven,
 };
