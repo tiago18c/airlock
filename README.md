@@ -208,6 +208,7 @@ A screen collects input and shows state. To do something, it calls an action in 
 - `wallet-rpc` implements `SolanaRpc` and is the only crate that talks to a node: Agave's `solana-client` on desktop, the vendored `solana-client-wasm` in a browser.
 - `wallet-vault` seals whatever document it is given (Argon2id at 256 MiB and three passes, then XChaCha20-Poly1305) and wipes secrets. It does not know what a wallet is. A document names its format, and may read one older format and bring it up as it is unlocked (`Document::READS` and `upgrade`): the vault is at format 4, and reads format 3 to group the wallets of one recovery phrase into an account.
 - `qr-protocol` is the QRS1 format. It knows bytes, not Solana.
+- `typed-transaction` is the v2 transaction format SIMD-0759 proposes, where a signer, the fee payer included, may be an ML-DSA-44 key: it builds, signs, reads and verifies one, on its own. The proposal is an Idea no validator runs, and no other crate here uses it yet.
 - `qr-codec` draws and reads QR codes, with no dependencies. `qr-codec-wasm` builds its scanner into the WebAssembly module the camera loop runs.
 - `hw-protocol` is what Ledger, Trezor and Keystone devices say, as bytes, with no I/O. `hw-transport` is the only crate that opens one: HID for a Ledger and USB for a Trezor on desktop, both over USB on Android. `ur-codec` is the BC-UR encoding of a Keystone's QR codes.
 - `idl-pack` is the format of the compressed file of IDLs (`resources/idls`) that ships beside the app.
@@ -235,6 +236,7 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 | `crates/tokens-api` | Prices and token checks from the Tokens API, for the Portfolio |
 | `crates/wallet-vault` | Password seal, secret wiping, and stores |
 | `crates/qr-protocol` | QRS1 frames |
+| `crates/typed-transaction` | Solana v2 transactions with typed signatures (SIMD-0759, a proposal): Ed25519 and ML-DSA-44 signers, and the check a validator would make (see its [README](crates/typed-transaction/README.md)) |
 | `crates/ur-codec` | Uniform Resources (BC-UR): bytewords, fountain codes and CBOR, for Keystone's QR codes |
 | `crates/hw-protocol`, `hw-transport` | Hardware wallets: what Ledger, Trezor and Keystone say, as bytes; and the only crate that opens a device (HID, USB, and a scripted fake) |
 | `crates/idl-pack` | The compressed file of IDLs the app ships beside its binary |

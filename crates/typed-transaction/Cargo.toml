@@ -1,0 +1,46 @@
+[package]
+name = "typed-transaction"
+version.workspace = true
+edition.workspace = true
+description = "Solana v2 transactions with typed signatures (SIMD-0759, an Idea): build, serialize, parse, sign and verify, with Ed25519 and ML-DSA-44 signers"
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# ML-DSA-44 (FIPS 204): key generation, signing and the reference verifier.
+# The version and features wallet-core uses.
+fips204 = { version = "0.5.1", default-features = false, features = ["ml-dsa-44", "default-rng"] }
+sha2.workspace = true
+# Program derived addresses and the curve check, off chain.
+solana-address = { version = "2.8", default-features = false, features = ["std", "curve25519"] }
+solana-hash.workspace = true
+solana-instruction.workspace = true
+# The v1 message (SIMD-0385), whose body a v2 message shares byte for byte.
+solana-message.workspace = true
+solana-sanitize = "3.0"
+solana-sdk-ids = "3.1"
+solana-signature = { workspace = true, features = ["verify"] }
+solana-signer = "3.0"
+thiserror.workspace = true
+wincode.workspace = true
+zeroize.workspace = true
+
+# In a browser getrandom has to be told to use the page's random source.
+# fips204's hedged signing reads it through getrandom 0.2 (`js`), and
+# solana-signature's Ed25519 verifier links getrandom 0.4 (`wasm_js`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom.workspace = true
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+# The curve check of a typed signer address, made apart from solana-address.
+curve25519-dalek = "4"
+solana-keypair = "3.1"
+# The verifier the Vector ML-DSA-44 program links (the root `[patch]` pins
+# it): an implementation independent of fips204 to check signatures against.
+solana-ml-dsa = "=0.2.0"
+# A v1 transaction of the same message, to show a v2 reader refuses it.
+solana-transaction.workspace = true
