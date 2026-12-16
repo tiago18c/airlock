@@ -113,7 +113,6 @@ fn write_fixture(dir: &Path) -> Result<(), String> {
     workspace
         .change(|ws| {
             ws.cluster = Cluster::Devnet;
-            ws.vector_wallets = true;
             name_signers(&mut ws.book, &hot);
             for i in 0u8..5 {
                 let key = KeypairSigner::from_seed(&fixed_seed(100 + i)).expect("offline key");
@@ -220,9 +219,6 @@ fn verify_fixture(dir: &Path) -> Result<(), String> {
         .count();
     if nonces == 0 {
         return Err("expected a durable nonce in the book".into());
-    }
-    if !workspace.data().vector_wallets {
-        return Err("vector wallets should be offered".into());
     }
     let holdings = HoldingsStore::open(FileStore::new(dir.join("holdings.json")));
     if holdings

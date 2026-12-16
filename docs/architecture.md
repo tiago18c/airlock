@@ -53,7 +53,7 @@ Each app is a thin `main.rs`: it picks its tabs and services and hands them to `
 | `holdings` | Token accounts, balances and market data |
 | `network` | Cluster, mode, the airgap choice, probing, the RPC URL |
 | `vault` | Uninitialized, locked, unlocked, or unreadable, never secrets |
-| `settings` | Vector offered, the auto-lock timeout, close-to-tray, the tokens API key |
+| `settings` | The auto-lock timeout, close-to-tray, the tokens API key |
 | `bridge` | Pending browser requests (`BridgeQueue`) |
 | `notices` | What happened, newest first. Saved deferred to `notices.json` |
 | `history` | The wallets' transactions, newest first, each read in full once. Saved deferred to `history.json` |

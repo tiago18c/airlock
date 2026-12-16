@@ -97,8 +97,6 @@ pub enum AdaptError {
     CannotPropose { squad: String, member: Pubkey },
     #[error("The nonce account of {0} is controlled by another address.")]
     ForeignNonce(String),
-    #[error("{0} is a Vector wallet, and Vector wallets are turned off. Turn them on in Settings to use it.")]
-    VectorOff(String),
     #[error(
         "{0} was made under another deployment of the Vector program than the one this build uses."
     )]
@@ -438,33 +436,6 @@ impl AdaptPlan {
             .iter_mut()
             .chain(members)
             .filter(move |plan| plan.account == *account && plan.scheme == SchemeId::Xmss)
-    }
-
-    /// This plan, unless it rebuilds for a Vector wallet while Vector
-    /// wallets are turned off. A Vector co-voter of a multisig is left out
-    /// instead.
-    pub fn unless_vector_off(mut self, offered: bool) -> Result<Self, AdaptError> {
-        if offered {
-            return Ok(self);
-        }
-        if let Some(plan) = self.vector.first() {
-            return Err(AdaptError::VectorOff(plan.label.clone()));
-        }
-        if let Some(squads) = &mut self.squads {
-            // The acting member creates, so it has to sign. A co-voter is
-            // only left out.
-            if let Some(vector) = squads
-                .members
-                .first()
-                .and_then(|acting| acting.vector.as_ref())
-            {
-                return Err(AdaptError::VectorOff(vector.label.clone()));
-            }
-            squads
-                .members
-                .retain(|member| member.kind != MemberKind::Vector);
-        }
-        Ok(self)
     }
 }
 

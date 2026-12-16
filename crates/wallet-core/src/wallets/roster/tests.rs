@@ -250,15 +250,13 @@ fn a_site_is_shown_keys_and_contracts_and_a_locked_vault_shows_what_the_book_tie
     let vector_address = quantum.address().unwrap();
     data.wallets.push(quantum);
 
-    // Vector wallets are off until turned on, and are then shown too.
+    // Its Vector wallet is shown too.
     let shown = |workspace: &Workspace| -> Vec<(Pubkey, bool)> {
         shareable_accounts(Some(&data), workspace)
             .iter()
             .map(|account| (account.pubkey, account.contract))
             .collect()
     };
-    assert_eq!(shown(&workspace), [(a.pubkey, false), (address, true)]);
-    workspace.vector_wallets = true;
     assert_eq!(
         shown(&workspace),
         [(a.pubkey, false), (address, true), (vector_address, true)]

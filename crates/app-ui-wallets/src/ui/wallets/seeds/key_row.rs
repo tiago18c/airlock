@@ -122,8 +122,8 @@ pub(in crate::ui) fn KeyRowItem(
 }
 
 /// A post-quantum key's own line: its chips, the SHA-256 of its public key,
-/// and where Vector wallets are offered and its Vector wallet is not here,
-/// a button that adds it; then its menu (Copy public key, Remove key).
+/// and where its Vector wallet can be added and is not here, a button that
+/// adds it; then its menu (Copy public key, Remove key).
 #[component]
 fn KeyLine(
     seed: SeedId,
@@ -148,7 +148,7 @@ fn KeyLine(
     let network = crate::state::use_network();
     let locked = !session.is_unlocked();
     let kind = SeedKind::Vector { scheme };
-    let offered = kinds_offered(session.vector_offered()).contains(&kind);
+    let offered = kinds_offered().contains(&kind);
     let busy = (work.adding)().contains_key(&(seed, index));
     let hex_key = hex::encode(&public);
     let can_add = offer_add && offered && !vector && !closed && held && !locked;
@@ -262,8 +262,7 @@ pub(in crate::ui) fn chain_sentence(read: &[KindStatus], kind: SeedKind) -> Opti
     })
 }
 
-/// Asked once a post-quantum key is added while Vector wallets are
-/// offered: the key, what a Vector wallet of it is for, what the chain has
+/// Asked once a post-quantum key is added: the key, what a Vector wallet of it is for, what the chain has
 /// where it would be, and Add Vector wallet or Not now. Escape, and a press
 /// outside it, are Not now. Tab stays inside.
 #[component]

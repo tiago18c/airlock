@@ -29,8 +29,6 @@ pub(in crate::ui) const NEW_KINDS: &[(AddWalletMode, &str)] = &[
 /// What the add-wallet modal can offer beyond the kinds every build has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Offered {
-    /// Vector, when the setting is on.
-    vector: bool,
     /// This phone's Seed Vault.
     seed_vault: bool,
     /// The Hardware tab: a Ledger, Trezor or Keystone can be added, or
@@ -44,7 +42,6 @@ fn kinds_for(creating: bool, offered: Offered) -> Vec<(AddWalletMode, &'static s
     base.iter()
         .copied()
         .filter(|(kind, _)| match kind {
-            AddWalletMode::Vector => offered.vector,
             AddWalletMode::SeedVault => offered.seed_vault,
             AddWalletMode::Hardware => offered.hardware,
             _ => true,
@@ -109,11 +106,9 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
         }
     };
 
-    let vector_on = session.vector_offered();
     let devices = session.hardware_offered();
     let seed_vault = devices.contains(&wallet_core::HardwareVendor::SeedVault);
     let offered = Offered {
-        vector: vector_on,
         seed_vault,
         // A phone has no Pre-release switch to point to: with nothing to add
         // there, the tab is left out.
@@ -123,18 +118,11 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
                 .any(|vendor| *vendor != wallet_core::HardwareVendor::SeedVault),
     };
     let kinds = kinds_for(creating(), offered);
-    // Vector was selected, then the setting was turned off, or a tab this
-    // build does not offer was left selected. Show another kind without
-    // writing the signal: Settings already stores the switch.
+    // A tab this build does not offer was left selected. Show another kind
+    // without writing the signal.
     let stored = mode();
     let kind = if !creating() && !kinds.iter().any(|(kind, _)| *kind == stored) {
         AddWalletMode::PrivateKey
-    } else if stored == AddWalletMode::Vector && !vector_on {
-        if creating() {
-            AddWalletMode::Seed
-        } else {
-            AddWalletMode::PrivateKey
-        }
     } else {
         stored
     };

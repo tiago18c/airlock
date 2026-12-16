@@ -96,7 +96,6 @@ async fn old_files_load() {
 
     let network = slices.network.get();
     assert_eq!(network.cluster, Cluster::Devnet);
-    assert!(slices.settings.get().vector_wallets);
     let contacts = slices
         .book
         .get()

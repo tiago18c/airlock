@@ -170,7 +170,6 @@ pub enum VaultState {
 /// What the user chose in Settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    pub vector_wallets: bool,
     /// Offer hardware wallets whose v1 support is a pre-release build.
     pub prerelease_devices: bool,
     /// How long the vault stays unlocked while the window is hidden, or idle
@@ -200,7 +199,6 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            vector_wallets: false,
             prerelease_devices: false,
             auto_lock: Self::DEFAULT_AUTO_LOCK,
             close_to_tray: false,
@@ -218,7 +216,6 @@ pub fn settings_from(workspace: &AppWorkspace) -> Arc<Settings> {
         data.auto_lock_secs
     };
     Arc::new(Settings {
-        vector_wallets: data.vector_wallets,
         prerelease_devices: data.prerelease_devices,
         auto_lock: Duration::from_secs(secs),
         close_to_tray: data.close_to_tray,
