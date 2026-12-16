@@ -237,6 +237,15 @@ impl SolanaRpc for Rpc {
     }
 
     async fn send_transaction(&self, wire: &[u8]) -> Result<Signature, RpcError> {
+        // A node answers a send with the transaction's first signature. A v2
+        // transaction (SIMD-0759) is not named by one, so it is refused
+        // until a send can be followed by its own id.
+        if wire.first() == Some(&wallet_core::V2_PREFIX) {
+            return Err(RpcError::Message(
+                "A v2 transaction cannot be sent from here yet: it is not named by a signature, and nothing follows it by its own id."
+                    .into(),
+            ));
+        }
         self.backend.send(wire).await
     }
 

@@ -7,8 +7,8 @@ use dioxus::prelude::ReadableExt;
 use solana_pubkey::Pubkey;
 use wallet_core::adapt::{Adapted, AdaptedStep};
 use wallet_core::{
-    decode_transaction, decode_v1_transaction, parse_wire, sha256_bytes, Converted, LookupTables,
-    TxFormat,
+    decode_transaction, decode_v1_like_transaction, parse_wire, sha256_bytes, Converted,
+    LookupTables, TxFormat,
 };
 use wallet_flows::lookup::resolve_lookup_tables;
 use wallet_flows::request::wallets_asked;
@@ -82,9 +82,11 @@ pub async fn prepare_request(
     let view = parse_wire(&wire).map_err(sentence)?;
     let mut wallets_here = session.known_wallet_pubkeys();
     wallets_here.extend(session.local_signer_pubkeys());
-    if view.format == TxFormat::V1 {
+    // A v2 transaction is a v1 one with typed signatures: it is rebuilt for
+    // the wallets it names as a v1 one is, and stays v2.
+    if view.format.is_v1_like() {
         let asks = wallets_asked(
-            &decode_v1_transaction(&wire).map_err(sentence)?,
+            &decode_v1_like_transaction(&wire).map_err(sentence)?,
             &wallets_here,
         );
         let (wire, adapted, last_valid_height) =
@@ -95,7 +97,7 @@ pub async fn prepare_request(
         let onto_nonce = wire != rebuilt;
         return Ok(PreparedRequest {
             wire,
-            format: TxFormat::V1,
+            format: view.format,
             tables: LookupTables::new(),
             adapted,
             converted: None,
@@ -206,7 +208,7 @@ async fn onto_offline_nonce(
     if adapted.is_some() {
         return (wire, last_valid_height);
     }
-    let Ok(tx) = decode_v1_transaction(&wire) else {
+    let Ok(tx) = decode_v1_like_transaction(&wire) else {
         return (wire, last_valid_height);
     };
     let Some((key, nonce)) = session.offline_nonce_for(&tx) else {
@@ -277,7 +279,7 @@ async fn rebuild_quietly(
     wire: Vec<u8>,
     from_site: bool,
 ) -> Result<(Vec<u8>, Option<Adapted>, Option<u64>), String> {
-    let tx = decode_v1_transaction(&wire).map_err(sentence)?;
+    let tx = decode_v1_like_transaction(&wire).map_err(sentence)?;
     let Some(plan) = session.plan_rebuild(&tx).map_err(sentence)? else {
         return Ok((wire, None, None));
     };
@@ -374,7 +376,7 @@ impl PaidHere {
 /// [`PaidHere::log_taken`] does it if the offer is used.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn offer_paid_here(session: Session, wire: Vec<u8>, flow: u64) -> Option<PaidHere> {
-    let tx = decode_v1_transaction(&wire).ok()?;
+    let tx = decode_v1_like_transaction(&wire).ok()?;
     if tx.signers.iter().any(|slot| slot.valid) {
         return None;
     }

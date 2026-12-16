@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use solana_pubkey::Pubkey;
+use solana_signature::Signature;
 
 /// 16-byte wallet id, stored as hex in JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -203,5 +204,126 @@ pub fn short_pubkey(pubkey: &Pubkey) -> String {
         s
     } else {
         format!("{}…{}", &s[..5], &s[s.len() - 5..])
+    }
+}
+
+/// What names a transaction on chain.
+///
+/// A legacy, v0 or v1 transaction is named by its fee payer's signature. A
+/// v2 transaction (SIMD-0759) cannot be: a signer's entry may be of a scheme
+/// whose signing is randomized, so one transaction has many valid
+/// signatures. It is named by the hash of its message, which is provisional:
+/// see [`typed_transaction::TransactionId`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TxId {
+    /// The fee payer's signature, written in base58.
+    Signature(Signature),
+    /// `sha256(message)` of a v2 transaction, written as 64 hexadecimal
+    /// digits.
+    MessageHash(typed_transaction::TransactionId),
+}
+
+impl TxId {
+    /// The id of the v2 transaction whose message, version byte included, is
+    /// `message`.
+    pub fn of_v2_message(message: &[u8]) -> Self {
+        Self::MessageHash(typed_transaction::TransactionId::of_message(message))
+    }
+
+    /// The signature, for a transaction named by one. `None` for a v2
+    /// transaction.
+    pub fn signature(&self) -> Option<Signature> {
+        match self {
+            Self::Signature(signature) => Some(*signature),
+            Self::MessageHash(_) => None,
+        }
+    }
+
+    /// The message hash that names a v2 transaction. `None` for any other.
+    pub fn message_hash(&self) -> Option<typed_transaction::TransactionId> {
+        match self {
+            Self::Signature(_) => None,
+            Self::MessageHash(hash) => Some(*hash),
+        }
+    }
+}
+
+impl From<Signature> for TxId {
+    fn from(signature: Signature) -> Self {
+        Self::Signature(signature)
+    }
+}
+
+impl From<typed_transaction::TransactionId> for TxId {
+    fn from(hash: typed_transaction::TransactionId) -> Self {
+        Self::MessageHash(hash)
+    }
+}
+
+impl std::fmt::Display for TxId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Signature(signature) => signature.fmt(f),
+            Self::MessageHash(hash) => hash.fmt(f),
+        }
+    }
+}
+
+/// Text that is neither a signature in base58 nor 64 hexadecimal digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a transaction id is a signature in base58, or 64 hexadecimal digits")]
+pub struct BadTxId;
+
+impl std::str::FromStr for TxId {
+    type Err = BadTxId;
+
+    /// Reads either form. The two cannot be confused: a signature is 64
+    /// bytes, which base58 writes in 86 to 88 characters, and a message hash
+    /// is 64 digits.
+    fn from_str(text: &str) -> Result<Self, BadTxId> {
+        let text = text.trim();
+        if let Ok(signature) = text.parse::<Signature>() {
+            return Ok(Self::Signature(signature));
+        }
+        text.parse::<typed_transaction::TransactionId>()
+            .map(Self::MessageHash)
+            .map_err(|_| BadTxId)
+    }
+}
+
+#[cfg(test)]
+mod tx_id_tests {
+    use super::*;
+
+    #[test]
+    fn a_signature_is_written_in_base58_and_a_message_hash_in_hex() {
+        let signature = Signature::from([7u8; 64]);
+        let by_signature = TxId::from(signature);
+        assert_eq!(by_signature.to_string(), signature.to_string());
+        assert_eq!(by_signature.signature(), Some(signature));
+        assert_eq!(by_signature.message_hash(), None);
+        assert_eq!(by_signature.to_string().parse(), Ok(by_signature));
+
+        let by_hash = TxId::of_v2_message(&[0x82, 1, 2, 3]);
+        let text = by_hash.to_string();
+        assert_eq!(text.len(), 64);
+        assert!(text.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(by_hash.signature(), None);
+        assert_eq!(
+            by_hash.message_hash(),
+            Some(typed_transaction::TransactionId::of_message(&[
+                0x82, 1, 2, 3
+            ]))
+        );
+        assert_eq!(text.parse(), Ok(by_hash));
+        assert_eq!(format!(" {} \n", text.to_uppercase()).parse(), Ok(by_hash));
+        assert_ne!(by_hash, by_signature);
+    }
+
+    #[test]
+    fn other_text_is_not_an_id() {
+        for text in ["", "abc", &"g".repeat(64), &"1".repeat(63), &"0".repeat(65)] {
+            assert_eq!(text.parse::<TxId>(), Err(BadTxId), "{text}");
+        }
     }
 }

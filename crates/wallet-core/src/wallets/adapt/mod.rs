@@ -33,8 +33,10 @@
 use crate::chain::RawAccount;
 use crate::error::BuildError;
 use crate::ids::WalletId;
-use crate::tx::builder::compile_message;
-use crate::tx::decode::{decode_v1_transaction, DecodedTx};
+use crate::tx::builder::compile_message_for;
+#[cfg(test)]
+use crate::tx::decode::decode_v1_transaction;
+use crate::tx::decode::{decode_v1_like_transaction, DecodedTx};
 use crate::wallets::programmatic::{SignerNonce, ED25519_SIGNER_PROGRAM_ID};
 use crate::wallets::proposals::MemberKind;
 use crate::wallets::record::{Protocol, WalletKind, WalletRecord};
@@ -153,18 +155,15 @@ impl AdaptError {
 
     /// Whether the rebuild failed only because the transaction was too large.
     pub fn is_too_large(&self) -> bool {
-        matches!(
-            self,
-            Self::Build(BuildError::TooLarge { .. })
-                | Self::Wrap(WrapError::Build(BuildError::TooLarge { .. }))
-        )
+        self.too_large().is_some()
     }
 
-    /// The measured size when [`Self::is_too_large`], else `None`.
-    fn too_large_len(&self) -> Option<usize> {
+    /// The measured size and the most its format holds (4,096 bytes for a
+    /// v1 transaction, 8,192 for a v2 one) when [`Self::is_too_large`], else
+    /// `None`.
+    pub fn too_large(&self) -> Option<(usize, usize)> {
         match self {
-            Self::Build(BuildError::TooLarge { len })
-            | Self::Wrap(WrapError::Build(BuildError::TooLarge { len })) => Some(*len),
+            Self::Build(error) | Self::Wrap(WrapError::Build(error)) => error.too_large(),
             _ => None,
         }
     }
@@ -175,6 +174,10 @@ impl AdaptError {
 pub enum HeldBack {
     /// The next larger shape measured this many bytes.
     Size {
+        bytes: usize,
+    },
+    /// As [`Self::Size`], of a v2 transaction, which holds 8,192 bytes.
+    SizeV2 {
         bytes: usize,
     },
     /// The next larger shape measured this many compute units.
@@ -199,6 +202,10 @@ impl HeldBack {
             Self::Size { bytes } => format!(
                 "executing too would make it {bytes} of {} bytes",
                 crate::MAX_TRANSACTION_SIZE
+            ),
+            Self::SizeV2 { bytes } => format!(
+                "executing too would make it {bytes} of {} bytes",
+                crate::MAX_V2_TRANSACTION_SIZE
             ),
             Self::Compute { units } => {
                 format!("executing too would need {units} compute units, above the limit")

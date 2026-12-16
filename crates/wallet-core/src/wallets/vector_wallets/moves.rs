@@ -33,7 +33,7 @@
 
 use super::leaves::LeafMarks;
 use crate::transport::protocol::{AccountState, MoveProof};
-use crate::tx::decode::decode_v1_transaction;
+use crate::tx::decode::decode_v1_like_transaction;
 use crate::wallets::record::WalletRecord;
 use crate::wallets::relay::migration_of;
 use crate::wallets::vector::{commitment, read_advance, SchemeId};
@@ -101,7 +101,7 @@ pub fn fresh_after_move<M: VaultStore>(
 /// when it does not, or cannot be read. The `Initialize` that gave the
 /// account `key` after it carries no signature of the account.
 pub fn move_signature_sha256(wire: &[u8], account: &Pubkey, key: &[u8]) -> Option<[u8; 32]> {
-    let tx = decode_v1_transaction(wire).ok()?;
+    let tx = decode_v1_like_transaction(wire).ok()?;
     let instructions = tx.native_instructions();
     let read = read_advance(&instructions).ok()?;
     let signer = read.signer(account)?;

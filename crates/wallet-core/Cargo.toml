@@ -54,6 +54,9 @@ solana-sdk-ids = "3.1"
 # The program's client crate lays it out with the same version.
 solana-instructions-sysvar = "5"
 thiserror.workspace = true
+# v2 transactions with typed signatures (SIMD-0759): their layout, entries,
+# verifier and the ML-DSA-44 key that signs them.
+typed-transaction.workspace = true
 # Templates on Build are TOML files. The version idl-pack and program-watch use.
 toml = "1"
 # Vector, from our forks of the repositories upstream splits it into: the

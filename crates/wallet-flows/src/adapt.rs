@@ -7,6 +7,8 @@ use solana_pubkey::Pubkey;
 use wallet_core::adapt::{
     swap_fee_payer, AdaptError, AdaptPlan, Adapted, AdaptedStep, AskedWallet, HeldBack, PayerSwap,
 };
+#[cfg(test)]
+use wallet_core::decode_v1_transaction;
 use wallet_core::refill::Refill;
 use wallet_core::relay::{
     fit_compute_units, fit_loaded_accounts, name_xmss_leaf, with_compute_unit_limit, AuthContext,
@@ -14,8 +16,8 @@ use wallet_core::relay::{
 };
 use wallet_core::vector::{local_leaf_floor, LeafMarks, SchemeId, VectorSigner};
 use wallet_core::{
-    decode_v1_transaction, format_sol, renew, DecodedTx, Phrase, SolanaRpc, VaultStore,
-    WalletRecord, MAX_TRANSACTION_SIZE,
+    decode_v1_like_transaction, format_sol, renew, DecodedTx, Phrase, SolanaRpc, VaultStore,
+    WalletRecord, MAX_TRANSACTION_SIZE, MAX_V2_TRANSACTION_SIZE,
 };
 
 /// Raise the XMSS leaf each of `plan`'s Vector wallets signs with to what
@@ -160,7 +162,7 @@ pub(crate) async fn rebuild_or(
     // measure, then fit both. A node that cannot say leaves the wire as it
     // is. An authorization that is not signed yet may still under-count
     // compute; Sign fits again once the authorization is signed.
-    if decode_v1_transaction(&adapted.wire).is_ok() {
+    if decode_v1_like_transaction(&adapted.wire).is_ok() {
         if let Ok(fitted) = fit_limits_from_measure(rpc, &adapted.wire).await {
             adapted.wire = fitted;
         }
@@ -176,7 +178,7 @@ pub async fn fit_limits_from_measure(
 ) -> Result<Vec<u8>, FlowError> {
     // `with_compute_unit_limit` caps at the network maximum.
     let probe = with_compute_unit_limit(wire, u32::MAX).map_err(FlowError::refused)?;
-    let probed = decode_v1_transaction(&probe).map_err(FlowError::refused)?;
+    let probed = decode_v1_like_transaction(&probe).map_err(FlowError::refused)?;
     let simulation = measure(rpc, &probed).await?;
     apply_measured_limits(&probe, &simulation)
 }
@@ -192,13 +194,13 @@ pub async fn simulate_fitting(
     rpc: &dyn SolanaRpc,
     wire: &[u8],
 ) -> Result<(Vec<u8>, wallet_core::simulate::Simulation), FlowError> {
-    let original = decode_v1_transaction(wire).map_err(FlowError::refused)?;
+    let original = decode_v1_like_transaction(wire).map_err(FlowError::refused)?;
     if original.signers.iter().any(|slot| slot.filled) {
         let simulation = simulate(rpc, &original).await?;
         return Ok((wire.to_vec(), simulation));
     }
     let probe = with_compute_unit_limit(wire, u32::MAX).map_err(FlowError::refused)?;
-    let probed = decode_v1_transaction(&probe).map_err(FlowError::refused)?;
+    let probed = decode_v1_like_transaction(&probe).map_err(FlowError::refused)?;
     let simulation = simulate(rpc, &probed).await?;
     let fitted = apply_measured_limits(&probe, &simulation)?;
     Ok((fitted, simulation))
@@ -231,7 +233,7 @@ pub async fn swap_payer_if_it_works(
     swap: &PayerSwap,
 ) -> Option<Vec<u8>> {
     let swapped = swap_fee_payer(tx, swap).ok()?;
-    let simulation = simulate(rpc, &decode_v1_transaction(&swapped).ok()?)
+    let simulation = simulate(rpc, &decode_v1_like_transaction(&swapped).ok()?)
         .await
         .ok()?;
     simulation.error.is_none().then_some(swapped)
@@ -242,6 +244,9 @@ pub fn held_back_note(held: &HeldBack) -> String {
     match held {
         HeldBack::Size { bytes } => format!(
             "Going further would make it {bytes} of {MAX_TRANSACTION_SIZE} bytes, so this transaction stops here. Finish it from Proposals."
+        ),
+        HeldBack::SizeV2 { bytes } => format!(
+            "Going further would make it {bytes} of {MAX_V2_TRANSACTION_SIZE} bytes, so this transaction stops here. Finish it from Proposals."
         ),
         HeldBack::Compute { units } => format!(
             "Going further would need {units} compute units, above the limit, so this transaction stops here. Finish it from Proposals."

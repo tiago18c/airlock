@@ -113,7 +113,7 @@ pub(super) fn checks_on_screen(
             session.idl_body(&program).is_some(),
         ),
         needs_rebuild,
-        shareable: tx.format == TxFormat::V1,
+        shareable: tx.format.crosses_devices(),
         signatures_held: tx.signers.iter().filter(|slot| slot.filled).count(),
         shape,
     };

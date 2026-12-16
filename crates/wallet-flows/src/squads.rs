@@ -17,7 +17,7 @@ use wallet_core::squads::{
     PERMISSION_ALL,
 };
 use wallet_core::{
-    apply_local_signatures, compile_v1, decode_v1_transaction, stored_content_in, BuildError,
+    apply_local_signatures, compile_v1, decode_v1_like_transaction, stored_content_in, BuildError,
     DecodedTx, KeypairSigner, RawAccount, SolanaRpc, StoredContent, StoredTarget, WalletSigner,
     ADDRESS_LOOKUP_TABLE_PROGRAM_ID, MAX_TRANSACTION_SIZE,
 };
@@ -238,7 +238,7 @@ pub async fn compile_request(
         }
         None => {
             let (wire, height) = compile_fresh(rpc, payer, instructions.clone()).await?;
-            let tx = decode_v1_transaction(&wire).map_err(FlowError::refused)?;
+            let tx = decode_v1_like_transaction(&wire).map_err(FlowError::refused)?;
             let moved = match (own_nonce(&tx), request, row_nonce) {
                 (Some((key, nonce)), _, _) => move_onto(rpc, &tx, key, nonce).await.ok(),
                 (None, ProposalRequest::Single { member, .. }, Some(nonce)) => {
@@ -294,7 +294,7 @@ pub async fn propose_change(
     }
     let (wire, height) = compile_fresh(rpc, payer, instructions.clone()).await?;
     let (wire, height) = if proposal.offline {
-        let tx = decode_v1_transaction(&wire).map_err(FlowError::refused)?;
+        let tx = decode_v1_like_transaction(&wire).map_err(FlowError::refused)?;
         let moved = match (own_nonce(&tx), row_nonce) {
             (Some((key, nonce)), _) => move_onto(rpc, &tx, key, nonce).await.ok(),
             (None, Some(nonce)) => {

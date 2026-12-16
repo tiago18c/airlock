@@ -5,8 +5,10 @@ use crate::refresh::fetch_lifetime;
 use crate::simulate::measure;
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
+#[cfg(test)]
+use wallet_core::decode_v1_transaction;
 use wallet_core::{
-    compile_draft, compile_v1, decode_v1_transaction, CompiledTx, Lifetime, NonceSpec, Phrase,
+    compile_draft, compile_v1, decode_v1_like_transaction, CompiledTx, Lifetime, NonceSpec, Phrase,
     SigningRoute, SolanaRpc, TxSettings,
 };
 
@@ -114,7 +116,7 @@ pub async fn compile_with_defaults(
     let mut note = String::new();
     if settings.wants_limits() {
         let typed = settings.clone();
-        let measured = match decode_v1_transaction(&probe.wire) {
+        let measured = match decode_v1_like_transaction(&probe.wire) {
             Ok(tx) => measure(rpc, &tx).await.map_err(|err| err.to_string()),
             Err(err) => Err(err.to_string()),
         };

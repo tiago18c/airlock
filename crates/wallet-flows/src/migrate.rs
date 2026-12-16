@@ -21,6 +21,8 @@ use solana_hash::Hash;
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use wallet_core::decode_v1_transaction;
 use wallet_core::migrate::{
     chunk_ops, close_nonce, hand_over_stake, must_keep, sweep, sweep_amount, NonceHeld,
     NonceOutcome, Now, StakeChoice, StakeOutcome,
@@ -29,7 +31,7 @@ use wallet_core::spl::{associated_token_address, is_native_mint, Mint, TokenAcco
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::{self, Choice, Held, Outcome, Receiver, TokenPlan};
 use wallet_core::{
-    compile_v1, decode_v1_transaction, format_sol, parse_nonce_account, Phrase, RawAccount,
+    compile_v1, decode_v1_like_transaction, format_sol, parse_nonce_account, Phrase, RawAccount,
     SigningRoute, SolanaRpc, STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID,
 };
 
@@ -525,7 +527,7 @@ fn fee_of(payer: Pubkey, ops: &[Instruction], snapshot: &Snapshot) -> Result<u64
     instructions.push(sweep(snapshot.source, snapshot.to, 1));
     let compiled =
         compile_v1(payer, instructions, None, Some(Hash::default())).map_err(FlowError::refused)?;
-    let tx = decode_v1_transaction(&compiled.wire).map_err(FlowError::refused)?;
+    let tx = decode_v1_like_transaction(&compiled.wire).map_err(FlowError::refused)?;
     Ok(tx.fee_lamports())
 }
 

@@ -35,7 +35,7 @@ fn missing_signature(wires: &[(Vec<u8>, FlowId)]) -> Option<String> {
 /// nothing: sending asks it again.
 async fn moved_in(rpc: &dyn wallet_core::SolanaRpc, wires: &[(Vec<u8>, FlowId)]) -> Option<String> {
     for (wire, _) in wires {
-        let Ok(tx) = wallet_core::decode_v1_transaction(wire) else {
+        let Ok(tx) = wallet_core::decode_v1_like_transaction(wire) else {
             continue;
         };
         if let Err(why) = wallet_flows::vector::refuse_moved_signers(rpc, &tx, &[]).await {

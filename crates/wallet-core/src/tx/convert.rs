@@ -1,9 +1,12 @@
 //! Rewriting a legacy or v0 transaction as v1 so an offline device can read it.
+//! With a typed signer among its signers the rewrite is v2, which is v1 with
+//! typed signatures.
 
 use crate::error::BuildError;
 use crate::ids::COMPUTE_BUDGET_PROGRAM_ID;
+use crate::keys::typed::TypedSigners;
 use crate::tx::builder::{
-    compile_message, runtime_default_cu_limit, ComputeBudgetSpec,
+    compile_message_for, runtime_default_cu_limit, ComputeBudgetSpec,
     DEFAULT_LOADED_ACCOUNTS_DATA_SIZE, MAX_CU_LIMIT,
 };
 use crate::tx::compose::with_margin;
@@ -136,10 +139,35 @@ pub fn to_v1_swapping(
     limits: Limits,
     swaps: &[(Pubkey, Pubkey)],
 ) -> Result<Converted, ConvertError> {
-    if tx.format == TxFormat::V1 {
-        return Err(ConvertError::Message(
-            "This transaction is already v1.".into(),
-        ));
+    to_v1_for_signers(tx, known, limits, swaps, &TypedSigners::new())
+}
+
+/// [`to_v1_swapping`], for a transaction one of whose signers may be a
+/// typed signer of `signers`, a key of a scheme other than Ed25519. No such
+/// key can sign a legacy or v0 transaction, nor a v1 one, so the rewrite is
+/// then a v2 transaction (SIMD-0759): the same v1 message behind another
+/// version byte, with a typed entry for each signer. With no typed signer
+/// among the transaction's signers it is the v1 rewrite, byte for byte.
+pub fn to_v1_for_signers(
+    tx: &DecodedTx,
+    known: &[Pubkey],
+    limits: Limits,
+    swaps: &[(Pubkey, Pubkey)],
+    signers: &TypedSigners,
+) -> Result<Converted, ConvertError> {
+    match tx.format {
+        TxFormat::V1 => {
+            return Err(ConvertError::Message(
+                "This transaction is already v1.".into(),
+            ));
+        }
+        // A v2 transaction is a v1 one already, with typed signatures.
+        TxFormat::V2 => {
+            return Err(ConvertError::Message(
+                "This transaction is already v2.".into(),
+            ));
+        }
+        TxFormat::Legacy | TxFormat::V0 => {}
     }
 
     for (old, new) in swaps {
@@ -276,7 +304,8 @@ pub fn to_v1_swapping(
         config = config.with_heap_size(heap);
     }
 
-    let compiled = compile_message(&fee_payer, &body_instructions, tx.lifetime, config)?;
+    let compiled =
+        compile_message_for(&fee_payer, &body_instructions, tx.lifetime, config, signers)?;
     Ok(Converted {
         wire: compiled.wire,
         voided,
