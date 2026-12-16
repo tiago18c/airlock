@@ -1333,6 +1333,45 @@ fn a_transaction_is_at_most_8192_bytes() {
 }
 
 #[test]
+fn a_transaction_too_large_to_send_is_still_laid_out_when_asked() {
+    let payer = ed25519(1);
+    let over = Transaction::try_new(
+        sized_message(payer.pubkey(), 8192 - 111 - 65 + 1),
+        &[&payer],
+    )
+    .unwrap();
+    let wire = over.serialize();
+    assert_eq!(wire.len(), 8193);
+    assert!(TransactionView::try_new(&wire).is_err());
+
+    let view = TransactionView::try_new_unbounded(&wire).unwrap();
+    assert_eq!(view.message_data(), over.message_data());
+    assert_eq!(view.entries().len(), 1);
+    assert_eq!(view.entries()[0].scheme, SignatureScheme::Ed25519);
+    assert_eq!(view.address(0), Some(payer.pubkey()));
+    assert!(view.verify_entry(0));
+
+    // Within the limit the two read the same, and every other refusal stays.
+    let small = Transaction::try_new(sized_message(payer.pubkey(), 10), &[&payer])
+        .unwrap()
+        .serialize();
+    assert_eq!(
+        TransactionView::try_new_unbounded(&small),
+        TransactionView::try_new(&small)
+    );
+    let mut v1 = small.clone();
+    v1[0] = 0x81;
+    assert_eq!(
+        TransactionView::try_new_unbounded(&v1),
+        Err(Error::InvalidVersion(Some(0x81)))
+    );
+    assert_eq!(
+        TransactionView::try_new_unbounded(&small[..small.len() - 1]),
+        Err(Error::SignaturesTruncated(0))
+    );
+}
+
+#[test]
 fn a_configuration_mask_v1_refuses_is_refused() {
     let payer = ed25519(1);
     let (message, _) = golden_message(payer.pubkey(), None);

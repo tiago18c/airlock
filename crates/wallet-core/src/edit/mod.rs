@@ -14,7 +14,7 @@ use crate::idl::catalog::IdlCatalog;
 use crate::idl::draft::IdlDraft;
 use crate::ids::COMPUTE_BUDGET_PROGRAM_ID;
 use crate::tx::builder::NonceSpec;
-use crate::tx::decode::{compute_budget_values, DecodedTx, TxFormat};
+use crate::tx::decode::{compute_budget_values, DecodedTx};
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 
@@ -126,7 +126,7 @@ fn is_budget_setting(instruction: &Instruction) -> bool {
 /// The priority fee as a price per compute unit. A v1 header states a total,
 /// so the price is the least that comes to that total at the stated limit.
 fn unit_price(tx: &DecodedTx) -> Option<u64> {
-    if tx.format != TxFormat::V1 {
+    if !tx.format.is_v1_like() {
         return compute_budget_values(&tx.instructions).unit_price_micro_lamports;
     }
     let fee = tx.budget.priority_fee.filter(|fee| *fee > 0)?;

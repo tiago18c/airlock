@@ -3,11 +3,13 @@
 use crate::error::FlowError;
 use crate::simulate::measure;
 use solana_pubkey::Pubkey;
+#[cfg(test)]
+use wallet_core::decode_v1_transaction;
 use wallet_core::relay::{authority_slots_in, AuthContext};
 use wallet_core::simulate::{Simulation, SimulationError};
 use wallet_core::{
-    decode_v1_transaction, to_v1_swapping, Converted, DecodedTx, KeypairSigner, Limits, SolanaRpc,
-    WalletSigner, SYSTEM_PROGRAM_ID,
+    decode_v1_like_transaction, to_v1_swapping, Converted, DecodedTx, KeypairSigner, Limits,
+    SolanaRpc, WalletSigner, SYSTEM_PROGRAM_ID,
 };
 
 /// Which of the wallets `known` the site's transaction `tx` asks for a signature,
@@ -190,7 +192,7 @@ pub async fn convert_swapping(
             "Replacing a one-time key needs a connection, to simulate the result.".into(),
         ));
     };
-    let rewritten = decode_v1_transaction(&converted.wire).map_err(FlowError::refused)?;
+    let rewritten = decode_v1_like_transaction(&converted.wire).map_err(FlowError::refused)?;
     match measure(rpc, &rewritten).await?.error {
         None => Ok(converted),
         Some(failure) => Err(FlowError::Refused(reshape_unsupported(swaps, &failure))),
@@ -212,7 +214,7 @@ async fn fit_limits(
     };
     let probe = rewrite(Limits::Probe)
         .ok()
-        .and_then(|probe| decode_v1_transaction(&probe.wire).ok());
+        .and_then(|probe| decode_v1_like_transaction(&probe.wire).ok());
     let Some(probe) = probe else {
         return Ok(estimated);
     };

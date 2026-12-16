@@ -7,14 +7,33 @@ pub enum BuildError {
     BlockhashOffline,
     #[error("compiled transaction is {len} bytes; a v1 transaction holds at most {max}", max = solana_message::v1::MAX_TRANSACTION_SIZE)]
     TooLarge { len: usize },
+    /// As [`Self::TooLarge`], for a v2 transaction, which holds more.
+    #[error("compiled transaction is {len} bytes; a v2 transaction holds at most {max}", max = typed_transaction::v2::MAX_TRANSACTION_SIZE)]
+    TooLargeV2 { len: usize },
     #[error("{0}")]
     Message(String),
+}
+
+impl BuildError {
+    /// The transaction was too large for its format: its size, and the most
+    /// its format holds.
+    pub fn too_large(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::TooLarge { len } => Some((*len, solana_message::v1::MAX_TRANSACTION_SIZE)),
+            Self::TooLargeV2 { len } => Some((*len, typed_transaction::v2::MAX_TRANSACTION_SIZE)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum DecodeError {
     #[error("payload is not a Solana transaction v1 (expected 0x81 prefix)")]
     NotV1,
+    /// A v2 transaction (SIMD-0759) where only a v1 one is taken: over QR
+    /// and on the offline device.
+    #[error("this is a v2 transaction (typed signatures), which cannot be carried or signed this way yet")]
+    V2NotCarried,
     #[error("transaction is truncated or corrupt")]
     Truncated,
     #[error("instruction references an account that is not in this message")]

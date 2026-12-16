@@ -7,9 +7,11 @@ use wallet_core::relay::{authority_slots_in, with_blockhash, AuthContext, Vector
 use wallet_core::vector::VectorKey;
 use wallet_core::vector::XmssRetryCache;
 use wallet_core::{
-    decode_v1_transaction, parse_wire, sign_locally_in_with, signing_status_in, DecodedTx,
-    LocalKeys, SignError, SignerKey, SignerRole, SignerState, SolanaRpc, TxFormat, WalletSigner,
+    decode_v1_like_transaction, parse_wire, sign_locally_in_with, signing_status_in, DecodedTx,
+    LocalKeys, SignError, SignerKey, SignerRole, SignerState, SolanaRpc, WalletSigner,
 };
+#[cfg(test)]
+use wallet_core::{decode_v1_transaction, TxFormat};
 
 /// What signing did to the transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,7 +133,7 @@ pub async fn sign_with(
     let mut wire = wire.to_vec();
     let mut refreshed = false;
     let mut last_valid_height = None;
-    let decoded = decode_v1_transaction(&wire).ok();
+    let decoded = decode_v1_like_transaction(&wire).ok();
     let mut context = vector.known.to_vec();
     if let (Some(rpc), Some(tx), false) = (rpc, &decoded, vector.known_is_current) {
         // A node that cannot answer leaves what the device was told.
@@ -177,10 +179,10 @@ pub async fn sign_with(
     }
     let cache = vector.cache.take();
     let done = sign_locally_in_with(&wire, signers, vector.keys, &ctx, cache)?;
-    // Only v1 transactions this app built carry authorizations.
+    // Only v1 and v2 transactions this app built carry authorizations.
     let authorized = match parse_wire(&done.wire) {
-        Ok(view) if view.format != TxFormat::V1 => true,
-        _ => decode_v1_transaction(&done.wire)
+        Ok(view) if !view.format.is_v1_like() => true,
+        _ => decode_v1_like_transaction(&done.wire)
             .map(|tx| authority_slots_in(&tx, &ctx).iter().all(|slot| slot.signed))
             .unwrap_or(false),
     };
