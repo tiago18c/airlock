@@ -1,7 +1,7 @@
 //! Things that happen once, sent on a `broadcast` channel. A receiver that
 //! falls behind skips ahead; anything it must not miss is a slice instead.
 
-use solana_signature::Signature;
+use wallet_core::TxId;
 
 use crate::lock::LockReason;
 use crate::notices::TxStatus;
@@ -17,8 +17,5 @@ pub enum Event {
     /// A browser request joined the queue.
     RequestArrived { id: String },
     /// A transaction notice moved to a new status.
-    TxStatusChanged {
-        signature: Signature,
-        status: TxStatus,
-    },
+    TxStatusChanged { signature: TxId, status: TxStatus },
 }

@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
+use wallet_core::TxId;
 use wallet_core::{AddressSignature, Cluster, LandedTx};
 use wallet_vault::store::{check_saveable, load_json, LoadProblem, VaultStore};
 use wallet_vault::VaultError;
@@ -25,7 +25,7 @@ pub const MAX_MISSES: u8 = 3;
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     #[serde(with = "text")]
-    pub signature: Signature,
+    pub signature: TxId,
     pub cluster: Cluster,
     /// The wallet addresses it names, as far as known.
     #[serde(default, with = "texts")]
@@ -110,7 +110,7 @@ impl History {
         &self.entries
     }
 
-    pub fn get(&self, signature: &Signature) -> Option<&HistoryEntry> {
+    pub fn get(&self, signature: &TxId) -> Option<&HistoryEntry> {
         self.entries
             .iter()
             .find(|entry| entry.signature == *signature)
@@ -127,7 +127,7 @@ impl History {
     /// is waiting for its outcome.
     pub fn record_sent(
         &mut self,
-        signature: Signature,
+        signature: TxId,
         cluster: &Cluster,
         wire: &[u8],
         addresses: Vec<Pubkey>,
@@ -159,7 +159,7 @@ impl History {
     /// What the tracker found of a transaction sent from here. One that did
     /// not land goes: history is what happened on chain. Returns whether
     /// anything changed.
-    pub fn set_status(&mut self, signature: &Signature, status: &TxStatus) -> bool {
+    pub fn set_status(&mut self, signature: &TxId, status: &TxStatus) -> bool {
         let Some(at) = self
             .entries
             .iter()
@@ -261,7 +261,7 @@ impl History {
 
     /// The oldest transaction of `address` on `cluster` a node listed: where
     /// a listing of older ones goes on from.
-    pub fn oldest_listed(&self, cluster: &Cluster, address: &Pubkey) -> Option<Signature> {
+    pub fn oldest_listed(&self, cluster: &Cluster, address: &Pubkey) -> Option<TxId> {
         self.on(cluster)
             .filter(|entry| entry.slot.is_some() && entry.addresses.contains(address))
             .last()
@@ -278,7 +278,7 @@ impl History {
 
     /// Up to `limit` transactions of `cluster` that have not been read in
     /// full, newest first.
-    pub fn wanting_details(&self, cluster: &Cluster, limit: usize) -> Vec<Signature> {
+    pub fn wanting_details(&self, cluster: &Cluster, limit: usize) -> Vec<TxId> {
         self.on(cluster)
             .filter(|entry| entry.wants_details())
             .take(limit)
@@ -290,7 +290,7 @@ impl History {
     /// when it does not have it. Returns whether anything changed.
     pub fn set_landed(
         &mut self,
-        signature: &Signature,
+        signature: &TxId,
         cluster: &Cluster,
         landed: Option<LandedTx>,
     ) -> bool {
@@ -315,7 +315,7 @@ impl History {
         true
     }
 
-    fn find_mut(&mut self, signature: &Signature, cluster: &Cluster) -> Option<&mut HistoryEntry> {
+    fn find_mut(&mut self, signature: &TxId, cluster: &Cluster) -> Option<&mut HistoryEntry> {
         self.entries
             .iter_mut()
             .find(|entry| entry.signature == *signature && entry.cluster == *cluster)
@@ -456,8 +456,8 @@ mod maybe_base64 {
 mod tests {
     use super::*;
 
-    fn sig(byte: u8) -> Signature {
-        Signature::from([byte; 64])
+    fn sig(byte: u8) -> TxId {
+        TxId::Signature(solana_signature::Signature::from([byte; 64]))
     }
 
     fn key(byte: u8) -> Pubkey {
@@ -594,12 +594,12 @@ mod tests {
         let listed: Vec<_> = (1..=MAX_ENTRIES as u64 + 5)
             .rev()
             .map(|slot| AddressSignature {
-                signature: Signature::from({
+                signature: TxId::Signature(solana_signature::Signature::from({
                     let mut bytes = [0u8; 64];
                     bytes[..8].copy_from_slice(&slot.to_le_bytes());
                     bytes[63] = 1;
                     bytes
-                }),
+                })),
                 slot,
                 block_time: None,
                 err: None,

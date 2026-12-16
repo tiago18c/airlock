@@ -183,6 +183,13 @@ impl WireView {
         }
     }
 
+    /// The hash of a v2 transaction's message, which names it on chain.
+    /// It does not depend on any signature, so it is known before anyone
+    /// has signed. `None` for a transaction named by a signature.
+    pub fn message_hash(&self) -> Option<TxId> {
+        (self.format == TxFormat::V2).then(|| TxId::of_v2_message(&self.message))
+    }
+
     /// The scheme of slot `index`.
     pub fn slot_scheme(&self, index: usize) -> Option<SignatureScheme> {
         self.slots.get(index).map(|slot| slot.scheme)
@@ -394,6 +401,12 @@ impl DecodedTx {
     /// message.
     pub fn id(&self) -> Option<TxId> {
         parse_wire(&self.wire).ok()?.id()
+    }
+
+    /// The hash of a v2 transaction's message, which names it on chain,
+    /// known before anyone has signed. `None` for any other transaction.
+    pub fn message_hash(&self) -> Option<TxId> {
+        parse_wire(&self.wire).ok()?.message_hash()
     }
 
     /// The typed signers this transaction holds, and whether a rebuild of it

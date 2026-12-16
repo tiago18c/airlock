@@ -12,7 +12,7 @@ use solana_signature::Signature;
 use wallet_core::simulate::{SimulationReply, SimulationRequest};
 use wallet_core::stake::{EpochInfo, StakeReward};
 use wallet_core::{
-    Cluster, DiscoveredTokenAccount, RawAccount, RpcError, SignatureStatus, SolanaRpc,
+    Cluster, DiscoveredTokenAccount, RawAccount, RpcError, SignatureStatus, SolanaRpc, TxId,
 };
 use wallet_flows::testing::{pk, FakeRpc};
 use wallet_rpc::Activity;
@@ -119,14 +119,14 @@ impl SolanaRpc for GateRpc {
         self.inner.is_blockhash_valid(blockhash).await
     }
 
-    async fn send_transaction(&self, wire: &[u8]) -> Result<Signature, RpcError> {
+    async fn send_transaction(&self, wire: &[u8]) -> Result<TxId, RpcError> {
         self.wait_gate().await?;
         self.inner.send_transaction(wire).await
     }
 
     async fn get_signature_statuses(
         &self,
-        signatures: &[Signature],
+        signatures: &[TxId],
     ) -> Result<Vec<Option<SignatureStatus>>, RpcError> {
         self.wait_gate().await?;
         self.inner.get_signature_statuses(signatures).await
@@ -402,7 +402,7 @@ impl SolanaRpc for FailToggleRpc {
         self.inner.is_blockhash_valid(blockhash).await
     }
 
-    async fn send_transaction(&self, wire: &[u8]) -> Result<Signature, RpcError> {
+    async fn send_transaction(&self, wire: &[u8]) -> Result<TxId, RpcError> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(RpcError::Timeout);
         }
@@ -411,7 +411,7 @@ impl SolanaRpc for FailToggleRpc {
 
     async fn get_signature_statuses(
         &self,
-        signatures: &[Signature],
+        signatures: &[TxId],
     ) -> Result<Vec<Option<SignatureStatus>>, RpcError> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(RpcError::Timeout);
@@ -600,7 +600,7 @@ fn activity(address: Pubkey) -> Activity {
 fn landed(address: Pubkey, slot: u64) -> Activity {
     Activity::Transaction {
         address,
-        signature: Signature::from([7; 64]),
+        signature: Signature::from([7; 64]).to_string(),
         failed: false,
         slot,
     }
@@ -1450,7 +1450,7 @@ fn history_scheduler(kit: &app_core::testing::Kit, rpc: Arc<FakeRpc>) -> Schedul
 
 fn listed(byte: u8, slot: u64) -> wallet_core::AddressSignature {
     wallet_core::AddressSignature {
-        signature: Signature::from([byte; 64]),
+        signature: TxId::Signature(Signature::from([byte; 64])),
         slot,
         block_time: Some(1_700_000_000),
         err: None,
@@ -1466,7 +1466,7 @@ async fn history_reads_each_transaction_in_full_once() {
     fake.history
         .insert(pk(1), vec![listed(2, 20), listed(1, 10)]);
     fake.landed.insert(
-        Signature::from([2; 64]),
+        TxId::Signature(Signature::from([2; 64])),
         wallet_core::LandedTx {
             slot: 20,
             block_time: Some(1_700_000_000),
@@ -1493,10 +1493,13 @@ async fn history_reads_each_transaction_in_full_once() {
         .collect();
     assert_eq!(
         shown,
-        vec![Signature::from([2; 64]), Signature::from([1; 64])]
+        vec![
+            TxId::Signature(Signature::from([2; 64])),
+            TxId::Signature(Signature::from([1; 64]))
+        ]
     );
     assert!(history
-        .get(&Signature::from([2; 64]))
+        .get(&TxId::Signature(Signature::from([2; 64])))
         .unwrap()
         .landed
         .is_some());
@@ -1506,7 +1509,7 @@ async fn history_reads_each_transaction_in_full_once() {
     scheduler.run_now(super::HISTORY_JOB).await.unwrap();
     assert_eq!(
         *rpc.landed_asked.lock().unwrap(),
-        vec![Signature::from([1; 64])]
+        vec![TxId::Signature(Signature::from([1; 64]))]
     );
 }
 

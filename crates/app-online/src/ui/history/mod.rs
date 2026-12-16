@@ -12,7 +12,7 @@ use app_ui_kit::ui::{use_phone_layout, RefreshButton};
 use app_ui_kit::{Address, Glyph, PhraseView, Session};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
+use wallet_core::TxId;
 use wallet_core::{
     change_for, decode_landed, decode_transaction, explain_with_note, format_sol,
     format_token_amount, CatalogView, DecodedTx, DisplayNote, ExplainedIx, IntentBody, IntentSpan,
@@ -234,20 +234,20 @@ pub(super) fn decoded(entry: &HistoryEntry) -> Option<DecodedTx> {
 fn HistoryList(
     entries: Vec<HistoryEntry>,
     only: Option<Pubkey>,
-    onopen: EventHandler<Signature>,
+    onopen: EventHandler<TxId>,
 ) -> Element {
     let session = use_context::<Session>();
-    let txs: Vec<(Signature, DecodedTx)> = entries
+    let txs: Vec<(TxId, DecodedTx)> = entries
         .iter()
         .filter_map(|entry| Some((entry.signature, decoded(entry)?)))
         .collect();
-    let answer = use_worked_out::<Vec<(Signature, DecodedTx)>, Vec<(Signature, RowWords)>>(
+    let answer = use_worked_out::<Vec<(TxId, DecodedTx)>, Vec<(TxId, RowWords)>>(
         txs,
         READING_DEADLINE,
         |asked, now| asked == now,
         read_rows,
     );
-    let words: Vec<(Signature, RowWords)> = match answer.worked {
+    let words: Vec<(TxId, RowWords)> = match answer.worked {
         Worked::Done(words) => words,
         Worked::Waiting | Worked::GaveUp => Vec::new(),
     };
@@ -341,7 +341,7 @@ fn HistoryList(
 struct Row {
     /// The day heading drawn above it, when it starts a day.
     head: Option<String>,
-    signature: Signature,
+    signature: TxId,
     /// What it did, its addresses drawn as addresses everywhere are.
     text: Phrase,
     /// When, then the wallets it touched: a name, or the address itself.
@@ -381,7 +381,7 @@ fn day_label(secs: i64, now: i64) -> String {
 /// Each row's words, with the catalog as it is. Away from the window.
 // `use_worked_out` hands its key back as it was given: a `Vec`.
 #[allow(clippy::ptr_arg)]
-fn read_rows(view: &CatalogView, txs: &Vec<(Signature, DecodedTx)>) -> Vec<(Signature, RowWords)> {
+fn read_rows(view: &CatalogView, txs: &Vec<(TxId, DecodedTx)>) -> Vec<(TxId, RowWords)> {
     txs.iter()
         .map(|(signature, tx)| {
             let explained = explain_with_note(view, tx, &DisplayNote::default());

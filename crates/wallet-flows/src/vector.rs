@@ -6,7 +6,6 @@
 use crate::error::{FlowError, Prepared};
 use crate::migrate;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use wallet_core::migrate::NonceHeld;
 use wallet_core::protocol::{AccountState, KeyRotation, MoveProof};
 use wallet_core::relay::{
@@ -23,7 +22,7 @@ use wallet_core::vector::{
 };
 use wallet_core::{
     compile_for_signers, format_sol, ComputeBudgetSpec, DecodedTx, LandedTx, RouteStep, RpcError,
-    SigningRoute, SolanaRpc, TypedSigners, VaultStore, WalletId, WalletRecord,
+    SigningRoute, SolanaRpc, TxId, TypedSigners, VaultStore, WalletId, WalletRecord,
 };
 
 /// What is known of each Vector account the `Advance` of `tx` lists: what
@@ -348,7 +347,7 @@ pub const MOVE_LISTED: usize = 1000;
 pub async fn read_move_proof(
     rpc: &dyn SolanaRpc,
     state: &AccountState,
-    sent_here: &[Signature],
+    sent_here: &[TxId],
 ) -> Result<Option<MoveProof>, FlowError> {
     if state.leaf_floor != 0 {
         return Ok(None);
@@ -368,7 +367,7 @@ pub async fn read_move_proof(
         }
     }
     let account = Pubkey::new_from_array(state.account);
-    let (mut before, mut listed, mut read) = (None::<Signature>, 0, 0);
+    let (mut before, mut listed, mut read) = (None::<TxId>, 0, 0);
     while listed < MOVE_LISTED {
         let page = rpc
             .get_address_history(&account, MOVE_PAGE, before.as_ref())
@@ -2577,7 +2576,6 @@ mod move_tests {
     use super::*;
     use crate::testing::{pk, FakeRpc};
     use solana_hash::Hash;
-    use solana_signature::Signature;
     use wallet_core::idl::sha256_bytes;
     use wallet_core::vector::address;
     use wallet_core::vector::{new_xmss_authority, XmssUse};
@@ -2599,7 +2597,7 @@ mod move_tests {
         }
     }
 
-    fn listed(signature: Signature, err: Option<&str>) -> AddressSignature {
+    fn listed(signature: TxId, err: Option<&str>) -> AddressSignature {
         AddressSignature {
             signature,
             slot: 1,
@@ -2644,9 +2642,9 @@ mod move_tests {
         let (wire, state) = moved(&created, &next, &signature);
         let account = Pubkey::new_from_array(state.account);
         let (the_move, after, failed) = (
-            Signature::from([1; 64]),
-            Signature::from([2; 64]),
-            Signature::from([3; 64]),
+            TxId::Signature(solana_signature::Signature::from([1; 64])),
+            TxId::Signature(solana_signature::Signature::from([2; 64])),
+            TxId::Signature(solana_signature::Signature::from([3; 64])),
         );
         let mut rpc = FakeRpc::default();
         // Newest first: a transfer to the account, a failed one, the move.
@@ -2702,11 +2700,11 @@ mod move_tests {
     }
 
     /// A signature for the `n`th transaction of a flood.
-    fn flood_signature(n: usize) -> Signature {
+    fn flood_signature(n: usize) -> TxId {
         let mut bytes = [0u8; 64];
         bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
         bytes[63] = 0xf1;
-        Signature::from(bytes)
+        TxId::Signature(solana_signature::Signature::from(bytes))
     }
 
     #[test]
@@ -2716,7 +2714,7 @@ mod move_tests {
         let signature = vec![7u8; SchemeId::Xmss.signature_len()];
         let (wire, state) = moved(&created, &next, &signature);
         let account = Pubkey::new_from_array(state.account);
-        let the_move = Signature::from([1; 64]);
+        let the_move = TxId::Signature(solana_signature::Signature::from([1; 64]));
         // Anyone's transactions naming the account after the move: those
         // that succeeded, then a run of failed ones, newest first.
         let (other_created, _) = new_xmss_authority();
@@ -2737,7 +2735,7 @@ mod move_tests {
             rpc.landed.insert(the_move, landed(wire.clone(), None));
             rpc
         };
-        let read = |rpc: &FakeRpc, sent_here: &[Signature]| {
+        let read = |rpc: &FakeRpc, sent_here: &[TxId]| {
             pollster::block_on(read_move_proof(rpc, &state, sent_here)).unwrap()
         };
 

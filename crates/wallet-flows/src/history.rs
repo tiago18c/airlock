@@ -3,8 +3,8 @@
 //! a transaction is read in full once.
 
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
-use wallet_core::{AddressSignature, LandedTx, RpcError, SolanaRpc};
+
+use wallet_core::{AddressSignature, LandedTx, RpcError, SolanaRpc, TxId};
 
 /// How many of an address's latest transactions are listed.
 pub const HISTORY_PAGE: usize = 25;
@@ -25,7 +25,7 @@ pub struct Listed {
 /// The latest `limit` transactions of each of `addresses`, in turn. A node
 /// that refuses one stops the listing there.
 pub async fn list(rpc: &dyn SolanaRpc, addresses: &[Pubkey], limit: usize) -> Listed {
-    let from: Vec<(Pubkey, Option<Signature>)> =
+    let from: Vec<(Pubkey, Option<TxId>)> =
         addresses.iter().map(|address| (*address, None)).collect();
     list_from(rpc, &from, limit).await
 }
@@ -33,19 +33,15 @@ pub async fn list(rpc: &dyn SolanaRpc, addresses: &[Pubkey], limit: usize) -> Li
 /// The `limit` transactions of each address that came before the one given
 /// with it, the oldest kept of it, in turn. Fewer than `limit` means that was
 /// the first it ever took part in.
-pub async fn list_older(rpc: &dyn SolanaRpc, from: &[(Pubkey, Signature)], limit: usize) -> Listed {
-    let from: Vec<(Pubkey, Option<Signature>)> = from
+pub async fn list_older(rpc: &dyn SolanaRpc, from: &[(Pubkey, TxId)], limit: usize) -> Listed {
+    let from: Vec<(Pubkey, Option<TxId>)> = from
         .iter()
         .map(|(address, before)| (*address, Some(*before)))
         .collect();
     list_from(rpc, &from, limit).await
 }
 
-async fn list_from(
-    rpc: &dyn SolanaRpc,
-    from: &[(Pubkey, Option<Signature>)],
-    limit: usize,
-) -> Listed {
+async fn list_from(rpc: &dyn SolanaRpc, from: &[(Pubkey, Option<TxId>)], limit: usize) -> Listed {
     let mut out = Listed::default();
     for (address, before) in from {
         match rpc
@@ -66,14 +62,14 @@ async fn list_from(
 #[derive(Debug, Default)]
 pub struct Read {
     /// Each transaction read, and `None` for one the node does not have.
-    pub landed: Vec<(Signature, Option<LandedTx>)>,
+    pub landed: Vec<(TxId, Option<LandedTx>)>,
     /// Why it stopped before the last one. What was read stands.
     pub stopped: Option<RpcError>,
 }
 
 /// Each of `signatures` in full, in turn. A node that refuses one stops the
 /// reading there.
-pub async fn read(rpc: &dyn SolanaRpc, signatures: &[Signature]) -> Read {
+pub async fn read(rpc: &dyn SolanaRpc, signatures: &[TxId]) -> Read {
     let mut out = Read::default();
     for signature in signatures {
         match rpc.get_landed_transaction(signature).await {
@@ -94,7 +90,7 @@ mod tests {
 
     fn listed(byte: u8, slot: u64) -> AddressSignature {
         AddressSignature {
-            signature: Signature::from([byte; 64]),
+            signature: TxId::Signature(solana_signature::Signature::from([byte; 64])),
             slot,
             block_time: Some(1_700_000_000),
             err: None,
@@ -128,14 +124,21 @@ mod tests {
             pk(1),
             vec![listed(4, 40), listed(3, 30), listed(2, 20), listed(1, 10)],
         );
-        let found = pollster::block_on(list_older(&rpc, &[(pk(1), Signature::from([3; 64]))], 5));
+        let found = pollster::block_on(list_older(
+            &rpc,
+            &[(
+                pk(1),
+                TxId::Signature(solana_signature::Signature::from([3; 64])),
+            )],
+            5,
+        ));
         assert_eq!(found.addresses[0].1, vec![listed(2, 20), listed(1, 10)]);
     }
 
     #[test]
     fn reading_says_which_the_node_does_not_have() {
         let mut rpc = FakeRpc::default();
-        let have = Signature::from([1; 64]);
+        let have = TxId::Signature(solana_signature::Signature::from([1; 64]));
         let landed = LandedTx {
             slot: 5,
             block_time: None,
@@ -150,7 +153,7 @@ mod tests {
             logs: Vec::new(),
         };
         rpc.landed.insert(have, landed.clone());
-        let missing = Signature::from([2; 64]);
+        let missing = TxId::Signature(solana_signature::Signature::from([2; 64]));
         let read = pollster::block_on(read(&rpc, &[have, missing]));
         assert_eq!(read.landed, vec![(have, Some(landed)), (missing, None)]);
     }

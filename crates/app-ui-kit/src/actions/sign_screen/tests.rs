@@ -11,7 +11,6 @@ use app_core::testing::{kit, Kit};
 use app_core::{Core, FlowId};
 use dioxus::dioxus_core::{NoOpMutations, ScopeId, VirtualDom};
 use serde_json::Value;
-use solana_signature::Signature;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
@@ -776,7 +775,9 @@ impl TxSubmit for HeldSubmit {
         let gate = self.0.clone();
         Box::pin(async move {
             gate.pass().await;
-            Ok(Signature::from([1; 64]))
+            Ok(wallet_core::TxId::Signature(
+                solana_signature::Signature::from([1; 64]),
+            ))
         })
     }
 
@@ -813,7 +814,9 @@ async fn a_submit_keeps_what_it_sent_on_screen_and_says_it_went() {
         assert!(form.last_signature.peek().is_some());
         assert_eq!(
             *form.submission.peek(),
-            Some(Submission::Sent(Signature::from([1; 64])))
+            Some(Submission::Sent(wallet_core::TxId::Signature(
+                solana_signature::Signature::from([1; 64])
+            )))
         );
     });
     screen.act(|| form.clear());

@@ -4,6 +4,9 @@ use crate::convert::{
     address_signature, landed_tx, rpc_error, signature_status, simulation_reply, stake_reward,
     token_account, SimulationParts,
 };
+use crate::naming::TxNaming;
+use crate::v2::Raw;
+use serde_json::{json, Value};
 use solana_account_decoder_client_types::{UiAccountEncoding, UiDataSliceConfig};
 use solana_client_wasm::utils::rpc_config::{
     RpcAccountInfoConfig, RpcProgramAccountsConfig, RpcSimulateTransactionAccountsConfig,
@@ -21,7 +24,7 @@ use std::time::Duration;
 use wallet_core::simulate::{SimulationReply, SimulationRequest};
 use wallet_core::stake::{EpochInfo, StakeReward};
 use wallet_core::{
-    AddressSignature, DiscoveredTokenAccount, LandedTx, RawAccount, RpcError, SignatureStatus,
+    AddressSignature, DiscoveredTokenAccount, LandedTx, RawAccount, RpcError, SignatureStatus, TxId,
 };
 
 pub struct Backend {
@@ -167,6 +170,46 @@ impl Backend {
             .map_err(rpc_error)
     }
 
+    /// One request by its parameters, answered with the node's `result` as
+    /// it wrote it: what [`crate::v2`] asks with, where the client's own
+    /// calls take or answer a signature.
+    pub async fn raw(&self, request: Raw, params: Value) -> Result<Value, RpcError> {
+        self.client
+            .request(request.method(), params)
+            .await
+            .map_err(rpc_error)
+    }
+
+    /// The commitment every request is made at, as a request writes it.
+    pub fn commitment(&self) -> Value {
+        json!(self.client.commitment())
+    }
+
+    /// The options [`Self::send`] sends a transaction with.
+    pub fn send_config(&self) -> Value {
+        json!({ "encoding": "base64" })
+    }
+
+    /// The options [`Self::simulate`] simulates `request` with.
+    pub fn simulate_config(&self, request: &SimulationRequest) -> Value {
+        json!(self.simulation_config(request))
+    }
+
+    fn simulation_config(&self, request: &SimulationRequest) -> RpcSimulateTransactionConfig {
+        RpcSimulateTransactionConfig {
+            sig_verify: false,
+            replace_recent_blockhash: request.replace_recent_blockhash,
+            commitment: Some(self.client.commitment_config()),
+            encoding: Some(UiTransactionEncoding::Base64),
+            accounts: Some(RpcSimulateTransactionAccountsConfig {
+                encoding: Some(UiAccountEncoding::Base64),
+                addresses: request.watched.iter().map(Pubkey::to_string).collect(),
+            }),
+            min_context_slot: None,
+            inner_instructions: true,
+        }
+    }
+
     pub async fn signature_statuses(
         &self,
         signatures: &[Signature],
@@ -193,9 +236,10 @@ impl Backend {
 
     pub async fn signatures_for_address(
         &self,
+        naming: &TxNaming,
         address: &Pubkey,
         limit: usize,
-    ) -> Result<Vec<Signature>, RpcError> {
+    ) -> Result<Vec<TxId>, RpcError> {
         let config =
             solana_client_wasm::utils::rpc_config::GetConfirmedSignaturesForAddress2Config {
                 limit: Some(limit),
@@ -204,18 +248,21 @@ impl Backend {
         self.client
             .get_signatures_for_address_with_config(address, config)
             .await
-            .map_err(rpc_error)?
-            .into_iter()
-            .map(|entry| {
-                entry.signature.parse().map_err(|_| {
-                    RpcError::Message("The node returned an unreadable signature.".into())
-                })
+            .map_err(rpc_error)
+            .map(|listed| {
+                listed
+                    .into_iter()
+                    .filter_map(|entry| naming.read(&entry.signature))
+                    .collect()
             })
-            .collect()
     }
 
+    /// The transactions that named `address`, before the one signed
+    /// `before` when there is one. An entry whose name cannot be read is
+    /// left out: the rest of the page stands.
     pub async fn address_history(
         &self,
+        naming: &TxNaming,
         address: &Pubkey,
         limit: usize,
         before: Option<&Signature>,
@@ -226,20 +273,22 @@ impl Backend {
                 before: before.copied(),
                 ..Default::default()
             };
-        self.client
+        Ok(self
+            .client
             .get_signatures_for_address_with_config(address, config)
             .await
             .map_err(rpc_error)?
             .into_iter()
-            .map(|entry| {
+            .filter_map(|entry| {
                 address_signature(
+                    naming,
                     &entry.signature,
                     entry.slot,
                     entry.block_time,
                     entry.err.map(|err| err.to_string()),
                 )
             })
-            .collect()
+            .collect())
     }
 
     pub async fn landed_transaction(
@@ -264,18 +313,7 @@ impl Backend {
     }
 
     pub async fn simulate(&self, request: &SimulationRequest) -> Result<SimulationReply, RpcError> {
-        let config = RpcSimulateTransactionConfig {
-            sig_verify: false,
-            replace_recent_blockhash: request.replace_recent_blockhash,
-            commitment: Some(self.client.commitment_config()),
-            encoding: Some(UiTransactionEncoding::Base64),
-            accounts: Some(RpcSimulateTransactionAccountsConfig {
-                encoding: Some(UiAccountEncoding::Base64),
-                addresses: request.watched.iter().map(Pubkey::to_string).collect(),
-            }),
-            min_context_slot: None,
-            inner_instructions: true,
-        };
+        let config = self.simulation_config(request);
         let result = self
             .client
             .simulate_raw_transaction(&request.wire, config)

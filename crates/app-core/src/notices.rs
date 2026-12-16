@@ -2,8 +2,8 @@
 //! center are two views of the same list.
 
 use serde::{Deserialize, Serialize};
-use solana_signature::Signature;
 use wallet_core::Cluster;
+use wallet_core::TxId;
 use wallet_vault::store::{check_saveable, load_json, LoadProblem, VaultStore};
 use wallet_vault::VaultError;
 
@@ -33,7 +33,7 @@ pub struct Notice {
 pub enum NoticeKind {
     Transaction {
         flow: FlowId,
-        signature: Signature,
+        signature: TxId,
         cluster: Cluster,
         label: String,
         status: TxStatus,
@@ -240,7 +240,7 @@ impl Notices {
     /// notice when the change was applied.
     pub fn set_tx_status(
         &mut self,
-        signature: &Signature,
+        signature: &TxId,
         status: TxStatus,
         now: i64,
     ) -> Option<Notice> {

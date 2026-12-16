@@ -6,8 +6,7 @@ use app_core::bridge::SendPlan;
 use app_core::FlowId;
 use bridge_protocol::reply::SendError;
 use dioxus::prelude::*;
-use solana_signature::Signature;
-use wallet_core::parse_wire;
+use wallet_core::{parse_wire, TxFormat, TxId};
 use wallet_flows::send::{
     send_each, wait_for_commitment, SendFailure, COMMITMENT_POLL, COMMITMENT_TIMEOUT,
 };
@@ -45,10 +44,30 @@ async fn moved_in(rpc: &dyn wallet_core::SolanaRpc, wires: &[(Vec<u8>, FlowId)])
     None
 }
 
+/// Why `wires` cannot be sent for a site: one of them is a v2 transaction
+/// (SIMD-0759), as a transaction whose fee payer is an ML-DSA-44 key's own
+/// wallet is. A site is answered with the signature a transaction is named
+/// by, 64 bytes, and a v2 transaction is named by no signature. Nothing is
+/// made up to stand for one: it is refused before anything goes out.
+fn not_named_by_a_signature(wires: &[(Vec<u8>, FlowId)]) -> Option<String> {
+    wires
+        .iter()
+        .any(|(wire, _)| parse_wire(wire).is_ok_and(|view| view.format == TxFormat::V2))
+        .then(|| {
+            "This is a v2 transaction (SIMD-0759), which is named by no signature, and a site is answered with the signature of what was sent. Choose a fee payer that is not an ML-DSA-44 key to send it for this site."
+                .to_owned()
+        })
+}
+
 /// What the site hears about one transaction.
-fn site_result(result: Result<Signature, SendFailure>) -> Result<[u8; 64], SendError> {
+fn site_result(result: Result<TxId, SendFailure>) -> Result<[u8; 64], SendError> {
     match result {
-        Ok(signature) => Ok(signature.into()),
+        Ok(TxId::Signature(signature)) => Ok(signature.into()),
+        // Not reached: a v2 transaction is refused before it is sent
+        // ([`not_named_by_a_signature`]). The site is told what is known.
+        Ok(id @ TxId::MessageHash(_)) => Err(SendError::Unknown(format!(
+            "Sent as v2 transaction {id}, which is named by no signature."
+        ))),
         Err(why @ SendFailure::Failed(_)) => Err(SendError::Failed(sentence(why))),
         Err(why @ SendFailure::Unknown { .. }) => Err(SendError::Unknown(sentence(why))),
     }
@@ -64,6 +83,9 @@ pub fn send_for_site(
     items: Vec<(Vec<u8>, FlowId)>,
 ) -> Result<(), String> {
     if let Some(why) = missing_signature(&items) {
+        return Err(why);
+    }
+    if let Some(why) = not_named_by_a_signature(&items) {
         return Err(why);
     }
     let cluster = session.cluster();
@@ -146,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_send_that_may_still_land_reaches_the_site_as_that() {
-        let signature = Signature::from([1; 64]);
+        let signature = wallet_core::TxId::Signature(solana_signature::Signature::from([1; 64]));
         assert_eq!(site_result(Ok(signature)), Ok([1; 64]));
         assert_eq!(
             site_result(Err(SendFailure::Failed("the node said no".into()))),

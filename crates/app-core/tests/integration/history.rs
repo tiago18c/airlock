@@ -4,13 +4,13 @@ use app_core::testing::{kit, kit_on};
 use app_core::{NoticeKind, Outcome, TxStatus};
 use solana_pubkey::Pubkey;
 use solana_signature::Signature;
-use wallet_core::{AddressSignature, Cluster};
+use wallet_core::{AddressSignature, Cluster, TxId};
 
-fn sig(byte: u8) -> Signature {
-    Signature::from([byte; 64])
+fn sig(byte: u8) -> TxId {
+    TxId::Signature(Signature::from([byte; 64]))
 }
 
-fn sent(kit: &app_core::testing::Kit, signature: Signature) {
+fn sent(kit: &app_core::testing::Kit, signature: TxId) {
     kit.core.notices_push(NoticeKind::Transaction {
         flow: 1,
         signature,
@@ -74,4 +74,70 @@ async fn history_is_kept_across_a_restart() {
     let again = kit_on(kit.storage.clone());
     let history = again.core.slices().history.get();
     assert_eq!(history.get(&sig(3)).unwrap().slot, Some(5));
+}
+
+/// `fixtures/before-v2/history.json` is a history written before the app
+/// knew of v2 transactions: every transaction named by its signature, in
+/// base58. It reads as it did, and is written back byte for byte.
+#[tokio::test]
+async fn a_history_written_before_v2_reads_and_is_written_back_the_same() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/before-v2/history.json");
+    let written = std::fs::read(&fixture).unwrap();
+    let storage = app_core::testing::MemoryStorage::default();
+    storage.put("history.json", &written);
+
+    let kit = kit_on(storage.clone());
+    let history = kit.core.slices().history.get();
+    assert_eq!(history.entries().len(), 3);
+    assert_eq!(history.get(&sig(1)).unwrap().outcome, Outcome::Succeeded);
+    assert_eq!(history.get(&sig(1)).unwrap().slot, Some(77));
+    assert_eq!(history.get(&sig(2)).unwrap().outcome, Outcome::Pending);
+    assert!(matches!(
+        history.get(&sig(3)).unwrap().outcome,
+        Outcome::Failed { .. }
+    ));
+    assert!(history
+        .entries()
+        .iter()
+        .all(|entry| entry.signature.signature().is_some()));
+
+    // Saved again, with nothing changed in it.
+    kit.core.public().history_deferred("touched", |_| true);
+    kit.core.flush();
+    assert_eq!(storage.read("history.json").unwrap(), written);
+}
+
+/// A v2 transaction is kept by the hash of its message, in hexadecimal,
+/// beside the ones kept by a signature, and reads back as the same id.
+#[tokio::test]
+async fn a_v2_transaction_is_kept_in_the_history_by_its_message_hash() {
+    let kit = kit();
+    let v2 = TxId::of_v2_message(&[0x82, 1, 2, 3]);
+    sent(&kit, sig(1));
+    sent(&kit, v2);
+    assert!(kit
+        .core
+        .notices_set_tx_status(v2, TxStatus::Confirmed { slot: 9 }));
+    kit.core.flush();
+
+    let saved: serde_json::Value =
+        serde_json::from_slice(&kit.storage.read("history.json").unwrap()).unwrap();
+    let kept: Vec<&str> = saved["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["signature"].as_str().unwrap())
+        .collect();
+    assert!(kept.contains(&v2.to_string().as_str()), "{kept:?}");
+    assert!(kept.contains(&sig(1).to_string().as_str()), "{kept:?}");
+    assert_eq!(v2.to_string().len(), 64);
+
+    let again = kit_on(kit.storage.clone());
+    let history = again.core.slices().history.get();
+    let entry = history.get(&v2).unwrap();
+    assert_eq!(entry.signature, v2);
+    assert_eq!(entry.outcome, Outcome::Succeeded);
+    assert_eq!(entry.slot, Some(9));
+    assert_eq!(history.get(&sig(1)).unwrap().outcome, Outcome::Pending);
 }

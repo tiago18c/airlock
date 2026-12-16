@@ -15,6 +15,8 @@ workspace = true
 agave-feature-set = { version = "4.3", features = ["agave-unstable-api"] }
 async-trait.workspace = true
 base64.workspace = true
+# The opt-in test against a node that takes v2 transactions (tests/v2_live.rs).
+bs58.workspace = true
 idl-pack = { workspace = true, features = ["build"] }
 litesvm = "0.18"
 pollster.workspace = true
@@ -22,13 +24,18 @@ serde_json.workspace = true
 solana-account.workspace = true
 solana-hash = { workspace = true, features = ["default"] }
 solana-instruction = { workspace = true, features = ["default"] }
+solana-keypair = "3.1"
 solana-message.workspace = true
 solana-pubkey = { workspace = true, features = ["default"] }
 solana-signature = { workspace = true, features = ["default"] }
+solana-signer = "3.0"
 solana-system-interface.workspace = true
 solana-vote-interface = { version = "7.0", features = ["bincode"] }
 solana-transaction = { workspace = true, features = ["default"] }
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+typed-transaction.workspace = true
 wallet-core.workspace = true
 wallet-flows.workspace = true
+wallet-rpc = { path = "../wallet-rpc" }
 wallet-vault = { workspace = true, features = ["test-hook"] }
 wincode.workspace = true

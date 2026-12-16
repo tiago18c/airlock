@@ -73,7 +73,7 @@ pub struct HistoryForm {
     /// Only this wallet's transactions. `None` shows every wallet's.
     pub wallet: Signal<Option<Pubkey>>,
     /// The transaction open in detail.
-    pub selected: Signal<Option<solana_signature::Signature>>,
+    pub selected: Signal<Option<wallet_core::TxId>>,
     pub view: Signal<SignView>,
 }
 

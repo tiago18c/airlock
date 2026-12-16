@@ -7,10 +7,8 @@ use futures::future::{select, Either};
 use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use std::collections::HashMap;
 use std::pin::Pin;
-use std::str::FromStr;
 use std::task::{Context, Poll};
 use wallet_core::RpcError;
 use wasm_bindgen::closure::Closure;
@@ -245,7 +243,7 @@ fn notification(text: &str, watched: &HashMap<(Kind, u64), Pubkey>) -> Option<Ac
     let value = result.get("value")?;
     match kind {
         Kind::Logs => {
-            let signature = Signature::from_str(value.get("signature")?.as_str()?).ok()?;
+            let signature = value.get("signature")?.as_str()?.to_owned();
             let failed = value.get("err").is_some_and(|err| !err.is_null());
             Some(Activity::Transaction {
                 address,

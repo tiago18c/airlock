@@ -48,7 +48,7 @@ pub use roster::{
     acting_wallet, name_offline_wallet, name_signers, refresh_targets, shareable_accounts,
     signer_of, RosterError, ShareableAccount, WalletSummary,
 };
-pub use route::{signing_route, RouteError, RouteStep, SigningRoute};
+pub use route::{refuse_payer_not_taken, signing_route, RouteError, RouteStep, SigningRoute};
 pub use seed_names::{default_label, follow_in_book, number_label, Relabelled};
 pub use seed_ops::{SeedWallets, SEED_SCHEMES};
 pub use seed_paths::of_no_number;

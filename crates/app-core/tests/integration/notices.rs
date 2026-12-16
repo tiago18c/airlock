@@ -6,15 +6,15 @@ use app_core::{
     VaultState, MAX_NOTICES, RETENTION_SECS, SAVE_INTERVAL,
 };
 use solana_signature::Signature;
-use wallet_core::Cluster;
+use wallet_core::{Cluster, TxId};
 
-fn sig(n: usize) -> Signature {
+fn sig(n: usize) -> TxId {
     let mut bytes = [0u8; 64];
     bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
-    Signature::from(bytes)
+    TxId::Signature(Signature::from(bytes))
 }
 
-fn tx_kind(signature: Signature, status: TxStatus) -> NoticeKind {
+fn tx_kind(signature: TxId, status: TxStatus) -> NoticeKind {
     NoticeKind::Transaction {
         flow: 1,
         signature,
@@ -431,5 +431,95 @@ async fn bridge_outcome_updates_the_waiting_notice() {
     assert!(matches!(
         &notices.items()[0].kind,
         NoticeKind::BridgeRequest { id, outcome: BridgeRequestOutcome::Answered, .. } if id == "req-2"
+    ));
+}
+
+/// `fixtures/before-v2/notices.json` is a notices file written before the
+/// app knew of v2 transactions: a transaction's signature as its 64 bytes.
+/// It reads as it did, and is written back byte for byte.
+#[tokio::test]
+async fn notices_written_before_v2_read_and_are_written_back_the_same() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/before-v2/notices.json");
+    let written = std::fs::read(&fixture).unwrap();
+    let storage = MemoryStorage::default();
+    storage.put("notices.json", &written);
+
+    let kit = kit_on(storage.clone());
+    let notices = kit.core.slices().notices.get();
+    let signatures: Vec<(TxId, TxStatus)> = notices
+        .items()
+        .iter()
+        .map(|notice| match &notice.kind {
+            NoticeKind::Transaction {
+                signature, status, ..
+            } => (*signature, status.clone()),
+            other => panic!("expected Transaction, got {other:?}"),
+        })
+        .collect();
+    let by_bytes = |byte: u8| TxId::Signature(Signature::from([byte; 64]));
+    assert_eq!(
+        signatures,
+        [
+            (by_bytes(2), TxStatus::Sent),
+            (by_bytes(1), TxStatus::Confirmed { slot: 77 }),
+        ]
+    );
+
+    // Saved again, with nothing changed in it.
+    kit.core.notices_mark_all_read();
+    kit.core.notices_dismiss_toast(0);
+    settle().await;
+    kit.clock.advance(SAVE_INTERVAL);
+    settle().await;
+    kit.core.flush();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&storage.read("notices.json").unwrap()).unwrap();
+    let before: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    for (saved, before) in saved["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(before["items"].as_array().unwrap())
+    {
+        assert_eq!(saved["kind"], before["kind"]);
+        assert!(saved["kind"]["Transaction"]["signature"].is_array());
+    }
+}
+
+/// A v2 transaction's notice keeps the hash of its message, in hexadecimal,
+/// and follows its status as any other does.
+#[tokio::test]
+async fn a_v2_transaction_notice_survives_a_restart() {
+    let storage = MemoryStorage::default();
+    let v2 = TxId::of_v2_message(&[0x82, 1, 2, 3]);
+    let expected = {
+        let kit = kit_on(storage.clone());
+        kit.core.notices_push(tx_kind(sig(4), TxStatus::Sent));
+        kit.core.notices_push(tx_kind(v2, TxStatus::Sent));
+        assert!(kit
+            .core
+            .notices_set_tx_status(v2, TxStatus::Confirmed { slot: 7 }));
+        settle().await;
+        kit.clock.advance(SAVE_INTERVAL);
+        settle().await;
+        kit.core.flush();
+        (*kit.core.slices().notices.get()).clone()
+    };
+    let saved: serde_json::Value =
+        serde_json::from_slice(&storage.read("notices.json").unwrap()).unwrap();
+    assert_eq!(
+        saved["items"][0]["kind"]["Transaction"]["signature"],
+        serde_json::json!(v2.to_string())
+    );
+    assert!(saved["items"][1]["kind"]["Transaction"]["signature"].is_array());
+
+    let kit = kit_on(storage);
+    let loaded = kit.core.slices().notices.get();
+    assert_eq!(*loaded, expected);
+    assert!(matches!(
+        &loaded.items()[0].kind,
+        NoticeKind::Transaction { signature, status: TxStatus::Confirmed { slot: 7 }, .. }
+            if *signature == v2
     ));
 }

@@ -1048,6 +1048,19 @@ impl WasmClient {
             .await
     }
 
+    /// Any request, by its method and parameters, answered with the node's
+    /// `result` as it wrote it. Used for transaction v2 (`0x82`), whose name
+    /// is not a signature and whose answers the typed requests cannot read.
+    pub async fn request(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> ClientResult<serde_json::Value> {
+        let mut request = ClientRequest::new(method);
+        request.params(params);
+        Ok(self.send(request).await?.result)
+    }
+
     /// Simulate already-encoded wire bytes. Used for transaction v1, which
     /// the typed request would re-serialize in the legacy layout.
     pub async fn simulate_raw_transaction(
