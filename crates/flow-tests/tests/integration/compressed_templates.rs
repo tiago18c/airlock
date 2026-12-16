@@ -207,15 +207,10 @@ fn a_tree_costs_its_rent_and_each_mint_bubblegums_fee() {
     // The tree and config's rent, and the fees of two signatures.
     assert_eq!(paid, rent(&tree) + rent(&config) + 10_000);
     assert_eq!(desk.balance(&tree), rent(&tree));
-    // About 0.16 SOL for the shape filled in.
-    assert_eq!(
-        (rent(&tree) + 5_000_000) / 10_000_000,
-        16,
-        "{}",
-        rent(&tree)
-    );
+    // About 0.08 SOL for the shape filled in.
+    assert_eq!((rent(&tree) + 5_000_000) / 10_000_000, 8, "{}", rent(&tree));
     let text = text_of("create-nft-tree");
-    assert!(text.contains("about 0.16 SOL") && text.contains("no fee"));
+    assert!(text.contains("about 0.08 SOL") && text.contains("no fee"));
 
     let config_before = desk.balance(&config);
     let before = desk.balance(&me);

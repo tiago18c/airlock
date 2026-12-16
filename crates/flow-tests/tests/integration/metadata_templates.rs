@@ -380,10 +380,10 @@ fn token_metadata_keeps_a_fee_the_templates_name() {
     .unwrap_or_else(|logs| panic!("{logs}"));
     let metadata = metadata_of(&mint.pubkey());
     assert_eq!(over_rent(&metadata), 10_000_000, "0.01 SOL");
-    // About 0.004 SOL of rent.
+    // About 0.002 SOL of rent.
     assert_eq!(
         (rent(&metadata) + 500_000) / 1_000_000,
-        4,
+        2,
         "{}",
         rent(&metadata)
     );
@@ -429,16 +429,16 @@ fn token_metadata_keeps_a_fee_the_templates_name() {
     .unwrap_or_else(|logs| panic!("{logs}"));
     let metadata = metadata_of(&nft.pubkey());
     assert_eq!(over_rent(&metadata), 10_000_000);
-    // The rest is the rent of its four accounts, about 0.01 SOL, and the
+    // The rest is the rent of its four accounts, about 0.004 SOL, and the
     // fees of two signatures.
     let rents = before - desk.balance(&me) - 10_000_000 - 10_000;
-    assert_eq!((rents + 5_000_000) / 10_000_000, 1, "{rents}");
+    assert_eq!((rents + 500_000) / 1_000_000, 4, "{rents}");
 
     for id in ["create-token", "add-token-metadata", "create-nft"] {
         let text = text_of(id);
         assert!(text.contains("0.01 SOL"), "{id} names the fee");
     }
-    assert!(text_of("create-token").contains("about 0.004 SOL of rent"));
-    assert!(text_of("add-token-metadata").contains("about 0.004 SOL of rent"));
-    assert!(text_of("create-nft").contains("about 0.01 SOL of rent"));
+    assert!(text_of("create-token").contains("about 0.002 SOL of rent"));
+    assert!(text_of("add-token-metadata").contains("about 0.002 SOL of rent"));
+    assert!(text_of("create-nft").contains("about 0.004 SOL of rent"));
 }

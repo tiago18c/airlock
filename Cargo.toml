@@ -85,7 +85,7 @@ solana-instruction = { version = "4", default-features = false }
 solana-message = { version = "4.2.3", default-features = false, features = ["std", "wincode"] }
 solana-nonce = { version = "3.3", default-features = false, features = ["serde", "wincode"] }
 solana-pubkey = { version = "4.2", default-features = false, features = ["std"] }
-solana-signature = { version = "3.4", default-features = false, features = ["std"] }
+solana-signature = { version = "3.6", default-features = false, features = ["std"] }
 # `bincode` for the instruction builders. Accounts are read with wincode.
 solana-stake-interface = { version = "5.0", default-features = false, features = ["bincode", "wincode"] }
 solana-system-interface = { version = "3.3", default-features = false, features = ["bincode"] }
