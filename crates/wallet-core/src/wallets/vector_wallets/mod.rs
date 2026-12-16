@@ -42,31 +42,3 @@ pub use rotate::{
     sign_rotation_from_read, Adopted, AnotherAttempt, RotationFromRead,
 };
 pub use rotation::{next_key_target, KeySearch, RotationError};
-
-use crate::book::workspace::Workspace;
-
-/// Whether the screens offer Vector wallets: to add one, to show one to a
-/// site, and to rebuild a transaction for one.
-pub fn offered(workspace: &Workspace) -> bool {
-    workspace.vector_wallets
-}
-
-#[cfg(test)]
-mod tests {
-    use super::offered;
-
-    #[test]
-    fn vector_wallets_are_offered_only_once_turned_on() {
-        let mut workspace = crate::book::workspace::Workspace::default();
-        assert!(!offered(&workspace));
-        workspace.vector_wallets = true;
-        assert!(offered(&workspace));
-        // A workspace file from before the setting reads as off.
-        let json = serde_json::to_value(crate::book::workspace::Workspace::default()).unwrap();
-        let mut older = json.as_object().unwrap().clone();
-        older.remove("vectorWallets");
-        let read: crate::book::workspace::Workspace =
-            serde_json::from_value(serde_json::Value::Object(older)).unwrap();
-        assert!(!offered(&read));
-    }
-}

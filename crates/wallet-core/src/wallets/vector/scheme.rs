@@ -257,9 +257,11 @@ impl SchemeId {
             Self::Falcon512 => 182_000,
             Self::MlDsa44 => 262_000,
             Self::Xmss => 38_000,
-            // 425K to 435K for one signer and a transfer; three signers and
-            // a transfer took 1,299,330 together.
-            Self::Mayo2 => 433_000,
+            // 425K to 435K for one signer and a transfer, varying with the
+            // key and the signature; three signers and a transfer took from
+            // 1,289,572 to 1,304,119 together. The top of that range, so
+            // that what lands stays under what is counted.
+            Self::Mayo2 => 436_000,
         }
     }
 

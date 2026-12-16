@@ -477,7 +477,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                     if is_squads {
                         ChangeSection { id, on_done: move |_| on_close.call(()) }
                     }
-                    if is_vector && !offline_app && session.vector_offered() {
+                    if is_vector && !offline_app {
                         VectorCloseSection { wallet: wallet.clone(), closed: vector_closed, on_done: move |_| on_close.call(()) }
                     }
                     if let Some(err) = error() {

@@ -367,8 +367,8 @@ impl NumberView {
     /// closed here, which is listed but not added again: first the keys not
     /// added (each post-quantum scheme, and "Ed25519" where the Ed25519
     /// key's wallet is not here), then the wallets not added whose key is
-    /// here, the Vector ones only while Vector wallets are offered.
-    pub(in crate::ui) fn to_add(&self, vector: bool) -> Vec<(Addable, bool)> {
+    /// here.
+    pub(in crate::ui) fn to_add(&self) -> Vec<(Addable, bool)> {
         let mut out = Vec::new();
         if !self.has(SeedKind::Key) {
             out.push((Addable::Wallet(SeedKind::Key), false));
@@ -378,7 +378,7 @@ impl NumberView {
                 out.push((Addable::Key(scheme), false));
             }
         }
-        for kind in kinds_offered(vector) {
+        for kind in kinds_offered() {
             let key_here = match kind {
                 SeedKind::Key => continue,
                 SeedKind::Signer => true,
@@ -754,18 +754,16 @@ fn kind_rank(kind: SeedKind) -> u8 {
 }
 
 /// The kinds a number of an account can have on this device, in their
-/// order: the Key, its Signer, and while Vector wallets are offered, a
-/// Vector wallet of each scheme an account makes and this build signs with.
-pub(in crate::ui) fn kinds_offered(vector: bool) -> Vec<SeedKind> {
+/// order: the Key, its Signer, and a Vector wallet of each scheme an account
+/// makes and this build signs with.
+pub(in crate::ui) fn kinds_offered() -> Vec<SeedKind> {
     let mut out = vec![SeedKind::Key, SeedKind::Signer];
-    if vector {
-        let schemes = std::iter::once(SchemeId::Ed25519).chain(SEED_SCHEMES);
-        out.extend(
-            schemes
-                .filter(|scheme| scheme_offered(*scheme) && signs_here(*scheme))
-                .map(|scheme| SeedKind::Vector { scheme }),
-        );
-    }
+    let schemes = std::iter::once(SchemeId::Ed25519).chain(SEED_SCHEMES);
+    out.extend(
+        schemes
+            .filter(|scheme| scheme_offered(*scheme) && signs_here(*scheme))
+            .map(|scheme| SeedKind::Vector { scheme }),
+    );
     out
 }
 
@@ -1021,8 +1019,7 @@ pub(in crate::ui) struct SeedWork {
     pub adding: Signal<HashMap<(SeedId, u32), Adding>>,
     /// Why an Add or another change at an account or a number was refused.
     pub errors: Signal<HashMap<(SeedId, u32), String>>,
-    /// A post-quantum key just added while Vector wallets are offered,
-    /// whose Vector wallet is asked about.
+    /// A post-quantum key just added, whose Vector wallet is asked about.
     pub asked: Signal<Option<KeyAsk>>,
     /// A signer or Vector wallet just added, whose setup on chain is asked
     /// about (D30). A newer one takes the place of one still open.

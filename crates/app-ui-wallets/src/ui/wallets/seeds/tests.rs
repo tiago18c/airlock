@@ -248,9 +248,8 @@ fn each_standalone_wallet_has_the_chip_of_what_holds_it() {
 }
 
 #[test]
-fn vector_kinds_are_offered_only_while_vector_wallets_are() {
-    assert_eq!(kinds_offered(false), [SeedKind::Key, SeedKind::Signer]);
-    let on = kinds_offered(true);
+fn vector_kinds_are_offered_after_the_key_and_its_signer() {
+    let on = kinds_offered();
     assert_eq!(
         &on[..3],
         [
@@ -583,37 +582,38 @@ fn a_folded_card_shows_the_header_of_the_row_that_holds_its_default() {
 fn the_plus_offers_keys_first_then_the_wallets_of_keys_here() {
     let (account, _) = treasury_with_signer(None);
     let own = account.own().unwrap();
-    // Key and Signer are added, and no post-quantum key: the keys only.
+    // Key and Signer are added, and no post-quantum key: the keys, then
+    // Vector · Ed25519, the one wallet whose key is here. A post-quantum
+    // scheme's waits for its key.
     let keys: Vec<(Addable, bool)> = SEED_SCHEMES
         .into_iter()
         .map(|scheme| (Addable::Key(scheme), false))
         .collect();
-    assert_eq!(own.to_add(false), keys);
-    assert!(offers_add(&own.to_add(false), true, false));
-
-    // With Vector wallets on, Vector · Ed25519 is the one wallet whose key
-    // is here; a post-quantum scheme's waits for its key.
-    let mut on = keys.clone();
-    on.push((
+    let ed25519 = (
         Addable::Wallet(SeedKind::Vector {
             scheme: SchemeId::Ed25519,
         }),
         false,
-    ));
-    assert_eq!(own.to_add(true), on);
+    );
+    let mut expected = keys.clone();
+    expected.push(ed25519);
+    assert_eq!(own.to_add(), expected);
+    assert!(offers_add(&own.to_add(), true, false));
 
-    // Number 1 has its Key only: the keys, then the Signer.
+    // Number 1 has its Key only: the keys, then the Signer and Vector ·
+    // Ed25519.
     let one = &account.numbers[1];
     let mut expected = keys.clone();
     expected.push((Addable::Wallet(SeedKind::Signer), false));
-    assert_eq!(one.to_add(false), expected);
+    expected.push(ed25519);
+    assert_eq!(one.to_add(), expected);
     // Locked, or the phrase on another device: no +.
-    assert!(!offers_add(&one.to_add(false), true, true));
-    assert!(!offers_add(&one.to_add(false), false, false));
+    assert!(!offers_add(&one.to_add(), true, true));
+    assert!(!offers_add(&one.to_add(), false, false));
 }
 
 #[test]
-fn an_added_key_leaves_the_plus_and_offers_its_vector_wallet_while_vector_is_on() {
+fn an_added_key_leaves_the_plus_and_offers_its_vector_wallet() {
     let mut zero = sub(0);
     zero.keep_key(SchemeId::Falcon512, vec![7; 897]);
     let number = NumberView {
@@ -628,9 +628,9 @@ fn an_added_key_leaves_the_plus_and_offers_its_vector_wallet_while_vector_is_on(
     };
     // No Ed25519 key's wallet here: "Ed25519" is offered first, among the
     // keys.
-    let off = number.to_add(false);
+    let on = number.to_add();
     assert_eq!(
-        off,
+        on[..5],
         [
             (Addable::Wallet(SeedKind::Key), false),
             (Addable::Key(SchemeId::MlDsa44), false),
@@ -642,7 +642,6 @@ fn an_added_key_leaves_the_plus_and_offers_its_vector_wallet_while_vector_is_on(
     assert_eq!(Addable::Wallet(SeedKind::Key).label(), "Ed25519");
     assert_eq!(Addable::Key(SchemeId::Xmss).label(), "XMSS");
     assert_eq!(Addable::Key(SchemeId::Mayo2).label(), "MAYO-2");
-    let on = number.to_add(true);
     assert!(on.contains(&(Addable::Wallet(falcon), false)));
     assert!(!on.contains(&(
         Addable::Wallet(SeedKind::Vector {
@@ -675,8 +674,8 @@ fn a_closed_vector_wallet_is_listed_but_its_key_can_still_be_added() {
         paths: Vec::new(),
         controlled: Vec::new(),
     };
-    let offered = number.to_add(true);
-    if kinds_offered(true).contains(&xmss) {
+    let offered = number.to_add();
+    if kinds_offered().contains(&xmss) {
         assert!(offered.contains(&(Addable::Wallet(xmss), true)));
     }
 }

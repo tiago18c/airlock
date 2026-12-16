@@ -20,10 +20,6 @@ pub struct Workspace {
     /// it can be chosen again without typing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_cluster: Option<Cluster>,
-    /// Offer Vector wallets: to add, to show a site and to rebuild for. Off
-    /// until it is turned on in Settings. See `vector::offered`.
-    #[serde(default)]
-    pub vector_wallets: bool,
     /// Offer the hardware wallets whose v1 support is only in a pre-release
     /// build so far. Off until it is turned on in Settings. See
     /// `hardware::offered`.
@@ -64,7 +60,6 @@ impl Default for Workspace {
         Self {
             cluster: Cluster::default(),
             custom_cluster: None,
-            vector_wallets: false,
             prerelease_devices: false,
             auto_lock_secs: DEFAULT_AUTO_LOCK_SECS,
             close_to_tray: false,

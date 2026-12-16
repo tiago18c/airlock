@@ -20,12 +20,6 @@ impl Session {
         })
     }
 
-    /// Whether the screens offer Vector wallets. Settings turns them on.
-    pub fn vector_offered(&self) -> bool {
-        let _ = self.settings.read();
-        self.core().with_workspace(wallet_core::vector::offered)
-    }
-
     /// The hardware wallet vendors Add wallet offers. Settings turns on the
     /// ones whose v1 support is a pre-release build.
     pub fn hardware_offered(&self) -> Vec<wallet_core::HardwareVendor> {
@@ -92,7 +86,6 @@ impl Session {
         tx: &wallet_core::DecodedTx,
         one_time: &[Pubkey],
     ) -> Result<Option<wallet_core::adapt::AdaptPlan>, wallet_core::adapt::AdaptError> {
-        let offered = self.vector_offered();
         let mut made_here = self.made_here_pubkeys();
         made_here.extend_from_slice(one_time);
         self.core().with_wallets(|data| {
@@ -105,9 +98,7 @@ impl Session {
                 &data.wallets,
                 data.chosen_wallet(),
                 &made_here,
-            )?
-            .map(|plan| plan.unless_vector_off(offered))
-            .transpose()
+            )
         })
     }
 

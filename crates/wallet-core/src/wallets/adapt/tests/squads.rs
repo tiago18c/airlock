@@ -516,30 +516,24 @@ fn a_co_voter_that_cannot_sign_is_left_out() {
             let tx = site_tx(squad.vault(0));
             let members = [(member.pubkey(), PERMISSION_ALL), (address, PERMISSION_ALL)];
             let chain = [squad_account(&squad, 2, 0, 0, &members)];
-            for offered in [true, false] {
-                let plan = plan_adaptation(&tx, &d.wallets, None)
-                    .unwrap()
-                    .unwrap()
-                    .unless_vector_off(offered)
-                    .unwrap_or_else(|err| panic!("{program:?} {address}: {err}"));
-                let adapted = plan
-                    .build(&tx, &chain, blockhash(4))
-                    .unwrap_or_else(|err| panic!("{program:?} {address}: {err}"));
-                assert_eq!(
-                    adapted.steps,
-                    vec![AdaptedStep::Squads {
-                        wallet: "Treasury".into(),
-                        vault: squad.vault(0),
-                        member: member.pubkey(),
-                        index: 1,
-                        threshold: 2,
-                        voters: vec![member.pubkey()],
-                        executor: None,
-                        held_back: Some(HeldBack::Votes { missing: 1 }),
-                    }],
-                    "{program:?} {address}"
-                );
-            }
+            let plan = plan_adaptation(&tx, &d.wallets, None).unwrap().unwrap();
+            let adapted = plan
+                .build(&tx, &chain, blockhash(4))
+                .unwrap_or_else(|err| panic!("{program:?} {address}: {err}"));
+            assert_eq!(
+                adapted.steps,
+                vec![AdaptedStep::Squads {
+                    wallet: "Treasury".into(),
+                    vault: squad.vault(0),
+                    member: member.pubkey(),
+                    index: 1,
+                    threshold: 2,
+                    voters: vec![member.pubkey()],
+                    executor: None,
+                    held_back: Some(HeldBack::Votes { missing: 1 }),
+                }],
+                "{program:?} {address}"
+            );
             d.wallets.pop();
         }
     }

@@ -39,7 +39,7 @@
 // and bridge pipe or socket, so an Airlock already running is left alone.
 // DRIVE_PORT picks the debugging port (9555).
 //
-// `vector-close` turns Vector wallets on in Settings and adds one. On devnet
+// `vector-close` adds a Vector wallet. On devnet
 // its account was never created, so its Settings are shot as they are. With
 // DRIVE_RPC set to a validator that runs the Vector program and its Ed25519
 // verifier and gives airdrops (solana-test-validator with `--bpf-program`
@@ -82,7 +82,7 @@
 // (`offered-*-none.png`). Each request is rejected, and both wallets are
 // offered again after.
 //
-// `init-ask` adds an account of the public test phrase with Vector wallets on,
+// `init-ask` adds an account of the public test phrase,
 // then its EPS from the +, a Falcon-512 key and its Vector wallet from the
 // key's line, an XMSS key and its Vector wallet from the dialog that asks
 // (the question about other copies answered Yes, or not sure), a MAYO-2 key and its Vector wallet the same way, whose dialog says its six
@@ -1425,7 +1425,7 @@ const walletsScreen = async () => {
 // first, so the scenario also runs on a build from before it.
 const ADD = {
   settings: "Settings", // the sidebar's button
-  vectorCard: "Vector wallets", // the Settings card that turns Vector on
+  vectorCard: "Vector wallets", // the Settings card that turned Vector on, in a build that has it
   on: "On",
   create: "Create new",
   existing: "Existing wallet",
@@ -1497,14 +1497,15 @@ const addWalletScreen = async () => {
       stop(1);
     }
   };
-  // Vector is off until Settings turns it on, as a person would.
+  // A build from before Vector was always offered turns it on in Settings.
   await step("vector on", `
     const nav = (n) => [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === n);
     nav(t.settings).click();
-    const card = await until(() => [...document.querySelectorAll('h3')].find((h) => h.innerText.trim() === t.vectorCard)?.closest('.card'));
-    if (!card) return 'no ' + t.vectorCard;
-    button(t.on, card).click();
-    await w(500);
+    const card = await until(() => [...document.querySelectorAll('h3')].find((h) => h.innerText.trim() === t.vectorCard)?.closest('.card'), 3000);
+    if (card) {
+      button(t.on, card).click();
+      await w(500);
+    }
     nav(t.nav).click();
     return await until(() => button(t.add)) ? 'ok' : 'no ' + t.add;
   `);
@@ -1602,7 +1603,7 @@ const VECTOR = {
   createRow: "Set up vector", // the IDL's words for an Initialize, on Review and Sign
   verifyRow: "Verify", // and for a verifier's Verify
   settingsNav: "Settings",
-  vectorCard: "Vector wallets", // the card's h3, whose On turns them on
+  vectorCard: "Vector wallets", // the Settings card's h3, whose On turned them on, in a build that has it
   on: "On",
   customRpc: "custom", // the cluster select's value
   rpcUrl: "RPC URL", // field
@@ -1676,16 +1677,18 @@ const shotSettings = async (name, phone = false) => {
 const vectorCloseScreen = async () => {
   const t = `const t = ${JSON.stringify({ ...VECTOR, settingsOf: undefined })}; const settingsOf = ${VECTOR.settingsOf.toString()};`;
   const nav = (name) => `[...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === ${JSON.stringify(name)})`;
-  // Turn Vector wallets on, as a person does, and use DRIVE_RPC when set.
+  // Use DRIVE_RPC when set. A build from before Vector was always offered
+  // turns it on in Settings.
   const turnedOn = await run(`
     ${t}
     const nav = ${nav(VECTOR.settingsNav)};
     if (!nav) return 'no ' + t.settingsNav + ': ' + buttons();
     nav.click();
-    const card = await until(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === t.vectorCard));
-    if (!card) return 'no ' + t.vectorCard + ' card';
-    button(t.on, card).click();
-    await w(500);
+    const card = await until(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === t.vectorCard), 3000);
+    if (card) {
+      button(t.on, card).click();
+      await w(500);
+    }
     if (${JSON.stringify(rpcUrl ?? "")}) {
       const select = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === t.customRpc));
       select.value = t.customRpc;
@@ -3426,14 +3429,15 @@ const INIT = {
 const initAskScreen = async () => {
   const t = `const t = ${JSON.stringify(INIT)};`;
   const account = `const account = () => [...document.querySelectorAll(t.account)].find((a) => a.querySelector(t.accountHead)?.innerText.includes(t.name));`;
-  // Vector wallets on, as a person turns them on.
+  // A build from before Vector was always offered turns it on in Settings.
   const on = await run(`
     ${t}
     [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === ${JSON.stringify(VECTOR.settingsNav)})?.click();
-    const card = await until(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === ${JSON.stringify(VECTOR.vectorCard)}));
-    if (!card) return 'no Vector wallets card';
-    button(${JSON.stringify(VECTOR.on)}, card)?.click();
-    await w(500);
+    const card = await until(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === ${JSON.stringify(VECTOR.vectorCard)}), 3000);
+    if (card) {
+      button(${JSON.stringify(VECTOR.on)}, card)?.click();
+      await w(500);
+    }
     [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === t.nav)?.click();
     if (!await until(() => button(t.add))) return 'no ' + t.add;
     return 'ok';
@@ -3641,14 +3645,16 @@ const xmssRestoredScreen = async () => {
       stop(1);
     }
   };
-  // Vector wallets on, and DRIVE_RPC as the cluster, as a person sets them.
+  // DRIVE_RPC as the cluster, as a person sets it. A build from before
+  // Vector was always offered turns it on in Settings.
   await must("settings", await run(`
     const t = ${JSON.stringify(VECTOR)};
     ${nav(VECTOR.settingsNav)}.click();
-    const card = await until(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === t.vectorCard));
-    if (!card) return 'no ' + t.vectorCard + ' card';
-    button(t.on, card).click();
-    await w(500);
+    const card = await until(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === t.vectorCard), 3000);
+    if (card) {
+      button(t.on, card).click();
+      await w(500);
+    }
     if (${JSON.stringify(rpcUrl ?? "")}) {
       const select = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === t.customRpc));
       select.value = t.customRpc;

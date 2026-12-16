@@ -603,7 +603,7 @@ D1, D3, D4, D6, D7, D9 and D12 were decided on 2026-11-03. The others are propos
 10. **D10. Hardware signing asks for no password** when no vault key signs, as inserting an offline signature does not. A Safe 7's pairing credential is the exception. Browser requests still ask before they are prepared, as they do today. Proposed.
 11. **D11. Keystone accounts come from the Solflare export.** Ask Keystone for an Airlock entry. Check whether a scanned `key-derivation-call` works for Solana, which would let Airlock choose the paths. Proposed.
 12. **D12. Minimum versions: the first that read v1.** Ledger's Solana app 1.18 (a developer build for now), Trezor's next release (`main` for now), and Keystone 3.0.6 (tested on 3.2.0). Each also signs off-chain v1 messages. An older one is refused, with the version to update to. **Decided.**
-13. **D13. Ledger and Trezor are offered behind a Settings switch** until their v1 builds are released, as Vector wallets are (`vector::offered`). Keystone is offered once its package passes its checklist. Proposed.
+13. **D13. Ledger and Trezor are offered behind a Settings switch** until their v1 builds are released, as Vector wallets were until 2026-12-16. Keystone is offered once its package passes its checklist. Proposed.
 
 ## Risks
 

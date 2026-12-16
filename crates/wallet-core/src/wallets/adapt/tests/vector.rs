@@ -215,20 +215,6 @@ fn a_vector_wallet_and_a_programmatic_signer_share_one_rebuild() {
     );
     let rebuilt = decode_v1_transaction(&adapted.wire).unwrap();
     assert_eq!(authority_slots(&rebuilt).len(), 2);
-
-    let plan = plan_adaptation(&site_tx(address), &d.wallets, None)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        plan.clone().unless_vector_off(false),
-        Err(AdaptError::VectorOff("Quantum".into()))
-    );
-    assert_eq!(plan.clone().unless_vector_off(true), Ok(plan));
-    // A plan for another kind of wallet is not the setting's business.
-    let other = plan_adaptation(&site_tx(d.address), &d.wallets, None)
-        .unwrap()
-        .unwrap();
-    assert!(other.unless_vector_off(false).is_ok());
 }
 
 #[test]

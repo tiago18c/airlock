@@ -257,8 +257,8 @@ fn after_add(
     }
 }
 
-/// Add the key of `scheme` at number `index`. Once it is added, and while
-/// Vector wallets are offered, ask whether to add its Vector wallet too.
+/// Add the key of `scheme` at number `index`. Once it is added, and where
+/// its Vector wallet can be added here, ask whether to add it too.
 pub(in crate::ui) fn add_key(
     session: Session,
     work: SeedWork,
@@ -278,7 +278,7 @@ pub(in crate::ui) fn add_key(
         match added {
             Ok(()) => {
                 let kind = SeedKind::Vector { scheme };
-                if kinds_offered(session.vector_offered()).contains(&kind) {
+                if kinds_offered().contains(&kind) {
                     if let Some(network) = network {
                         work.read(network, key);
                     }
@@ -312,7 +312,7 @@ pub(in crate::ui) fn AddMenu(
     let network = crate::state::use_network();
     let phone = crate::ui::use_phone_layout();
     let locked = !session.is_unlocked();
-    let to_add = number.to_add(session.vector_offered());
+    let to_add = number.to_add();
     let index = number.index;
     let open_number = number.sub.is_some();
     let key: NumberKey = (session.network_key(), seed, index);

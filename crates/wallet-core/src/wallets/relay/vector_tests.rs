@@ -266,7 +266,7 @@ fn two_mldsa44_signatures_do_not_fit_in_a_v1_transaction() {
 /// What decides whether Vector signers fit in one transaction is what they
 /// were measured to take, with no margin, plus each `Passthrough`, the
 /// `Advance`: not the compute limit the site states, which is a ceiling.
-/// Three MAYO-2 signers (1,299,330 measured with a transfer) fit; a
+/// Three MAYO-2 signers (up to 1,304,119 measured with a transfer) fit; a
 /// Falcon-512 more does not. The refusal names the schemes, and says for a
 /// site that its transaction cannot be signed as it is.
 #[test]
@@ -308,7 +308,7 @@ fn signers_whose_signatures_take_more_than_a_transaction_may_are_refused_by_name
         wrap(SchemeId::Mayo2),
         wrap(SchemeId::Mayo2),
     ];
-    // 3 × 433,000, one `Passthrough` and the `Advance`: 1,309,000. It asks
+    // 3 × 436,000, one `Passthrough` and the `Advance`: 1,318,000. It asks
     // for the cluster's maximum, which the margin passes.
     let wire = wrapped(&mayo2, None).expect("three MAYO-2 signers fit");
     let tx = decode_v1_transaction(&wire).unwrap();
@@ -322,19 +322,19 @@ fn signers_whose_signatures_take_more_than_a_transaction_may_are_refused_by_name
     ];
     assert_eq!(refused(wrapped(&mixed, None)), None);
 
-    // A Falcon-512 more: 1,491,000.
+    // A Falcon-512 more: 1,500,000.
     let more = [mayo2.to_vec(), vec![wrap(SchemeId::Falcon512)]].concat();
     let err = refused(wrapped(&more, None)).expect("refused");
     assert_eq!(
         err,
         WrapError::TooMuchCompute {
             schemes: "3 MAYO-2 and one Falcon-512".into(),
-            units: 1_491_000
+            units: 1_500_000
         }
     );
     let message = err.to_string();
     assert!(
-        message.contains("1,491,000") && message.contains("1,400,000"),
+        message.contains("1,500,000") && message.contains("1,400,000"),
         "{message}"
     );
     assert!(
@@ -353,7 +353,7 @@ fn signers_whose_signatures_take_more_than_a_transaction_may_are_refused_by_name
     // they take: the same three, with the 200,000 an instruction a v1
     // transaction states by default, still fit.
     assert_eq!(refused(wrapped(&mayo2, Some(600_000))), None);
-    // Four MAYO-2: 1,742,000.
+    // Four MAYO-2: 1,754,000.
     let four = [mayo2.to_vec(), vec![wrap(SchemeId::Mayo2)]].concat();
     assert!(refused(wrapped(&four, None)).is_some());
 }

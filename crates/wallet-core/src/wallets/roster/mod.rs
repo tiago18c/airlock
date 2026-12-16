@@ -12,7 +12,7 @@ use crate::wallets::record::{
 };
 use crate::wallets::seeds::{SeedKind, SeedSource};
 use crate::wallets::vault::VaultData;
-use crate::wallets::vector::{self, SchemeId};
+use crate::wallets::vector::SchemeId;
 use solana_pubkey::Pubkey;
 
 /// A wallet as the screens list it. Never carries a secret.
@@ -447,8 +447,7 @@ pub fn name_offline_wallet(book: &mut AddressBook, pubkey: Pubkey, label: impl I
 }
 
 /// Accounts this device can act as: the ones it holds a key for, and its
-/// programmatic signers and Squads vaults, with its Vector wallets while they
-/// are offered. With no vault data, which is a locked vault, the list comes
+/// programmatic signers, Squads vaults and Vector wallets. With no vault data, which is a locked vault, the list comes
 /// from the address-book entries tied to a wallet.
 pub fn shareable_accounts(
     vault: Option<&VaultData>,
@@ -463,9 +462,6 @@ pub fn shareable_accounts(
         let contract = wallet.kind.class() == WalletClass::SmartContract;
         let on_device = wallet.kind.hardware_vendor();
         if !wallet.kind.can_sign() && !contract && on_device.is_none() {
-            continue;
-        }
-        if wallet.kind.vector_settings().is_some() && !vector::offered(workspace) {
             continue;
         }
         if let Some(pubkey) = wallet.address() {

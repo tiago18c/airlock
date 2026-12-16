@@ -1,4 +1,3 @@
-use crate::state::forms::AddWalletMode;
 use crate::state::session::Session;
 use crate::ui::{SelectedChip, ThemeToggle};
 use app_ui_kit::state::slices::VaultState;
@@ -98,7 +97,6 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
         && (cluster.name() == custom_name().trim()
             || (custom_name().trim().is_empty() && cluster.name() == "custom"));
     let in_use = in_use_name(&cluster);
-    let vector = session.vector_offered();
     let settings = (session.settings)();
     let auto_lock_secs = settings.auto_lock.as_secs();
     let close_to_tray = settings.close_to_tray;
@@ -243,36 +241,6 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
                 }
                 p { class: "hint",
                     "Airlock signs v1 transactions, and a hardware wallet has to read them. Ledger's Solana app reads them from 1.18, which is only a developer build so far. Keystone reads them from firmware 3.0.6, and Airlock's support for it has not been checked on a device yet. On, Add wallet offers both, for testing. A device on an older version is refused. Hardware wallets already added stay listed and sign either way."
-                }
-            }
-
-            div { class: "card",
-                h3 { "Vector wallets" }
-                div { class: "segmented",
-                    button {
-                        class: if vector { "tab" } else { "tab on" },
-                        onclick: move |_| {
-                            session.edit_workspace(|ws| ws.vector_wallets = false);
-                            let form = session.forms.wallet;
-                            if (form.mode)() == AddWalletMode::Vector {
-                                let mut mode = form.mode;
-                                mode.set(if (form.creating)() {
-                                    AddWalletMode::Seed
-                                } else {
-                                    AddWalletMode::PrivateKey
-                                });
-                            }
-                        },
-                        "Off"
-                    }
-                    button {
-                        class: if vector { "tab on" } else { "tab" },
-                        onclick: move |_| session.edit_workspace(|ws| ws.vector_wallets = true),
-                        "On"
-                    }
-                }
-                p { class: "hint wordy",
-                    "A Vector wallet is an account of the Vector program, controlled by a key of one of several schemes: Ed25519 or a post-quantum key (Falcon-512, ML-DSA-44, XMSS or MAYO-2). The program is new. Off, the app does not offer Vector wallets to add, does not show them to sites, and does not build transactions for them. Vector wallets already added stay listed, and a transaction that uses one is still explained."
                 }
             }
 

@@ -19,7 +19,7 @@ A wallet record (`wallet_core::wallets::record::WalletKind`) says where the key 
 | Squads multisig | Nowhere. The vault is a program-derived address | A member, by creating, approving and executing a *proposal* | The wallet set as its fee payer |
 | Hardware (`Hardware`) | On a Ledger, Trezor or Keystone the user holds. See [plan-hardware-wallets.md](plan-hardware-wallets.md) | The device, over the transaction, once the user confirms on it (`RouteStep::DeviceKey`) | The wallet itself, or the wallet set as its fee payer |
 
-A Vector wallet and an Ed25519 programmatic signer share `WalletKind::Programmatic`; the protocol field says which. Settings turns Vector wallets on. Schemes, the program deployment and the decisions behind them are in [vector-fork.md](vector-fork.md).
+A Vector wallet and an Ed25519 programmatic signer share `WalletKind::Programmatic`; the protocol field says which. Schemes, the program deployment and the decisions behind them are in [vector-fork.md](vector-fork.md).
 
 A hot key, a programmatic signer and a Vector wallet may also be made from an account, one recovery phrase kept once in the vault (below). Such a wallet is still a record of one of these kinds, with the key it signs with, so nothing on the signing path looks at the account.
 
