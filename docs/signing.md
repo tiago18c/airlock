@@ -86,7 +86,7 @@ flowchart LR
 - The longest chain is Squads, then a programmatic signer or Vector wallet, then a key. A multisig cannot be a member of a multisig here.
 - The fee payer is the first `fee_payer` set along the chain, starting at the wallet asked. When none is set, the key at the end pays, if this vault holds it. A fee payer must be a key: a hot wallet, or an offline wallet, whose signature then comes from the device that holds it (`WalletKind::can_pay`). The online app offers hot wallets as fee payers; Airlock Offline offers offline wallets beside them, so a key kept in the online app can pay for a wallet of the airgap device, which signs first.
 - A Squads member must be in the multisig's member list, when that list was read from the chain.
-- A Vector authority that is Held lives in the Vector record (not a separate hot wallet). Falcon-512 and XMSS are desktop and airgap only.
+- A Vector authority that is Held lives in the Vector record (not a separate hot wallet). Falcon-512 and XMSS sign on every build but the web one: desktop, airgap and Android.
 
 ### Two kinds of signature
 
@@ -477,7 +477,7 @@ sequenceDiagram
 
 ### Vector wallet
 
-Turned on in Settings. The row's address is the system PDA of an account of the Vector program: the account keeps the key and the nonce, and the PDA, which the System program owns, holds the SOL and the tokens and pays rent like any wallet. The row also holds a scheme, and how the authority is kept: Held (material in the record), Wallet (another hot wallet of this device), or Outside (another device or a key not stored here). Creating the account on chain, or importing an existing one, is on the Wallets screen.
+Offered on devnet, with nothing to turn on. The row's address is the system PDA of an account of the Vector program: the account keeps the key and the nonce, and the PDA, which the System program owns, holds the SOL and the tokens and pays rent like any wallet. The row also holds a scheme, and how the authority is kept: Held (material in the record), Wallet (another hot wallet of this device), or Outside (another device or a key not stored here). Creating the account on chain, or importing an existing one, is on the Wallets screen.
 
 ```mermaid
 sequenceDiagram
@@ -839,7 +839,7 @@ Rebuilding refuses, with the reason shown, when:
 | The member is not in the multisig, or may not propose | Read from the chain at rebuild time. |
 | A multisig is set as another multisig's member | Not supported. |
 | Share of a Vector transaction without a context note | The other device needs every Vector signer's nonce, and each XMSS account's leaf floor. |
-| Falcon-512 or XMSS on a mobile build | Those schemes are desktop and airgap only. |
+| Falcon-512 or XMSS on the web build | Those schemes sign on desktop, airgap and Android only. |
 | Vector signers whose signatures take more than 1,400,000 compute units together (`TooMuchCompute`) | The chain would stop the transaction part way. The refusal names the schemes; sign with fewer of them at a time. |
 | Anything but a rotation, from a wallet restored from its recovery phrase | A lost copy may have used leaves of its key. Online, Rotate key in its Settings, which reads the account state itself; on a device with no node, scan the account state, then Rotate key. |
 | `Verify`s that name another message than the transaction and its signers' nonces make (`MessageMismatch`) | A nonce moved, or the transaction changed after it was built. Build it again. |

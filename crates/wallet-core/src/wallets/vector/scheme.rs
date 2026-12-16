@@ -114,7 +114,7 @@ fn ed25519_y_not_reduced(key: &[u8; 32]) -> bool {
 #[serde(rename_all = "camelCase")]
 pub enum SchemeId {
     Ed25519,
-    /// Desktop and airgap only (D3).
+    /// Not on the web build (D3).
     Falcon512,
     MlDsa44,
     /// Hash-based, 256 signatures per key, and each leaf signs once.

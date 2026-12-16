@@ -22,7 +22,7 @@ pub fn scheme_offered(scheme: SchemeId) -> bool {
 ///
 /// A key that signs once per leaf has to remember what it signed.
 /// A browser can clear its storage or sync an older copy back, so the web
-/// build keeps no such key. Falcon-512 is desktop and airgap only (D3): the
+/// build keeps no such key. Falcon-512 is not on the web build either (D3): the
 /// crate is unaudited and uses floating point. MAYO-2 signs where ML-DSA-44
 /// does: `mayo2` is integer-only and builds for every target, and is
 /// labelled experimental where it is offered. A scheme that is not
