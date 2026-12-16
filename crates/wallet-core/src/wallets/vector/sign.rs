@@ -200,7 +200,7 @@ impl VectorSigner {
         leaf: u32,
         digest: &[u8; 32],
     ) -> Result<[u8; XMSS_SALT_LEN], VectorError> {
-        use hmac::{Hmac, Mac};
+        use hmac::{Hmac, KeyInit, Mac};
         let failed = || VectorError::SigningFailed {
             scheme: self.scheme().label(),
         };

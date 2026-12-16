@@ -38,7 +38,7 @@ webview2-com = "0.38"
 # The COM casts and strings webview2-com's own API takes.
 windows-core = "0.61"
 # The title bar's close and system menu: WM_CLOSE, WM_SYSCOMMAND.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 interprocess = "2.4"

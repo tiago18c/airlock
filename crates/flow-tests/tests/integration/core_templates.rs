@@ -198,11 +198,10 @@ fn core_keeps_a_fee_on_an_nft_and_none_on_a_collection() {
         before - desk.balance(&me),
         desk.balance(&asset.pubkey()) + 10_000
     );
-    // About 0.0012 SOL of rent for a short name and link.
-    let held = rent(&asset.pubkey());
-    assert_eq!((held + 50_000) / 100_000, 12, "{held}");
+    // The text names the fee and no amount of rent: Solana changes what it
+    // charges.
     let said = text_of("create-core-nft");
-    assert!(said.contains("0.0015 SOL") && said.contains("about 0.0012 SOL"));
+    assert!(said.contains("0.0015 SOL") && said.contains("pays its rent"));
 
     let collection = KeypairSigner::new_random();
     desk.land(
@@ -218,7 +217,6 @@ fn core_keeps_a_fee_on_an_nft_and_none_on_a_collection() {
     .unwrap_or_else(|logs| panic!("{logs}"));
     let held = desk.balance(&collection.pubkey());
     assert_eq!(held, rent(&collection.pubkey()), "no fee");
-    assert_eq!((held + 500_000) / 1_000_000, 1, "{held}");
     let said = text_of("create-core-collection");
-    assert!(said.contains("about 0.001 SOL") && said.contains("no fee"));
+    assert!(said.contains("pays its rent") && said.contains("no fee"));
 }

@@ -1,6 +1,6 @@
 format = 1
 name = "Add a name and symbol to a token"
-summary = "Gives a token on the Token program a name, a symbol and a link, kept by Metaplex Token Metadata, where wallets and explorers look for them. The mint authority signs. Token Metadata keeps a fee of 0.01 SOL for it (when this was written; Metaplex sets it), on top of about 0.004 SOL of rent."
+summary = "Gives a token on the Token program a name, a symbol and a link, kept by Metaplex Token Metadata, where wallets and explorers look for them. The mint authority signs. Token Metadata keeps a fee of 0.01 SOL for it (when this was written; Metaplex sets it), on top of its rent."
 
 [programs]
 system = "11111111111111111111111111111111"

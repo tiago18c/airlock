@@ -64,7 +64,7 @@ impl Bip39Seed {
     /// passphrase give the same mark, so a phrase typed in again is known,
     /// and the mark gives nothing of the seed away.
     pub fn mark(&self) -> [u8; 16] {
-        use hmac::{Hmac, Mac};
+        use hmac::{Hmac, KeyInit, Mac};
         let mut mac = <Hmac<sha2::Sha512>>::new_from_slice(b"Airlock seed mark")
             .expect("HMAC takes any key length");
         mac.update(self.as_bytes());

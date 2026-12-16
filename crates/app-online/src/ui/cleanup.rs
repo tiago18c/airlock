@@ -199,7 +199,7 @@ fn CleanupModal(wallet: WalletId) -> Element {
                         },
                     }
                     p { class: "lede",
-                        "Each token account holds about 0.002 SOL of rent. Closing one gives it back to the wallet. An account with tokens in it can only be closed once they are burned."
+                        "Each token account holds the rent paid when it was made. Closing one gives it back to the wallet. An account with tokens in it can only be closed once they are burned."
                     }
                     if let Some(text) = notice() {
                         p { class: "note", role: "status", "{text}" }

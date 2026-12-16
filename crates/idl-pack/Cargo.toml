@@ -14,7 +14,7 @@ flate2 = "1"
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 thiserror.workspace = true
-toml = { version = "0.8", optional = true }
+toml = { version = "1", optional = true }
 
 [features]
 # Packing a folder: for build scripts and tests, not the app.

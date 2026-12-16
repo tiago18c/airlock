@@ -116,7 +116,8 @@ fn transaction_hash(
             data: &instruction.data,
         })
         .collect();
-    let mut sysvar = construct_instructions_data(&borrowed);
+    let mut sysvar =
+        construct_instructions_data(&borrowed).map_err(|_| VectorError::MalformedAdvance)?;
     // The runtime ends the sysvar with the running instruction's index. The
     // crate leaves it zero.
     let len = sysvar.len();
