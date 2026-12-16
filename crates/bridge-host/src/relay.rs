@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use interprocess::local_socket::{traits::Stream as _, Name};
+use interprocess::local_socket::Name;
 
 use crate::endpoint;
 use bridge_protocol::frame::{read_frame, write_frame};
@@ -63,8 +63,12 @@ pub fn relay_stdio() -> io::Result<()> {
 /// wait for the other direction: a port with a dead host looks alive to the
 /// browser, and every request sent to it would wait out its whole timeout.
 fn duplex(stream: interprocess::local_socket::Stream) -> ! {
-    let (mut reader, mut writer) = stream.split();
+    // Both directions use the one stream: a `&Stream` reads and writes.
+    let stream = Arc::new(stream);
+    let from_app = Arc::clone(&stream);
+    let mut writer = &*stream;
     thread::spawn(move || {
+        let mut reader = &*from_app;
         let mut output = io::stdout().lock();
         while let Ok(Some(message)) = read_frame(&mut reader) {
             if write_frame(&mut output, &message).is_err() {
@@ -155,12 +159,16 @@ pub trait Connection: Send + Sync {
 
 /// Writes whole frames to a connection, from any thread.
 #[derive(Clone)]
-pub struct FrameSender(Arc<Mutex<interprocess::local_socket::SendHalf>>);
+pub struct FrameSender {
+    stream: Arc<endpoint::Stream>,
+    /// Held for a whole frame, so two threads' frames never mix.
+    writing: Arc<Mutex<()>>,
+}
 
 impl FrameSender {
     pub fn send(&self, frame: &[u8]) -> io::Result<()> {
-        let mut writer = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        write_frame(&mut *writer, frame)
+        let _whole = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        write_frame(&mut &*self.stream, frame)
     }
 }
 
@@ -237,10 +245,14 @@ impl Backoff {
 }
 
 fn serve_stream(stream: endpoint::Stream, accept: &impl Fn(FrameSender) -> Arc<dyn Connection>) {
-    let (mut reader, writer) = stream.split();
-    let sender = FrameSender(Arc::new(Mutex::new(writer)));
+    let stream = Arc::new(stream);
+    let sender = FrameSender {
+        stream: Arc::clone(&stream),
+        writing: Arc::new(Mutex::new(())),
+    };
     let connection = accept(sender.clone());
     thread::spawn(move || {
+        let mut reader = &*stream;
         while let Ok(Some(message)) = read_frame(&mut reader) {
             match connection.answer(&message) {
                 Answer::Now(reply) => {

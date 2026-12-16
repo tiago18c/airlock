@@ -308,7 +308,7 @@ impl SealKey {
         let aad = header.aad()?;
         let ciphertext = cipher
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: plaintext,
                     aad: &aad,
@@ -388,9 +388,12 @@ impl Sealed {
         let cipher = XChaCha20Poly1305::new_from_slice(key)
             .map_err(|e| VaultError::Crypto(e.to_string()))?;
         let aad = self.header.aad()?;
+        // The length was checked as the file was read.
+        let nonce = <&XNonce>::try_from(self.header.cipher.nonce.as_slice())
+            .map_err(|e| VaultError::Crypto(e.to_string()))?;
         cipher
             .decrypt(
-                XNonce::from_slice(&self.header.cipher.nonce),
+                nonce,
                 Payload {
                     msg: &self.ciphertext,
                     aad: &aad,

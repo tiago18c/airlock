@@ -74,7 +74,7 @@ use bip39::{Language, Mnemonic};
 use falcon_rust::falcon512;
 use fips204::ml_dsa_44;
 use fips204::traits::{KeyGen, SerDes};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha512;
 use zeroize::{Zeroize, Zeroizing};
 

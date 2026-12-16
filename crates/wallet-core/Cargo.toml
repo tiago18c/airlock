@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 bip39 = { version = "3.0", features = ["zeroize"] }
-hmac = "0.12"
+hmac = "0.13"
 base64.workspace = true
 bs58.workspace = true
 hex.workspace = true
@@ -26,10 +26,10 @@ mayo2 = "=0.0.1"
 # Vector XMSS: the version the XMSS verifier links; `sign` is host-only.
 solana-xmss = { version = "=0.1.0", features = ["sign"] }
 # Stream that expands the 32-byte XMSS seed into chain starts (see sign.rs).
-chacha20 = "0.9"
+chacha20 = "0.10"
 rand.workspace = true
 codama-dynamic-client = { path = "../codama/codama-dynamic-client" }
-codama-nodes = "0.13.2"
+codama-nodes = "1"
 codama-nodes-from-anchor = { path = "../codama/codama-nodes-from-anchor" }
 serde.workspace = true
 serde_json.workspace = true
@@ -52,10 +52,10 @@ solana-instruction.workspace = true
 solana-sdk-ids = "3.1"
 # The instructions sysvar's layout, for the message a Vector account signs.
 # The program's client crate lays it out with the same version.
-solana-instructions-sysvar = "3.0"
+solana-instructions-sysvar = "5"
 thiserror.workspace = true
 # Templates on Build are TOML files. The version idl-pack and program-watch use.
-toml = "0.8"
+toml = "1"
 # Vector, from our forks of the repositories upstream splits it into: the
 # core (vector-signer, the client of the program, and vector-interface, the
 # contract with a verifier) and one repository per scheme, whose SDK crate

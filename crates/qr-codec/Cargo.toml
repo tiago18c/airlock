@@ -15,6 +15,6 @@ workspace = true
 # The reference implementation the tests compare against. Never a normal
 # dependency: the encoder and decoder must not be checked only against
 # each other.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 # Reads the real-camera corpus and the `scan` example's input.
 png = "0.18"

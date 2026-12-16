@@ -7,8 +7,8 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
-codama-errors = "0.13.2"
-codama-nodes = "0.13.2"
+codama-errors = "1"
+codama-nodes = "1"
 thiserror = "2"
 
 [dev-dependencies]

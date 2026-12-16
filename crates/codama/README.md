@@ -20,10 +20,10 @@ Dependency direction: parsers and resolution depend on codecs; instructions depe
 
 Node types and the error enum come from crates.io, not from this tree:
 
-- `codama-nodes` 0.13.2
-- `codama-errors` 0.13.2
-- `codama-nodes-derive` 0.13.2
-- `codama-syn-helpers` 0.13.2
+- `codama-nodes` 1.0.0
+- `codama-errors` 1.0.0
+- `codama-nodes-derive` 1.0.0
+- `codama-syn-helpers` 1.0.0
 
 There is no nested Cargo workspace under `crates/codama`. Members are listed in the root `Cargo.toml`.
 
