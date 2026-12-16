@@ -26,17 +26,18 @@
 //! the nonces read, and named before the transaction is compiled.
 //!
 //! What a transaction asks is only ever signed as a wallet's address. The
-//! one thing that signs as the account itself is the app's own close of it
-//! ([`wrap_close`]), built here whole, with nothing from a site in it.
+//! two things that sign as the account itself are the app's own close of it
+//! ([`wrap_close`]) and its move to another key ([`wrap_migrate`]), each
+//! built here whole, with nothing from a site in it.
 
 use super::*;
 use crate::tx::builder::compile_message;
 use crate::tx::decode::TxBudget;
 use crate::wallets::programmatic::ED25519_SIGNER_PROGRAM_ID;
 use crate::wallets::vector::{
-    account_passthrough, advance, advance_message, close, demoted_writable, multi_passthrough,
-    name_message, passthrough_fits, system_pda, valid_until, xmss_next_key, AdvanceEntry, SchemeId,
-    VectorError, PENDING_MESSAGE, XMSS_LEAVES,
+    account_passthrough, advance, advance_message, close, demoted_writable, migrate,
+    multi_passthrough, name_message, passthrough_fits, system_pda, valid_until, xmss_next_key,
+    AdvanceEntry, SchemeId, VectorError, PENDING_MESSAGE, XMSS_LEAVES,
 };
 use solana_instruction::Instruction;
 
@@ -64,10 +65,8 @@ pub struct VectorWrap {
     /// The program's account, which the `Advance` lists. The wallet signs as
     /// its system PDA ([`VectorWrap::address`]).
     pub account: Pubkey,
+    /// The scheme of the key that signs for the account now.
     pub scheme: SchemeId,
-    /// The key the account was created with. The builders derive the
-    /// account from it, so it stays the first key after a rotation.
-    pub key: Vec<u8>,
     /// The account's nonce, as the chain holds it now. The message every
     /// account signs takes in each one's.
     pub nonce: [u8; 32],
@@ -238,11 +237,8 @@ pub fn wrap_for_vector(
             body.extend(run);
             continue;
         }
-        let keys: Vec<(SchemeId, &[u8])> = signers
-            .iter()
-            .map(|wrap| (wrap.scheme, wrap.key.as_slice()))
-            .collect();
-        body.push(multi_passthrough(&keys, &run)?);
+        let accounts: Vec<Pubkey> = signers.iter().map(|wrap| wrap.account).collect();
+        body.push(multi_passthrough(&accounts, &run)?);
     }
     let instructions = authorize(&used, body, relay_payer, slot)?;
     let limit = compute_limit(tx.stated_cu_limit(), &used, passthroughs);
@@ -289,10 +285,49 @@ pub fn wrap_close(
     if receiver == wrap.account || receiver == wrap.address() {
         return Err(WrapError::CloseToItself(receiver));
     }
-    let inner = close(wrap.scheme, &wrap.key, &receiver)?;
-    let body = vec![account_passthrough(wrap.scheme, &wrap.key, &[inner])?];
+    let inner = close(&wrap.account, &receiver);
+    let body = vec![account_passthrough(wrap.account, &[inner])?];
     let instructions = authorize(&[wrap], body, relay_payer, slot)?;
     let limit = compute_limit(CLOSE_CU, &[wrap], 1);
+    let config = TxBudget::default().rebuilt_config(limit);
+    Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
+}
+
+/// The transaction that moves the account of `wrap` to `key` of `scheme`:
+/// its `Verify`, signed by the key it holds now, the `Advance`, and a
+/// `Passthrough` that signs as the account itself around the program's
+/// `Migrate`, which `relay_payer` pays the rent of.
+///
+/// ```text
+/// Verify       the account: next key, zeroed signature
+/// Advance      the account
+/// Passthrough  as the account (flag 0): Migrate(payer, account, new verifier, new key)
+/// ```
+///
+/// Everything else is as [`wrap_close`] does it, with a compute limit of
+/// [`SchemeId::migrate_cu`] of the new scheme plus the signature's and the
+/// `Passthrough`'s. The address, its SOL and tokens stay; the account's
+/// nonce is cleared and nothing signs for it until its new identity is
+/// complete, which for ML-DSA-44 and MAYO-2 takes the `Initialize`s with no
+/// key that follow ([`initialize_at`](crate::wallets::vector::initialize_at)).
+///
+/// The new key does not sign, so the caller makes sure a key this device
+/// holds, or knows another device holds, is the one named: a key nobody
+/// has loses the account.
+pub fn wrap_migrate(
+    wrap: &VectorWrap,
+    scheme: SchemeId,
+    key: &[u8],
+    relay_payer: Pubkey,
+    blockhash: Hash,
+    slot: u64,
+) -> Result<Vec<u8>, WrapError> {
+    let wraps = std::slice::from_ref(wrap);
+    refuse_payer(wraps, relay_payer)?;
+    let inner = migrate(&relay_payer, &wrap.account, scheme, key)?;
+    let body = vec![account_passthrough(wrap.account, &[inner])?];
+    let instructions = authorize(&[wrap], body, relay_payer, slot)?;
+    let limit = compute_limit(scheme.migrate_cu(), &[wrap], 1);
     let config = TxBudget::default().rebuilt_config(limit);
     Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
 }
@@ -328,7 +363,7 @@ fn authorize(
         .zip(&zeros)
         .map(|(wrap, signature)| AdvanceEntry {
             scheme: wrap.scheme,
-            key: &wrap.key,
+            account: wrap.account,
             next_key: wrap.next_key.as_deref().unwrap_or_default(),
             signature,
         })

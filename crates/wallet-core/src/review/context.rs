@@ -205,7 +205,6 @@ mod tests {
             &[VectorWrap {
                 account,
                 scheme: SchemeId::Ed25519,
-                key: key.to_vec(),
                 nonce: [4; 32],
                 next_key: None,
             }],

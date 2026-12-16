@@ -476,7 +476,7 @@ fn only_the_apps_own_close_signs_as_the_account() {
     let mut d = desk();
     let key = KeypairSigner::new_random();
     let (_, _, account) = add_vector(&mut d, &key);
-    let mut site_close = close(SchemeId::Ed25519, key.pubkey().as_ref(), &pk(9)).unwrap();
+    let mut site_close = close(&account, &pk(9));
     site_close.accounts[0].is_signer = true;
     let site = decode_v1_transaction(
         &compile_v1(d.payer.pubkey(), vec![site_close], None, Some(blockhash(1)))
@@ -489,7 +489,6 @@ fn only_the_apps_own_close_signs_as_the_account() {
     let wrap = VectorWrap {
         account,
         scheme: SchemeId::Ed25519,
-        key: key.pubkey().to_bytes().to_vec(),
         nonce: [6; 32],
         next_key: None,
     };

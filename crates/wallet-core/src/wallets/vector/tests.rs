@@ -368,7 +368,11 @@ fn a_passthrough_is_read_back_into_what_it_runs() {
         },
     ];
     assert_eq!(
-        account_passthrough(SchemeId::Ed25519, &[7; 32], &runs).unwrap(),
+        account_passthrough(
+            address(&PROGRAM_ID, SchemeId::Ed25519, &[7; 32]).unwrap(),
+            &runs
+        )
+        .unwrap(),
         instruction
     );
 

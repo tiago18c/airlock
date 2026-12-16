@@ -790,7 +790,12 @@ fn the_shape_says_what_checks_would_join() {
         u64::MAX,
         &[crate::wallets::vector::AdvanceEntry {
             scheme: SchemeId::Ed25519,
-            key: &key,
+            account: crate::wallets::vector::address(
+                &crate::wallets::vector::PROGRAM_ID,
+                SchemeId::Ed25519,
+                &key,
+            )
+            .unwrap(),
             next_key: &[],
             signature: &signature,
         }],
@@ -989,7 +994,7 @@ fn a_programmatic_members_check_ends_up_inside_its_submit() {
 
 #[test]
 fn a_vector_members_checks_go_inside_its_passthrough() {
-    let (account, key) = vector_account();
+    let (account, _) = vector_account();
     // The wallet votes as its address, the system PDA.
     let member = crate::wallets::vector::system_pda(&account);
     let hot = pk(8);
@@ -999,7 +1004,6 @@ fn a_vector_members_checks_go_inside_its_passthrough() {
             &[VectorWrap {
                 account,
                 scheme: SchemeId::Ed25519,
-                key: key.clone(),
                 nonce: [0; 32],
                 next_key: None,
             }],

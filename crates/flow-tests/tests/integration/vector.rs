@@ -98,8 +98,7 @@ fn create_steps(
         let Some(step) = pollster::block_on(wallet_flows::vector::initialize_step(
             node,
             payer.pubkey(),
-            key.scheme,
-            &key.public,
+            &wallet_core::vector::WalletKeys::new(key.scheme, &key.public).unwrap(),
             None,
         ))
         .unwrap_or_else(|err| panic!("{err}")) else {
@@ -205,24 +204,24 @@ fn instructions_as(
         .zip(signatures)
         .map(|(part, signature)| AdvanceEntry {
             scheme: part.key.scheme,
-            key: part.first,
+            account: address(&PROGRAM_ID, part.key.scheme, part.first).unwrap(),
             next_key: &part.next_key,
             signature,
         })
         .collect();
     let mut built = advance(message, valid_until, &entries).unwrap();
-    let signers: Vec<(SchemeId, &[u8])> = parts
+    let signers: Vec<Pubkey> = parts
         .iter()
-        .map(|part| (part.key.scheme, part.first))
+        .map(|part| address(&PROGRAM_ID, part.key.scheme, part.first).unwrap())
         .collect();
     let passthrough = match runs_as {
         RunsAs::Wallet => multi_passthrough(&signers, inner).unwrap(),
         // What `wrap_close` builds around a `Close`.
         RunsAs::Account => {
-            let [(scheme, key)] = signers.as_slice() else {
+            let [account] = signers.as_slice() else {
                 panic!("one account signs as itself at a time");
             };
-            account_passthrough(*scheme, key, inner).unwrap()
+            account_passthrough(*account, inner).unwrap()
         }
     };
     built.push(passthrough);
@@ -352,8 +351,7 @@ fn an_ml_dsa_account_is_made_in_one_transaction_of_three_initializes_the_payer_s
     let made = pollster::block_on(wallet_flows::vector::initialize(
         &node,
         payer.pubkey(),
-        SchemeId::MlDsa44,
-        &key.public,
+        &wallet_core::vector::WalletKeys::new(SchemeId::MlDsa44, &key.public).unwrap(),
     ))
     .unwrap();
     let tx = decode_v1_transaction(&made.wire).unwrap();
@@ -434,8 +432,7 @@ fn finished_after(landed: usize, len: usize) {
     ));
     let state = pollster::block_on(wallet_flows::vector::initialize_state(
         &node,
-        SchemeId::MlDsa44,
-        &key.public,
+        &wallet_core::vector::WalletKeys::new(SchemeId::MlDsa44, &key.public).unwrap(),
     ))
     .unwrap();
     assert_eq!(state, InitializeState::Unfinished { left: 1 });
@@ -449,8 +446,7 @@ fn finished_after(landed: usize, len: usize) {
     drop(chain);
     let state = pollster::block_on(wallet_flows::vector::initialize_state(
         &node,
-        SchemeId::MlDsa44,
-        &key.public,
+        &wallet_core::vector::WalletKeys::new(SchemeId::MlDsa44, &key.public).unwrap(),
     ))
     .unwrap();
     assert_eq!(state, InitializeState::Created);
@@ -497,8 +493,7 @@ fn a_mayo2_account_is_created_by_six_transactions_the_payer_alone_signs() {
     assert!(pollster::block_on(wallet_flows::vector::initialize_step(
         &node,
         payer.pubkey(),
-        scheme,
-        &key.public,
+        &wallet_core::vector::WalletKeys::new(scheme, &key.public).unwrap(),
         None
     ))
     .unwrap()
@@ -548,8 +543,7 @@ fn a_mayo2_creation_that_stopped_goes_on_from_the_chain() {
         let first = pollster::block_on(wallet_flows::vector::initialize_step(
             &node,
             payer.pubkey(),
-            scheme,
-            &key.public,
+            &wallet_core::vector::WalletKeys::new(scheme, &key.public).unwrap(),
             None,
         ))
         .unwrap()
@@ -1006,8 +1000,7 @@ fn an_account_migrated_to_another_scheme_is_named_so_and_not_signed_for() {
     drop(chain);
     let state = pollster::block_on(wallet_flows::vector::initialize_state(
         &node,
-        SchemeId::Ed25519,
-        &ed.public,
+        &wallet_core::vector::WalletKeys::new(SchemeId::Ed25519, &ed.public).unwrap(),
     ))
     .unwrap();
     assert!(
@@ -1111,8 +1104,7 @@ fn wallet_account(node: &Node, key: &Key) -> WalletAccount {
 fn initialize_state(node: &Node, key: &Key) -> InitializeState {
     pollster::block_on(wallet_flows::vector::initialize_state(
         node,
-        key.scheme,
-        &key.public,
+        &wallet_core::vector::WalletKeys::new(key.scheme, &key.public).unwrap(),
     ))
     .unwrap()
 }
@@ -1221,7 +1213,6 @@ fn an_account_moved_on_chain_finished_or_not_is_read_as_moved_and_not_acted_for(
         &[VectorWrap {
             account,
             scheme: SchemeId::Ed25519,
-            key: ed.public.clone(),
             nonce: held.nonce,
             next_key: None,
         }],
@@ -1575,7 +1566,11 @@ fn a_signature_over_other_instructions_or_another_nonce_does_not_land() {
         .native_instructions();
     let large = [pay(&account, &receiver, SOL / 50)];
     let last = instructions.len() - 1;
-    instructions[last] = multi_passthrough(&[(key.scheme, &key.public)], &large).unwrap();
+    instructions[last] = multi_passthrough(
+        &[address(&PROGRAM_ID, key.scheme, &key.public).unwrap()],
+        &large,
+    )
+    .unwrap();
     let wire = compile(&chain, &payer, instructions);
     assert!(chain.send_wire(&wire).is_err());
 
@@ -1758,7 +1753,7 @@ fn an_xmss_account_closes_but_not_in_the_slot_it_was_created() {
     let mut chain = node.chain();
     // The account holds its rent; the wallet's SOL is at its address.
     let held = chain.balance(&account);
-    let inner = [close(scheme, &key.public, &receiver).unwrap()];
+    let inner = [close(&account, &receiver)];
     let next_key = |leaf| xmss_next_key(&key.public, leaf).unwrap();
 
     // In the slot it was created: FreshVector, 4.

@@ -540,7 +540,6 @@ mod tests {
         let wrap = VectorWrap {
             account,
             scheme: SchemeId::Xmss,
-            key: key.clone(),
             nonce,
             next_key: Some(xmss_keep(&key, 3).unwrap()),
         };

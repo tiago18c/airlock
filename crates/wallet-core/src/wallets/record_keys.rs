@@ -50,12 +50,10 @@ impl WalletRecord {
                 Protocol::Ed25519Signer { authority, .. } => {
                     Some(programmatic_signer_address(authority))
                 }
-                Protocol::Vector {
-                    scheme,
-                    program,
-                    key,
-                    ..
-                } => vector::wallet_address(program, *scheme, &key.0).ok(),
+                Protocol::Vector { program, .. } => {
+                    let (scheme, key) = self.kind.vector_settings()?.named_by();
+                    vector::wallet_address(program, scheme, key).ok()
+                }
             },
             WalletKind::Keypair { pubkey, .. } | WalletKind::Seed { pubkey, .. } => {
                 pubkey.or_else(|| self.signer().ok().map(|signer| signer.pubkey()))
@@ -123,6 +121,7 @@ impl WalletRecord {
                         scheme: _,
                         program: _,
                         key: _,
+                        origin: _,
                         next_pubkey: _,
                         next_secret,
                         retired_secret,

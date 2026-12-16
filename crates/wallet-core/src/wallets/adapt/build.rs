@@ -948,9 +948,14 @@ fn vector_wrap<'a>(
             }
         })?;
     // An account of another key is named as such; one the program's
-    // `Migrate` moved to another scheme says so.
+    // `Migrate` moved to another scheme says so, unless it moved it to the
+    // key the wallet signs with now.
+    let origin = vector
+        .origin
+        .as_ref()
+        .map(|(scheme, key)| (*scheme, key.as_slice()));
     account
-        .check_for(vector.scheme, &vector.key)
+        .check_for_of(vector.scheme, &vector.key, origin)
         .map_err(|error| match error {
             VectorError::OtherAccount => AdaptError::OtherKey(vector.label.clone()),
             error => AdaptError::VectorAccount {
@@ -1019,7 +1024,6 @@ fn vector_wrap<'a>(
         VectorWrap {
             account: vector.account,
             scheme: vector.scheme,
-            key: vector.key.clone(),
             nonce: account.nonce,
             next_key,
         },

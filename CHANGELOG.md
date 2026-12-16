@@ -9,6 +9,10 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **Move a Vector wallet to another key.** A Vector wallet's Settings has **Move to another key**: choose a key of this device that no Vector wallet signs with yet (a hot or offline wallet's Ed25519 key, or a post-quantum key of one of your accounts), and the move, the Vector program's Migrate, opens on Review and Sign, signed by the key the wallet has now. The wallet keeps its name, its address and everything it holds. Once the move lands, only the new key signs for it, and Wallets lists it under that key; a move sent from another device that holds the same key is picked up the same way. An ML-DSA-44 or MAYO-2 key takes more transactions after the move, sent with **Initialize** in its Settings, and an XMSS key comes in restored, so rotate it before it signs anything else. Vector wallets are on devnet only.
+
 ## [0.5.0] - 2026-12-16
 
 ### Before you update

@@ -16,7 +16,9 @@ use crate::ids::{STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOK
 use crate::review::blind::{blind_in, blind_in_carried, collapse_squads_notes, CHECKED_APPROVAL};
 use crate::review::checked::checked_in;
 use crate::review::explain::{ExplainedIx, ExplainedTx};
-use crate::wallets::vector::{SchemeId, CLOSE_DISCRIMINATOR, PROGRAM_ID as VECTOR_PROGRAM_ID};
+use crate::wallets::vector::{
+    SchemeId, CLOSE_DISCRIMINATOR, MIGRATE_DISCRIMINATOR, PROGRAM_ID as VECTOR_PROGRAM_ID,
+};
 use solana_pubkey::Pubkey;
 use std::collections::HashSet;
 
@@ -37,6 +39,7 @@ const VOTE_AUTHORITY: &str =
     "Hands over who can vote with a vote account, or who can withdraw from it.";
 const PROGRAM_CONTROL: &str = "Changes a program, or who can upgrade it.";
 const VECTOR_CLOSE: &str = "Closes a Vector wallet's account and sends its rent to the address named. Anything still at the wallet's address can't be moved until the account is created again.";
+const VECTOR_MIGRATE: &str = "Gives a Vector wallet's account to another key. From then on only that key can act for the account and everything at the wallet's address, and the key that signs this no longer can.";
 const VECTOR_CLOSE_STATEFUL: &str = "Closes a Vector wallet's account and sends its rent to the address named. Its XMSS key is never used again, so anything still at the wallet's address can't be moved after this.";
 
 /// What is risky about one instruction, if anything.
@@ -73,8 +76,11 @@ fn risk_of(program: &Pubkey, data: &[u8]) -> Option<&'static str> {
         };
     }
     if *program == VECTOR_PROGRAM_ID {
-        // Only a `Passthrough` that signs as the account runs it: see
-        // `relay::wrap_close`.
+        // Only a `Passthrough` that signs as the account runs either: see
+        // `relay::wrap_close` and `relay::wrap_migrate`.
+        if data.first() == Some(&MIGRATE_DISCRIMINATOR) {
+            return Some(VECTOR_MIGRATE);
+        }
         return (data == [CLOSE_DISCRIMINATOR]).then_some(VECTOR_CLOSE);
     }
     if *program == UPGRADEABLE_LOADER_ID {
@@ -273,6 +279,14 @@ mod tests {
         for harmless in [2, 3, 5, 14] {
             assert!(of(VOTE_PROGRAM_ID, harmless).is_empty());
         }
+    }
+
+    #[test]
+    fn a_vector_migrate_is_told() {
+        assert_eq!(
+            risks_in(&one(VECTOR_PROGRAM_ID, vec![MIGRATE_DISCRIMINATOR, 7, 7])),
+            [VECTOR_MIGRATE]
+        );
     }
 
     #[test]

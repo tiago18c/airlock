@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use wallet_core::protocol::QrObject;
 use wallet_core::vector::{
     account_state, leaf_status_note, moved, warn_leaves, AnotherAttempt, SchemeId, VectorAccount,
-    WalletAccount, XMSS_LEAVES, XMSS_RECOVERY_LEAVES,
+    WalletAccount, WalletKeys, XMSS_LEAVES, XMSS_RECOVERY_LEAVES,
 };
 
 /// What Rotate key says before a restored wallet spends another attempt.
@@ -148,6 +148,12 @@ impl VectorReads {
         matches!(self.chain(address), VectorChain::Uninitialized { .. })
     }
 
+    /// The chain has the complete account at `address`, which the wallet's
+    /// key signs for. False while reading, or when the read failed.
+    pub(super) fn ready(&self, address: &Pubkey) -> bool {
+        matches!(self.chain(address), VectorChain::Ready { .. })
+    }
+
     /// For an account at `address` that is part way created: how many
     /// transactions are left, as planned now.
     pub(super) fn steps_left(&self, address: &Pubkey) -> Option<usize> {
@@ -187,22 +193,23 @@ impl VectorReads {
 }
 
 /// Provide [`VectorReads`] for the Vector wallets among `wallets`.
+///
+/// An account the read finds moved by the program's `Migrate` to a key this
+/// vault holds that no Vector wallet signs with yet is this app's own move,
+/// or one another device that holds the same key sent: the wallet takes
+/// that key ([`Session::install_migration`]), and with the new list the
+/// accounts are read again. Only while the vault is open, since an
+/// account's post-quantum key is made from its seed.
 pub fn use_vector_reads(wallets: &[WalletSummary]) {
+    let session = use_context::<Session>();
     let network = crate::state::use_network();
     let online = network.is_some();
-    // Each account, with the scheme and key the wallet was made from: what
-    // tells a moved account from the wallet's own.
-    let accounts: Vec<(Pubkey, SchemeId, Vec<u8>)> = wallets
+    // Each account, with the scheme and key the wallet signs with and the
+    // ones it was created with when moved since: what tells a moved account
+    // from the wallet's own.
+    let accounts: Vec<(WalletId, WalletKeys)> = wallets
         .iter()
-        .filter_map(|wallet| {
-            let kind = wallet.contract.as_ref()?;
-            let settings = kind.vector_settings()?;
-            Some((
-                kind.vector_account()?,
-                settings.scheme,
-                settings.key.to_vec(),
-            ))
-        })
+        .filter_map(|wallet| Some((wallet.id, wallet.contract.as_ref()?.vector_keys()?)))
         .collect();
     let mut read = use_signal(|| None);
     let turn = use_signal(|| 0u32);
@@ -218,22 +225,59 @@ pub fn use_vector_reads(wallets: &[WalletSummary]) {
         generation.set(mine);
         read.set(None);
         spawn(async move {
-            let found = match network.rpc() {
+            let keys: Vec<WalletKeys> = accounts.iter().map(|(_, keys)| keys.clone()).collect();
+            let rpc = network.rpc();
+            let found: ReadAccounts = match &rpc {
                 Err(err) => Err(err.to_string()),
-                Ok(rpc) => wallet_flows::vector::read_wallet_accounts(rpc.as_ref(), &accounts)
+                Ok(rpc) => wallet_flows::vector::read_wallet_accounts(rpc.as_ref(), &keys)
                     .await
                     .map(|read| {
-                        accounts
-                            .iter()
-                            .map(|(address, scheme, _)| (*address, *scheme))
+                        keys.iter()
                             .zip(read)
-                            .map(|((address, scheme), read)| (address, (scheme, read)))
+                            .map(|(keys, read)| (keys.account, (keys.scheme, read)))
                             .collect()
                     })
                     .map_err(|err| err.to_string()),
             };
+            let moved: Vec<(WalletId, Pubkey)> = match &found {
+                Ok(read) => accounts
+                    .iter()
+                    .filter(|(_, keys)| {
+                        matches!(
+                            read.get(&keys.account),
+                            Some((_, WalletAccount::Moved { .. }))
+                        )
+                    })
+                    .map(|(id, keys)| (*id, keys.account))
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
             if *generation.peek() == mine {
                 read.set(Some(found));
+            }
+            let Ok(rpc) = rpc else {
+                return;
+            };
+            if !session.is_unlocked() {
+                return;
+            }
+            for (id, account) in moved {
+                let targets = session.migration_targets(id);
+                if targets.is_empty() {
+                    continue;
+                }
+                let keys: Vec<(SchemeId, Vec<u8>)> = targets
+                    .iter()
+                    .map(|target| (target.scheme, target.key.clone()))
+                    .collect();
+                let Ok(Some(index)) =
+                    wallet_flows::vector::moved_to_which(rpc.as_ref(), &account, &keys).await
+                else {
+                    continue;
+                };
+                // A refusal leaves the wallet as it was: its line says it
+                // can no longer act, as for any other move.
+                let _ = session.install_migration(id, targets[index].target).await;
             }
         });
     }));

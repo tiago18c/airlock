@@ -51,7 +51,10 @@ fn exportable_one(wallet: &WalletSummary) -> Option<Exportable> {
         ),
         (WalletClass::SmartContract, Some(kind)) => {
             if let Some(settings) = kind.vector_settings() {
-                if !scheme_offered(settings.scheme) {
+                // A key names a Vector wallet's address only until `Migrate`
+                // moves its account: the other device would derive another
+                // address from the key it signs with now.
+                if !scheme_offered(settings.scheme) || settings.origin.is_some() {
                     return None;
                 }
                 (

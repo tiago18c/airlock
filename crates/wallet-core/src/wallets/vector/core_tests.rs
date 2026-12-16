@@ -77,7 +77,12 @@ fn the_layout_is_the_crates() {
         NEVER_EXPIRES,
         &[AdvanceEntry {
             scheme: SchemeId::Ed25519,
-            key: &[7; 32],
+            account: crate::wallets::vector::address(
+                &crate::wallets::vector::PROGRAM_ID,
+                SchemeId::Ed25519,
+                &[7; 32],
+            )
+            .unwrap(),
             next_key: &[],
             signature: &[0; 64],
         }],
@@ -308,17 +313,17 @@ fn an_advance_and_its_passthrough_are_the_sdks_and_so_is_their_message() {
             .zip(&zeros)
             .map(|((scheme, key, _, next_key), signature)| AdvanceEntry {
                 scheme: *scheme,
-                key,
+                account: address(&PROGRAM_ID, *scheme, key).unwrap(),
                 next_key,
                 signature,
             })
             .collect();
         let mut ours = advance(&message, valid_until.unwrap_or(NEVER_EXPIRES), &entries).unwrap();
-        let keys: Vec<(SchemeId, &[u8])> = signers
+        let accounts: Vec<Pubkey> = signers
             .iter()
-            .map(|(scheme, key, ..)| (*scheme, key.as_slice()))
+            .map(|(scheme, key, ..)| address(&PROGRAM_ID, *scheme, key).unwrap())
             .collect();
-        ours.push(multi_passthrough(&keys, &inner).unwrap());
+        ours.push(multi_passthrough(&accounts, &inner).unwrap());
         assert_eq!(ours, theirs);
         let nonces: Vec<[u8; 32]> = signers.iter().map(|(_, _, nonce, _)| *nonce).collect();
         assert_eq!(
@@ -337,7 +342,7 @@ fn a_close_and_a_withdraw_are_the_sdks_run_as_the_account() {
         withdraw(SchemeId::Ed25519, &key, &receiver, 9).unwrap(),
         vector_signer::create_withdraw_instruction(&account, &receiver, 9)
     );
-    let close_it = close(SchemeId::Ed25519, &key, &receiver).unwrap();
+    let close_it = close(&account, &receiver);
     assert_eq!(
         close_it,
         vector_signer::create_close_instruction(&account, &receiver)
@@ -352,12 +357,17 @@ fn a_close_and_a_withdraw_are_the_sdks_run_as_the_account() {
         NEVER_EXPIRES,
         &[AdvanceEntry {
             scheme: SchemeId::Ed25519,
-            key: &key,
+            account: crate::wallets::vector::address(
+                &crate::wallets::vector::PROGRAM_ID,
+                SchemeId::Ed25519,
+                &key,
+            )
+            .unwrap(),
             next_key: &[],
             signature: &[0; 64],
         }],
     )
     .unwrap();
-    ours.push(account_passthrough(SchemeId::Ed25519, &key, &[close_it]).unwrap());
+    ours.push(account_passthrough(account, &[close_it]).unwrap());
     assert_eq!(ours, theirs);
 }

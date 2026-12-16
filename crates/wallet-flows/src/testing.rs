@@ -642,7 +642,6 @@ pub fn vector_transfer(key: &[u8]) -> (Vec<u8>, Pubkey) {
         &[wallet_core::relay::VectorWrap {
             account,
             scheme: SchemeId::Ed25519,
-            key: key.to_vec(),
             nonce: [4; 32],
             next_key: None,
         }],

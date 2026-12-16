@@ -181,7 +181,6 @@ fn a_filled_advance_refuses_a_swap_to_a_payer_an_instruction_names() {
     let wrap = VectorWrap {
         account,
         scheme: SchemeId::Ed25519,
-        key: key.pubkey().to_bytes().to_vec(),
         nonce: [1; 32],
         next_key: None,
     };

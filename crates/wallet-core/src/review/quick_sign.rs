@@ -468,7 +468,6 @@ mod tests {
         let wrap = VectorWrap {
             account,
             scheme: SchemeId::Ed25519,
-            key: authority.pubkey().to_bytes().to_vec(),
             nonce: [3; 32],
             next_key: None,
         };
@@ -529,7 +528,6 @@ mod tests {
             &[VectorWrap {
                 account,
                 scheme: SchemeId::Ed25519,
-                key: authority.pubkey().to_bytes().to_vec(),
                 nonce: [3; 32],
                 next_key: None,
             }],

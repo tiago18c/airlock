@@ -175,9 +175,9 @@ impl Device {
 
     /// The account's nonce once `rotation`'s signature at `nonce` landed.
     fn landed_at(&self, rotation: &KeyRotation, nonce: &[u8; 32]) -> [u8; 32] {
-        let created_with = self.record().kind.vector_settings().unwrap().key.to_vec();
+        let account = self.record().vector_account().unwrap();
         let named = xmss_next_key(&rotation.next_key, 0).unwrap();
-        rotation_message(SchemeId::Xmss, &created_with, &named, nonce).unwrap()
+        rotation_message(SchemeId::Xmss, account, &named, nonce).unwrap()
     }
 }
 

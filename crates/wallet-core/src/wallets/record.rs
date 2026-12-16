@@ -3,7 +3,7 @@ use crate::keys::signer::{KeypairSigner, WalletSigner};
 use crate::wallets::hardware::{DeviceSeen, HardwareVendor};
 use crate::wallets::seeds::SeedSource;
 use crate::wallets::squads::{Squad, SquadsProgram};
-use crate::wallets::vector::SchemeId;
+use crate::wallets::vector::{Origin, SchemeId};
 use base64::Engine;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use solana_pubkey::Pubkey;
@@ -213,9 +213,17 @@ pub enum Protocol {
         /// under it, so a wallet does not move when a program is deployed
         /// again somewhere else.
         program: Pubkey,
-        /// The key the account is created with. It names the account for
-        /// life: for a scheme whose key is replaced, this is the first one.
+        /// The key the account is created with, or the one the program's
+        /// `Migrate` gave it (see `origin`). It names the account for life
+        /// unless it was moved: for a scheme whose key is replaced, this is
+        /// the first one.
         key: PublicBytes,
+        /// The scheme and key the account was created with, when this app
+        /// moved it to `scheme` and `key` with the program's `Migrate`. They
+        /// name the account: its address and seed are theirs. `None` for an
+        /// account `key` names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<VectorOrigin>,
         /// The next XMSS public key to rotate into, when another device
         /// (or this one) has exported it. Cleared after the new key is
         /// installed in this record.
@@ -237,6 +245,15 @@ pub enum Protocol {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         phrase: Option<KeyPhrase>,
     },
+}
+
+/// What a Vector account was created with, once it was moved to another key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VectorOrigin {
+    pub scheme: SchemeId,
+    /// As its holder had it; for XMSS, the first key.
+    pub key: PublicBytes,
 }
 
 /// The recovery phrase a Vector wallet's hash-based keys are made from, and
@@ -357,9 +374,20 @@ impl Authority {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VectorSettings<'a> {
     pub scheme: SchemeId,
-    /// The key the account was created with.
+    /// The key the account was created with, or moved to.
     pub key: &'a [u8],
     pub authority: &'a Authority,
+    /// The scheme and key the account was created with, when it was moved
+    /// to `scheme` and `key` since: what names it.
+    pub origin: Option<Origin<'a>>,
+}
+
+impl<'a> VectorSettings<'a> {
+    /// The scheme and key that name the account: its origin, or the ones
+    /// that sign for it now.
+    pub fn named_by(&self) -> Origin<'a> {
+        self.origin.unwrap_or((self.scheme, self.key))
+    }
 }
 
 /// Bytes that are no secret, such as a public key too long to be an address.
@@ -544,6 +572,7 @@ impl WalletRecord {
                     scheme,
                     program,
                     key: PublicBytes(key),
+                    origin: None,
                     next_pubkey: None,
                     next_secret: None,
                     retired_secret: None,

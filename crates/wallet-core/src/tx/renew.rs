@@ -359,7 +359,12 @@ mod tests {
             vector::NEVER_EXPIRES,
             &[AdvanceEntry {
                 scheme: SchemeId::Ed25519,
-                key: key.pubkey().as_ref(),
+                account: crate::wallets::vector::address(
+                    &crate::wallets::vector::PROGRAM_ID,
+                    SchemeId::Ed25519,
+                    key.pubkey().as_ref(),
+                )
+                .unwrap(),
                 next_key: &[],
                 signature: &signature,
             }],

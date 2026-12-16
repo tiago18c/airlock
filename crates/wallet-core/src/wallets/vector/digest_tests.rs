@@ -370,7 +370,12 @@ fn wrapped(key: &[u8], payer: Pubkey) -> Vec<Instruction> {
             VALID_UNTIL,
             &[AdvanceEntry {
                 scheme,
-                key,
+                account: crate::wallets::vector::address(
+                    &crate::wallets::vector::PROGRAM_ID,
+                    scheme,
+                    key,
+                )
+                .unwrap(),
                 next_key: &[],
                 signature: &[0; 64],
             }],
@@ -516,8 +521,9 @@ fn a_rotation_message_needs_no_fee_payer() {
     let next = xmss_next_key(&[4u8; vector_xmss::PUBLIC_KEY_LEN], 0).unwrap();
     let nonce = [6u8; 32];
     let zeros = vec![0; scheme.signature_len()];
-    let message = rotation_message(scheme, &key, &next, &nonce).unwrap();
-    let instructions = rotation(scheme, &key, &next, &PENDING_MESSAGE, &zeros).unwrap();
+    let account = address(&PROGRAM_ID, scheme, &key).unwrap();
+    let message = rotation_message(scheme, account, &next, &nonce).unwrap();
+    let instructions = rotation(scheme, account, &next, &PENDING_MESSAGE, &zeros).unwrap();
     assert_eq!(instructions.len(), 2);
     for payer in [pk(1), pk(2)] {
         assert_eq!(
@@ -542,7 +548,7 @@ fn a_rotation_message_needs_no_fee_payer() {
     assert_eq!(message, theirs);
     assert_ne!(
         message,
-        rotation_message(scheme, &key, &next, &[7; 32]).unwrap()
+        rotation_message(scheme, account, &next, &[7; 32]).unwrap()
     );
 }
 

@@ -273,7 +273,7 @@ pub async fn nonce_is_here(session: Session, account: Pubkey, key: Pubkey) -> Op
 pub(crate) fn vector_key_of(
     session: &Session,
     id: WalletId,
-) -> Result<(wallet_core::vector::SchemeId, Vec<u8>), String> {
+) -> Result<wallet_core::vector::WalletKeys, String> {
     use wallet_core::WalletKind;
 
     let wallet = session
@@ -281,12 +281,11 @@ pub(crate) fn vector_key_of(
         .into_iter()
         .find(|wallet| wallet.id == id)
         .ok_or_else(|| "That wallet is not in the vault.".to_string())?;
-    let settings = wallet
+    wallet
         .contract
         .as_ref()
-        .and_then(WalletKind::vector_settings)
-        .ok_or_else(|| "That wallet is not a Vector wallet.".to_string())?;
-    Ok((settings.scheme, settings.key.to_vec()))
+        .and_then(WalletKind::vector_keys)
+        .ok_or_else(|| "That wallet is not a Vector wallet.".to_string())
 }
 
 /// Open the next transaction that creates the Vector wallet `id`'s account,
@@ -321,12 +320,11 @@ pub async fn send_rotation(
         .ok_or_else(|| {
             format!("This rotation is for {account}, which is not a wallet on this device.")
         })?;
-    let settings = wallet
+    let keys = wallet
         .contract
         .as_ref()
-        .and_then(WalletKind::vector_settings)
+        .and_then(WalletKind::vector_keys)
         .ok_or_else(|| format!("{} is not a Vector wallet.", wallet.label))?;
-    let (scheme, key) = (settings.scheme, settings.key.to_vec());
     // Kept until the chain shows it landed, so the wallet's row can say when
     // it has not, and send it again.
     session.keep_received_rotation(rotation.clone());
@@ -338,7 +336,7 @@ pub async fn send_rotation(
         ));
     };
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let made = wallet_flows::vector::rotate(rpc.as_ref(), payer, scheme, &key, &rotation)
+    let made = wallet_flows::vector::rotate(rpc.as_ref(), payer, &keys, &rotation)
         .await
         .map_err(|err| format!("This rotation cannot be sent: {err}"))?;
     session.open_in_sign(SignLoad::new(made.wire, TxSource::Wallets).with_note(made.note));
@@ -386,12 +384,19 @@ pub async fn rotate_online(
     id: WalletId,
     confirmed: Option<wallet_core::vector::AnotherAttempt>,
 ) -> Result<RotateOnline, String> {
-    let (scheme, key) = vector_key_of(&session, id)?;
+    let keys = vector_key_of(&session, id)?;
     let rpc = session
         .rpc()
         .map_err(|err| format!("The node could not be reached, so nothing was signed: {err}"))?;
-    let read = read_steady(rpc.as_ref(), scheme, &key, "nothing was signed").await?;
-    let proof = read_proof(&session, rpc.as_ref(), &read, &key, "Nothing was signed").await?;
+    let read = read_steady(rpc.as_ref(), &keys, "nothing was signed").await?;
+    let proof = read_proof(
+        &session,
+        rpc.as_ref(),
+        &read,
+        &keys.key,
+        "Nothing was signed",
+    )
+    .await?;
     let found = session.find_vector_key(&read).await;
     match session.sign_rotation_from_read(id, read, found, proof, confirmed.as_ref())? {
         wallet_core::vector::RotationFromRead::Landed { label } => {
@@ -418,23 +423,17 @@ pub async fn rotate_online(
 /// why not, ending with what was not done (`nothing`).
 async fn read_steady(
     rpc: &dyn wallet_core::SolanaRpc,
-    scheme: wallet_core::vector::SchemeId,
-    key: &[u8],
+    keys: &wallet_core::vector::WalletKeys,
     nothing: &str,
 ) -> Result<wallet_core::protocol::AccountState, String> {
-    wallet_flows::vector::read_account_state_steady(
-        rpc,
-        scheme,
-        key,
-        crate::rt::sleep(STEADY_PAUSE),
-    )
-    .await
-    .map_err(|err| match err {
-        wallet_flows::FlowError::Rpc(err) => {
-            format!("The account could not be read from the node, so {nothing}: {err}")
-        }
-        other => format!("{}{}. {other}", nothing[..1].to_uppercase(), &nothing[1..]),
-    })
+    wallet_flows::vector::read_account_state_steady(rpc, keys, crate::rt::sleep(STEADY_PAUSE))
+        .await
+        .map_err(|err| match err {
+            wallet_flows::FlowError::Rpc(err) => {
+                format!("The account could not be read from the node, so {nothing}: {err}")
+            }
+            other => format!("{}{}. {other}", nothing[..1].to_uppercase(), &nothing[1..]),
+        })
 }
 
 /// What the node shows of the move that left the account at `read`, when
@@ -546,16 +545,15 @@ pub fn taken_restored_text(
 /// first, and the rotation goes to Review and Sign only when it is still at
 /// a nonce the rotation was signed at ([`kept_rotation_can_land`]).
 pub async fn resend_kept_rotation(session: Session, id: WalletId) -> Result<(), String> {
-    let (scheme, key) = vector_key_of(&session, id)?;
-    let account = wallet_core::vector::address(&wallet_core::vector::PROGRAM_ID, scheme, &key)
-        .map_err(|err| err.to_string())?;
+    let keys = vector_key_of(&session, id)?;
+    let account = keys.account;
     let rotation = session
         .kept_rotation(&account)
         .ok_or_else(|| "No rotation signed here is kept for this wallet.".to_string())?;
     let rpc = session
         .rpc()
         .map_err(|err| format!("The node could not be reached, so nothing was sent: {err}"))?;
-    let read = read_steady(rpc.as_ref(), scheme, &key, "nothing was sent").await?;
+    let read = read_steady(rpc.as_ref(), &keys, "nothing was sent").await?;
     kept_rotation_can_land(&rotation, &read)?;
     send_rotation(session, rotation).await
 }
@@ -628,7 +626,7 @@ async fn take_move(
     state: wallet_core::protocol::AccountState,
     nothing: &str,
 ) -> Result<Option<TakenRestored>, String> {
-    let (_, created_with) = vector_key_of(&session, id)?;
+    let created_with = vector_key_of(&session, id)?.key;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
     let proof = read_proof(&session, rpc.as_ref(), &state, &created_with, nothing).await?;
     let adopted = session.adopt_account_state_found(state, None, proof)?;
@@ -652,15 +650,13 @@ pub async fn take_moves_before_signing(
 ) -> Vec<TakenRestored> {
     let mut restored = Vec::new();
     for id in session.vector_moves_landed_unseen(known) {
-        let Ok((scheme, created_with)) = vector_key_of(&session, id) else {
+        let Ok(keys) = vector_key_of(&session, id) else {
             continue;
         };
         let Ok(rpc) = session.rpc() else {
             break;
         };
-        let Ok(state) =
-            wallet_flows::vector::read_account_state(rpc.as_ref(), scheme, &created_with).await
-        else {
+        let Ok(state) = wallet_flows::vector::read_account_state(rpc.as_ref(), &keys).await else {
             continue;
         };
         if session.vector_prepared_next_key(id).as_deref() != Some(state.key.as_slice()) {
@@ -898,9 +894,9 @@ pub async fn vector_close_state(session: Session, id: WalletId) -> Result<Vector
     use wallet_flows::vector::CloseAccount;
 
     let route = session.route_of(id).map_err(|err| err.to_string())?;
-    let (_, key) = vector_key_of(&session, id)?;
+    let keys = vector_key_of(&session, id)?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let ready = wallet_flows::vector::close_ready(rpc.as_ref(), &route, &key)
+    let ready = wallet_flows::vector::close_ready(rpc.as_ref(), &route, &keys)
         .await
         .map_err(|err| err.to_string())?;
     if ready.state != CloseAccount::Missing {
@@ -953,6 +949,41 @@ pub async fn close_vector(session: Session, id: WalletId, receiver: Pubkey) -> R
     })?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
     let made = wallet_flows::vector::close(rpc.as_ref(), &route, &keys, receiver)
+        .await
+        .map_err(|err| err.to_string())?;
+    session.open_in_sign(SignLoad::new(made.wire, TxSource::Wallets).with_note(made.note));
+    Ok(())
+}
+
+/// Open the transaction that moves the Vector wallet `id`'s account to the
+/// key of `target` with the program's `Migrate`, paid by its fee payer and
+/// signed by the key it holds now. The flow refuses it unless the account is
+/// complete and holds the wallet's key, and `target` has to be one of the
+/// keys it can move to (`Session::migration_targets`). The vault has to be
+/// open: an XMSS key's leaf marks and next key are read from it. The record
+/// takes the new key once the Wallets list reads the move on chain.
+pub async fn migrate_vector(
+    session: Session,
+    id: WalletId,
+    target: wallet_core::vector::MigrationTarget,
+) -> Result<(), String> {
+    let route = session.route_of(id).map_err(|err| err.to_string())?;
+    if route.fee_payer.is_none() {
+        return Err("Pick a hot wallet to pay fees first.".into());
+    }
+    let (keys, (scheme, key)) = session.command(|core| {
+        core.with_vault_and_marks(|vault, marks| {
+            let data = wallet_core::Vault::data(vault).map_err(|err| err.to_string())?;
+            let keys = wallet_flows::vector::CloseKeys::of(&data.wallets, marks, id)
+                .map_err(|err| err.to_string())?;
+            let new = data
+                .migration_key(id, target)
+                .map_err(|err| err.to_string())?;
+            Ok::<_, String>((keys, new))
+        })
+    })?;
+    let rpc = session.rpc().map_err(|err| err.to_string())?;
+    let made = wallet_flows::vector::migrate(rpc.as_ref(), &route, &keys, scheme, &key)
         .await
         .map_err(|err| err.to_string())?;
     session.open_in_sign(SignLoad::new(made.wire, TxSource::Wallets).with_note(made.note));
@@ -2117,7 +2148,7 @@ mod close_tests {
 
         let next = rotation.next_key.clone();
         let named = xmss_next_key(&next, 0).unwrap();
-        let nonce = rotation_message(SchemeId::Xmss, &key, &named, &[6; 32]).unwrap();
+        let nonce = rotation_message(SchemeId::Xmss, account, &named, &[6; 32]).unwrap();
         let mut node = FakeRpc::default()
             .with_account(CLOCK, clock(11))
             .with_account(account, moved_xmss_account(&key, &next, nonce));
@@ -2167,8 +2198,6 @@ mod close_tests {
                 &[VectorWrap {
                     account: self.account,
                     scheme: SchemeId::Xmss,
-                    // The key the account was made with names it.
-                    key: first_xmss_key(),
                     nonce: self.nonce,
                     next_key: Some(xmss_keep(&self.next, 0).unwrap()),
                 }],
@@ -2340,10 +2369,10 @@ mod close_tests {
         let named = xmss_next_key(&first_xmss_key(), 0).unwrap();
         let elsewhere_move = {
             let message =
-                rotation_message(SchemeId::Xmss, &first_xmss_key(), &named, &[6; 32]).unwrap();
+                rotation_message(SchemeId::Xmss, moved.account, &named, &[6; 32]).unwrap();
             let instructions = wallet_core::vector::rotation(
                 SchemeId::Xmss,
-                &first_xmss_key(),
+                moved.account,
                 &named,
                 &message,
                 &vec![7u8; SchemeId::Xmss.signature_len()],

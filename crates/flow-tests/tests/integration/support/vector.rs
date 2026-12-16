@@ -538,8 +538,7 @@ impl Desk {
         while let Some(step) = run(wallet_flows::vector::initialize_step(
             &self.node,
             self.payer.pubkey(),
-            scheme,
-            key,
+            &wallet_core::vector::WalletKeys::new(scheme, key).unwrap(),
             None,
         ))
         .unwrap_or_else(|err| panic!("initialize: {err}"))
@@ -744,8 +743,7 @@ impl Desk {
         let node = &self.node;
         let read = run(wallet_flows::vector::read_account_state_steady(
             node,
-            scheme,
-            &key,
+            &wallet_core::vector::WalletKeys::new(scheme, &key).unwrap(),
             async { between(&mut node.chain()) },
         ))
         .map_err(|err| err.to_string())?;
@@ -792,8 +790,7 @@ impl Desk {
         let prepared = run(wallet_flows::vector::rotate(
             &self.node,
             self.payer.pubkey(),
-            scheme,
-            &key,
+            &wallet_core::vector::WalletKeys::new(scheme, &key).unwrap(),
             rotation,
         ))
         .map_err(|err| err.to_string())?;
