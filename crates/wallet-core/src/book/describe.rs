@@ -12,8 +12,8 @@ use crate::ids::{
     COMPUTE_BUDGET_PROGRAM_ID, MEMO_PROGRAM_ID, REALMS_GOVERNANCE_PROGRAM_ID,
     SQUADS_SMART_ACCOUNT_PROGRAM_ID, SQUADS_V4_PROGRAM_ID,
 };
-use crate::wallets::vector::{SchemeId, PROGRAM_ID as VECTOR_PROGRAM_ID};
-use crate::wallets::{WalletClass, WalletKind, WalletSummary};
+use crate::wallets::vector::{self, SchemeId, PROGRAM_ID as VECTOR_PROGRAM_ID};
+use crate::wallets::{Protocol, WalletClass, WalletKind, WalletSummary};
 use solana_pubkey::Pubkey;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -176,6 +176,9 @@ enum Role {
     Own,
     /// A Squads wallet's multisig account.
     Multisig,
+    /// A Vector wallet's account, which keeps its key. The wallet's own
+    /// address is that account's system address.
+    VectorAccount,
 }
 
 /// Everything the resolver reads, built once per change of the wallets, the
@@ -220,6 +223,11 @@ impl Directory {
                     .entry(*multisig)
                     .or_insert((index, Role::Multisig));
             }
+            if let Some(account) = vector_account(wallet) {
+                by_address
+                    .entry(account)
+                    .or_insert((index, Role::VectorAccount));
+            }
         }
         let mut directory = Self {
             wallets: wallets.to_vec(),
@@ -242,6 +250,11 @@ impl Directory {
             }
         };
         for (address, (index, role)) in &self.by_address {
+            // A Vector wallet's account has the wallet's own name, on
+            // purpose: the two are one wallet, and no collision.
+            if *role == Role::VectorAccount {
+                continue;
+            }
             let label = wallet_label(&self.wallets[*index], *role);
             if let Some(key) = label_key(None, &label) {
                 add(key, *address);
@@ -310,10 +323,15 @@ impl Directory {
         if !wallet.summary.is_empty() {
             facts.push(Fact::WalletKind(wallet.summary.clone()));
         }
-        if let (Role::Multisig, Some(address)) = (role, wallet.address) {
+        let part = match role {
+            Role::Own => None,
+            Role::Multisig => Some("multisig"),
+            Role::VectorAccount => Some("Vector account"),
+        };
+        if let (Some(role), Some(address)) = (part, wallet.address) {
             facts.push(Fact::PartOf {
                 wallet: address,
-                role: "multisig",
+                role,
             });
         }
         let entry = self.book.get(&pubkey);
@@ -475,9 +493,26 @@ impl Directory {
     }
 }
 
+/// The account of a Vector wallet, when `wallet` is one.
+fn vector_account(wallet: &WalletSummary) -> Option<Pubkey> {
+    match &wallet.contract {
+        Some(WalletKind::Programmatic {
+            protocol:
+                Protocol::Vector {
+                    scheme,
+                    program,
+                    key,
+                    ..
+                },
+            ..
+        }) => vector::address(program, *scheme, &key.0).ok(),
+        _ => None,
+    }
+}
+
 fn wallet_label(wallet: &WalletSummary, role: Role) -> String {
     match role {
-        Role::Own => wallet.label.trim().to_string(),
+        Role::Own | Role::VectorAccount => wallet.label.trim().to_string(),
         Role::Multisig => format!("{} multisig", wallet.label.trim()),
     }
 }
