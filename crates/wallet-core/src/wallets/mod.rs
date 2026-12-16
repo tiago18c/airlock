@@ -30,6 +30,7 @@ pub(crate) mod seeds;
 pub mod shared_keys;
 pub mod squads;
 pub mod stake;
+pub mod typed_signer;
 pub(crate) mod vault;
 pub mod vector;
 mod vector_wallets;

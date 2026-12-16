@@ -281,6 +281,35 @@ impl Session {
         signers
     }
 
+    /// A signer for each typed signer wallet `wire` asks a signature of, an
+    /// ML-DSA-44 key that signs a v2 transaction for its own address
+    /// (SIMD-0759), from the unlocked vault. Empty for any other transaction.
+    pub fn typed_signers_for(&self, wire: &[u8]) -> Vec<wallet_core::MlDsa44Signer> {
+        self.track_wallets();
+        let asked = wallet_core::keys_asked_for(wire).unwrap_or_default();
+        self.core().with_vault(|vault| {
+            Vault::data(vault)
+                .map(|data| {
+                    data.wallets
+                        .iter()
+                        .filter(|wallet| wallet.kind.typed_signer().is_some())
+                        .filter(|wallet| wallet.address().is_some_and(|key| asked.contains(&key)))
+                        .filter_map(|wallet| wallet.typed_signer_key().ok())
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+    }
+
+    /// The typed signers of the vault, by address: what a transaction one
+    /// of them signs or pays for is built with. Public keys only, so the
+    /// copy kept while the vault is locked answers too.
+    pub fn typed_signers(&self) -> wallet_core::TypedSigners {
+        self.track_wallets();
+        self.core()
+            .with_wallets(|data| data.map(|data| data.typed_signers()).unwrap_or_default())
+    }
+
     /// Vector accounts whose key this device holds, which sign once the vault
     /// is unlocked. Empty for a scheme this build cannot sign with. No key is built,
     /// so a screen may ask on every render.
@@ -516,9 +545,15 @@ impl Session {
         known: &[wallet_core::relay::VectorContext],
     ) -> Result<wallet_core::LocalSigning, wallet_core::SignError> {
         let signers = self.local_signers_for(wire);
+        let typed = self.typed_signers_for(wire);
         let refs: Vec<&dyn wallet_core::WalletSigner> = signers
             .iter()
             .map(|signer| signer as &dyn wallet_core::WalletSigner)
+            .chain(
+                typed
+                    .iter()
+                    .map(|signer| signer as &dyn wallet_core::WalletSigner),
+            )
             .collect();
         // A rebuild read `known` from the chain, and no hash-based key signs
         // here unless one did: the modal leaves authorizations to Review.
@@ -1175,7 +1210,9 @@ impl Session {
                 .filter_map(|wallet| {
                     let holds_key = match wallet.seed_kind()? {
                         SeedKind::Key => true,
-                        SeedKind::Signer | SeedKind::Vector { .. } => false,
+                        SeedKind::Signer
+                        | SeedKind::Vector { .. }
+                        | SeedKind::TypedSigner { .. } => false,
                     };
                     Some(Named {
                         id: wallet.id,
@@ -1250,7 +1287,9 @@ impl Session {
                     });
                     let holds_key = match kind {
                         SeedKind::Key => true,
-                        SeedKind::Signer | SeedKind::Vector { .. } => false,
+                        SeedKind::Signer
+                        | SeedKind::Vector { .. }
+                        | SeedKind::TypedSigner { .. } => false,
                     };
                     let how = match (held, holds_key) {
                         (true, _) => Arrived::Derived { holds_key },

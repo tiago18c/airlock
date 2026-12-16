@@ -169,6 +169,7 @@ mod tests {
             steps: vec![RouteStep::OutsideKey { pubkey: owner }],
             fee_payer: payer.map(|payer| (WalletId::new(), payer)),
             durable_nonce: None,
+            typed: Default::default(),
         }
     }
 

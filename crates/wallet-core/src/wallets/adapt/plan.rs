@@ -139,6 +139,7 @@ pub fn plan_adaptation_with(
             // The vault pays back what the fee payer pays for its proposal
             // (D29, `squads_refill_lamports`).
             refill: refill_for(wallets, vault, fee_payer),
+            typed: typed_signers_of(wallets),
         }));
     }
 
@@ -200,6 +201,7 @@ pub fn plan_adaptation_with(
         fee_payer,
         at_once: true,
         refill,
+        typed: typed_signers_of(wallets),
     }))
 }
 
@@ -312,7 +314,9 @@ fn planned_members(
                 programmatic: None,
                 nonce: None,
             },
-            WalletKind::Squads { .. } => return Ok(None),
+            // Neither is a member's key: a multisig's member is an Ed25519
+            // key or a wallet a program acts for.
+            WalletKind::Squads { .. } | WalletKind::TypedSigner { .. } => return Ok(None),
         }))
     };
     let Some(acting) = member_wallet.map(resolve).transpose()?.flatten() else {

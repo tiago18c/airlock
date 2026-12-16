@@ -31,7 +31,7 @@ impl AccountPick {
     pub fn closed(&self, kind: SeedKind) -> bool {
         let stateful = match kind {
             SeedKind::Vector { scheme } => scheme.is_stateful(),
-            SeedKind::Key | SeedKind::Signer => false,
+            SeedKind::Key | SeedKind::Signer | SeedKind::TypedSigner { .. } => false,
         };
         stateful
             && self
@@ -51,7 +51,7 @@ impl AccountPick {
         let through_key = match kind {
             SeedKind::Signer => true,
             SeedKind::Vector { scheme } => scheme == SchemeId::Ed25519,
-            SeedKind::Key => false,
+            SeedKind::Key | SeedKind::TypedSigner { .. } => false,
         };
         through_key && !self.has(SeedKind::Key)
     }

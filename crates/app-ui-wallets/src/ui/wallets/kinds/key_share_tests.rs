@@ -40,6 +40,7 @@ fn wallet(label: &str, address: Pubkey) -> WalletSummary {
         summary: String::new(),
         address: Some(address),
         contract: None,
+        typed_signer: None,
         fee_payer: None,
         source: None,
         seed_kind: None,

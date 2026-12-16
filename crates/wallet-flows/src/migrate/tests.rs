@@ -19,6 +19,7 @@ fn plain() -> SigningRoute {
         }],
         fee_payer: None,
         durable_nonce: None,
+        typed: Default::default(),
     }
 }
 

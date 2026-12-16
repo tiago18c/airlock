@@ -34,6 +34,9 @@ impl WalletRecord {
                 Protocol::Ed25519Signer { .. } => Some(SeedKind::Signer),
                 Protocol::Vector { scheme, .. } => Some(SeedKind::Vector { scheme: *scheme }),
             },
+            WalletKind::TypedSigner { scheme, .. } => {
+                Some(SeedKind::TypedSigner { scheme: *scheme })
+            }
             WalletKind::Squads { .. } => None,
         }
     }
@@ -42,7 +45,27 @@ impl WalletRecord {
 impl WalletKind {
     /// The vault holds a key that signs for this wallet's own address.
     pub fn can_sign(&self) -> bool {
+        matches!(
+            self,
+            Self::Keypair { .. } | Self::Seed { .. } | Self::TypedSigner { .. }
+        )
+    }
+
+    /// The vault holds an Ed25519 key that signs for this wallet's own
+    /// address: what a v1 transaction, a message for a site, a multisig's
+    /// member and a programmatic signer's authority need. A typed signer
+    /// signs v2 transactions only.
+    pub fn signs_ed25519(&self) -> bool {
         matches!(self, Self::Keypair { .. } | Self::Seed { .. })
+    }
+
+    /// The wallet's address is an Ed25519 key, here or elsewhere: it can be
+    /// a member of a multisig or the authority of a programmatic signer.
+    pub fn is_ed25519_key(&self) -> bool {
+        matches!(
+            self,
+            Self::Keypair { .. } | Self::Seed { .. } | Self::Offline { .. } | Self::Hardware { .. }
+        )
     }
 
     /// Whether this wallet can pay fees for another: it is a key, here, on
@@ -98,7 +121,7 @@ impl WalletKind {
 
     pub fn class(&self) -> WalletClass {
         match self {
-            Self::Keypair { .. } | Self::Seed { .. } => WalletClass::Hot,
+            Self::Keypair { .. } | Self::Seed { .. } | Self::TypedSigner { .. } => WalletClass::Hot,
             Self::Hardware { .. } => WalletClass::Hardware,
             Self::Programmatic { .. } | Self::Squads { .. } => WalletClass::SmartContract,
             Self::Offline { .. } => WalletClass::Offline,

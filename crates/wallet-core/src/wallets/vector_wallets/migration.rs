@@ -76,6 +76,11 @@ impl VaultData {
                 if !matches!(other.kind.class(), WalletClass::Hot | WalletClass::Offline) {
                     continue;
                 }
+                // A typed signer's address is no Ed25519 key: an account
+                // moved to it would answer to nothing.
+                if !other.kind.is_ed25519_key() {
+                    continue;
+                }
                 let Some(address) = other.address() else {
                     continue;
                 };

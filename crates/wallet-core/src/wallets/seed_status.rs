@@ -6,6 +6,7 @@
 
 use crate::wallets::programmatic::programmatic_signer_address;
 use crate::wallets::seeds::{SeedKind, SubAccount};
+use crate::wallets::typed_signer::typed_signer_address;
 use crate::wallets::vector::{address, scheme_offered, system_pda_under, SchemeId, VectorError};
 use solana_pubkey::Pubkey;
 
@@ -16,11 +17,12 @@ pub struct Candidate {
     /// The wallet's address: where its funds are.
     pub address: Pubkey,
     /// A Vector kind's account, which has to be initialized before the
-    /// wallet signs. `None` for the Key and the Signer.
+    /// wallet signs. `None` for the Key, the Signer and a typed signer.
     pub account: Option<Pubkey>,
     /// The public key a Vector kind's account was made from, which tells
-    /// the wallet's own account from one moved to another key. Empty for
-    /// the Key and the Signer.
+    /// the wallet's own account from one moved to another key, or the key
+    /// a typed signer's address is made from. Empty for the Key and the
+    /// Signer.
     pub key: Vec<u8>,
 }
 
@@ -28,7 +30,8 @@ pub struct Candidate {
 /// `program`, from the public keys it keeps.
 ///
 /// The order is fixed: the Key, its Signer, then a Vector kind per scheme in
-/// [`SchemeId::ALL`]'s order. Vector · Ed25519 is the Key's own key, so it is
+/// [`SchemeId::ALL`]'s order, with the wallet of an ML-DSA-44 key itself, at
+/// its typed signer address, before that key's Vector kind. Vector · Ed25519 is the Key's own key, so it is
 /// always there. Every other scheme is listed only when its key is added at
 /// `sub` and [`scheme_offered`] offers it: a Vector wallet is of a key, and a
 /// key not added has none to offer. An Ed25519 entry in `keys` is not
@@ -67,6 +70,15 @@ pub fn candidates(sub: &SubAccount, program: &Pubkey) -> Result<Vec<Candidate>, 
         let Some(key) = key else {
             continue;
         };
+        // The key's own wallet goes before the Vector wallet it controls.
+        if let Some((address, _)) = typed_signer_address(scheme, key) {
+            out.push(Candidate {
+                kind: SeedKind::TypedSigner { scheme },
+                address,
+                account: None,
+                key: key.to_vec(),
+            });
+        }
         let account = address(program, scheme, key)?;
         out.push(Candidate {
             kind: SeedKind::Vector { scheme },
@@ -147,6 +159,18 @@ mod tests {
                 },
             ];
             for (scheme, key) in &keys {
+                // A key that signs for an address of its own: that wallet
+                // first, which has no account to read.
+                if let Some((typed, _)) =
+                    crate::wallets::typed_signer::typed_signer_address(*scheme, key)
+                {
+                    expected.push(Candidate {
+                        kind: SeedKind::TypedSigner { scheme: *scheme },
+                        address: typed,
+                        account: None,
+                        key: key.to_vec(),
+                    });
+                }
                 expected.push(Candidate {
                     kind: SeedKind::Vector { scheme: *scheme },
                     address: wallet_address(&PROGRAM_ID, *scheme, key).unwrap(),
@@ -182,6 +206,9 @@ mod tests {
                 },
                 SeedKind::Vector {
                     scheme: SchemeId::Falcon512
+                },
+                SeedKind::TypedSigner {
+                    scheme: SchemeId::MlDsa44
                 },
                 SeedKind::Vector {
                     scheme: SchemeId::MlDsa44

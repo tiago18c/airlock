@@ -58,7 +58,7 @@ fn default_endings(kind: SeedKind) -> Vec<String> {
     let earlier: &[&str] = match kind {
         SeedKind::Key => &["Key"],
         SeedKind::Signer => &["Signer"],
-        SeedKind::Vector { .. } => &[],
+        SeedKind::Vector { .. } | SeedKind::TypedSigner { .. } => &[],
     };
     std::iter::once(kind.label())
         .chain(earlier.iter().map(|ending| ending.to_string()))

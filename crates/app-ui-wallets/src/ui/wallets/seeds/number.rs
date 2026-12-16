@@ -115,7 +115,34 @@ pub(in crate::ui) fn sub_label_of(
 /// An XMSS wallet is checked first (`check_xmss`): when another copy of
 /// the words may hold the wallet and the chain shows no use, the person is
 /// asked ([`XmssAsk`]) and nothing is added until they answer.
+///
+/// A key's own wallet ([`SeedKind::TypedSigner`]) is told about first
+/// ([`TypedAsk`]): it is added once the person says so
+/// ([`add_wallet_now`]).
 pub(in crate::ui) fn add_wallet(
+    session: Session,
+    work: SeedWork,
+    network: Option<crate::state::online::Network>,
+    seed: SeedId,
+    account_label: String,
+    index: u32,
+    kind: SeedKind,
+) {
+    if let SeedKind::TypedSigner { scheme } = kind {
+        work.set_error((seed, index), None);
+        work.ask_typed(Some(TypedAsk {
+            seed,
+            account_label,
+            index,
+            scheme,
+        }));
+        return;
+    }
+    add_wallet_now(session, work, network, seed, account_label, index, kind);
+}
+
+/// [`add_wallet`], with nothing left to say first.
+pub(in crate::ui) fn add_wallet_now(
     session: Session,
     work: SeedWork,
     network: Option<crate::state::online::Network>,
@@ -237,7 +264,8 @@ fn after_add(
             if let Some(network) = network {
                 work.read(network, key.clone());
                 let asks = match kind {
-                    SeedKind::Key => false,
+                    // A key's own wallet has nothing to set up on chain.
+                    SeedKind::Key | SeedKind::TypedSigner { .. } => false,
                     SeedKind::Signer | SeedKind::Vector { .. } => true,
                 };
                 // The Key comes first when it is added with it.
@@ -479,7 +507,9 @@ pub(in crate::ui) fn AddMenu(
 fn is_key_offer(what: Addable) -> bool {
     match what {
         Addable::Key(_) | Addable::Wallet(SeedKind::Key) => true,
-        Addable::Wallet(SeedKind::Signer | SeedKind::Vector { .. }) => false,
+        Addable::Wallet(
+            SeedKind::Signer | SeedKind::Vector { .. } | SeedKind::TypedSigner { .. },
+        ) => false,
     }
 }
 
@@ -525,6 +555,10 @@ pub(in crate::ui) fn NumberWork(seed: SeedId, index: u32) -> Element {
         Some(Adding::Kind(kind @ SeedKind::Vector { scheme })) => (
             Some(format!("Adding the {} wallet…", kind.label())),
             scheme.is_stateful(),
+        ),
+        Some(Adding::Kind(SeedKind::TypedSigner { scheme })) => (
+            Some(format!("Adding the wallet of its {} key…", scheme.label())),
+            false,
         ),
         Some(Adding::Key(scheme)) => (
             Some(format!("Adding the {} key…", scheme.label())),

@@ -15,6 +15,7 @@ fn wallet(n: u8, class: WalletClass, contract: Option<WalletKind>) -> WalletSumm
         summary: String::new(),
         address: Some(pk(n)),
         contract,
+        typed_signer: None,
         fee_payer: None,
         source: None,
         seed_kind: None,
