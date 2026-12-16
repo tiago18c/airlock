@@ -19,6 +19,7 @@ members = [
   "crates/wallet-core",
   "crates/wallet-rpc",
   "crates/qr-protocol",
+  "crates/typed-transaction",
   "crates/qr-codec",
   "crates/qr-codec-wasm",
   "crates/ur-codec",
@@ -58,6 +59,7 @@ app-ui-kit = { path = "crates/app-ui-kit", default-features = false }
 bridge-protocol = { path = "crates/bridge-protocol" }
 idl-pack = { path = "crates/idl-pack" }
 qr-codec = { path = "crates/qr-codec" }
+typed-transaction = { path = "crates/typed-transaction" }
 ur-codec = { path = "crates/ur-codec" }
 hw-protocol = { path = "crates/hw-protocol" }
 hw-transport = { path = "crates/hw-transport" }

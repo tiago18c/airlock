@@ -127,4 +127,5 @@ These files are not under Airlock's MIT licence. Each remains under its source's
 
 ## Other code in this repository
 
+- `crates/typed-transaction` adapts three functions of `VersionedTransaction` from `solana-transaction` 4.3.0 in [anza-xyz/solana-sdk](https://github.com/anza-xyz/solana-sdk), under Apache-2.0: the signer matching of `try_new`, the signature count rules of `sanitize`, and `uses_durable_nonce`. Its `src/transaction.rs` says so where they are.
 - The Rust crates and npm packages the apps are built from are under their own licences, which their packages declare. They are not listed here.
