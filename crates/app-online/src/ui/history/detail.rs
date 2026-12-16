@@ -24,7 +24,7 @@ pub(super) fn HistoryDetail(entry: HistoryEntry) -> Element {
     let mut view = form.view;
     let online = use_network().is_some();
     let inspect = view() == SignView::Inspect;
-    let mut asked = use_signal(|| None::<solana_signature::Signature>);
+    let mut asked = use_signal(|| None::<wallet_core::TxId>);
     let mut read_error = use_signal(|| None::<String>);
     // Read from the node just now, for one there is no room to keep.
     let mut read_now = use_signal(|| None::<LandedTx>);
@@ -130,10 +130,12 @@ pub(super) fn HistoryDetail(entry: HistoryEntry) -> Element {
                         p { class: "error", "{error}. Only the fee was charged." }
                     }
                     dl { class: "history-meta",
-                        dt { "Signature" }
+                        // A v2 transaction is named by the hash of its
+                        // message, and says so.
+                        dt { "{signature.label()}" }
                         dd { class: "history-sig",
                             code { class: "mono", "{sig}" }
-                            CopyButton { text: sig.clone(), label: "Copy signature" }
+                            CopyButton { text: sig.clone(), label: signature.copy_label() }
                         }
                         dt { "Wallets" }
                         dd {

@@ -5,12 +5,15 @@ use crate::convert::{
     simulation_reply, stake_reward, statuses, token_account, token_accounts_params,
     SimulationParts,
 };
+use crate::naming::TxNaming;
+use crate::v2::Raw;
+use serde_json::{json, Value};
 use solana_account_decoder_client_types::{UiAccountEncoding, UiDataSliceConfig};
 use solana_client::client_error::{reqwest, ClientError, ClientErrorKind};
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_client::rpc_config::{
-    RpcAccountInfoConfig, RpcProgramAccountsConfig, RpcSimulateTransactionAccountsConfig,
-    RpcSimulateTransactionConfig,
+    RpcAccountInfoConfig, RpcProgramAccountsConfig, RpcSendTransactionConfig,
+    RpcSimulateTransactionAccountsConfig, RpcSimulateTransactionConfig,
 };
 use solana_client::rpc_filter::{Memcmp, RpcFilterType};
 use solana_client::rpc_request::{self, RpcRequest};
@@ -27,7 +30,7 @@ use std::time::Duration;
 use wallet_core::simulate::{SimulationReply, SimulationRequest};
 use wallet_core::stake::{EpochInfo, StakeReward};
 use wallet_core::{
-    AddressSignature, DiscoveredTokenAccount, LandedTx, RawAccount, RpcError, SignatureStatus,
+    AddressSignature, DiscoveredTokenAccount, LandedTx, RawAccount, RpcError, SignatureStatus, TxId,
 };
 
 pub struct Backend {
@@ -83,7 +86,8 @@ fn send_error(err: ClientError) -> RpcError {
 
 /// The client sends and simulates a typed transaction. It writes it back out
 /// in the same wire layout it is read from here. Legacy, v0 and v1 all
-/// deserialize as [`VersionedTransaction`].
+/// deserialize as [`VersionedTransaction`]. A v2 transaction does not, and
+/// goes out as its bytes: see [`crate::v2`].
 fn typed(wire: &[u8]) -> Result<VersionedTransaction, RpcError> {
     wincode::deserialize(wire)
         .map_err(|err| RpcError::Message(format!("The transaction could not be read: {err}")))
@@ -280,6 +284,60 @@ impl Backend {
             .map_err(send_error)
     }
 
+    /// One request by its parameters, answered with the node's `result` as
+    /// it wrote it: what [`crate::v2`] asks with, where the client's own
+    /// calls take or answer a signature.
+    pub async fn raw(&self, request: Raw, params: Value) -> Result<Value, RpcError> {
+        let (request, sends) = match request {
+            Raw::Send => (RpcRequest::SendTransaction, true),
+            Raw::Simulate => (RpcRequest::SimulateTransaction, false),
+            Raw::Statuses => (RpcRequest::GetSignatureStatuses, false),
+            Raw::Transaction => (RpcRequest::GetTransaction, false),
+            Raw::SignaturesForAddress => (RpcRequest::GetSignaturesForAddress, false),
+            Raw::Other(method) => (RpcRequest::Custom { method }, false),
+        };
+        self.client.send(request, params).await.map_err(if sends {
+            send_error
+        } else {
+            client_error
+        })
+    }
+
+    /// The commitment every request is made at, as a request writes it.
+    pub fn commitment(&self) -> Value {
+        json!(self.client.commitment().commitment)
+    }
+
+    /// The options [`Self::send`] sends a transaction with, as the client
+    /// writes them.
+    pub fn send_config(&self) -> Value {
+        json!(RpcSendTransactionConfig {
+            encoding: Some(UiTransactionEncoding::Base64),
+            preflight_commitment: Some(self.client.commitment().commitment),
+            ..RpcSendTransactionConfig::default()
+        })
+    }
+
+    /// The options [`Self::simulate`] simulates `request` with.
+    pub fn simulate_config(&self, request: &SimulationRequest) -> Value {
+        json!(self.simulation_config(request))
+    }
+
+    fn simulation_config(&self, request: &SimulationRequest) -> RpcSimulateTransactionConfig {
+        RpcSimulateTransactionConfig {
+            sig_verify: false,
+            replace_recent_blockhash: request.replace_recent_blockhash,
+            commitment: Some(self.client.commitment()),
+            encoding: Some(UiTransactionEncoding::Base64),
+            accounts: Some(RpcSimulateTransactionAccountsConfig {
+                encoding: Some(UiAccountEncoding::Base64),
+                addresses: request.watched.iter().map(Pubkey::to_string).collect(),
+            }),
+            min_context_slot: None,
+            inner_instructions: true,
+        }
+    }
+
     pub async fn signature_statuses(
         &self,
         signatures: &[Signature],
@@ -307,9 +365,10 @@ impl Backend {
 
     pub async fn signatures_for_address(
         &self,
+        naming: &TxNaming,
         address: &Pubkey,
         limit: usize,
-    ) -> Result<Vec<Signature>, RpcError> {
+    ) -> Result<Vec<TxId>, RpcError> {
         let config = solana_client::rpc_client::GetConfirmedSignaturesForAddress2Config {
             limit: Some(limit),
             ..Default::default()
@@ -317,18 +376,21 @@ impl Backend {
         self.client
             .get_signatures_for_address_with_config(address, config)
             .await
-            .map_err(client_error)?
-            .into_iter()
-            .map(|entry| {
-                entry.signature.parse().map_err(|_| {
-                    RpcError::Message("The node returned an unreadable signature.".into())
-                })
+            .map_err(client_error)
+            .map(|listed| {
+                listed
+                    .into_iter()
+                    .filter_map(|entry| naming.read(&entry.signature))
+                    .collect()
             })
-            .collect()
     }
 
+    /// The transactions that named `address`, before the one signed
+    /// `before` when there is one. An entry whose name cannot be read is
+    /// left out: the rest of the page stands.
     pub async fn address_history(
         &self,
+        naming: &TxNaming,
         address: &Pubkey,
         limit: usize,
         before: Option<&Signature>,
@@ -338,20 +400,22 @@ impl Backend {
             before: before.copied(),
             ..Default::default()
         };
-        self.client
+        Ok(self
+            .client
             .get_signatures_for_address_with_config(address, config)
             .await
             .map_err(client_error)?
             .into_iter()
-            .map(|entry| {
+            .filter_map(|entry| {
                 address_signature(
+                    naming,
                     &entry.signature,
                     entry.slot,
                     entry.block_time,
                     entry.err.map(|err| err.to_string()),
                 )
             })
-            .collect()
+            .collect())
     }
 
     /// The client's own call cannot tell a transaction the node does not have
@@ -369,18 +433,7 @@ impl Backend {
     }
 
     pub async fn simulate(&self, request: &SimulationRequest) -> Result<SimulationReply, RpcError> {
-        let config = RpcSimulateTransactionConfig {
-            sig_verify: false,
-            replace_recent_blockhash: request.replace_recent_blockhash,
-            commitment: Some(self.client.commitment()),
-            encoding: Some(UiTransactionEncoding::Base64),
-            accounts: Some(RpcSimulateTransactionAccountsConfig {
-                encoding: Some(UiAccountEncoding::Base64),
-                addresses: request.watched.iter().map(Pubkey::to_string).collect(),
-            }),
-            min_context_slot: None,
-            inner_instructions: true,
-        };
+        let config = self.simulation_config(request);
         let result = self
             .client
             .simulate_transaction_with_config(&typed(&request.wire)?, config)
@@ -536,9 +589,14 @@ pub(crate) mod tests {
         let url = answering("403 Forbidden", "{}");
         let node = Backend::new(&format!("{url}/v2/SMOKE-KEY"), LONG);
         let key = KeypairSigner::new_random().pubkey();
+        let naming = TxNaming::of_node(&url);
         let errors = [
-            node.signatures_for_address(&key, 1).await.unwrap_err(),
-            node.address_history(&key, 1, None).await.unwrap_err(),
+            node.signatures_for_address(&naming, &key, 1)
+                .await
+                .unwrap_err(),
+            node.address_history(&naming, &key, 1, None)
+                .await
+                .unwrap_err(),
             node.balance(&key).await.unwrap_err(),
         ];
         for err in errors {

@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use solana_signature::Signature;
 use wallet_core::LandedTx;
+use wallet_core::TxId;
 use wallet_vault::VaultError;
 
 use crate::ranked::{Rank, Ranked};
@@ -28,14 +28,14 @@ struct Shared {
 #[derive(Default)]
 struct State {
     /// Not in its file yet.
-    unsaved: HashMap<Signature, Arc<Vec<u8>>>,
+    unsaved: HashMap<TxId, Arc<Vec<u8>>>,
     /// No longer kept, and its file is still there.
-    dropped: HashSet<Signature>,
+    dropped: HashSet<TxId>,
     /// Files nothing names were looked for, once a run.
     swept: bool,
 }
 
-fn file(signature: &Signature) -> String {
+fn file(signature: &TxId) -> String {
     format!("{FOLDER}{signature}.json")
 }
 
@@ -48,7 +48,7 @@ impl Bodies {
     }
 
     /// Keep `landed`. Answers its size in bytes.
-    pub fn keep(&self, signature: &Signature, landed: &LandedTx) -> usize {
+    pub fn keep(&self, signature: &TxId, landed: &LandedTx) -> usize {
         let json = serde_json::to_vec(landed).expect("a transaction is plain data");
         let size = json.len();
         let mut state = self.0.state.lock();
@@ -57,7 +57,7 @@ impl Bodies {
         size
     }
 
-    pub fn read(&self, signature: &Signature) -> Option<LandedTx> {
+    pub fn read(&self, signature: &TxId) -> Option<LandedTx> {
         let unsaved = self.0.state.lock().unsaved.get(signature).cloned();
         let json = match (unsaved, &self.0.storage) {
             (Some(json), _) => json,
@@ -67,7 +67,7 @@ impl Bodies {
         serde_json::from_slice(&json).ok()
     }
 
-    pub fn forget(&self, signature: &Signature) {
+    pub fn forget(&self, signature: &TxId) {
         let mut state = self.0.state.lock();
         state.unsaved.remove(signature);
         state.dropped.insert(*signature);
@@ -106,7 +106,7 @@ impl Bodies {
     /// Remove the files of those no longer kept and, once a run, any that
     /// `kept` does not name: a run that was cut short leaves some. What
     /// cannot be removed is found again by the next run.
-    pub fn sweep(&self, kept: impl FnOnce() -> HashSet<Signature>) {
+    pub fn sweep(&self, kept: impl FnOnce() -> HashSet<TxId>) {
         let Some(storage) = &self.0.storage else {
             return;
         };

@@ -24,7 +24,11 @@ pub(in crate::ui) enum AuthoritySource {
 pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let session = use_context::<Session>();
     let wallets = (session.wallets)().summaries.clone();
-    let payer_wallets = payers(&wallets, crate::state::use_network().is_none());
+    let payer_wallets = payers(
+        &wallets,
+        crate::state::use_network().is_none(),
+        &session.cluster(),
+    );
     let key_wallets = keys(&wallets);
     let mut label = use_signal(String::new);
     let mut source = use_signal(|| {

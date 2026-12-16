@@ -7,6 +7,8 @@ use crate::convert::{
     simulation_reply, stake_reward, statuses, token_account, token_accounts_params,
     SimulationParts,
 };
+use crate::naming::TxNaming;
+use crate::v2::Raw;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use reqwest::StatusCode;
@@ -26,7 +28,7 @@ use wallet_core::simulate::{SimulationReply, SimulationRequest};
 use wallet_core::stake::{EpochInfo, StakeReward};
 use wallet_core::{
     parse_wire, AddressSignature, DiscoveredTokenAccount, LandedTx, RawAccount, RpcError,
-    SignatureStatus,
+    SignatureStatus, TxId,
 };
 
 const SEND: &str = "sendTransaction";
@@ -401,10 +403,7 @@ impl Backend {
     }
 
     pub async fn send(&self, wire: &[u8]) -> Result<Signature, RpcError> {
-        let params = json!([
-            STANDARD.encode(wire),
-            { "encoding": "base64", "preflightCommitment": "confirmed" }
-        ]);
+        let params = json!([STANDARD.encode(wire), self.send_config()]);
         let answered: String = self.call(SEND, params).await?;
         let signature = answered.parse().map_err(|err| unreadable(SEND, err))?;
         let own = parse_wire(wire).ok().and_then(|tx| tx.signature());
@@ -412,6 +411,35 @@ impl Backend {
             return Err(unreadable(SEND, "it names another transaction"));
         }
         Ok(signature)
+    }
+
+    /// One request by its parameters, answered with the node's `result` as
+    /// it wrote it: what [`crate::v2`] asks with, where the client's own
+    /// calls take or answer a signature.
+    pub async fn raw(&self, request: Raw, params: Value) -> Result<Value, RpcError> {
+        self.call(request.method(), params).await
+    }
+
+    /// The commitment every request is made at, as a request writes it.
+    pub fn commitment(&self) -> Value {
+        json!("confirmed")
+    }
+
+    /// The options [`Self::send`] sends a transaction with.
+    pub fn send_config(&self) -> Value {
+        json!({ "encoding": "base64", "preflightCommitment": "confirmed" })
+    }
+
+    /// The options [`Self::simulate`] simulates `request` with.
+    pub fn simulate_config(&self, request: &SimulationRequest) -> Value {
+        json!({
+            "encoding": "base64",
+            "commitment": "confirmed",
+            "sigVerify": false,
+            "replaceRecentBlockhash": request.replace_recent_blockhash,
+            "innerInstructions": true,
+            "accounts": { "encoding": "base64", "addresses": strings(&request.watched) },
+        })
     }
 
     pub async fn signature_statuses(
@@ -445,15 +473,20 @@ impl Backend {
 
     pub async fn signatures_for_address(
         &self,
+        naming: &TxNaming,
         address: &Pubkey,
         limit: usize,
-    ) -> Result<Vec<Signature>, RpcError> {
-        let listed = self.address_history(address, limit, None).await?;
+    ) -> Result<Vec<TxId>, RpcError> {
+        let listed = self.address_history(naming, address, limit, None).await?;
         Ok(listed.into_iter().map(|entry| entry.signature).collect())
     }
 
+    /// The transactions that named `address`, before the one signed
+    /// `before` when there is one. An entry whose name cannot be read is
+    /// left out: the rest of the page stands.
     pub async fn address_history(
         &self,
+        naming: &TxNaming,
         address: &Pubkey,
         limit: usize,
         before: Option<&Signature>,
@@ -468,17 +501,18 @@ impl Backend {
                 json!([address.to_string(), config]),
             )
             .await?;
-        listed
+        Ok(listed
             .into_iter()
-            .map(|entry| {
+            .filter_map(|entry| {
                 address_signature(
+                    naming,
                     &entry.signature,
                     entry.slot,
                     entry.block_time,
                     entry.err.map(|err| err.to_string()),
                 )
             })
-            .collect()
+            .collect())
     }
 
     pub async fn landed_transaction(
@@ -494,14 +528,7 @@ impl Backend {
     pub async fn simulate(&self, request: &SimulationRequest) -> Result<SimulationReply, RpcError> {
         let params = json!([
             STANDARD.encode(&request.wire),
-            {
-                "encoding": "base64",
-                "commitment": "confirmed",
-                "sigVerify": false,
-                "replaceRecentBlockhash": request.replace_recent_blockhash,
-                "innerInstructions": true,
-                "accounts": { "encoding": "base64", "addresses": strings(&request.watched) },
-            }
+            self.simulate_config(request)
         ]);
         let simulated: At<Simulated> = self.call("simulateTransaction", params).await?;
         let result = simulated.value;

@@ -3,8 +3,8 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use solana_signature::Signature;
 use tracing::{debug, debug_span};
+use wallet_core::TxId;
 
 use super::deferred::changed;
 use super::{Inner, CORE};
@@ -23,7 +23,7 @@ impl Inner {
 
     pub(crate) fn notices_set_tx_status(
         self: &Arc<Self>,
-        signature: Signature,
+        signature: TxId,
         status: TxStatus,
     ) -> bool {
         let _span = debug_span!(target: CORE, "command", name = "notices_set_tx_status").entered();

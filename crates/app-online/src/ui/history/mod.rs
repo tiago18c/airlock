@@ -15,7 +15,7 @@ use app_ui_kit::ui::{use_phone_layout, RefreshButton};
 use app_ui_kit::{Address, Glyph, PhraseView, Session};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
+use wallet_core::TxId;
 use wallet_core::{
     change_for, decode_landed, decode_transaction, explain_with_note, format_sol,
     format_token_amount, CatalogView, DecodedTx, DisplayNote, ExplainedIx, IntentBody, IntentSpan,
@@ -249,7 +249,7 @@ impl PartialEq for Rows {
 /// What a row's transaction says.
 #[derive(Clone)]
 struct RowRead {
-    signature: Signature,
+    signature: TxId,
     /// `None` when it does not read as a transaction.
     words: Option<RowWords>,
     /// What it did to the balances of each wallet it names. Fees count.
@@ -264,9 +264,9 @@ struct RowRead {
 fn HistoryList(
     history: Arc<History>,
     entries: Vec<Arc<HistoryEntry>>,
-    gaps: Vec<Signature>,
+    gaps: Vec<TxId>,
     only: Option<Pubkey>,
-    onopen: EventHandler<Signature>,
+    onopen: EventHandler<TxId>,
 ) -> Element {
     let session = use_context::<Session>();
     let answer = use_worked_out::<Rows, Vec<RowRead>>(
@@ -284,7 +284,7 @@ fn HistoryList(
         Worked::Done(read) => read,
         Worked::Waiting | Worked::GaveUp => Vec::new(),
     };
-    let lost: Vec<Signature> = read
+    let lost: Vec<TxId> = read
         .iter()
         .filter(|row| row.lost)
         .map(|row| row.signature)
@@ -393,7 +393,7 @@ fn HistoryList(
 struct Row {
     /// The day heading drawn above it, when it starts a day.
     head: Option<String>,
-    signature: Signature,
+    signature: TxId,
     /// What it did, its addresses drawn as addresses everywhere are.
     text: Phrase,
     /// When, then the wallets it touched: a name, or the address itself.

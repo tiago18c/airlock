@@ -1,11 +1,13 @@
-//! Poll a submitted signature until it confirms, fails, expires, or times out.
+//! Poll a submitted transaction, by its id, until it confirms, fails,
+//! expires, or times out. The id is a signature, or for a v2 transaction
+//! (SIMD-0759) the hash of its message: how a node is asked about that one
+//! is `wallet-rpc`'s to know.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use solana_signature::Signature;
-use wallet_core::{RpcError, SignatureStatus, SolanaRpc};
+use wallet_core::{RpcError, SignatureStatus, SolanaRpc, TxId};
 
 /// Sleep future: `Send` on native (tokio), not on wasm.
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,6 +42,19 @@ const SIGNATURES_PER_REQUEST: usize = 256;
 /// that may have it.
 const SETTLED_BLOCKS: u64 = 32;
 
+/// How `ids` are asked about in a search: those named by a signature
+/// together, and each v2 transaction on its own, since what a node cannot
+/// say of one (it may not know its name) says nothing of the others.
+fn search_batches(ids: &[(usize, TxId)]) -> Vec<Vec<(usize, TxId)>> {
+    let (signatures, hashes): (Vec<_>, Vec<_>) =
+        ids.iter().partition(|(_, id)| id.signature().is_some());
+    signatures
+        .chunks(SIGNATURES_PER_REQUEST)
+        .chain(hashes.chunks(1))
+        .map(<[_]>::to_vec)
+        .collect()
+}
+
 /// What `status` says for good. A processed transaction, failed or not, is on
 /// a fork that may yet be dropped, so it says nothing.
 fn settled(status: Option<SignatureStatus>) -> Option<TrackResult> {
@@ -54,7 +69,7 @@ fn settled(status: Option<SignatureStatus>) -> Option<TrackResult> {
 /// Returns `Ok(None)` when the signature is still pending.
 pub async fn poll_once(
     rpc: &dyn SolanaRpc,
-    signature: &Signature,
+    signature: &TxId,
     last_valid_height: Option<u64>,
 ) -> Result<Option<TrackResult>, RpcError> {
     let mut done = poll_many(rpc, &[(*signature, last_valid_height)]).await?;
@@ -72,11 +87,11 @@ pub async fn poll_once(
 /// history. One whose node cannot tell stays pending.
 pub async fn poll_many(
     rpc: &dyn SolanaRpc,
-    watched: &[(Signature, Option<u64>)],
+    watched: &[(TxId, Option<u64>)],
 ) -> Result<Vec<Option<TrackResult>>, RpcError> {
     let mut statuses = Vec::with_capacity(watched.len());
     for batch in watched.chunks(SIGNATURES_PER_REQUEST) {
-        let signatures: Vec<Signature> = batch.iter().map(|(signature, _)| *signature).collect();
+        let signatures: Vec<TxId> = batch.iter().map(|(signature, _)| *signature).collect();
         let mut answered = rpc.get_signature_statuses(&signatures).await?;
         answered.resize(batch.len(), None);
         statuses.extend(answered);
@@ -95,20 +110,20 @@ pub async fn poll_many(
     let Ok(tip) = rpc.get_epoch_info().await else {
         return Ok(out);
     };
-    let past: Vec<usize> = unseen
+    let past: Vec<(usize, TxId)> = unseen
         .into_iter()
         .filter(|(_, limit)| tip.block_height > limit.saturating_add(SETTLED_BLOCKS))
-        .map(|(index, _)| index)
+        .map(|(index, _)| (index, watched[index].0))
         .collect();
-    for batch in past.chunks(SIGNATURES_PER_REQUEST) {
-        let signatures: Vec<Signature> = batch.iter().map(|&index| watched[index].0).collect();
+    for batch in search_batches(&past) {
+        let signatures: Vec<TxId> = batch.iter().map(|(_, id)| *id).collect();
         let Ok((slot, found)) = rpc.search_signature_statuses(&signatures).await else {
             continue;
         };
         if found.len() != batch.len() {
             continue;
         }
-        for (&index, status) in batch.iter().zip(found) {
+        for ((index, _), status) in batch.into_iter().zip(found) {
             out[index] = match status {
                 None if slot >= tip.slot => Some(TrackResult::Expired),
                 other => settled(other),
@@ -120,19 +135,19 @@ pub async fn poll_many(
 
 /// What the node's history has of each of `signatures`, which are not
 /// followed any longer: how it ended, or [`TrackResult::Unknown`].
-pub async fn last_look(rpc: &dyn SolanaRpc, signatures: &[Signature]) -> Vec<TrackResult> {
-    let mut out = Vec::with_capacity(signatures.len());
-    for batch in signatures.chunks(SIGNATURES_PER_REQUEST) {
-        let mut found = match rpc.search_signature_statuses(batch).await {
-            Ok((_, found)) => found,
-            Err(_) => Vec::new(),
+pub async fn last_look(rpc: &dyn SolanaRpc, signatures: &[TxId]) -> Vec<TrackResult> {
+    let mut out = vec![TrackResult::Unknown; signatures.len()];
+    let asked: Vec<(usize, TxId)> = signatures.iter().copied().enumerate().collect();
+    for batch in search_batches(&asked) {
+        let ids: Vec<TxId> = batch.iter().map(|(_, id)| *id).collect();
+        let Ok((_, found)) = rpc.search_signature_statuses(&ids).await else {
+            continue;
         };
-        found.resize(batch.len(), None);
-        out.extend(
-            found
-                .into_iter()
-                .map(|status| settled(status).unwrap_or(TrackResult::Unknown)),
-        );
+        for ((index, _), status) in batch.into_iter().zip(found) {
+            if let Some(result) = settled(status) {
+                out[index] = result;
+            }
+        }
     }
     out
 }
@@ -144,7 +159,7 @@ pub async fn last_look(rpc: &dyn SolanaRpc, signatures: &[Signature]) -> Vec<Tra
 /// the deadline stops the loop.
 pub async fn track(
     rpc: &dyn SolanaRpc,
-    signature: &Signature,
+    signature: &TxId,
     last_valid_height: Option<u64>,
     deadline_ms: u64,
     mut sleep: impl FnMut(Duration) -> SleepFut,
@@ -169,7 +184,7 @@ pub async fn track(
 /// or not. A poll the node does not answer finds nothing.
 pub async fn watch_landed(
     rpc: &dyn SolanaRpc,
-    signatures: &[Signature],
+    signatures: &[TxId],
     window: Duration,
     every: Duration,
     mut sleep: impl FnMut(Duration) -> SleepFut,
@@ -181,7 +196,7 @@ pub async fn watch_landed(
             sleep(every).await;
         }
         let pending: Vec<usize> = (0..signatures.len()).filter(|&i| !seen[i]).collect();
-        let asked: Vec<Signature> = pending.iter().map(|&i| signatures[i]).collect();
+        let asked: Vec<TxId> = pending.iter().map(|&i| signatures[i]).collect();
         if let Ok(statuses) = rpc.get_signature_statuses(&asked).await {
             for (index, status) in pending.into_iter().zip(statuses) {
                 seen[index] |= status.is_some();
@@ -201,8 +216,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use wallet_core::ConfirmationLevel;
 
-    fn sig(n: u8) -> Signature {
-        Signature::from([n; 64])
+    fn sig(n: u8) -> TxId {
+        TxId::Signature(solana_signature::Signature::from([n; 64]))
     }
 
     /// Sleep that advances a shared elapsed-ms counter.
@@ -231,6 +246,48 @@ mod tests {
         );
         let done = pollster::block_on(poll_once(&rpc, &sig(1), None)).unwrap();
         assert_eq!(done, Some(TrackResult::Confirmed { slot: 9 }));
+    }
+
+    /// A v2 transaction is followed by the hash of its message, beside the
+    /// ones followed by a signature, to the same outcomes.
+    #[test]
+    fn a_v2_transaction_is_tracked_to_confirmed_by_its_message_hash() {
+        let v2 = TxId::of_v2_message(&[0x82, 1, 2, 3]);
+        let rpc = FakeRpc::default().with_block_height(100);
+        // Not seen yet: pending, then expired once its blockhash is.
+        assert_eq!(
+            pollster::block_on(poll_many(&rpc, &[(v2, Some(150)), (sig(1), None)])).unwrap(),
+            [None, None]
+        );
+        rpc.set_signature_status(
+            v2,
+            Some(SignatureStatus {
+                slot: 12,
+                err: None,
+                confirmation: Some(ConfirmationLevel::Confirmed),
+            }),
+        );
+        let elapsed = Arc::new(Mutex::new(0));
+        let (sleep, now) = manual(elapsed);
+        let done = pollster::block_on(track(&rpc, &v2, Some(150), 60_000, sleep, now));
+        assert_eq!(done, TrackResult::Confirmed { slot: 12 });
+
+        let other = TxId::of_v2_message(&[0x82, 9]);
+        rpc.set_block_height(150 + SETTLED_BLOCKS + 1);
+        assert_eq!(
+            pollster::block_on(poll_once(&rpc, &other, Some(150))).unwrap(),
+            Some(TrackResult::Expired)
+        );
+        assert_eq!(
+            pollster::block_on(watch_landed(
+                &rpc,
+                &[v2, other],
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+                |_| Box::pin(async {}) as SleepFut,
+            )),
+            [true, false]
+        );
     }
 
     #[test]

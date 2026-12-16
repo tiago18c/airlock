@@ -390,8 +390,8 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
     // blockhash: that could do the same thing twice.
     let went_out = wallet_core::parse_wire(&tx.wire)
         .ok()
-        .and_then(|view| view.signature())
-        .and_then(|signature| session.tx_status(&signature))
+        .and_then(|view| view.id())
+        .and_then(|id| session.tx_status(&id))
         .filter(|status| {
             matches!(
                 status,
@@ -615,7 +615,16 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
                     p { class: "note format-note",
                         Icon { glyph: Glyph::Info }
                         span {
-                            "This transaction is in the v2 format (SIMD-0759), which an ML-DSA-44 key signs for its own address. It cannot be handed to another device yet: only keys on this device can sign it. No public network takes it yet, and this app cannot submit it yet either."
+                            "This transaction is in the v2 format (SIMD-0759), which an ML-DSA-44 key signs for its own address. It cannot be handed to another device yet: only keys on this device can sign it. No public network takes it yet."
+                        }
+                    }
+                    // What names it on chain is the hash of its message,
+                    // not a signature: known before anyone signs.
+                    if let Some(id) = tx.message_hash() {
+                        div { class: "tx-id",
+                            span { class: "muted tx-id-label", "{id.label()}" }
+                            code { class: "mono tx-id-value", "{id}" }
+                            CopyButton { text: id.to_string(), label: id.copy_label() }
                         }
                     }
                 },

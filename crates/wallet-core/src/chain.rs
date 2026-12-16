@@ -5,7 +5,7 @@
 //! answers.
 
 use crate::error::RpcError;
-use crate::ids::SYSTEM_PROGRAM_ID;
+use crate::ids::{TxId, SYSTEM_PROGRAM_ID};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +15,6 @@ use solana_nonce::{
     versions::Versions,
 };
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawAccount {
@@ -167,7 +166,7 @@ impl ConfirmationLevel {
     }
 }
 
-/// One signature's status from the node. `err` is the on-chain failure as text.
+/// One transaction's status from the node. `err` is the on-chain failure as text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignatureStatus {
     pub slot: u64,
@@ -179,7 +178,9 @@ pub struct SignatureStatus {
 /// first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AddressSignature {
-    pub signature: Signature,
+    /// The transaction's id: its fee payer's signature, or for a v2
+    /// transaction the hash of its message.
+    pub signature: TxId,
     pub slot: u64,
     /// When its block was made, in unix seconds, if the node knows.
     pub block_time: Option<i64>,
@@ -323,20 +324,22 @@ pub trait SolanaRpc: Send + Sync {
     async fn get_latest_blockhash_with_height(&self) -> Result<(Hash, u64), RpcError>;
     async fn get_block_height(&self) -> Result<u64, RpcError>;
     async fn is_blockhash_valid(&self, blockhash: &Hash) -> Result<bool, RpcError>;
-    async fn send_transaction(&self, wire: &[u8]) -> Result<Signature, RpcError>;
-    /// Status of each signature, in the same order. `None` means the node has
-    /// not seen it yet. Answers at the confirmed commitment when the
+    /// Sends `wire`, and answers the id it is followed by: its fee payer's
+    /// signature, or for a v2 transaction the hash of its message.
+    async fn send_transaction(&self, wire: &[u8]) -> Result<TxId, RpcError>;
+    /// Status of each transaction, in the same order. `None` means the node
+    /// has not seen it yet. Answers at the confirmed commitment when the
     /// implementation can choose.
     async fn get_signature_statuses(
         &self,
-        signatures: &[Signature],
+        signatures: &[TxId],
     ) -> Result<Vec<Option<SignatureStatus>>, RpcError>;
     /// [`get_signature_statuses`](Self::get_signature_statuses) from all the
     /// node keeps, not only the last minutes, with the slot it answered at.
     /// An error for a node that keeps no history.
     async fn search_signature_statuses(
         &self,
-        _signatures: &[Signature],
+        _signatures: &[TxId],
     ) -> Result<(u64, Vec<Option<SignatureStatus>>), RpcError> {
         Err(RpcError::Message(
             "This node cannot look a transaction up in its history.".into(),
@@ -348,7 +351,7 @@ pub trait SolanaRpc: Send + Sync {
         &self,
         _address: &Pubkey,
         _limit: usize,
-    ) -> Result<Vec<Signature>, RpcError> {
+    ) -> Result<Vec<TxId>, RpcError> {
         Err(RpcError::Message(
             "This node cannot list the transactions of an address.".into(),
         ))
@@ -360,7 +363,7 @@ pub trait SolanaRpc: Send + Sync {
         &self,
         _address: &Pubkey,
         _limit: usize,
-        _before: Option<&Signature>,
+        _before: Option<&TxId>,
     ) -> Result<Vec<AddressSignature>, RpcError> {
         Err(RpcError::Message(
             "This node cannot list the transactions of an address.".into(),
@@ -370,7 +373,7 @@ pub trait SolanaRpc: Send + Sync {
     /// does not have it, or not yet.
     async fn get_landed_transaction(
         &self,
-        _signature: &Signature,
+        _signature: &TxId,
     ) -> Result<Option<LandedTx>, RpcError> {
         Err(RpcError::Message(
             "This node cannot read a landed transaction.".into(),

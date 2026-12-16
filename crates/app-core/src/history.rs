@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
+use wallet_core::TxId;
 use wallet_core::{AddressSignature, Cluster, LandedTx};
 use wallet_vault::store::{check_saveable, load_json, LoadProblem, VaultStore};
 use wallet_vault::VaultError;
@@ -65,7 +65,7 @@ pub const MAX_MISSES: u8 = 3;
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     #[serde(with = "text")]
-    pub signature: Signature,
+    pub signature: TxId,
     pub cluster: Cluster,
     /// The wallet addresses it names, as far as known.
     #[serde(default, with = "texts")]
@@ -166,7 +166,7 @@ impl History {
         &self.entries
     }
 
-    pub fn get(&self, signature: &Signature) -> Option<&HistoryEntry> {
+    pub fn get(&self, signature: &TxId) -> Option<&HistoryEntry> {
         self.entries
             .iter()
             .find(|entry| entry.signature == *signature)
@@ -206,7 +206,7 @@ impl History {
     /// is waiting for its outcome.
     pub fn record_sent(
         &mut self,
-        signature: Signature,
+        signature: TxId,
         cluster: &Cluster,
         wire: &[u8],
         addresses: Vec<Pubkey>,
@@ -238,7 +238,7 @@ impl History {
     /// What the tracker found of a transaction sent from here. One that did
     /// not land goes: history is what happened on chain. Returns whether
     /// anything changed.
-    pub fn set_status(&mut self, signature: &Signature, status: &TxStatus) -> bool {
+    pub fn set_status(&mut self, signature: &TxId, status: &TxStatus) -> bool {
         let Some(at) = self
             .entries
             .iter()
@@ -283,7 +283,7 @@ impl History {
         listed: &[AddressSignature],
         now: i64,
     ) -> bool {
-        let known: HashMap<Signature, usize> = self
+        let known: HashMap<TxId, usize> = self
             .entries
             .iter()
             .enumerate()
@@ -405,7 +405,7 @@ impl History {
 
     /// The transactions of `addresses` on `cluster` with others after them,
     /// going back, that may be missing.
-    pub fn gaps(&self, cluster: &Cluster, addresses: &[Pubkey]) -> Vec<Signature> {
+    pub fn gaps(&self, cluster: &Cluster, addresses: &[Pubkey]) -> Vec<TxId> {
         addresses
             .iter()
             .filter_map(|address| self.listing(cluster, address))
@@ -439,7 +439,7 @@ impl History {
 
     /// Up to `limit` transactions of `cluster` that have not been read in
     /// full, newest first.
-    pub fn wanting_details(&self, cluster: &Cluster, limit: usize) -> Vec<Signature> {
+    pub fn wanting_details(&self, cluster: &Cluster, limit: usize) -> Vec<TxId> {
         self.on(cluster)
             // Past the first one there was no room for, none is kept.
             .take_while(|entry| entry.sent_here() || entry.details != Details::Dropped)
@@ -453,7 +453,7 @@ impl History {
     /// when it does not have it. Returns whether anything changed.
     pub fn set_landed(
         &mut self,
-        signature: &Signature,
+        signature: &TxId,
         cluster: &Cluster,
         landed: Option<LandedTx>,
     ) -> bool {
@@ -481,7 +481,7 @@ impl History {
 
     /// The file of a transaction read in full is missing or damaged: it is
     /// read from a node again. Returns whether anything changed.
-    pub fn lost(&mut self, signature: &Signature, cluster: &Cluster) -> bool {
+    pub fn lost(&mut self, signature: &TxId, cluster: &Cluster) -> bool {
         match self.find_mut(signature, cluster) {
             Some(entry) if matches!(entry.details, Details::Kept(_)) => {
                 entry.details = Details::Unread;
@@ -491,7 +491,7 @@ impl History {
         }
     }
 
-    fn find_mut(&mut self, signature: &Signature, cluster: &Cluster) -> Option<&mut HistoryEntry> {
+    fn find_mut(&mut self, signature: &TxId, cluster: &Cluster) -> Option<&mut HistoryEntry> {
         self.entries
             .iter_mut()
             .find(|entry| entry.signature == *signature && entry.cluster == *cluster)
@@ -840,8 +840,8 @@ mod tests {
     use super::*;
     use crate::testing::MemoryStorage;
 
-    fn sig(byte: u8) -> Signature {
-        Signature::from([byte; 64])
+    fn sig(byte: u8) -> TxId {
+        TxId::Signature(solana_signature::Signature::from([byte; 64]))
     }
 
     fn key(byte: u8) -> Pubkey {
@@ -978,12 +978,12 @@ mod tests {
         let listed: Vec<_> = (1..=KEEP.entries as u64 + 5)
             .rev()
             .map(|slot| AddressSignature {
-                signature: Signature::from({
+                signature: TxId::Signature(solana_signature::Signature::from({
                     let mut bytes = [0u8; 64];
                     bytes[..8].copy_from_slice(&slot.to_le_bytes());
                     bytes[63] = 1;
                     bytes
-                }),
+                })),
                 slot,
                 block_time: None,
                 err: None,
@@ -1012,7 +1012,7 @@ mod tests {
         history.merge_page(&Cluster::Devnet, key(1), before, page, 3, 1)
     }
 
-    fn gaps(history: &History) -> Vec<Signature> {
+    fn gaps(history: &History) -> Vec<TxId> {
         history.gaps(&Cluster::Devnet, &[key(1)])
     }
 
@@ -1193,7 +1193,7 @@ mod tests {
         #[serde(rename_all = "camelCase")]
         struct Entry {
             #[serde(with = "text")]
-            signature: Signature,
+            signature: TxId,
             #[serde(default)]
             slot: Option<u64>,
             seen: i64,

@@ -2,6 +2,7 @@
 //! errors a node gives, and the requests each writes out itself. Both read
 //! Agave's account and transaction-status types.
 
+use crate::naming::TxNaming;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
@@ -243,17 +244,21 @@ pub fn stake_reward(
     })
 }
 
-/// One entry of `getSignaturesForAddress`, from either client.
+/// One entry of `getSignaturesForAddress`, from either client. `None` for
+/// one whose name is not a transaction's in any form `naming` reads: it is
+/// left out, and logged, so one entry does not lose the page.
 pub fn address_signature(
-    signature: &str,
+    naming: &TxNaming,
+    name: &str,
     slot: u64,
     block_time: Option<i64>,
     err: Option<String>,
-) -> Result<AddressSignature, RpcError> {
-    let signature: Signature = signature
-        .parse()
-        .map_err(|_| RpcError::Message("The node returned an unreadable signature.".into()))?;
-    Ok(AddressSignature {
+) -> Option<AddressSignature> {
+    let Some(signature) = naming.read(name) else {
+        tracing::warn!(target: "airlock::rpc", name, slot, "a listed transaction's name cannot be read");
+        return None;
+    };
+    Some(AddressSignature {
         signature,
         slot,
         block_time,

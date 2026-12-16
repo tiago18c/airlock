@@ -10,6 +10,7 @@ pub fn OfflineForm(on_done: EventHandler<()>) -> Element {
     let payer_wallets = payers(
         &(session.wallets)().summaries.clone(),
         crate::state::use_network().is_none(),
+        &session.cluster(),
     );
     let mut label = use_signal(String::new);
     let mut address = use_signal(String::new);

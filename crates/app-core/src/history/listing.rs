@@ -3,14 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use wallet_core::Cluster;
+use wallet_core::TxId;
 
 /// A transaction's place in what a node lists of an address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     #[serde(with = "super::text")]
-    pub signature: Signature,
+    pub signature: TxId,
     pub slot: u64,
 }
 

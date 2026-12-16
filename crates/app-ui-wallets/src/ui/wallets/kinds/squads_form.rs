@@ -22,7 +22,11 @@ pub(in crate::ui) fn parse_addresses(raw: &str) -> Result<Vec<Pubkey>, String> {
 pub fn SquadsForm(creating: bool, on_done: EventHandler<()>) -> Element {
     let session = use_context::<Session>();
     let wallets = (session.wallets)().summaries.clone();
-    let payer_wallets = payers(&wallets, crate::state::use_network().is_none() && !creating);
+    let payer_wallets = payers(
+        &wallets,
+        crate::state::use_network().is_none() && !creating,
+        &session.cluster(),
+    );
     let candidates = member_candidates(&wallets);
     let mut label = use_signal(String::new);
     let mut program = use_signal(|| SquadsProgram::V4);

@@ -9,7 +9,7 @@ use std::time::Duration;
 use app_core::history::Place;
 use app_core::{NoticeKind, Outcome, PublicCore, TxStatus};
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
+use wallet_core::TxId;
 use wallet_core::{Cluster, SolanaRpc};
 use wallet_flows::history::{
     list, list_older, read, Listed, DETAILS_PER_READ, GAP_PAGE, HISTORY_PAGE,
@@ -134,7 +134,7 @@ pub async fn run_history(ctx: JobCtx, rpc: RpcFn) -> JobResult {
     })
 }
 
-fn signatures(from: &[(Pubkey, Place)]) -> Vec<(Pubkey, Signature)> {
+fn signatures(from: &[(Pubkey, Place)]) -> Vec<(Pubkey, TxId)> {
     from.iter()
         .map(|(address, place)| (*address, place.signature))
         .collect()
@@ -215,14 +215,14 @@ pub async fn load_older(
         return Ok(0);
     }
     let listed = list_older(rpc.as_ref(), &signatures(&from), HISTORY_PAGE).await;
-    let found: Vec<Signature> = listed
+    let found: Vec<TxId> = listed
         .addresses
         .iter()
         .flat_map(|(_, items)| items.iter().map(|item| item.signature))
         .collect();
     merge(core, &cluster, &listed, &from, HISTORY_PAGE);
 
-    let wanted: Vec<Signature> = {
+    let wanted: Vec<TxId> = {
         let history = core.slices().history.get();
         found
             .iter()
