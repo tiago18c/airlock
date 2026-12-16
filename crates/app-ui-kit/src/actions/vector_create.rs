@@ -31,10 +31,16 @@ async fn go_on(
     };
     let keys = super::wallets::vector_key_of(&session, id)?;
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let step = wallet_flows::vector::initialize_step(rpc.as_ref(), payer, &keys, so_far)
-        .await
-        .map_err(|err| err.to_string())?
-        .ok_or_else(|| "This Vector wallet is already initialized on this cluster.".to_string())?;
+    let step = wallet_flows::vector::initialize_step_for(
+        rpc.as_ref(),
+        payer,
+        &keys,
+        so_far,
+        &session.typed_signers(),
+    )
+    .await
+    .map_err(|err| err.to_string())?
+    .ok_or_else(|| "This Vector wallet is already initialized on this cluster.".to_string())?;
     session.open_in_sign(
         SignLoad::new(step.prepared.wire, TxSource::Wallets)
             .with_note(step.prepared.note)

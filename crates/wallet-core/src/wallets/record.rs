@@ -123,6 +123,24 @@ pub enum WalletKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         default_path: Option<OfflinePath>,
     },
+    /// A typed signer (SIMD-0759): a key of a scheme other than Ed25519 that
+    /// signs a v2 transaction itself and can pay its fee. Its address is
+    /// derived from the scheme, the SHA-256 of `key` and `bump`, and the
+    /// system program owns it, as it owns an Ed25519 key's. A vault that
+    /// holds one is format 5: see `VaultData`.
+    TypedSigner {
+        /// The scheme of the key. Only ML-DSA-44 has a typed signer address.
+        scheme: SchemeId,
+        /// The public key, whole: a v2 transaction carries it beside the
+        /// signature.
+        key: PublicBytes,
+        /// The bump of the address, the canonical one.
+        bump: u8,
+        /// The private key, as the scheme's Vector wallet keeps it: for
+        /// ML-DSA-44, FIPS 204's 2,560-byte encoding. Empty in a copy
+        /// without secrets.
+        secret: SecretBytes,
+    },
     /// A programmatic signer: an address with no key of its own, that a
     /// program lets an authority key act for. The authority signs an
     /// authorization, never a transaction, so it needs no funds and can stay
@@ -653,6 +671,7 @@ impl WalletRecord {
         match &self.kind {
             WalletKind::Offline { .. } => "key on another device".into(),
             WalletKind::Keypair { .. } => "private key".into(),
+            WalletKind::TypedSigner { scheme, .. } => format!("{} key", scheme.label()),
             WalletKind::Seed { path, .. } => {
                 if path.is_empty() {
                     "seed".into()

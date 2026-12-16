@@ -68,7 +68,7 @@ pub(in crate::ui) fn init_answer(facts: InitFacts) -> InitAnswer {
         has_nonce,
     } = facts;
     let needs = match kind {
-        SeedKind::Key => false,
+        SeedKind::Key | SeedKind::TypedSigner { .. } => false,
         SeedKind::Signer => !has_nonce,
         SeedKind::Vector { .. } => true,
     };
@@ -81,7 +81,7 @@ pub(in crate::ui) fn init_answer(facts: InitFacts) -> InitAnswer {
         Some(StatusRead::Read(found)) => found,
     };
     match kind {
-        SeedKind::Key => InitAnswer::Leave,
+        SeedKind::Key | SeedKind::TypedSigner { .. } => InitAnswer::Leave,
         SeedKind::Signer => InitAnswer::Ask,
         SeedKind::Vector { .. } => match found.iter().find(|status| status.kind == kind) {
             // Not there, or part way through its creation, here or on
@@ -143,7 +143,7 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
     let contract = wallet.as_ref().and_then(|wallet| wallet.contract.clone());
     // The wallet added is still here, and is of the kind asked about.
     let still = match kind {
-        SeedKind::Key => false,
+        SeedKind::Key | SeedKind::TypedSigner { .. } => false,
         SeedKind::Signer => contract
             .as_ref()
             .is_some_and(|kind| kind.signer_authority().is_some()),
@@ -248,7 +248,7 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
             }
         }
         // Never asked about: `init_answer` leaves it.
-        SeedKind::Key => return rsx! {},
+        SeedKind::Key | SeedKind::TypedSigner { .. } => return rsx! {},
     };
     let close = move || work.ask_init(None);
     let act = move |_| {
@@ -286,7 +286,7 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
                     }
                 });
             }
-            SeedKind::Key => close(),
+            SeedKind::Key | SeedKind::TypedSigner { .. } => close(),
         }
     };
     rsx! {

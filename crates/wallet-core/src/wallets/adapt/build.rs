@@ -770,7 +770,7 @@ fn compile_and_wrap<'a>(
         instructions,
         blockhash,
         config,
-        &site.typed_signers(),
+        &plan.typed.clone().with(&site.typed_signers()),
     )
     .map_err(|err| shape_error(err.into()))?
     .wire;
@@ -932,7 +932,14 @@ fn wrap_vector_plans<'a>(
         wraps.push(wrap);
     }
     let slot = slot_now(&read)?;
-    let wire = wrap_for_vector(current, &wraps, plan.fee_payer, blockhash, slot)?;
+    let wire = wrap_for_vector_for_signers(
+        current,
+        &wraps,
+        plan.fee_payer,
+        blockhash,
+        slot,
+        &plan.typed,
+    )?;
     let steps = vectors
         .iter()
         .map(|vector| AdaptedStep::Vector {
@@ -1049,7 +1056,14 @@ fn wrap_programmatic_plans<'a>(
         return Err(AdaptError::ForeignNonce(planned.owner.clone()));
     }
     let authorities: Vec<Pubkey> = programmatic.iter().map(|member| member.authority).collect();
-    let wire = wrap_for_programmatic(current, &authorities, nonce, plan.fee_payer, blockhash)?;
+    let wire = wrap_for_programmatic_for_signers(
+        current,
+        &authorities,
+        nonce,
+        plan.fee_payer,
+        blockhash,
+        &plan.typed,
+    )?;
     let steps = programmatic
         .iter()
         .map(|member| AdaptedStep::Programmatic {

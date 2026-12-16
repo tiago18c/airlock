@@ -33,6 +33,7 @@
 use crate::chain::RawAccount;
 use crate::error::BuildError;
 use crate::ids::WalletId;
+use crate::keys::typed::TypedSigners;
 use crate::tx::builder::compile_message_for;
 #[cfg(test)]
 use crate::tx::decode::decode_v1_transaction;
@@ -44,10 +45,12 @@ use crate::wallets::refill::{
     can_pay, moved_out, refill_instruction, squads_refill_lamports, with_refill, Refill, RefillAsk,
 };
 use crate::wallets::relay::{
-    authority_slots, wrap_for_programmatic, wrap_for_vector, VectorContext, VectorWrap, WrapError,
+    authority_slots, wrap_for_programmatic_for_signers, wrap_for_vector_for_signers, VectorContext,
+    VectorWrap, WrapError,
 };
 use crate::wallets::route::{signing_route, RouteError, RouteStep};
 use crate::wallets::squads::{Squad, PERMISSION_INITIATE};
+use crate::wallets::typed_signer::typed_signers_of;
 use crate::wallets::vector::{SchemeId, VectorAccount, VectorError};
 use solana_hash::Hash;
 use solana_instruction::Instruction;
@@ -306,6 +309,9 @@ pub struct AdaptPlan {
     at_once: bool,
     /// The fee payer wants the fee back from the wallet that acts (D29).
     refill: Option<RefillAsk>,
+    /// The typed signers among this device's wallets. When the fee payer is
+    /// one, the rebuilt transaction is a v2 one (SIMD-0759).
+    typed: TypedSigners,
 }
 
 /// A wallet without a key that a plan rebuilds the transaction for, for the

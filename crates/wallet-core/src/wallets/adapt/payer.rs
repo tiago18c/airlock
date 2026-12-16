@@ -1,6 +1,7 @@
 //! Replacing a fee payer whose key is not on this device.
 
 use super::*;
+use crate::keys::typed::TypedSigners;
 use crate::wallets::relay::{authority_slots, AuthorityId};
 
 /// A fee payer the site named whose key is not on this device, and the hot
@@ -89,13 +90,23 @@ fn instruction_names(tx: &DecodedTx, key: &Pubkey) -> bool {
 /// payer is no longer in the transaction. Every signature it carried covered
 /// the old message and is gone.
 pub fn swap_fee_payer(tx: &DecodedTx, swap: &PayerSwap) -> Result<Vec<u8>, AdaptError> {
+    swap_fee_payer_for_signers(tx, swap, &TypedSigners::new())
+}
+
+/// [`swap_fee_payer`], where `swap.to` may be one of the typed signers of
+/// `signers`: the transaction it pays for is then a v2 one (SIMD-0759).
+pub fn swap_fee_payer_for_signers(
+    tx: &DecodedTx,
+    swap: &PayerSwap,
+    signers: &TypedSigners,
+) -> Result<Vec<u8>, AdaptError> {
     let instructions = tx.native_instructions();
     Ok(compile_message_for(
         &swap.to,
         &instructions,
         tx.lifetime,
         tx.budget.config(),
-        &tx.typed_signers(),
+        &signers.clone().with(&tx.typed_signers()),
     )?
     .wire)
 }

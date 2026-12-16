@@ -56,9 +56,10 @@ use super::*;
 use crate::error::BuildError;
 use crate::idl::builtin::BUILTIN_IDLS;
 use crate::ids::SQUADS_CLEAR_SIGNING_PROGRAM_ID;
+use crate::keys::typed::TypedSigners;
 use crate::program_code::BPF_LOADER_UPGRADEABLE_ID;
 use crate::reader::Reader;
-use crate::tx::builder::{compile_message, MAX_CU_LIMIT};
+use crate::tx::builder::{compile_message_for, MAX_CU_LIMIT};
 use crate::tx::decode::TxBudget;
 use solana_hash::Hash;
 
@@ -358,8 +359,29 @@ pub fn compile_with_checks(
     instructions: &[Instruction],
     lifetime: Hash,
 ) -> Result<Vec<u8>, BuildError> {
+    compile_with_checks_for_signers(
+        fee_payer,
+        budget,
+        instructions,
+        lifetime,
+        &TypedSigners::new(),
+    )
+}
+
+/// [`compile_with_checks`], for a list whose fee payer or another signer
+/// may be one of the typed signers of `signers`: pass those of the
+/// transaction the list was read from (`DecodedTx::typed_signers`), so that
+/// a v2 transaction (SIMD-0759) stays one.
+pub fn compile_with_checks_for_signers(
+    fee_payer: Pubkey,
+    budget: &TxBudget,
+    instructions: &[Instruction],
+    lifetime: Hash,
+    signers: &TypedSigners,
+) -> Result<Vec<u8>, BuildError> {
     let config = budget.rebuilt_config(MAX_CU_LIMIT);
-    compile_message(&fee_payer, instructions, lifetime, config).map(|compiled| compiled.wire)
+    compile_message_for(&fee_payer, instructions, lifetime, config, signers)
+        .map(|compiled| compiled.wire)
 }
 
 /// What a transaction holds beside the checks it would carry, as far as the

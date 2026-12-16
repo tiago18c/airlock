@@ -41,6 +41,7 @@ fn wallet(label: &str, address: Pubkey) -> WalletSummary {
         address: Some(address),
         wrong_key: false,
         contract: None,
+        typed_signer: None,
         fee_payer: None,
         source: None,
         seed_kind: None,

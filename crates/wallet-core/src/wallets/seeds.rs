@@ -188,13 +188,15 @@ impl SubAccount {
 
 impl SeedKind {
     /// The kind's name, as a sentence or a wallet's name says it:
-    /// "Ed25519", "Programmatic signer", "Vector · XMSS". The Key's wallet
-    /// is named by its key's scheme, as every key of a number is.
+    /// "Ed25519", "Programmatic signer", "Vector · XMSS", "ML-DSA-44". A
+    /// key's own wallet is named by its key's scheme, as every key of a
+    /// number is.
     pub fn label(&self) -> String {
         match self {
             SeedKind::Key => SchemeId::Ed25519.label().into(),
             SeedKind::Signer => "Programmatic signer".into(),
             SeedKind::Vector { scheme } => format!("Vector · {}", scheme.label()),
+            SeedKind::TypedSigner { scheme } => scheme.label().into(),
         }
     }
 
@@ -206,7 +208,7 @@ impl SeedKind {
     pub fn chip(&self) -> String {
         match self {
             SeedKind::Signer => format!("EPS · {}", self.key_scheme().label()),
-            SeedKind::Key | SeedKind::Vector { .. } => self.label(),
+            SeedKind::Key | SeedKind::Vector { .. } | SeedKind::TypedSigner { .. } => self.label(),
         }
     }
 
@@ -215,7 +217,7 @@ impl SeedKind {
     pub fn key_scheme(&self) -> SchemeId {
         match self {
             SeedKind::Key | SeedKind::Signer => SchemeId::Ed25519,
-            SeedKind::Vector { scheme } => *scheme,
+            SeedKind::Vector { scheme } | SeedKind::TypedSigner { scheme } => *scheme,
         }
     }
 }
@@ -282,6 +284,9 @@ pub enum SeedKind {
     Signer,
     /// A Vector wallet of one scheme.
     Vector { scheme: SchemeId },
+    /// The wallet of a post-quantum key itself, at its typed signer address
+    /// (SIMD-0759). Only ML-DSA-44 has one.
+    TypedSigner { scheme: SchemeId },
 }
 
 /// Where a wallet made from an account came from: which account, and which

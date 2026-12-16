@@ -1,7 +1,7 @@
 //! Squads multisigs: reading one, creating one, paging through its
 //! proposals, and proposing a change to it.
 
-use crate::compile::{compile_fresh, compile_on_nonce};
+use crate::compile::{compile_fresh_for, compile_on_nonce_for};
 use crate::error::FlowError;
 use crate::offline_nonce::move_onto;
 use solana_pubkey::Pubkey;
@@ -17,9 +17,10 @@ use wallet_core::squads::{
     PERMISSION_ALL,
 };
 use wallet_core::{
-    apply_local_signatures, compile_v1, decode_v1_like_transaction, stored_content_in, BuildError,
-    DecodedTx, KeypairSigner, RawAccount, SolanaRpc, StoredContent, StoredTarget, WalletSigner,
-    ADDRESS_LOOKUP_TABLE_PROGRAM_ID, MAX_TRANSACTION_SIZE,
+    apply_local_signatures, compile_for_signers, decode_v1_like_transaction, stored_content_in,
+    BuildError, DecodedTx, KeypairSigner, RawAccount, SolanaRpc, StoredContent, StoredTarget,
+    TypedSigners, WalletSigner, ADDRESS_LOOKUP_TABLE_PROGRAM_ID, MAX_TRANSACTION_SIZE,
+    MAX_V2_TRANSACTION_SIZE,
 };
 
 /// What a node says about an address that should be a multisig.
@@ -96,6 +97,27 @@ pub async fn create(
     threshold: u16,
     creator: Pubkey,
 ) -> Result<NewSquad, FlowError> {
+    create_for(
+        rpc,
+        program,
+        members,
+        threshold,
+        creator,
+        &TypedSigners::new(),
+    )
+    .await
+}
+
+/// [`create`], for a creator that may be one of the typed signers of
+/// `typed`, the vault's: its transaction is then a v2 one (SIMD-0759).
+pub async fn create_for(
+    rpc: &dyn SolanaRpc,
+    program: SquadsProgram,
+    members: &[Pubkey],
+    threshold: u16,
+    creator: Pubkey,
+    typed: &TypedSigners,
+) -> Result<NewSquad, FlowError> {
     let config = rpc
         .get_account(&program.program_config())
         .await?
@@ -122,7 +144,7 @@ pub async fn create(
             let create_key = KeypairSigner::new_random();
             let (squad, instruction) =
                 Squad::create_v4(&create_key.pubkey(), &creator, &treasury, &setup);
-            let (wire, _) = compile_fresh(rpc, creator, vec![instruction]).await?;
+            let (wire, _) = compile_fresh_for(rpc, creator, vec![instruction], typed).await?;
             let wire = apply_local_signatures(&wire, &[&create_key as &dyn WalletSigner])
                 .map_err(FlowError::refused)?;
             Ok(NewSquad { squad, wire, setup })
@@ -131,7 +153,7 @@ pub async fn create(
             let count = SquadsProgram::smart_account_count(&config.data).ok_or_else(unreadable)?;
             let (squad, instruction) =
                 Squad::create_smart_account(count + 1, &creator, &treasury, &setup);
-            let (wire, _) = compile_fresh(rpc, creator, vec![instruction]).await?;
+            let (wire, _) = compile_fresh_for(rpc, creator, vec![instruction], typed).await?;
             Ok(NewSquad { squad, wire, setup })
         }
     }
@@ -186,6 +208,31 @@ pub fn too_large(len: usize) -> String {
     )
 }
 
+/// [`too_large`], for a transaction a typed signer pays (v2, SIMD-0759).
+pub fn too_large_v2(len: usize) -> String {
+    format!(
+        "This would take a transaction of {len} bytes, more than the {MAX_V2_TRANSACTION_SIZE} a transaction signed with an ML-DSA-44 key holds: the stored transaction names too many accounts to be executed in one transaction from this app."
+    )
+}
+
+/// Whether `instructions` paid by `payer` fit one transaction: a v2 one
+/// when `payer` is a typed signer of `typed`.
+fn size_check(
+    payer: Pubkey,
+    instructions: &[solana_instruction::Instruction],
+    typed: &TypedSigners,
+) -> Result<(), BuildError> {
+    compile_for_signers(
+        payer,
+        instructions.to_vec(),
+        None,
+        Some(Default::default()),
+        Default::default(),
+        typed,
+    )
+    .map(|_| ())
+}
+
 /// Compile what `request` asks of `entry`, paid by `payer`, as the
 /// Proposals modal hands it to the Sign screen. Returns the wire and the
 /// height at which its blockhash expires, `None` on a durable nonce.
@@ -209,6 +256,32 @@ pub async fn compile_request(
     own_nonce: impl Fn(&DecodedTx) -> Option<(Pubkey, Pubkey)>,
     row_nonce: Option<Pubkey>,
 ) -> Result<(Vec<u8>, Option<u64>), FlowError> {
+    compile_request_for(
+        rpc,
+        squad,
+        entry,
+        request,
+        payer,
+        own_nonce,
+        row_nonce,
+        &TypedSigners::new(),
+    )
+    .await
+}
+
+/// [`compile_request`], for a fee payer that may be one of the typed signers
+/// of `typed`, the vault's: the transaction is then a v2 one (SIMD-0759).
+#[allow(clippy::too_many_arguments)]
+pub async fn compile_request_for(
+    rpc: &dyn SolanaRpc,
+    squad: &Squad,
+    entry: &ProposalEntry,
+    request: &ProposalRequest,
+    payer: Pubkey,
+    own_nonce: impl Fn(&DecodedTx) -> Option<(Pubkey, Pubkey)>,
+    row_nonce: Option<Pubkey>,
+    typed: &TypedSigners,
+) -> Result<(Vec<u8>, Option<u64>), FlowError> {
     // The fee payer signs anyway, so it also pays for what executing a
     // change to the multisig costs.
     let instructions = request
@@ -219,10 +292,10 @@ pub async fn compile_request(
             )
         })?;
     // Asked before anything is asked of the node.
-    if let Err(BuildError::TooLarge { len }) =
-        compile_v1(payer, instructions.clone(), None, Some(Default::default()))
-    {
-        return Err(FlowError::refused(too_large(len)));
+    match size_check(payer, &instructions, typed) {
+        Err(BuildError::TooLarge { len }) => return Err(FlowError::refused(too_large(len))),
+        Err(BuildError::TooLargeV2 { len }) => return Err(FlowError::refused(too_large_v2(len))),
+        _ => {}
     }
     let durable = match request {
         ProposalRequest::Combined(combined) => combined
@@ -233,16 +306,17 @@ pub async fn compile_request(
     let (wire, height) = match durable {
         Some((nonce, members)) => {
             let signers: Vec<Pubkey> = std::iter::once(payer).chain(members).collect();
-            let wire = compile_on_nonce(rpc, payer, instructions, nonce, &signers).await?;
+            let wire =
+                compile_on_nonce_for(rpc, payer, instructions, nonce, &signers, typed).await?;
             (wire, None)
         }
         None => {
-            let (wire, height) = compile_fresh(rpc, payer, instructions.clone()).await?;
+            let (wire, height) = compile_fresh_for(rpc, payer, instructions.clone(), typed).await?;
             let tx = decode_v1_like_transaction(&wire).map_err(FlowError::refused)?;
             let moved = match (own_nonce(&tx), request, row_nonce) {
                 (Some((key, nonce)), _, _) => move_onto(rpc, &tx, key, nonce).await.ok(),
                 (None, ProposalRequest::Single { member, .. }, Some(nonce)) => {
-                    compile_on_nonce(rpc, payer, instructions, nonce, &[payer, *member])
+                    compile_on_nonce_for(rpc, payer, instructions, nonce, &[payer, *member], typed)
                         .await
                         .ok()
                 }
@@ -282,17 +356,48 @@ pub async fn propose_change(
     own_nonce: impl Fn(&DecodedTx) -> Option<(Pubkey, Pubkey)>,
     row_nonce: Option<Pubkey>,
 ) -> Result<(Vec<u8>, Option<u64>), FlowError> {
+    propose_change_for(
+        rpc,
+        squad,
+        actions,
+        proposal,
+        payer,
+        own_nonce,
+        row_nonce,
+        &TypedSigners::new(),
+    )
+    .await
+}
+
+/// [`propose_change`], for a fee payer that may be one of the typed signers
+/// of `typed`, the vault's: the transaction is then a v2 one (SIMD-0759).
+#[allow(clippy::too_many_arguments)]
+pub async fn propose_change_for(
+    rpc: &dyn SolanaRpc,
+    squad: &Squad,
+    actions: &[ConfigAction],
+    proposal: &ChangeProposal,
+    payer: Pubkey,
+    own_nonce: impl Fn(&DecodedTx) -> Option<(Pubkey, Pubkey)>,
+    row_nonce: Option<Pubkey>,
+    typed: &TypedSigners,
+) -> Result<(Vec<u8>, Option<u64>), FlowError> {
     let instructions = proposal
         .instructions(squad, actions, &payer)
         .ok_or_else(|| FlowError::refused("This program cannot store that change."))?;
-    if let Err(BuildError::TooLarge { len }) =
-        compile_v1(payer, instructions.clone(), None, Some(Default::default()))
+    if let Err(BuildError::TooLarge { len } | BuildError::TooLargeV2 { len }) =
+        size_check(payer, &instructions, typed)
     {
+        let most = if typed.get(&payer).is_some() {
+            MAX_V2_TRANSACTION_SIZE
+        } else {
+            MAX_TRANSACTION_SIZE
+        };
         return Err(FlowError::refused(format!(
-            "This would take a transaction of {len} bytes, more than the {MAX_TRANSACTION_SIZE} one transaction holds."
+            "This would take a transaction of {len} bytes, more than the {most} one transaction holds."
         )));
     }
-    let (wire, height) = compile_fresh(rpc, payer, instructions.clone()).await?;
+    let (wire, height) = compile_fresh_for(rpc, payer, instructions.clone(), typed).await?;
     let (wire, height) = if proposal.offline {
         let tx = decode_v1_like_transaction(&wire).map_err(FlowError::refused)?;
         let moved = match (own_nonce(&tx), row_nonce) {
@@ -300,7 +405,7 @@ pub async fn propose_change(
             (None, Some(nonce)) => {
                 let signers: Vec<Pubkey> =
                     std::iter::once(payer).chain(proposal.signers()).collect();
-                compile_on_nonce(rpc, payer, instructions, nonce, &signers)
+                compile_on_nonce_for(rpc, payer, instructions, nonce, &signers, typed)
                     .await
                     .ok()
             }

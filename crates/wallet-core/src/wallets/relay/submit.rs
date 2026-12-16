@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::keys::signer::WalletSigner;
+use crate::keys::typed::TypedSigners;
 use crate::transport::handoff::SignatureObject;
 use crate::transport::protocol::Signed;
 use crate::tx::builder::compile_message_for;
@@ -249,6 +250,28 @@ pub fn wrap_for_programmatic(
     relay_payer: Pubkey,
     blockhash: Hash,
 ) -> Result<Vec<u8>, WrapError> {
+    wrap_for_programmatic_for_signers(
+        tx,
+        authorities,
+        nonce,
+        relay_payer,
+        blockhash,
+        &TypedSigners::new(),
+    )
+}
+
+/// [`wrap_for_programmatic`], where `relay_payer` may be one of the typed
+/// signers of `signers`, a key of a scheme other than Ed25519: the new
+/// transaction is then a v2 one (SIMD-0759). With none among its signers it
+/// is what [`wrap_for_programmatic`] makes, byte for byte.
+pub fn wrap_for_programmatic_for_signers(
+    tx: &DecodedTx,
+    authorities: &[Pubkey],
+    nonce: SignerNonce,
+    relay_payer: Pubkey,
+    blockhash: Hash,
+    signers: &TypedSigners,
+) -> Result<Vec<u8>, WrapError> {
     if tx.uses_durable_nonce {
         return Err(WrapError::DurableNonce);
     }
@@ -306,7 +329,7 @@ pub fn wrap_for_programmatic(
         &instructions,
         blockhash,
         config,
-        &tx.typed_signers(),
+        &signers.clone().with(&tx.typed_signers()),
     )?
     .wire)
 }

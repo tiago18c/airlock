@@ -9,6 +9,14 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ## [Unreleased]
 
+### Before you update
+
+- **Your vault cannot go back to an earlier version.** The first time this version unlocks your vault it moves it to a new format, which has room for the new kind of wallet below and which Airlock 0.6.1 and earlier cannot open, whether or not you add one. Nothing else in the vault changes. Airlock keeps the vault as it was as its backup copy only until it is next saved. If you may want to go back, copy `vault.json` from Airlock's data folder, with Airlock closed, before you update.
+
+### Added
+
+- **An ML-DSA-44 key can be a wallet of its own (experimental, SIMD-0759).** Once an account has its ML-DSA-44 key, the **+** on Wallets offers **ML-DSA-44 · own address**: an address the key signs for itself, with no program in between. It is the same key as the account's Vector · ML-DSA-44 wallet, at another address, and neither can sign for the other. It signs a new kind of transaction, v2, in which it can also be the fee payer, of its own transactions and of the other wallets here, so a Vector · ML-DSA-44 wallet can act with no Ed25519 key at all. v2 is a proposal that mainnet, devnet and testnet do not take yet: there the wallet says so on its row, shows no balance and cannot send, and Airlock does not submit a v2 transaction yet on any network. The proposal may still change, the way the address is made from the key included, so do not send to it on a real network anything you cannot lose. Sites are not offered this wallet, it cannot be a multisig member or the key behind a programmatic signer or a Vector wallet, and it is not among the public keys exported to another device.
+
 ### Changed
 
 - **Wallets and Add wallet say less.** The Add wallet lede, the seed phrase form's notes, the tooltips that repeated their button, and the explanations in the remove, default wallet, Vector wallet and nonce account dialogs are gone or shorter, and Remove buttons say just "Remove".

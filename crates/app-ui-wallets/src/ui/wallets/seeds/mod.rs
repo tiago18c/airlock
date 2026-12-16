@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use wallet_core::vector::{scheme_offered, signs_here, SchemeId};
 use wallet_core::{
     key_kinds, key_order, Protocol, SeedId, SeedKind, SeedRecord, SubAccount, WalletClass,
-    WalletId, WalletKind, SEED_SCHEMES,
+    WalletId, WalletKind, SEED_SCHEMES, TYPED_SIGNER_PROPOSAL, TYPED_SIGNER_SCHEMES,
 };
 use wallet_flows::seeds::{KindStatus, VectorState};
 
@@ -37,6 +37,7 @@ pub(in crate::ui) mod key_row;
 mod number;
 mod other_paths;
 mod sub_dialogs;
+mod typed_ask;
 mod xmss_ask;
 
 pub(in crate::ui) use other_paths::OtherPaths;
@@ -49,10 +50,13 @@ mod tests;
 #[cfg(test)]
 mod init_ask_tests;
 #[cfg(test)]
+mod typed_ask_tests;
+#[cfg(test)]
 mod xmss_ask_tests;
 
 pub(in crate::ui) use init_ask::InitAsk;
 pub(in crate::ui) use number::number_name;
+pub(in crate::ui) use typed_ask::TypedAsk;
 pub(in crate::ui) use xmss_ask::{XmssAsk, XmssQuestionModal};
 
 /// What holds an entry of the list, as its chip names it.
@@ -126,7 +130,8 @@ pub(in crate::ui) fn holder_of(wallet: &WalletSummary) -> Holder {
             WalletKind::Offline { .. }
             | WalletKind::Keypair { .. }
             | WalletKind::Seed { .. }
-            | WalletKind::Hardware { .. },
+            | WalletKind::Hardware { .. }
+            | WalletKind::TypedSigner { .. },
         )
         | None => match wallet.class {
             WalletClass::Hot => Holder::Key,
@@ -388,6 +393,7 @@ impl NumberView {
                         self.key(scheme).is_some()
                     }
                 },
+                SeedKind::TypedSigner { scheme } => self.key(scheme).is_some(),
             };
             if key_here && !self.has(kind) {
                 out.push((Addable::Wallet(kind), self.closed(kind)));
@@ -400,7 +406,7 @@ impl NumberView {
     pub(in crate::ui) fn closed(&self, kind: SeedKind) -> bool {
         let stateful = match kind {
             SeedKind::Vector { scheme } => scheme.is_stateful(),
-            SeedKind::Key | SeedKind::Signer => false,
+            SeedKind::Key | SeedKind::Signer | SeedKind::TypedSigner { .. } => false,
         };
         stateful
             && self
@@ -520,6 +526,9 @@ pub(in crate::ui) fn row_chip(kind: SeedKind, label: &str) -> LineChip {
         SeedKind::Key => format!("The {scheme} key's own wallet: its address is the key"),
         SeedKind::Signer => format!("{scheme} programmatic signer"),
         SeedKind::Vector { .. } => format!("Vector wallet of its {scheme} key"),
+        SeedKind::TypedSigner { .. } => format!(
+            "The {scheme} key's own wallet: the key signs for its address itself ({TYPED_SIGNER_PROPOSAL})"
+        ),
     };
     LineChip {
         word: kind.chip(),
@@ -536,7 +545,8 @@ fn authority_of(wallet: &WalletSummary) -> Option<WalletId> {
         | WalletKind::Offline { .. }
         | WalletKind::Keypair { .. }
         | WalletKind::Seed { .. }
-        | WalletKind::Hardware { .. } => None,
+        | WalletKind::Hardware { .. }
+        | WalletKind::TypedSigner { .. } => None,
     }
 }
 
@@ -555,6 +565,10 @@ impl Addable {
     pub(in crate::ui) fn label(self) -> String {
         match self {
             Addable::Key(scheme) => scheme.label().to_string(),
+            // The key is named by its scheme alone, so its wallet says more.
+            Addable::Wallet(kind @ SeedKind::TypedSigner { .. }) => {
+                format!("{} · own address", kind.chip())
+            }
             Addable::Wallet(kind) => kind.chip(),
         }
     }
@@ -572,6 +586,7 @@ fn acting_as(wallet: &WalletSummary) -> String {
         (Some(SeedKind::Key), _) => "its Ed25519 key".to_string(),
         (Some(SeedKind::Signer), _) => "its programmatic signer".to_string(),
         (Some(kind @ SeedKind::Vector { .. }), _) => format!("its {}", kind.label()),
+        (Some(kind @ SeedKind::TypedSigner { .. }), _) => format!("its {} key", kind.label()),
         (None, Some(path)) => format!("its wallet at {path}"),
         (None, None) => wallet.label.clone(),
     }
@@ -743,13 +758,19 @@ fn kind_rank(kind: SeedKind) -> u8 {
     match kind {
         SeedKind::Key => 0,
         SeedKind::Signer => 1,
-        SeedKind::Vector { scheme } => match scheme {
-            SchemeId::Ed25519 => 2,
-            SchemeId::MlDsa44 => 3,
-            SchemeId::Falcon512 => 4,
-            SchemeId::Xmss => 5,
-            SchemeId::Mayo2 => 6,
-        },
+        // A key's own wallet comes before its Vector wallet.
+        SeedKind::TypedSigner { scheme } => 2 + 2 * scheme_rank(scheme),
+        SeedKind::Vector { scheme } => 3 + 2 * scheme_rank(scheme),
+    }
+}
+
+fn scheme_rank(scheme: SchemeId) -> u8 {
+    match scheme {
+        SchemeId::Ed25519 => 0,
+        SchemeId::MlDsa44 => 1,
+        SchemeId::Falcon512 => 2,
+        SchemeId::Xmss => 3,
+        SchemeId::Mayo2 => 4,
     }
 }
 
@@ -759,11 +780,15 @@ fn kind_rank(kind: SeedKind) -> u8 {
 pub(in crate::ui) fn kinds_offered() -> Vec<SeedKind> {
     let mut out = vec![SeedKind::Key, SeedKind::Signer];
     let schemes = std::iter::once(SchemeId::Ed25519).chain(SEED_SCHEMES);
-    out.extend(
-        schemes
-            .filter(|scheme| scheme_offered(*scheme) && signs_here(*scheme))
-            .map(|scheme| SeedKind::Vector { scheme }),
-    );
+    for scheme in schemes {
+        // A key's own wallet, for a scheme that signs a transaction itself.
+        if TYPED_SIGNER_SCHEMES.contains(&scheme) && signs_here(scheme) {
+            out.push(SeedKind::TypedSigner { scheme });
+        }
+        if scheme_offered(scheme) && signs_here(scheme) {
+            out.push(SeedKind::Vector { scheme });
+        }
+    }
     out
 }
 
@@ -856,7 +881,8 @@ fn controller(
         | WalletKind::Offline { .. }
         | WalletKind::Keypair { .. }
         | WalletKind::Seed { .. }
-        | WalletKind::Hardware { .. } => return None,
+        | WalletKind::Hardware { .. }
+        | WalletKind::TypedSigner { .. } => return None,
     };
     let key = wallets
         .iter()
@@ -1027,6 +1053,9 @@ pub(in crate::ui) struct SeedWork {
     /// An XMSS wallet about to be added, which another copy of its words
     /// may hold: the person is asked first.
     pub xmss: Signal<Option<XmssAsk>>,
+    /// A key's own wallet about to be added, which signs in a transaction
+    /// format that is still a proposal: the person is told first.
+    pub typed: Signal<Option<TypedAsk>>,
 }
 
 /// What is under way at a number.
@@ -1059,6 +1088,7 @@ impl SeedWork {
         let asked = use_signal(|| None);
         let init = use_signal(|| None);
         let xmss = use_signal(|| None);
+        let typed = use_signal(|| None);
         use_context_provider(|| SeedWork {
             statuses,
             reading,
@@ -1067,6 +1097,7 @@ impl SeedWork {
             asked,
             init,
             xmss,
+            typed,
         })
     }
 
@@ -1138,6 +1169,14 @@ impl SeedWork {
     pub(in crate::ui) fn ask_xmss(self, ask: Option<XmssAsk>) {
         let mut xmss = self.xmss;
         if let Ok(mut now) = xmss.try_write() {
+            *now = ask;
+        };
+    }
+
+    /// Say what a key's own wallet is before it is added, or stop.
+    pub(in crate::ui) fn ask_typed(self, ask: Option<TypedAsk>) {
+        let mut typed = self.typed;
+        if let Ok(mut now) = typed.try_write() {
             *now = ask;
         };
     }

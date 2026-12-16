@@ -8,8 +8,9 @@ use solana_pubkey::Pubkey;
 #[cfg(test)]
 use wallet_core::decode_v1_transaction;
 use wallet_core::{
-    compile_draft, compile_v1, decode_v1_like_transaction, CompiledTx, Lifetime, NonceSpec, Phrase,
-    SigningRoute, SolanaRpc, TxSettings,
+    compile_draft_for_signers, compile_for_signers, decode_v1_like_transaction, CompiledTx,
+    ComputeBudgetSpec, Lifetime, NonceSpec, Phrase, SigningRoute, SolanaRpc, TxSettings,
+    TypedSigners,
 };
 
 /// Compile `instructions` on the node's latest blockhash, paid by `fee_payer`.
@@ -19,10 +20,30 @@ pub async fn compile_fresh(
     fee_payer: Pubkey,
     instructions: Vec<Instruction>,
 ) -> Result<(Vec<u8>, u64), FlowError> {
+    compile_fresh_for(rpc, fee_payer, instructions, &TypedSigners::new()).await
+}
+
+/// [`compile_fresh`], for a transaction whose fee payer or another signer
+/// may be one of the typed signers of `typed`, the vault's
+/// (`SigningRoute::typed`): it is then a v2 transaction (SIMD-0759), and
+/// otherwise the v1 one [`compile_fresh`] makes.
+pub async fn compile_fresh_for(
+    rpc: &dyn SolanaRpc,
+    fee_payer: Pubkey,
+    instructions: Vec<Instruction>,
+    typed: &TypedSigners,
+) -> Result<(Vec<u8>, u64), FlowError> {
     let (blockhash, last_valid_height) = rpc.get_latest_blockhash_with_height().await?;
-    compile_v1(fee_payer, instructions, None, Some(blockhash))
-        .map(|compiled| (compiled.wire, last_valid_height))
-        .map_err(FlowError::refused)
+    compile_for_signers(
+        fee_payer,
+        instructions,
+        None,
+        Some(blockhash),
+        ComputeBudgetSpec::default(),
+        typed,
+    )
+    .map(|compiled| (compiled.wire, last_valid_height))
+    .map_err(FlowError::refused)
 }
 
 /// Compile `instructions` on the durable nonce `nonce`, read from the chain.
@@ -34,6 +55,27 @@ pub async fn compile_on_nonce(
     instructions: Vec<Instruction>,
     nonce: Pubkey,
     signers: &[Pubkey],
+) -> Result<Vec<u8>, FlowError> {
+    compile_on_nonce_for(
+        rpc,
+        fee_payer,
+        instructions,
+        nonce,
+        signers,
+        &TypedSigners::new(),
+    )
+    .await
+}
+
+/// [`compile_on_nonce`], for a transaction whose signers may be typed
+/// signers of `typed`: see [`compile_fresh_for`].
+pub async fn compile_on_nonce_for(
+    rpc: &dyn SolanaRpc,
+    fee_payer: Pubkey,
+    instructions: Vec<Instruction>,
+    nonce: Pubkey,
+    signers: &[Pubkey],
+    typed: &TypedSigners,
 ) -> Result<Vec<u8>, FlowError> {
     let Lifetime::Nonce(found) = fetch_lifetime(rpc, Some(nonce)).await? else {
         return Err(FlowError::refused(format!(
@@ -51,15 +93,24 @@ pub async fn compile_on_nonce(
         authority: found.authority,
         hash: found.hash,
     };
-    compile_v1(fee_payer, instructions, Some(spec), None)
-        .map(|compiled| compiled.wire)
-        .map_err(FlowError::refused)
+    compile_for_signers(
+        fee_payer,
+        instructions,
+        Some(spec),
+        None,
+        ComputeBudgetSpec::default(),
+        typed,
+    )
+    .map(|compiled| compiled.wire)
+    .map_err(FlowError::refused)
 }
 
 /// Compile `instructions` for the wallet of `route`, paid by `fee_payer`:
 /// on the wallet's durable nonce when it has one, otherwise on the latest
 /// blockhash. The height is the one at which a blockhash expires, `None` on
-/// a nonce, which does not.
+/// a nonce, which does not. It is a v2 transaction (SIMD-0759) when the fee
+/// payer or another signer is a typed signer of the route's vault
+/// (`SigningRoute::typed`).
 pub async fn compile_for_route(
     rpc: &dyn SolanaRpc,
     route: &SigningRoute,
@@ -69,11 +120,11 @@ pub async fn compile_for_route(
     match route.durable_nonce {
         Some(nonce) => {
             let signers = [fee_payer, route.address];
-            compile_on_nonce(rpc, fee_payer, instructions, nonce, &signers)
+            compile_on_nonce_for(rpc, fee_payer, instructions, nonce, &signers, &route.typed)
                 .await
                 .map(|wire| (wire, None))
         }
-        None => compile_fresh(rpc, fee_payer, instructions)
+        None => compile_fresh_for(rpc, fee_payer, instructions, &route.typed)
             .await
             .map(|(wire, height)| (wire, Some(height))),
     }
@@ -95,6 +146,9 @@ pub struct Draft {
     pub fee_payer: Option<Pubkey>,
     pub instructions: Vec<Instruction>,
     pub settings: TxSettings,
+    /// The typed signers of the vault: with one among the draft's signers
+    /// it compiles as a v2 transaction (SIMD-0759).
+    pub typed: TypedSigners,
 }
 
 /// Compile `draft`, filling what was left blank from the node: limits from a
@@ -112,6 +166,7 @@ pub async fn compile_with_defaults(
         fee_payer,
         instructions,
         mut settings,
+        typed: signers,
     } = draft;
     let mut note = String::new();
     if settings.wants_limits() {
@@ -152,7 +207,8 @@ pub async fn compile_with_defaults(
         settings.blockhash = hash.to_string();
         last_valid_height = Some(height);
     }
-    let compiled = compile_draft(fee_payer, instructions, &settings).map_err(FlowError::refused)?;
+    let compiled = compile_draft_for_signers(fee_payer, instructions, &settings, &signers)
+        .map_err(FlowError::refused)?;
     Ok((compiled, note, last_valid_height))
 }
 
@@ -183,6 +239,7 @@ mod tests {
             fee_payer: Some(pk(1)),
             instructions: vec![transfer_instruction(pk(1), pk(2))],
             settings: TxSettings::default(),
+            typed: TypedSigners::new(),
         }
     }
 

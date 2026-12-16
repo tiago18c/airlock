@@ -122,7 +122,7 @@ pub async fn read_status(
                         raw.as_ref().map(|(raw, len)| (raw, *len)),
                     ),
                     // A candidate no build makes: nothing to read it as.
-                    SeedKind::Key | SeedKind::Signer => {
+                    SeedKind::Key | SeedKind::Signer | SeedKind::TypedSigner { .. } => {
                         VectorState::Unusable(VectorError::OtherAccount)
                     }
                 }

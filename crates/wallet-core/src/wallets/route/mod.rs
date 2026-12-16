@@ -1,6 +1,7 @@
 //! From a wallet to the key that signs for it, and who pays.
 //!
-//! A hot wallet signs for itself. A hardware wallet is signed for on a device
+//! A hot wallet signs for itself, and so does a typed signer, a key of
+//! another scheme at the address SIMD-0759 gives it. A hardware wallet is signed for on a device
 //! connected here, once the user confirms on it. An offline wallet is signed
 //! for on another device. A programmatic signer is signed for by its authority key, which is
 //! a wallet of its own or, for a Vector account, may be kept in the signer's
@@ -15,10 +16,12 @@
 //! may hold no funds at all.
 
 use crate::ids::WalletId;
+use crate::keys::typed::TypedSigners;
 use crate::wallets::hardware::HardwareVendor;
 use crate::wallets::programmatic::programmatic_signer_address;
 use crate::wallets::record::{Authority, Protocol, SquadAbsence, WalletKind, WalletRecord};
 use crate::wallets::squads::Squad;
+use crate::wallets::typed_signer::typed_signers_of;
 use crate::wallets::vector::SchemeId;
 use solana_pubkey::Pubkey;
 use thiserror::Error;
@@ -50,7 +53,8 @@ pub enum RouteStep {
         scheme: SchemeId,
         account: Pubkey,
     },
-    /// A key in this vault.
+    /// A key in this vault that signs the transaction: an Ed25519 key, or
+    /// a typed signer at its address, which signs a v2 transaction.
     Key { wallet: WalletId, pubkey: Pubkey },
     /// A key on a hardware wallet of this vault: a device connected here
     /// signs once the user confirms on it.
@@ -83,6 +87,11 @@ pub struct SigningRoute {
     /// ordering and leaves this `None`. Deprecated once the programmatic
     /// signer or Vector is on mainnet.
     pub durable_nonce: Option<Pubkey>,
+    /// The typed signers among the wallets the route was resolved in
+    /// (SIMD-0759): what a transaction for this wallet is built with, so
+    /// that it is a v2 one when its fee payer or the key that signs is a
+    /// typed signer, and the v1 one it always was otherwise.
+    pub typed: TypedSigners,
 }
 
 impl SigningRoute {
@@ -123,10 +132,26 @@ pub enum RouteError {
     NotCreated(String),
     #[error("{0} is not on this network.")]
     NotHere(String),
+    #[error(
+        "{wallet} is {} {scheme} key, which signs only for its own address. Pick an Ed25519 key.",
+        article(scheme)
+    )]
+    NotEd25519 {
+        wallet: String,
+        scheme: &'static str,
+    },
     #[error("These wallets refer to each other in a loop.")]
     Loop,
     #[error("{0} keeps its authority key in its own record, which only a Vector wallet can.")]
     HeldAuthority(String),
+}
+
+/// "a" or "an" before a scheme's name.
+fn article(scheme: &str) -> &'static str {
+    SchemeId::ALL
+        .into_iter()
+        .find(|known| known.label() == scheme)
+        .map_or("a", SchemeId::article)
 }
 
 /// Resolve how `id` signs and who pays.
@@ -162,7 +187,18 @@ pub fn signing_route(wallets: &[WalletRecord], id: WalletId) -> Result<SigningRo
             kind if kind.wrong_key() => {
                 return Err(RouteError::WrongKey(current.label.clone()));
             }
-            WalletKind::Keypair { .. } | WalletKind::Seed { .. } => {
+            // A typed signer signs for itself and nobody else: it is no
+            // Ed25519 key, so it is not the authority of a programmatic
+            // signer or a Vector wallet, nor a member of a multisig.
+            WalletKind::TypedSigner { scheme, .. } if !steps.is_empty() => {
+                return Err(RouteError::NotEd25519 {
+                    wallet: current.label.clone(),
+                    scheme: scheme.label(),
+                });
+            }
+            WalletKind::Keypair { .. }
+            | WalletKind::Seed { .. }
+            | WalletKind::TypedSigner { .. } => {
                 let pubkey = current.address().ok_or(RouteError::UnknownWallet)?;
                 steps.push(RouteStep::Key {
                     wallet: current.id,
@@ -283,5 +319,6 @@ pub fn signing_route(wallets: &[WalletRecord], id: WalletId) -> Result<SigningRo
         steps,
         fee_payer,
         durable_nonce,
+        typed: typed_signers_of(wallets),
     })
 }

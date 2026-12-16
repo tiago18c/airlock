@@ -10,7 +10,7 @@ use solana_signature::Signature;
 use wallet_core::migrate::NonceHeld;
 use wallet_core::protocol::{AccountState, KeyRotation, MoveProof};
 use wallet_core::relay::{
-    vector_accounts, wrap_close, xmss_keep, CannotSign, VectorContext, VectorWrap,
+    vector_accounts, wrap_close_for_signers, xmss_keep, CannotSign, VectorContext, VectorWrap,
 };
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
@@ -22,8 +22,8 @@ use wallet_core::vector::{
     HEAD_LEN, PROGRAM_ID,
 };
 use wallet_core::{
-    compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, LandedTx, RouteStep, RpcError,
-    SigningRoute, SolanaRpc, VaultStore, WalletId, WalletRecord,
+    compile_for_signers, format_sol, ComputeBudgetSpec, DecodedTx, LandedTx, RouteStep, RpcError,
+    SigningRoute, SolanaRpc, TypedSigners, VaultStore, WalletId, WalletRecord,
 };
 
 /// What is known of each Vector account the `Advance` of `tx` lists: what
@@ -704,6 +704,19 @@ pub async fn initialize_step(
     keys: &WalletKeys,
     so_far: Option<SoFar>,
 ) -> Result<Option<InitializeStep>, FlowError> {
+    initialize_step_for(rpc, payer, keys, so_far, &TypedSigners::new()).await
+}
+
+/// [`initialize_step`], for a `payer` that may be one of the typed signers
+/// of `typed`, the vault's: its transaction is then a v2 one (SIMD-0759),
+/// which that key signs itself.
+pub async fn initialize_step_for(
+    rpc: &dyn SolanaRpc,
+    payer: Pubkey,
+    keys: &WalletKeys,
+    so_far: Option<SoFar>,
+    typed: &TypedSigners,
+) -> Result<Option<InitializeStep>, FlowError> {
     let (account, scheme, key) = (keys.account, keys.scheme, keys.key.as_slice());
     let raw = rpc.get_account_heads(&[account], HEAD_LEN).await?;
     let raw = raw.into_iter().next().flatten();
@@ -741,8 +754,15 @@ pub async fn initialize_step(
             .into_iter()
             .next()
             .ok_or_else(|| FlowError::refused("there is nothing left to create"))?;
-        compile_v1_budget(payer, instructions, None, Some(blockhash), budget.clone())
-            .map_err(FlowError::refused)
+        compile_for_signers(
+            payer,
+            instructions,
+            None,
+            Some(blockhash),
+            budget.clone(),
+            typed,
+        )
+        .map_err(FlowError::refused)
     };
     let mut per = scheme.initializes_per_transaction();
     let mut compiled = planned(per)?;
@@ -899,6 +919,18 @@ pub async fn rotate(
     keys: &WalletKeys,
     rotation: &KeyRotation,
 ) -> Result<Prepared, FlowError> {
+    rotate_for(rpc, payer, keys, rotation, &TypedSigners::new()).await
+}
+
+/// [`rotate`], for a `payer` that may be one of the typed signers of
+/// `typed`: see [`initialize_step_for`].
+pub async fn rotate_for(
+    rpc: &dyn SolanaRpc,
+    payer: Pubkey,
+    keys: &WalletKeys,
+    rotation: &KeyRotation,
+    typed: &TypedSigners,
+) -> Result<Prepared, FlowError> {
     let (account, scheme, key) = (keys.account, keys.scheme, keys.key.as_slice());
     if rotation.account != account.to_bytes() || rotation.verifier != scheme.verifier().to_bytes() {
         return Err(FlowError::refused(
@@ -988,7 +1020,7 @@ pub async fn rotate(
         ..ComputeBudgetSpec::default()
     };
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
-    let compiled = compile_v1_budget(payer, instructions, None, Some(blockhash), budget)
+    let compiled = compile_for_signers(payer, instructions, None, Some(blockhash), budget, typed)
         .map_err(FlowError::refused)?;
     let note = wallet_core::Phrase::default()
         .t("This moves the Vector account ")
@@ -1407,8 +1439,8 @@ pub async fn close(
         update,
     };
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
-    let wire =
-        wrap_close(&wrap, receiver, payer, blockhash, read.slot).map_err(FlowError::refused)?;
+    let wire = wrap_close_for_signers(&wrap, receiver, payer, blockhash, read.slot, &route.typed)
+        .map_err(FlowError::refused)?;
     let note = wallet_core::Phrase::default()
         .t("This closes the Vector account ")
         .a(account)
@@ -1503,8 +1535,16 @@ pub async fn migrate(
     let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
     let holds = raw.as_ref().map_or(0, |raw| raw.lamports);
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
-    let wire = wallet_core::relay::wrap_migrate(&wrap, scheme, key, payer, blockhash, slot)
-        .map_err(FlowError::refused)?;
+    let wire = wallet_core::relay::wrap_migrate_for_signers(
+        &wrap,
+        scheme,
+        key,
+        payer,
+        blockhash,
+        slot,
+        &route.typed,
+    )
+    .map_err(FlowError::refused)?;
     let mut note = wallet_core::Phrase::default()
         .t("This moves the Vector account ")
         .a(account)
@@ -2724,7 +2764,7 @@ mod move_tests {
         let update = xmss_update(1);
         let message = rotation_message(account, &update, next, &[1; 32]).unwrap();
         let instructions = build_rotation(account, &update, next, &message, signature).unwrap();
-        let wire = compile_v1_budget(
+        let wire = wallet_core::compile_v1_budget(
             pk(1),
             instructions,
             None,

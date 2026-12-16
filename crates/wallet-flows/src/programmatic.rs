@@ -1,6 +1,6 @@
 //! Programmatic signers: setting up what one needs before it can act.
 
-use crate::compile::compile_fresh;
+use crate::compile::compile_fresh_for;
 use crate::error::FlowError;
 use solana_pubkey::Pubkey;
 use wallet_core::programmatic::{create_signer_nonce, SIGNER_NONCE_RENT_LAMPORTS};
@@ -33,7 +33,7 @@ pub async fn create_nonce(
         SIGNER_NONCE_RENT_LAMPORTS,
     )
     .map_err(FlowError::refused)?;
-    let (wire, _) = compile_fresh(rpc, payer, instructions.to_vec()).await?;
+    let (wire, _) = compile_fresh_for(rpc, payer, instructions.to_vec(), &route.typed).await?;
     Ok(NewNonce { account, wire })
 }
 
@@ -49,6 +49,7 @@ mod tests {
             steps: vec![RouteStep::OutsideKey { pubkey: pk(5) }],
             fee_payer: payer.map(|payer| (WalletId::new(), payer)),
             durable_nonce: None,
+            typed: Default::default(),
         }
     }
 
