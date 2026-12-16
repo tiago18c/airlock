@@ -12,6 +12,7 @@ Airlock is a cross-platform Solana wallet for Android, the desktop, and a deskto
 - **Post-quantum keys.** A Vector wallet is controlled by an ML-DSA-44, Falcon-512, MAYO-2 or XMSS key, or an Ed25519 one. Devnet only.
 - **Durable nonces.** A transaction built on a durable nonce stays valid until it is submitted, so a signature from an offline device, or from several signers in turn, is not a race against the blockhash. A programmatic signer authorizes instructions against a nonce account of its own. Devnet only.
 - **Browser extension.** On the desktop, an extension forwards a site's requests to the app. The site sees a normal Wallet Standard wallet, and the keys never leave the app. On Android, other apps and sites reach Airlock through Mobile Wallet Adapter.
+- **Smart wallets on any site.** When a site asks a Squads multisig, a Vector wallet or a programmatic signer to sign, Airlock rebuilds the transaction to go through that wallet: a Squads proposal, a Vector advance or a signer's authorization. The site sees a regular wallet, so a smart wallet can be used day to day on frontends that expect one.
 - **Clear signing.** The IDLs of over 90 programs ship with the app, so each instruction is explained before it is signed, on the offline device too.
 - **Templates.** Build writes common transactions, such as creating a token, an NFT or a pool, from a few answers.
 - **Multisigs and hardware wallets.** Squads multisigs (v4 and smart account), Ledger, Trezor and Keystone devices (pre-release, turned on in Settings), and the Seed Vault of a Saga or Seeker.
