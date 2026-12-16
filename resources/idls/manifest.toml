@@ -352,7 +352,7 @@ file = "phoenix-eternal.json"
 programId = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
 name = "eternal"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "1f2eb8ae90c47f7a9e470e3fb439ea2202032b304693920aecb32b222f56a780" }
+source = { kind = "chain", network = "mainnet", account = "programMetadata", sha256 = "1fc366f0eecf496560250298d535d644cb3b99bf32d4b8ca64a218c99d37ea78" }
 changes = """Converted from Anchor to Codama. The 74 event structs the Log instruction's MarketEvent \
 enum names are restored as defined types (the converter keeps types that back events \
 only as events, which left those links pointing at nothing and Log reading raw). The \
@@ -378,7 +378,7 @@ file = "dflow.json"
 programId = "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH"
 name = "swapOrchestrator"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "0e4e1d4dfe0c9689989b70d6286a9974ce9ae5fdde88b2bb1bb30405dfc80be2" }
+source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "ff1f580b9243cbe59e424788dc8001e56cd0fcd9a9a1fcc5943fa71d0e4764f0" }
 changes = """Converted from Anchor to Codama. The swaps declare the accounts their \
 route reads as one remaining-accounts group. swapWithDestination and \
 swap2WithDestination mark destinationTokenAuthority and destinationMint optional, as the \
@@ -452,7 +452,7 @@ file = "okx-dex-router.json"
 programId = "proVF4pMXVaYqmy4NjniPh4pqKNfMmsihgd4wdkCX3u"
 name = "okxDexRouter"
 networks = ["mainnet"]
-source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "7ef549238f4e02b147ee129efcefe87d0f28a2223a65ffd7b08f19877b4e7d94" }
+source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "4c4527826af10e2be4547e1c878b727ed5dd971b74ec5d9ea3cc0a0899388d3c" }
 changes = """Converted from Anchor to Codama. The swaps declare the accounts their route reads, with \
 any trim and charge accounts after them, as one remaining-accounts group. Instructions \
 with optional accounts set optionalAccountStrategy to programId. The Token program's \

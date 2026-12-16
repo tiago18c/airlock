@@ -4469,6 +4469,19 @@
                   }
                 ]
               }
+            },
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "whirlpools",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "definedTypeLinkNode",
+                    "name": "whirlpoolsDynamicRouteV1Options"
+                  }
+                ]
+              }
             }
           ],
           "size": {
@@ -7198,6 +7211,24 @@
               "type": {
                 "kind": "definedTypeLinkNode",
                 "name": "orchestratorFlags"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "whirlpoolsDynamicRouteV1Options",
+        "type": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "numTickArrays",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
               }
             }
           ]
