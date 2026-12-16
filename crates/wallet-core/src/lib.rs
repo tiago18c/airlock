@@ -68,8 +68,8 @@ pub use idl::{
 };
 pub use keys::{
     concrete_path, derive_batch, new_phrase, path_has_wildcard, secret_seed_from_import,
-    sub_account_of, sub_account_path, Bip39Seed, DerivedAccount, KeypairSigner, WalletSigner,
-    DERIVE_BATCH, SOLANA_PATH_TEMPLATE,
+    sub_account_of, sub_account_path, Bip39Seed, DerivedAccount, KeypairSigner, MlDsa44Signer,
+    TypedSigners, WalletSigner, DERIVE_BATCH, SOLANA_PATH_TEMPLATE,
 };
 pub use phrase::{Part, Phrase};
 pub use review::{
@@ -94,15 +94,23 @@ pub use template::{builtin_template, BuiltinTemplate, Template, TemplateError, B
 pub use transport::{protocol, signature_objects, SignatureObject};
 pub use tx::site_message;
 pub use tx::{
-    apply_local_signatures, compile_draft, compile_probe, compile_v1, compile_v1_budget,
-    decode_landed, decode_transaction, decode_v1_transaction, insert_signature,
-    lookup_tables_needed, onto_nonce, parse_lookup_table_addresses, parse_wire, renew,
-    runtime_default_cu_limit, simulate, sol_transfer, tables_from_loaded, to_v1, to_v1_swapping,
-    to_v1_with, CompiledTx, ComputeBudgetSpec, ConvertError, Converted, DecodedAccount,
-    DecodedSigner, DecodedTx, LimitFrom, Limits, LookupTables, NonceSpec, RawInstruction, TxBudget,
-    TxFormat, TxSettings, WireView, LAMPORTS_PER_SIGNATURE, LOOKUP_TABLE_META_SIZE,
+    apply_local_signatures, compile_draft, compile_draft_for_signers, compile_for_signers,
+    compile_probe, compile_probe_for_signers, compile_v1, compile_v1_budget, decode_landed,
+    decode_transaction, decode_v1_like_transaction, decode_v1_transaction, insert_signature,
+    insert_typed_signature, lookup_tables_needed, onto_nonce, parse_lookup_table_addresses,
+    parse_wire, renew, runtime_default_cu_limit, simulate, sol_transfer, tables_from_loaded, to_v1,
+    to_v1_for_signers, to_v1_swapping, to_v1_with, CompiledTx, ComputeBudgetSpec, ConvertError,
+    Converted, DecodedAccount, DecodedSigner, DecodedTx, LimitFrom, Limits, LookupTables,
+    NonceSpec, RawInstruction, SignatureSlot, TxBudget, TxFormat, TxSettings, WireView,
+    LAMPORTS_PER_SIGNATURE, LOOKUP_TABLE_META_SIZE,
 };
 pub use tx::{change_for, landed_accounts, landed_balances, LandedChange, TokenDelta};
+/// Typed signatures of a v2 transaction (SIMD-0759), from the crate that
+/// defines them.
+pub use typed_transaction::{
+    SignatureScheme, SignerDescription, TypedSignature, ML_DSA_44_PRIVATE_KEY_LEN,
+    ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,
+};
 pub use wallets::seed_status;
 pub use wallets::{
     acting_wallet, adapt, enroll, enroll_noting, hardware, name_offline_wallet, name_signers,
@@ -130,14 +138,16 @@ pub use error::{
     BookFileError, BuildError, DecodeError, DeriveError, RpcError, SignError, VaultError,
 };
 pub use ids::{
-    short_pubkey, SeedId, WalletId, ADDRESS_LOOKUP_TABLE_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID,
-    COMPUTE_BUDGET_PROGRAM_ID, MEMO_PROGRAM_ID, NATIVE_MINT, NATIVE_MINT_2022, STAKE_PROGRAM_ID,
-    SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
+    short_pubkey, BadTxId, SeedId, TxId, WalletId, ADDRESS_LOOKUP_TABLE_PROGRAM_ID,
+    ASSOCIATED_TOKEN_PROGRAM_ID, COMPUTE_BUDGET_PROGRAM_ID, MEMO_PROGRAM_ID, NATIVE_MINT,
+    NATIVE_MINT_2022, STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
 };
 pub use solana_instruction::Instruction;
 /// Limits and sizes of a Solana v1 transaction, from the crates that define them.
 pub use solana_message::v1::{MAX_TRANSACTION_SIZE, V1_PREFIX};
 pub use solana_signature::SIGNATURE_BYTES;
+/// The most bytes of a v2 transaction, and its version byte.
+pub use typed_transaction::v2::{MAX_TRANSACTION_SIZE as MAX_V2_TRANSACTION_SIZE, V2_PREFIX};
 pub use units::{format_sol, format_token_amount, group_thousands, parse_amount, LAMPORTS_PER_SOL};
 pub use wallet_vault::{
     password_problem, LoadProblem, MemoryStore, PasswordChange, SealKey, SecretBytes, SecretString,

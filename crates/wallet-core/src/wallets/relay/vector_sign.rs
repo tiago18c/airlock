@@ -115,7 +115,7 @@ pub fn to_sign_now(
     held: &[Pubkey],
     known: &[VectorContext],
 ) -> HashMap<Pubkey, ToSign> {
-    let Ok(tx) = decode_v1_transaction(wire) else {
+    let Ok(tx) = decode_v1_like_transaction(wire) else {
         return HashMap::new();
     };
     signing_now(&tx, held, &AuthContext { vector: known })

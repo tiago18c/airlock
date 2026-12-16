@@ -89,14 +89,16 @@ fn reads_as_transaction(bytes: &[u8]) -> bool {
         return true;
     }
     let required = match bytes {
-        [0x80, count, ..] | [0x81, count, ..] => usize::from(*count),
+        [0x80, count, ..] | [0x81, count, ..] | [0x82, count, ..] => usize::from(*count),
         [count, ..] if *count < 0x80 => usize::from(*count),
         _ => return false,
     };
     let signatures = vec![0u8; required * SIGNATURE_BYTES];
-    // Signatures come after a v1 message, and before any other.
-    let wire = if bytes[0] == 0x81 {
-        [bytes, &signatures].concat()
+    // Signatures come after a v1 message, and before any other. A v2
+    // message is a v1 message behind the version byte 0x82, so it reads as
+    // one when a v1 message of the same body does.
+    let wire = if bytes[0] == 0x81 || bytes[0] == 0x82 {
+        [&[0x81][..], &bytes[1..], &signatures].concat()
     } else {
         let Ok(count) = u8::try_from(required).map(|count| count & 0x7f) else {
             return false;

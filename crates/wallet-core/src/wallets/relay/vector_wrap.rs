@@ -31,7 +31,7 @@
 //! built here whole, with nothing from a site in it.
 
 use super::*;
-use crate::tx::builder::compile_message;
+use crate::tx::builder::{compile_message, compile_message_for};
 use crate::tx::decode::TxBudget;
 use crate::wallets::programmatic::ED25519_SIGNER_PROGRAM_ID;
 use crate::wallets::vector::{
@@ -243,7 +243,14 @@ pub fn wrap_for_vector(
     let instructions = authorize(&used, body, relay_payer, slot)?;
     let limit = compute_limit(tx.stated_cu_limit(), &used, passthroughs);
     let config = tx.budget.rebuilt_config(limit);
-    Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
+    Ok(compile_message_for(
+        &relay_payer,
+        &instructions,
+        blockhash,
+        config,
+        &tx.typed_signers(),
+    )?
+    .wire)
 }
 
 /// The transaction that closes the account of `wrap`: its `Verify`, the

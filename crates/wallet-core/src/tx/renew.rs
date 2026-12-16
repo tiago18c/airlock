@@ -9,13 +9,19 @@ use solana_signature::{Signature, SIGNATURE_BYTES};
 use solana_system_interface::instruction::advance_nonce_account;
 use solana_transaction::versioned::VersionedTransaction;
 
-use crate::tx::builder::{compile_message, NonceSpec, BUILTIN_CU_PER_INSTRUCTION, MAX_CU_LIMIT};
-use crate::tx::decode::{DecodedTx, TxFormat};
+use crate::keys::typed::TypedSigners;
+use crate::tx::builder::{
+    compile_message_for, unsigned_wire, NonceSpec, BUILTIN_CU_PER_INSTRUCTION, MAX_CU_LIMIT,
+};
+use crate::tx::decode::DecodedTx;
+use typed_transaction::v2::V2_PREFIX;
 
 /// The same transaction on `blockhash`, with each `(old, new)` signer of
 /// `swaps` put in place of the old one. Every signature slot is emptied,
 /// since none of them covers the new message. An authorization carried in an
-/// instruction's data is left as it is. Works on legacy, v0 and v1 wires.
+/// instruction's data is left as it is. Works on legacy, v0, v1 and v2
+/// wires. A v2 wire stays v2, and each signer keeps its entry, emptied: a
+/// typed signer's bump and public key stay in it.
 ///
 /// A Vector advance survives a new blockhash: what its accounts sign is made
 /// from the instructions (their programs, accounts and data) and the
@@ -24,15 +30,26 @@ use crate::tx::decode::{DecodedTx, TxFormat};
 /// not: a swapped key that an instruction names changes what they signed.
 ///
 /// A swapped signer has to be one of the transaction's signers. Where an
-/// instruction's data names it, the new key is written there too.
+/// instruction's data names it, the new key is written there too. The new
+/// key signs with Ed25519, so a typed signer of a v2 wire cannot be swapped.
 pub fn renew(
     wire: &[u8],
     blockhash: Hash,
     swaps: &[(Pubkey, Pubkey)],
 ) -> Result<Vec<u8>, SignError> {
-    let tx: VersionedTransaction = wincode::deserialize(wire)
-        .map_err(|_| SignError::Message("the transaction could not be read".into()))?;
-    let mut message = tx.message;
+    let unreadable = || SignError::Message("the transaction could not be read".into());
+    // A v2 message is a v1 message behind another version byte, and is
+    // changed as one. `typed` holds what its entries say of their signers.
+    let (mut message, typed) = if wire.first() == Some(&V2_PREFIX) {
+        let tx = typed_transaction::Transaction::deserialize(wire).map_err(|_| unreadable())?;
+        (
+            VersionedMessage::V1(tx.message.into_v1()),
+            Some(TypedSigners::of_wire(wire)),
+        )
+    } else {
+        let tx: VersionedTransaction = wincode::deserialize(wire).map_err(|_| unreadable())?;
+        (tx.message, None)
+    };
     let signers = usize::from(message.header().num_required_signatures);
     if is_nonce_advance(&message) {
         return Err(SignError::Message(
@@ -57,6 +74,11 @@ pub fn renew(
                     "{new} is already in this transaction"
                 )));
             }
+            if typed.as_ref().is_some_and(|typed| typed.contains(old)) {
+                return Err(SignError::Message(format!(
+                    "{old} does not sign with an Ed25519 key, so another key cannot take its place"
+                )));
+            }
             keys[index] = *new;
         }
         for ix in instructions {
@@ -68,9 +90,11 @@ pub fn renew(
         VersionedMessage::V0(message) => message.recent_blockhash = blockhash,
         VersionedMessage::V1(message) => message.lifetime_specifier = blockhash,
     }
-    match message {
+    match (message, typed) {
+        // A v2 wire is the message, then each signer's entry.
+        (VersionedMessage::V1(message), Some(typed)) => Ok(unsigned_wire(message, &typed).0),
         // A v1 wire is the message, then its signatures.
-        VersionedMessage::V1(_) => {
+        (message @ VersionedMessage::V1(_), _) => {
             let mut out = message.serialize();
             out.extend(std::iter::repeat_n(
                 0u8,
@@ -78,7 +102,7 @@ pub fn renew(
             ));
             Ok(out)
         }
-        message => wincode::serialize(&VersionedTransaction {
+        (message, _) => wincode::serialize(&VersionedTransaction {
             signatures: vec![Signature::default(); signers],
             message,
         })
@@ -86,7 +110,7 @@ pub fn renew(
     }
 }
 
-/// The v1 transaction `tx` moved onto the durable nonce `nonce`: its
+/// The v1 or v2 transaction `tx` moved onto the durable nonce `nonce`: its
 /// advance goes first, and the transaction lives on the nonce's value
 /// instead of a blockhash, so it waits however long the signing takes. The
 /// limits and fees stay, with room for the advance.
@@ -96,7 +120,7 @@ pub fn renew(
 /// authority does not sign it. Deprecated once the programmatic signer or
 /// Vector is on mainnet.
 pub fn onto_nonce(tx: &DecodedTx, nonce: &NonceSpec) -> Result<Vec<u8>, SignError> {
-    if tx.format != TxFormat::V1 {
+    if !tx.format.is_v1_like() {
         return Err(SignError::Message(
             "only a v1 transaction can be moved onto a durable nonce".into(),
         ));
@@ -130,9 +154,15 @@ pub fn onto_nonce(tx: &DecodedTx, nonce: &NonceSpec) -> Result<Vec<u8>, SignErro
                 .min(MAX_CU_LIMIT),
         );
     }
-    compile_message(&fee_payer, &instructions, nonce.hash, budget.config())
-        .map(|compiled| compiled.wire)
-        .map_err(|err| SignError::Message(err.to_string()))
+    compile_message_for(
+        &fee_payer,
+        &instructions,
+        nonce.hash,
+        budget.config(),
+        &tx.typed_signers(),
+    )
+    .map(|compiled| compiled.wire)
+    .map_err(|err| SignError::Message(err.to_string()))
 }
 
 fn parts(message: &mut VersionedMessage) -> (&mut Vec<Pubkey>, &mut Vec<CompiledInstruction>) {

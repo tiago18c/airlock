@@ -32,7 +32,7 @@
 
 use super::leaves::LeafMarks;
 use crate::transport::protocol::{AccountState, MoveProof};
-use crate::tx::decode::decode_v1_transaction;
+use crate::tx::decode::decode_v1_like_transaction;
 use crate::wallets::record::WalletRecord;
 use crate::wallets::vector::{read_advance, split_xmss, SchemeId};
 use sha2::{Digest as _, Sha256};
@@ -97,7 +97,7 @@ pub fn fresh_after_move<M: VaultStore>(
 /// moved the XMSS account `account` to `key`: its `Verify` for the account
 /// names `key` at leaf 0. `None` when it does not, or cannot be read.
 pub fn move_signature_sha256(wire: &[u8], account: &Pubkey, key: &[u8]) -> Option<[u8; 32]> {
-    let tx = decode_v1_transaction(wire).ok()?;
+    let tx = decode_v1_like_transaction(wire).ok()?;
     let read = read_advance(&tx.native_instructions()).ok()?;
     let signer = read.signer(account)?;
     if signer.scheme != Some(SchemeId::Xmss) || !signer.signed() {

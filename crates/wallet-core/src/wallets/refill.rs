@@ -19,8 +19,10 @@
 
 use crate::error::BuildError;
 use crate::ids::SYSTEM_PROGRAM_ID;
-use crate::tx::builder::compile_message;
-use crate::tx::decode::{decode_v1_transaction, DecodedTx, LAMPORTS_PER_SIGNATURE};
+use crate::tx::builder::compile_message_for;
+#[cfg(test)]
+use crate::tx::decode::decode_v1_transaction;
+use crate::tx::decode::{decode_v1_like_transaction, DecodedTx, LAMPORTS_PER_SIGNATURE};
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 
@@ -94,8 +96,15 @@ pub fn with_refill(
     budget.compute_unit_limit = budget
         .compute_unit_limit
         .map(|limit| limit.saturating_add(REFILL_CU));
-    let wire = compile_message(&ask.from, &instructions, tx.lifetime, budget.config())?.wire;
-    decode_v1_transaction(&wire).map_err(|err| BuildError::Message(err.to_string()))
+    let wire = compile_message_for(
+        &ask.from,
+        &instructions,
+        tx.lifetime,
+        budget.config(),
+        &tx.typed_signers(),
+    )?
+    .wire;
+    decode_v1_like_transaction(&wire).map_err(|err| BuildError::Message(err.to_string()))
 }
 
 /// Lamports `instructions` move out of `from` by System transfers and

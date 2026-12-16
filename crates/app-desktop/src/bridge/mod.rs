@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 use solana_pubkey::Pubkey;
 use tokio::sync::watch;
 use wallet_core::site_message::SignIn;
-use wallet_core::{ConfirmationLevel, TxFormat};
+use wallet_core::ConfirmationLevel;
 use wallet_flows::request::wallets_asked;
 
 mod apps;
@@ -966,11 +966,7 @@ pub fn sign_detail(transaction: Option<&SiteTransaction>) -> String {
             format!("{length} bytes that could not be read as a Solana transaction.")
         }
         SiteWire::Readable(format, bytes) => {
-            let format = match format {
-                TxFormat::V1 => "v1",
-                TxFormat::V0 => "v0",
-                TxFormat::Legacy => "legacy",
-            };
+            let format = format.name();
             format!("{} byte {format} transaction.", bytes.len())
         }
     }

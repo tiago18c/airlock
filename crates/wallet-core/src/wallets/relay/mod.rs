@@ -17,13 +17,17 @@
 
 use crate::error::{BuildError, SignError};
 use crate::transport::protocol::Signed;
-use crate::tx::builder::{DEFAULT_LOADED_ACCOUNTS_DATA_SIZE, MAX_CU_LIMIT};
+use crate::tx::builder::{
+    message_of, unsigned_wire, DEFAULT_LOADED_ACCOUNTS_DATA_SIZE, MAX_CU_LIMIT,
+};
 use crate::tx::compose::with_margin;
-use crate::tx::decode::{decode_v1_transaction, DecodedTx};
+#[cfg(test)]
+use crate::tx::decode::decode_v1_transaction;
+use crate::tx::decode::{decode_v1_like_transaction, DecodedTx};
 use crate::tx::signatures::insert_signature;
 use crate::wallets::programmatic::ProgrammaticError;
 use solana_hash::Hash;
-use solana_message::{v1, VersionedMessage};
+use solana_message::v1;
 use solana_pubkey::Pubkey;
 use solana_signature::SIGNATURE_BYTES;
 use thiserror::Error;
@@ -346,7 +350,7 @@ impl WrapError {
 }
 
 fn decode(wire: &[u8]) -> Result<DecodedTx, SignError> {
-    decode_v1_transaction(wire).map_err(|err| SignError::Message(err.to_string()))
+    decode_v1_like_transaction(wire).map_err(|err| SignError::Message(err.to_string()))
 }
 
 /// Apply `change` to the message of `tx` and lay the wire out again. When the
@@ -356,21 +360,18 @@ fn rebuild(
     tx: &DecodedTx,
     change: impl FnOnce(&mut v1::Message) -> Result<(), SignError>,
 ) -> Result<(Vec<u8>, usize), SignError> {
-    let versioned: VersionedMessage = wincode::deserialize(&tx.message)
-        .map_err(|_| SignError::Message("the message could not be read".into()))?;
-    let VersionedMessage::V1(mut message) = versioned else {
+    if !tx.format.is_v1_like() {
         return Err(SignError::Message("this is not a v1 transaction".into()));
-    };
+    }
+    let mut message = message_of(&tx.message)
+        .ok_or_else(|| SignError::Message("the message could not be read".into()))?;
     change(&mut message)?;
-    let bytes = VersionedMessage::V1(message).serialize();
+    // A v2 transaction stays v2, and each signer keeps its entry, emptied:
+    // a typed signer's bump and public key are in the wire it came from.
+    let (wire, bytes) = unsigned_wire(message, &tx.typed_signers());
     if bytes == tx.message {
         return Ok((tx.wire.clone(), 0));
     }
     let dropped = tx.signers.iter().filter(|slot| slot.filled).count();
-    let mut wire = bytes;
-    wire.extend(std::iter::repeat_n(
-        0u8,
-        tx.signers.len().saturating_mul(SIGNATURE_BYTES),
-    ));
     Ok((wire, dropped))
 }

@@ -1,10 +1,14 @@
-//! Compile instructions into a versioned transaction v1.
+//! Compile instructions into a versioned transaction v1, or into a v2 one
+//! (SIMD-0759) when one of its signers is a typed signer.
 //!
 //! Instructions themselves come from a program's IDL (`idl_draft`). This
 //! module only orders them behind the nonce advance, sets the limits a v1
-//! message carries in its header, and lays out the wire.
+//! message carries in its header, and lays out the wire. A v2 transaction
+//! is the same message behind another version byte, with a typed entry for
+//! each signer where v1 has 64 bytes.
 
 use crate::error::BuildError;
+use crate::keys::typed::TypedSigners;
 use solana_hash::Hash;
 use solana_instruction::Instruction;
 use solana_message::v1::{TransactionConfig, MAX_TRANSACTION_SIZE, V1_PREFIX};
@@ -12,6 +16,7 @@ use solana_message::{v1, VersionedMessage};
 use solana_pubkey::Pubkey;
 use solana_signature::SIGNATURE_BYTES;
 use solana_system_interface::instruction::advance_nonce_account;
+use typed_transaction::v2::V2_PREFIX;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NonceSpec {
@@ -23,6 +28,8 @@ pub struct NonceSpec {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledTx {
     /// Versioned transaction v1 wire bytes: `0x81` message, signatures at the tail.
+    /// For a transaction with a typed signer, the v2 wire: `0x82` message,
+    /// then each signer's typed entry.
     pub wire: Vec<u8>,
     pub message: Vec<u8>,
     pub required_signers: Vec<Pubkey>,
@@ -132,6 +139,32 @@ pub fn compile_v1_budget(
     recent_blockhash: Option<Hash>,
     budget: ComputeBudgetSpec,
 ) -> Result<CompiledTx, BuildError> {
+    compile_for_signers(
+        fee_payer,
+        extra,
+        nonce,
+        recent_blockhash,
+        budget,
+        &TypedSigners::new(),
+    )
+}
+
+/// Like [`compile_v1_budget`], for a transaction whose fee payer or another
+/// signer may be one of the typed signers of `signers`, a key of a scheme
+/// other than Ed25519. When one is, the transaction is a v2 one
+/// (SIMD-0759), which holds up to 8,192 bytes: its message is the same
+/// behind the version byte `0x82`, and each signer has a typed entry, with
+/// the bump and public key of a typed signer in it from the start.
+/// Otherwise it is the v1 transaction [`compile_v1_budget`] makes, byte for
+/// byte.
+pub fn compile_for_signers(
+    fee_payer: Pubkey,
+    extra: Vec<Instruction>,
+    nonce: Option<NonceSpec>,
+    recent_blockhash: Option<Hash>,
+    budget: ComputeBudgetSpec,
+    signers: &TypedSigners,
+) -> Result<CompiledTx, BuildError> {
     let mut instructions = Vec::new();
     let lifetime;
     let uses_durable_nonce;
@@ -147,7 +180,7 @@ pub fn compile_v1_budget(
     instructions.extend(extra);
 
     let config = budget.config(instructions.len());
-    let mut compiled = compile_message(&fee_payer, &instructions, lifetime, config)?;
+    let mut compiled = compile_message_for(&fee_payer, &instructions, lifetime, config, signers)?;
     compiled.uses_durable_nonce = uses_durable_nonce;
     Ok(compiled)
 }
@@ -160,37 +193,60 @@ pub(crate) fn compile_message(
     lifetime: Hash,
     config: TransactionConfig,
 ) -> Result<CompiledTx, BuildError> {
+    compile_message_for(
+        fee_payer,
+        instructions,
+        lifetime,
+        config,
+        &TypedSigners::new(),
+    )
+}
+
+/// Compile `instructions` into a message with the limits in `config`, and
+/// lay out its unsigned wire: a v2 one when `signers` make it one
+/// ([`TypedSigners::makes_v2`]), and a v1 one otherwise.
+///
+/// A transaction rebuilt from another passes that one's
+/// (`DecodedTx::typed_signers`), so that a v2 transaction stays v2 with the
+/// same entries.
+pub(crate) fn compile_message_for(
+    fee_payer: &Pubkey,
+    instructions: &[Instruction],
+    lifetime: Hash,
+    config: TransactionConfig,
+    signers: &TypedSigners,
+) -> Result<CompiledTx, BuildError> {
     let message = v1::Message::try_compile_with_config(fee_payer, instructions, lifetime, config)
         .map_err(|e| BuildError::Message(e.to_string()))?;
-    wire_of(message)
+    wire_of(message, signers)
 }
 
 /// Lay out the unsigned wire of a finished message: the message, then one
-/// empty place for each required signature.
-pub(crate) fn wire_of(message: v1::Message) -> Result<CompiledTx, BuildError> {
-    let versioned = VersionedMessage::V1(message);
-    let nsig = versioned.header().num_required_signatures as usize;
-    let keys = versioned.static_account_keys();
-    if nsig > keys.len() {
+/// empty place for each required signature. Refused when it is larger than
+/// its format holds.
+pub(crate) fn wire_of(
+    message: v1::Message,
+    signers: &TypedSigners,
+) -> Result<CompiledTx, BuildError> {
+    let nsig = usize::from(message.header.num_required_signatures);
+    if nsig > message.account_keys.len() {
         return Err(BuildError::Message(
             "compiled message has no signers".into(),
         ));
     }
-    let required_signers = keys[..nsig].to_vec();
-
-    let message_bytes = versioned.serialize();
-    if message_bytes.first().copied() != Some(V1_PREFIX) {
-        return Err(BuildError::Message(
-            "compiler did not produce a v1 message (expected 0x81 prefix)".into(),
-        ));
+    let required_signers = message.account_keys[..nsig].to_vec();
+    let v2 = signers.makes_v2(&required_signers);
+    let (wire, message_bytes) = unsigned_wire(message, signers);
+    let prefix = if v2 { V2_PREFIX } else { V1_PREFIX };
+    if message_bytes.first().copied() != Some(prefix) {
+        return Err(BuildError::Message(format!(
+            "compiler did not produce the message asked for (expected 0x{prefix:02x} prefix)"
+        )));
     }
-
-    let mut wire = message_bytes.clone();
-    wire.extend(std::iter::repeat_n(
-        0u8,
-        nsig.saturating_mul(SIGNATURE_BYTES),
-    ));
-    if wire.len() > MAX_TRANSACTION_SIZE {
+    if v2 && wire.len() > typed_transaction::v2::MAX_TRANSACTION_SIZE {
+        return Err(BuildError::TooLargeV2 { len: wire.len() });
+    }
+    if !v2 && wire.len() > MAX_TRANSACTION_SIZE {
         return Err(BuildError::TooLarge { len: wire.len() });
     }
 
@@ -200,6 +256,53 @@ pub(crate) fn wire_of(message: v1::Message) -> Result<CompiledTx, BuildError> {
         required_signers,
         uses_durable_nonce: false,
     })
+}
+
+/// The unsigned wire of `message`, and the bytes its signers sign, whatever
+/// its size.
+///
+/// With no typed signer among its required signers, and unless `signers`
+/// were read from a v2 wire, it is a v1 wire: the message behind `0x81`,
+/// then 64 zero bytes for each signer. Otherwise it is a v2 wire: the same
+/// message behind `0x82`, then each signer's entry, an Ed25519 one of 65
+/// bytes, or the typed signer's with its bump and public key and a zeroed
+/// signature.
+pub(crate) fn unsigned_wire(message: v1::Message, signers: &TypedSigners) -> (Vec<u8>, Vec<u8>) {
+    let nsig = usize::from(message.header.num_required_signatures);
+    let required: Vec<Pubkey> = message.account_keys.iter().take(nsig).copied().collect();
+    if !signers.makes_v2(&required) {
+        let message_bytes = VersionedMessage::V1(message).serialize();
+        let mut wire = message_bytes.clone();
+        wire.extend(std::iter::repeat_n(
+            0u8,
+            nsig.saturating_mul(SIGNATURE_BYTES),
+        ));
+        return (wire, message_bytes);
+    }
+    // An entry is laid out for every signer the header counts, even one the
+    // message has no address for: a reader takes that many.
+    let signatures = (0..nsig)
+        .map(|index| {
+            required
+                .get(index)
+                .map(|signer| signers.unsigned_entry(signer))
+                .unwrap_or_default()
+        })
+        .collect();
+    let transaction = typed_transaction::Transaction {
+        signatures,
+        message: typed_transaction::v2::Message::from(message),
+    };
+    (transaction.serialize(), transaction.message_data())
+}
+
+/// The message of a v1 or v2 transaction, read from the bytes its signers
+/// sign: the v1 message behind either version byte.
+pub(crate) fn message_of(signed_bytes: &[u8]) -> Option<v1::Message> {
+    match signed_bytes.split_first()? {
+        (&V1_PREFIX | &V2_PREFIX, body) => v1::deserialize(body).ok(),
+        _ => None,
+    }
 }
 
 /// The System program moving `lamports` from `from` to `to`.

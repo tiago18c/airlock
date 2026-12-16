@@ -2,13 +2,20 @@
 
 use crate::error::SignError;
 use crate::keys::signer::WalletSigner;
-use crate::tx::decode::parse_wire;
+use crate::tx::decode::{parse_wire, TxFormat, WireView};
 use solana_pubkey::Pubkey;
 use solana_signature::{Signature, SIGNATURE_BYTES};
+use typed_transaction::{SignatureScheme, TypedSignature};
 
 /// Fill empty (or invalid) signature slots with matching local signers.
 /// Already-valid signatures are kept. Partial signing is allowed. Works on
-/// legacy, v0 and v1 wires.
+/// legacy, v0, v1 and v2 wires.
+///
+/// In a v2 wire a signer fills its typed entry, which has to be the one the
+/// unsigned wire laid out for it: of its scheme, and for a scheme with a
+/// public key, with its bump and public key. What it makes is verified
+/// before it is written. In any other wire every signature is an Ed25519
+/// one, so a key of another scheme cannot sign it.
 pub fn apply_local_signatures(
     wire: &[u8],
     signers: &[&dyn WalletSigner],
@@ -18,7 +25,7 @@ pub fn apply_local_signatures(
     let mut wrote = 0usize;
     let mut missing = 0usize;
 
-    for (i, offset) in view.signature_offsets.iter().enumerate() {
+    for (i, slot) in view.slots.iter().enumerate() {
         if view.slot_valid(i) {
             continue;
         }
@@ -27,8 +34,14 @@ pub fn apply_local_signatures(
         let Some(signer) = signers.iter().find(|s| s.pubkey() == pubkey) else {
             continue;
         };
-        let signature = signer.try_sign_message(&view.message)?;
-        out[*offset..*offset + SIGNATURE_BYTES].copy_from_slice(signature.as_ref());
+        if view.format == TxFormat::V2 {
+            let entry = signer.try_sign_typed(&view.message)?;
+            check_entry(&view, i, &pubkey, &entry)?;
+            out[slot.range()].copy_from_slice(entry.signature());
+        } else {
+            let signature = signer.try_sign_message(&view.message)?;
+            out[slot.range()].copy_from_slice(signature.as_ref());
+        }
         wrote += 1;
     }
 
@@ -38,22 +51,60 @@ pub fn apply_local_signatures(
     Ok(out)
 }
 
-/// Write one verified signature into the slot for `pubkey`.
+/// The index of the slot `pubkey` signs.
+fn slot_of(view: &WireView, pubkey: &Pubkey) -> Result<usize, SignError> {
+    view.static_keys
+        .iter()
+        .take(view.num_required_signatures)
+        .position(|key| key == pubkey)
+        .ok_or_else(|| SignError::Message("this pubkey is not a required signer".into()))
+}
+
+/// Whether `entry` may be written into slot `index` of the v2 wire `view`,
+/// the slot of `pubkey`: it is the entry laid out there, and its signature
+/// verifies for `pubkey` over the message.
+fn check_entry(
+    view: &WireView,
+    index: usize,
+    pubkey: &Pubkey,
+    entry: &TypedSignature,
+) -> Result<(), SignError> {
+    let slot = &view.slots[index];
+    let bump = entry.bump();
+    if slot.scheme != entry.scheme()
+        || view.wire[slot.bump.clone()] != *bump.as_slice()
+        || view.wire[slot.public_key.clone()] != *entry.public_key()
+        || slot.len != entry.signature().len()
+    {
+        return Err(SignError::Message(format!(
+            "the transaction's entry for this signer ({}) is not the one this key fills: it is of another scheme, bump or public key",
+            slot.scheme
+        )));
+    }
+    if !entry.verify(pubkey, &view.message) {
+        return Err(SignError::Message(
+            "signature does not match this transaction".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Write one verified Ed25519 signature into the slot for `pubkey`, as one
+/// made on another device or a hardware wallet is. In a v2 wire the slot
+/// has to be an Ed25519 entry.
 pub fn insert_signature(
     wire: &[u8],
     pubkey: &Pubkey,
     signature: &[u8; SIGNATURE_BYTES],
 ) -> Result<Vec<u8>, SignError> {
     let view = parse_wire(wire).map_err(|e| SignError::Message(e.to_string()))?;
-    let Some(index) = view.static_keys.iter().position(|key| key == pubkey) else {
-        return Err(SignError::Message(
-            "this pubkey is not a required signer".into(),
-        ));
-    };
-    if index >= view.num_required_signatures {
-        return Err(SignError::Message(
-            "this pubkey is not a required signer".into(),
-        ));
+    let index = slot_of(&view, pubkey)?;
+    let slot = &view.slots[index];
+    if slot.scheme != SignatureScheme::Ed25519 {
+        return Err(SignError::Message(format!(
+            "this signer signs with {}, not with an Ed25519 signature",
+            slot.scheme
+        )));
     }
     let sig = Signature::from(*signature);
     if !sig.verify(pubkey.as_ref(), &view.message) {
@@ -62,8 +113,36 @@ pub fn insert_signature(
         ));
     }
     let mut out = view.wire.clone();
-    let start = view.signature_offsets[index];
-    out[start..start + SIGNATURE_BYTES].copy_from_slice(signature);
+    out[slot.range()].copy_from_slice(signature);
+    Ok(out)
+}
+
+/// Write one verified typed signature into the slot for `pubkey`.
+///
+/// In a v2 wire the entry has to be the one laid out for `pubkey`: of its
+/// scheme, and for a scheme with a public key, with the same bump and
+/// public key. In any other wire only an Ed25519 signature has a place.
+pub fn insert_typed_signature(
+    wire: &[u8],
+    pubkey: &Pubkey,
+    signature: &TypedSignature,
+) -> Result<Vec<u8>, SignError> {
+    let view = parse_wire(wire).map_err(|e| SignError::Message(e.to_string()))?;
+    if view.format != TxFormat::V2 {
+        return match signature {
+            TypedSignature::Ed25519(signature) => {
+                insert_signature(wire, pubkey, &<[u8; SIGNATURE_BYTES]>::from(*signature))
+            }
+            other => Err(SignError::Message(format!(
+                "only a v2 transaction holds a {} signature",
+                other.scheme()
+            ))),
+        };
+    }
+    let index = slot_of(&view, pubkey)?;
+    check_entry(&view, index, pubkey, signature)?;
+    let mut out = view.wire.clone();
+    out[view.slots[index].range()].copy_from_slice(signature.signature());
     Ok(out)
 }
 

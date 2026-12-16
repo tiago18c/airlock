@@ -73,6 +73,14 @@ impl<'a> TransactionView<'a> {
         if wire.len() > MAX_TRANSACTION_SIZE {
             return Err(Error::TransactionTooLarge(wire.len()));
         }
+        Self::try_new_unbounded(wire)
+    }
+
+    /// As [`Self::try_new`], for a transaction of any length: one longer
+    /// than 8,192 bytes is laid out too. No validator takes such a
+    /// transaction. This is for a caller that shows one and says it is too
+    /// large, and must not be what decides that a transaction can be sent.
+    pub fn try_new_unbounded(wire: &'a [u8]) -> Result<Self, Error> {
         match wire.first() {
             Some(&V2_PREFIX) => {}
             other => return Err(Error::InvalidVersion(other.copied())),

@@ -4,6 +4,8 @@ How a transaction gets from "something wants it signed" to the chain, for each k
 
 Browser requests and Sign-screen paste accept legacy, v0 and v1. The QR handoff (QRS1) and `decode_v1_transaction` stay v1 only. A scanned QR that is not v1 is refused; paste of legacy or v0 is accepted and routed as a browser request is (`wallet_flows::request::route`): signed as is when only hot keys are missing, otherwise converted to v1. Signing reads only the message bytes, so a v0 transaction is signed without its lookup tables; showing it needs them, and they are read over RPC.
 
+A v2 transaction (SIMD-0759, a proposal no node runs: a v1 transaction behind the version byte `0x82`, whose signers each have a typed entry, Ed25519 or ML-DSA-44) is read, rebuilt and signed as a v1 one is (`TxFormat::is_v1_like`), and stays v2 through a rebuild with the same entries. The builder makes one only when a signer of the transaction is a typed signer it was told of (`TypedSigners`), which no wallet is yet, so everything the app builds is v1. A v2 transaction is not handed to another device (`TxFormat::crosses_devices`, `decode_v1_transaction` refuses it) and is not sent: it is named by the hash of its message, not by a signature (`TxId`), and nothing follows one by that yet.
+
 ## Concepts
 
 ### Wallet kinds

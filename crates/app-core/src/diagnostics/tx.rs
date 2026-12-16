@@ -106,17 +106,23 @@ fn wire_fields(wire: &[u8]) -> (String, String, String) {
     };
     let message = hex::encode(sha256_bytes(&view.message));
     let mut parts = Vec::new();
-    for (i, offset) in view.signature_offsets.iter().enumerate() {
+    for i in 0..view.slots.len() {
         if !view.slot_valid(i) {
             continue;
         }
-        let Some(pubkey) = view.static_keys.get(i) else {
+        let (Some(pubkey), Some(bytes)) = (view.static_keys.get(i), view.slot_signature(i)) else {
             continue;
         };
-        let Some(bytes) = view.wire.get(*offset..*offset + SIGNATURE_BYTES) else {
-            continue;
+        // A typed signature of a v2 transaction that is not an Ed25519 one
+        // is kilobytes long: its scheme and hash name it.
+        let sig = match view.ed25519_signature(i) {
+            Some(_) => bs58_encode(bytes),
+            None => format!(
+                "{}:sha256:{}",
+                view.slots[i].scheme,
+                hex::encode(sha256_bytes(bytes))
+            ),
         };
-        let sig = bs58_encode(bytes);
         parts.push(format!("{pubkey}={sig}"));
     }
     (message, wire_b64, parts.join(","))

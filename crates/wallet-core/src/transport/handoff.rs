@@ -1,9 +1,8 @@
 //! What moves back from a device that signed: one signature per signer.
 
 use crate::transport::protocol::Signed;
-use crate::tx::decode::DecodedTx;
+use crate::tx::decode::{parse_wire, DecodedTx};
 use solana_pubkey::Pubkey;
-use solana_signature::SIGNATURE_BYTES;
 
 /// A filled, valid signature slot, as the signature object Assemble accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,18 +13,20 @@ pub struct SignatureObject {
 
 /// One object per valid signature in `tx`. Each carries its pubkey, so the
 /// receiver knows which slot to fill.
+///
+/// An object holds a 64-byte Ed25519 signature. A signer of a v2
+/// transaction whose entry is of another scheme has none: nothing carries
+/// such a signature between devices yet.
 pub fn signature_objects(tx: &DecodedTx) -> Vec<SignatureObject> {
+    let Ok(view) = parse_wire(&tx.wire) else {
+        return Vec::new();
+    };
     tx.signers
         .iter()
         .enumerate()
         .filter(|(_, slot)| slot.valid)
         .filter_map(|(index, slot)| {
-            let start = tx.message.len() + index * SIGNATURE_BYTES;
-            let signature: [u8; SIGNATURE_BYTES] = tx
-                .wire
-                .get(start..start + SIGNATURE_BYTES)?
-                .try_into()
-                .ok()?;
+            let signature = view.ed25519_signature(index)?;
             Some(SignatureObject {
                 pubkey: slot.pubkey,
                 signed: Signed::Transaction {

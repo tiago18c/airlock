@@ -1,8 +1,9 @@
-//! Reading a transaction wire in any Solana format: legacy, v0 or v1.
+//! Reading a transaction wire in any Solana format: legacy, v0, v1 or v2.
 
 use crate::chain::LandedTx;
 use crate::error::DecodeError;
-use crate::ids::{COMPUTE_BUDGET_PROGRAM_ID, SYSTEM_PROGRAM_ID};
+use crate::ids::{TxId, COMPUTE_BUDGET_PROGRAM_ID, SYSTEM_PROGRAM_ID};
+use crate::keys::typed::TypedSigners;
 use crate::tx::builder::{
     runtime_default_cu_limit, DEFAULT_CU_PER_INSTRUCTION, DEFAULT_LOADED_ACCOUNTS_DATA_SIZE,
     MAX_CU_LIMIT,
@@ -18,6 +19,9 @@ use solana_pubkey::Pubkey;
 use solana_signature::{Signature, SIGNATURE_BYTES};
 use solana_transaction::versioned::VersionedTransaction;
 use std::collections::HashMap;
+use std::ops::Range;
+use typed_transaction::v2::V2_PREFIX;
+use typed_transaction::{verify_typed_signature, SignatureScheme, TransactionView};
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +32,111 @@ pub enum TxFormat {
     Legacy,
     V0,
     V1,
+    /// A v1 transaction with typed signatures (SIMD-0759): its version byte
+    /// is `0x82`, and a signer may be a key of a scheme other than Ed25519.
+    V2,
+}
+
+impl TxFormat {
+    /// A v1 or v2 transaction: one whose limits and priority fee are in its
+    /// header and whose accounts are all listed inline. It is what this app
+    /// builds, and what it can rebuild: wrap for a wallet that has no key,
+    /// carry an authorization in, fit to a simulation, move to a new
+    /// blockhash. A v2 message is a v1 message behind another version byte,
+    /// so all of that reads and writes both alike.
+    pub fn is_v1_like(self) -> bool {
+        matches!(self, Self::V1 | Self::V2)
+    }
+
+    /// The most bytes a transaction of this format may take on the wire,
+    /// signatures included: a v2 transaction holds 8,192, a v1 one 4,096,
+    /// and a legacy or v0 one what fits one network packet, 1,232.
+    pub fn size_limit(self) -> usize {
+        match self {
+            Self::V2 => typed_transaction::v2::MAX_TRANSACTION_SIZE,
+            Self::V1 => solana_message::v1::MAX_TRANSACTION_SIZE,
+            Self::Legacy | Self::V0 => PACKET_DATA_SIZE,
+        }
+    }
+
+    /// Whether a transaction of this format can be handed to another
+    /// device, over QR or as a file, and signed there: a v1 one alone.
+    /// Nothing carries a legacy or v0 transaction, nor yet the typed
+    /// signatures of a v2 one.
+    pub fn crosses_devices(self) -> bool {
+        self == Self::V1
+    }
+
+    /// The format's name, as a site or a log names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::V0 => "v0",
+            Self::V1 => "v1",
+            Self::V2 => "v2",
+        }
+    }
+}
+
+/// Where one required signature is in a wire, and of which scheme.
+///
+/// In a legacy, v0 or v1 wire every slot is 64 bytes of Ed25519 signature.
+/// In a v2 wire a slot is the signature of a typed entry, whose scheme fixes
+/// its length, and the entry's bump and public key sit before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignatureSlot {
+    pub scheme: SignatureScheme,
+    /// Byte offset of the signature in the wire.
+    pub offset: usize,
+    /// The signature's length: 64 for Ed25519, 2,420 for ML-DSA-44.
+    pub len: usize,
+    /// Where the entry's bump is. Empty unless the wire is v2 and the scheme
+    /// has one.
+    pub bump: Range<usize>,
+    /// Where the entry's public key is. Empty unless the wire is v2 and the
+    /// scheme carries one.
+    pub public_key: Range<usize>,
+}
+
+impl SignatureSlot {
+    /// A 64-byte Ed25519 signature at `offset`, as every slot of a legacy,
+    /// v0 or v1 wire is.
+    fn ed25519(offset: usize) -> Self {
+        Self {
+            scheme: SignatureScheme::Ed25519,
+            offset,
+            len: SIGNATURE_BYTES,
+            bump: offset..offset,
+            public_key: offset..offset,
+        }
+    }
+
+    /// Where the signature is.
+    pub fn range(&self) -> Range<usize> {
+        self.offset..self.offset.saturating_add(self.len)
+    }
+
+    /// Something is in the signature's place.
+    fn filled(&self, wire: &[u8]) -> bool {
+        wire.get(self.range())
+            .is_some_and(|bytes| bytes.iter().any(|b| *b != 0))
+    }
+
+    /// Whether the slot holds a signature that authorizes `signer` for
+    /// `message`: an Ed25519 signature that verifies under the signer's
+    /// address, or an entry of another scheme whose bump and public key
+    /// derive that address and whose signature verifies under that key.
+    fn valid(&self, wire: &[u8], signer: &Pubkey, message: &[u8]) -> bool {
+        let (Some(signature), Some(bump), Some(public_key)) = (
+            wire.get(self.range()),
+            wire.get(self.bump.clone()),
+            wire.get(self.public_key.clone()),
+        ) else {
+            return false;
+        };
+        signature.iter().any(|b| *b != 0)
+            && verify_typed_signature(self.scheme, bump, public_key, signature, signer, message)
+    }
 }
 
 /// What [`parse_wire`](parse_wire) reads without a network: enough to find
@@ -40,6 +149,10 @@ pub struct WireView {
     pub message: Vec<u8>,
     /// Byte offset of each required signature slot in [`wire`](Self::wire).
     pub signature_offsets: Vec<usize>,
+    /// Each required signature slot in [`wire`](Self::wire), in the order of
+    /// the signers: the offsets above, with each slot's scheme and length.
+    /// In a v2 wire they are not all 64 bytes.
+    pub slots: Vec<SignatureSlot>,
     pub static_keys: Vec<Pubkey>,
     pub num_required_signatures: usize,
     /// Address lookup tables named by a v0 message, in order.
@@ -47,39 +160,74 @@ pub struct WireView {
 }
 
 impl WireView {
-    /// The transaction's id on chain, its fee payer's signature, once that
-    /// signature is valid.
+    /// The fee payer's signature, once it is valid: the id on chain of a
+    /// legacy, v0 or v1 transaction. `None` for a v2 transaction, which is
+    /// not named by a signature: see [`Self::id`].
     pub fn signature(&self) -> Option<Signature> {
+        if self.format == TxFormat::V2 || !self.slot_valid(0) {
+            return None;
+        }
+        self.ed25519_signature(0).map(Signature::from)
+    }
+
+    /// The transaction's id on chain, once its fee payer's signature is
+    /// valid: that signature, or for a v2 transaction the hash of its
+    /// message.
+    pub fn id(&self) -> Option<TxId> {
         if !self.slot_valid(0) {
             return None;
         }
-        let offset = *self.signature_offsets.first()?;
-        let bytes = self.wire.get(offset..offset + SIGNATURE_BYTES)?;
-        Signature::try_from(bytes).ok()
+        match self.format {
+            TxFormat::V2 => Some(TxId::of_v2_message(&self.message)),
+            _ => self.signature().map(TxId::Signature),
+        }
+    }
+
+    /// The scheme of slot `index`.
+    pub fn slot_scheme(&self, index: usize) -> Option<SignatureScheme> {
+        self.slots.get(index).map(|slot| slot.scheme)
+    }
+
+    /// The bytes in the signature's place of slot `index`, valid or not.
+    pub fn slot_signature(&self, index: usize) -> Option<&[u8]> {
+        self.wire.get(self.slots.get(index)?.range())
+    }
+
+    /// The 64 bytes in slot `index`, when it is an Ed25519 slot.
+    pub fn ed25519_signature(&self, index: usize) -> Option<[u8; SIGNATURE_BYTES]> {
+        let slot = self.slots.get(index)?;
+        if slot.scheme != SignatureScheme::Ed25519 {
+            return None;
+        }
+        self.wire.get(slot.range())?.try_into().ok()
+    }
+
+    /// Whether something is in the signature's place of slot `index`.
+    pub fn slot_filled(&self, index: usize) -> bool {
+        self.slots
+            .get(index)
+            .is_some_and(|slot| slot.filled(&self.wire))
     }
 
     /// Whether slot `index` holds a valid signature over the message.
     pub fn slot_valid(&self, index: usize) -> bool {
-        let (Some(offset), Some(pubkey)) = (
-            self.signature_offsets.get(index),
-            self.static_keys.get(index),
-        ) else {
-            return false;
-        };
-        let Some(Ok(slot)) = self
-            .wire
-            .get(*offset..*offset + SIGNATURE_BYTES)
-            .map(<[u8; SIGNATURE_BYTES]>::try_from)
+        let (Some(slot), Some(pubkey)) = (self.slots.get(index), self.static_keys.get(index))
         else {
             return false;
         };
-        slot.iter().any(|b| *b != 0) && Signature::from(slot).verify(pubkey.as_ref(), &self.message)
+        slot.valid(&self.wire, pubkey, &self.message)
     }
 
     pub fn valid_signatures(&self) -> usize {
         (0..self.num_required_signatures)
             .filter(|&index| self.slot_valid(index))
             .count()
+    }
+
+    /// The typed signers this wire holds, and whether a rebuild of it stays
+    /// v2: see [`TypedSigners::of_wire`].
+    pub fn typed_signers(&self) -> TypedSigners {
+        TypedSigners::of_wire(&self.wire)
     }
 }
 
@@ -108,8 +256,8 @@ pub struct DecodedSigner {
     pub valid: bool,
 }
 
-/// Limits and priority fee. On v1 they come from the header. On legacy and v0
-/// they are read from ComputeBudget instructions.
+/// Limits and priority fee. On v1 and v2 they come from the header. On legacy
+/// and v0 they are read from ComputeBudget instructions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TxBudget {
     pub compute_unit_limit: Option<u32>,
@@ -241,14 +389,38 @@ impl DecodedTx {
         })
     }
 
+    /// The transaction's id on chain, once its fee payer's signature is
+    /// valid: that signature, or for a v2 transaction the hash of its
+    /// message.
+    pub fn id(&self) -> Option<TxId> {
+        parse_wire(&self.wire).ok()?.id()
+    }
+
+    /// The typed signers this transaction holds, and whether a rebuild of it
+    /// stays v2: see [`TypedSigners::of_wire`]. Empty unless it is v2.
+    pub fn typed_signers(&self) -> TypedSigners {
+        TypedSigners::of_wire(&self.wire)
+    }
+
+    /// The scheme each signer signs with, in the signers' order: Ed25519
+    /// for all of them unless the transaction is v2.
+    pub fn signer_schemes(&self) -> Vec<SignatureScheme> {
+        let typed = self.typed_signers();
+        self.signers
+            .iter()
+            .map(|slot| {
+                typed
+                    .get(&slot.pubkey)
+                    .map_or(SignatureScheme::Ed25519, |known| known.scheme())
+            })
+            .collect()
+    }
+
     /// The most bytes a transaction of this format may take on the wire,
-    /// signatures included: a v1 transaction holds 4,096, a legacy or v0 one
-    /// what fits one network packet, 1,232.
+    /// signatures included: a v2 transaction holds 8,192, a v1 one 4,096, a
+    /// legacy or v0 one what fits one network packet, 1,232.
     pub fn size_limit(&self) -> usize {
-        match self.format {
-            TxFormat::V1 => solana_message::v1::MAX_TRANSACTION_SIZE,
-            TxFormat::Legacy | TxFormat::V0 => PACKET_DATA_SIZE,
-        }
+        self.format.size_limit()
     }
 
     /// It is larger than its format allows, so no node will take it.
@@ -268,8 +440,9 @@ impl DecodedTx {
             TxFormat::Legacy => "a legacy transaction",
             TxFormat::V0 => "a v0 transaction",
             TxFormat::V1 => "a transaction",
+            TxFormat::V2 => "a v2 transaction",
         };
-        let fits_v1 = self.format != TxFormat::V1
+        let fits_v1 = !self.format.is_v1_like()
             && self.wire.len() <= solana_message::v1::MAX_TRANSACTION_SIZE;
         let way = match (from_site, fits_v1) {
             (true, _) => "Ask the site for smaller transactions: no node will take this one.",
@@ -310,13 +483,15 @@ impl DecodedTx {
     }
 }
 
-/// What [`read_wire`] finds: a [`WireView`], with the transaction it read and
+/// What [`read_wire`] finds: a [`WireView`], with the message it read and
 /// without a copy of the wire.
 struct ReadWire {
-    tx: VersionedTransaction,
+    /// The message. A v2 message is held as the v1 message it is behind its
+    /// version byte: [`format`](Self::format) says which it was.
+    versioned: VersionedMessage,
     format: TxFormat,
     message: Vec<u8>,
-    signature_offsets: Vec<usize>,
+    slots: Vec<SignatureSlot>,
     static_keys: Vec<Pubkey>,
     num_required_signatures: usize,
     lookup_table_keys: Vec<Pubkey>,
@@ -329,7 +504,8 @@ pub fn parse_wire(wire: &[u8]) -> Result<WireView, DecodeError> {
         format: read.format,
         wire: wire.to_vec(),
         message: read.message,
-        signature_offsets: read.signature_offsets,
+        signature_offsets: read.slots.iter().map(|slot| slot.offset).collect(),
+        slots: read.slots,
         static_keys: read.static_keys,
         num_required_signatures: read.num_required_signatures,
         lookup_table_keys: read.lookup_table_keys,
@@ -339,6 +515,9 @@ pub fn parse_wire(wire: &[u8]) -> Result<WireView, DecodeError> {
 fn read_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
     if wire.is_empty() {
         return Err(DecodeError::Truncated);
+    }
+    if wire.first() == Some(&V2_PREFIX) {
+        return read_v2_wire(wire);
     }
     let tx: VersionedTransaction =
         wincode::deserialize(wire).map_err(|_| DecodeError::Truncated)?;
@@ -369,7 +548,9 @@ fn read_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
         .map(|lookup| Pubkey::new_from_array(lookup.account_key.to_bytes()))
         .collect();
 
-    let signature_offsets = match format {
+    let signature_offsets: Vec<usize> = match format {
+        // `read_v2_wire` reads those: the SDK's reader gives no v2 message.
+        TxFormat::V2 => return Err(DecodeError::Truncated),
         TxFormat::V1 => {
             if !wire.starts_with(&message) {
                 return Err(DecodeError::Truncated);
@@ -394,17 +575,62 @@ fn read_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
     };
 
     Ok(ReadWire {
-        tx,
+        versioned: tx.message,
         format,
         message,
-        signature_offsets,
+        slots: signature_offsets
+            .into_iter()
+            .map(SignatureSlot::ed25519)
+            .collect(),
         static_keys,
         num_required_signatures: nsig,
         lookup_table_keys,
     })
 }
 
-/// Lookup table addresses a v0 wire names. Empty for legacy and v1.
+/// Reads a v2 wire (SIMD-0759): a v1 message behind the version byte `0x82`,
+/// then one typed entry per required signer. One longer than a v2
+/// transaction may be is read too, as a v1 wire is, so that it can be shown
+/// and said to be too large.
+fn read_v2_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
+    let unreadable =
+        |err: typed_transaction::Error| DecodeError::Message(format!("v2 transaction: {err}"));
+    let view = TransactionView::try_new_unbounded(wire).map_err(unreadable)?;
+    let message =
+        typed_transaction::v2::Message::deserialize(view.message_data()).map_err(unreadable)?;
+    // As for v1: the bytes that were signed must be the ones this message
+    // writes, so that what is shown is what is signed.
+    if message.serialize() != view.message_data() {
+        return Err(DecodeError::Truncated);
+    }
+    let nsig = usize::from(message.header.num_required_signatures);
+    let static_keys = message.account_keys.clone();
+    if nsig > static_keys.len() || view.entries().len() != nsig {
+        return Err(DecodeError::Truncated);
+    }
+    let slots = view
+        .entries()
+        .iter()
+        .map(|entry| SignatureSlot {
+            scheme: entry.scheme,
+            offset: entry.signature.start,
+            len: entry.signature.len(),
+            bump: entry.bump.clone(),
+            public_key: entry.public_key.clone(),
+        })
+        .collect();
+    Ok(ReadWire {
+        message: view.message_data().to_vec(),
+        versioned: VersionedMessage::V1(message.into_v1()),
+        format: TxFormat::V2,
+        slots,
+        static_keys,
+        num_required_signatures: nsig,
+        lookup_table_keys: Vec::new(),
+    })
+}
+
+/// Lookup table addresses a v0 wire names. Empty for legacy, v1 and v2.
 pub fn lookup_tables_needed(wire: &[u8]) -> Result<Vec<Pubkey>, DecodeError> {
     Ok(parse_wire(wire)?.lookup_table_keys)
 }
@@ -430,30 +656,26 @@ pub fn parse_lookup_table_addresses(data: &[u8]) -> Result<Vec<Pubkey>, DecodeEr
         .collect())
 }
 
-/// Decode any format. Legacy and v1 need no tables. V0 needs every table it
-/// names in `tables`.
+/// Decode any format. Legacy, v1 and v2 need no tables. V0 needs every table
+/// it names in `tables`.
 pub fn decode_transaction(wire: &[u8], tables: &LookupTables) -> Result<DecodedTx, DecodeError> {
     let view = read_wire(wire)?;
-    let tx = &view.tx;
 
-    let signers = (0..view.num_required_signatures)
-        .map(|i| {
-            let start = view.signature_offsets[i];
-            let slot: [u8; SIGNATURE_BYTES] = wire[start..start + SIGNATURE_BYTES]
-                .try_into()
-                .map_err(|_| DecodeError::Truncated)?;
-            let filled = slot.iter().any(|b| *b != 0);
-            let signature = Signature::from(slot);
-            let valid = filled && signature.verify(view.static_keys[i].as_ref(), &view.message);
-            Ok(DecodedSigner {
-                pubkey: view.static_keys[i],
-                filled,
-                valid,
-            })
+    let signers = view
+        .slots
+        .iter()
+        .zip(&view.static_keys)
+        .map(|(slot, pubkey)| DecodedSigner {
+            pubkey: *pubkey,
+            filled: slot.filled(wire),
+            valid: slot.valid(wire, pubkey, &view.message),
         })
-        .collect::<Result<Vec<_>, DecodeError>>()?;
+        .collect::<Vec<_>>();
+    if signers.len() != view.num_required_signatures {
+        return Err(DecodeError::Truncated);
+    }
 
-    let (accounts, instructions, lifetime, budget) = match &tx.message {
+    let (accounts, instructions, lifetime, budget) = match &view.versioned {
         VersionedMessage::V1(message) => {
             let accounts = view
                 .static_keys
@@ -564,7 +786,7 @@ pub fn tables_from_loaded(
 ) -> Result<LookupTables, DecodeError> {
     let read = read_wire(wire)?;
     let mut tables = LookupTables::new();
-    let VersionedMessage::V0(message) = &read.tx.message else {
+    let VersionedMessage::V0(message) = &read.versioned else {
         return Ok(tables);
     };
     let mut filled: HashMap<Pubkey, Vec<Pubkey>> = HashMap::new();
@@ -596,13 +818,32 @@ pub fn tables_from_loaded(
     Ok(tables)
 }
 
-/// Strict v1 decode. The offline device, QRS1 handoff and transport stay on this.
+/// Strict v1 decode. The offline device, QRS1 handoff and transport stay on
+/// this: a v2 wire is refused with [`DecodeError::V2NotCarried`], since
+/// nothing there carries its typed signatures yet.
 pub fn decode_v1_transaction(wire: &[u8]) -> Result<DecodedTx, DecodeError> {
-    if wire.first().copied() != Some(V1_PREFIX) {
-        return Err(DecodeError::NotV1);
+    match wire.first().copied() {
+        Some(V1_PREFIX) => {}
+        Some(V2_PREFIX) => return Err(DecodeError::V2NotCarried),
+        _ => return Err(DecodeError::NotV1),
     }
     let tx = decode_transaction(wire, &LookupTables::new())?;
     if tx.format != TxFormat::V1 {
+        return Err(DecodeError::NotV1);
+    }
+    Ok(tx)
+}
+
+/// Decode a transaction this app builds or can rebuild: a v1 one, or a v2
+/// one, which is a v1 transaction with typed signatures
+/// ([`TxFormat::is_v1_like`]). Legacy and v0 wires are refused, as
+/// [`decode_v1_transaction`] refuses them.
+pub fn decode_v1_like_transaction(wire: &[u8]) -> Result<DecodedTx, DecodeError> {
+    if !matches!(wire.first().copied(), Some(V1_PREFIX | V2_PREFIX)) {
+        return Err(DecodeError::NotV1);
+    }
+    let tx = decode_transaction(wire, &LookupTables::new())?;
+    if !tx.format.is_v1_like() {
         return Err(DecodeError::NotV1);
     }
     Ok(tx)
