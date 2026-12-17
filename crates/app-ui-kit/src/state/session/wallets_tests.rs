@@ -314,6 +314,63 @@ async fn post_quantum_keys_are_added_one_by_one_and_listed_while_locked() {
 }
 
 #[tokio::test]
+async fn an_ml_dsa_44_key_is_added_with_its_wallet_and_removed_with_it() {
+    use wallet_core::vector::SchemeId;
+    let typed = SeedKind::TypedSigner {
+        scheme: SchemeId::MlDsa44,
+    };
+    let (mut window, seed) = with_account();
+    let session = window.session;
+    let added = window
+        .run(async move { session.add_key(seed, 0, SchemeId::MlDsa44).await })
+        .await
+        .unwrap();
+    // One step adds the key and the wallet at the address it signs for
+    // itself, listed and named in the address book.
+    assert_eq!(added.len(), 1);
+    let zero = window.read(|session| session.seed_sub(seed, 0)).unwrap();
+    let key = zero.key(SchemeId::MlDsa44).unwrap().to_vec();
+    let (address, _) = wallet_core::typed_signer_address(SchemeId::MlDsa44, &key).unwrap();
+    let listed = view(&window).summaries.clone();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, added[0]);
+    assert_eq!(listed[0].seed_kind, Some(typed));
+    assert_eq!(listed[0].address, Some(address));
+    let book = window.read(|session| (session.book)());
+    let entry = book.get(&address).unwrap();
+    assert_eq!(entry.label, listed[0].label);
+    assert_eq!(entry.label, "Treasury · ML-DSA-44");
+    assert_eq!(entry.wallet_id, None);
+    assert_eq!(SchemeId::MlDsa44.show_key(&key), address.to_string());
+
+    // Its Vector wallet added: the key stays, and so does its wallet.
+    let vector = SeedKind::Vector {
+        scheme: SchemeId::MlDsa44,
+    };
+    let more = open_kind(&mut window, seed, 0, vector, "Vector")
+        .await
+        .unwrap();
+    assert_eq!(more.len(), 1);
+    let refused = window.read(|session| session.remove_key(seed, 0, SchemeId::MlDsa44));
+    assert!(refused.is_err());
+    assert_eq!(view(&window).summaries.len(), 2);
+
+    // The Vector wallet gone, removing the key removes its wallet.
+    window
+        .read(|session| session.remove_wallet(more[0]))
+        .unwrap();
+    window
+        .read(|session| session.remove_key(seed, 0, SchemeId::MlDsa44))
+        .unwrap();
+    assert!(view(&window).summaries.is_empty());
+    assert!(window
+        .read(|session| session.seed_sub(seed, 0))
+        .unwrap()
+        .key(SchemeId::MlDsa44)
+        .is_none());
+}
+
+#[tokio::test]
 async fn a_vector_wallet_is_made_away_from_the_window_with_its_key() {
     let (mut window, seed) = with_account();
     let xmss = SeedKind::Vector {

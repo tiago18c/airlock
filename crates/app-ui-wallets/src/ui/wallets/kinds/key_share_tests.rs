@@ -238,6 +238,10 @@ fn a_key_with_no_wallet_is_listed_by_its_hash_and_takes_no_label() {
     assert!(row.lone);
     assert_eq!(row.address, None);
     assert_eq!(row.hash, Some(falcon.show_key(&keys.keys[2].key)));
+    assert_eq!(
+        row.note,
+        "A key of the account, with no wallet. Nothing is made on chain."
+    );
     assert_eq!(row.arrival, Arrival::New);
 
     // Kept here already by the account of the same mark.
@@ -250,4 +254,49 @@ fn a_key_with_no_wallet_is_listed_by_its_hash_and_takes_no_label() {
             label: "a key of Ops".into()
         }
     );
+}
+
+#[test]
+fn an_ml_dsa_44_key_that_arrives_is_listed_by_its_address_never_its_hash() {
+    let scheme = wallet_core::vector::SchemeId::MlDsa44;
+    let mut keys = shared(0);
+    keys.keys.push(WalletKey {
+        role: KeyRole::Key {
+            verifier: scheme.verifier().to_bytes(),
+        },
+        label: "ML-DSA-44 key".into(),
+        key: vec![5; scheme.key_len()],
+    });
+    let (address, _) = wallet_core::typed_signer_address(scheme, &keys.keys[2].key).unwrap();
+
+    // A device without the account's recovery phrase: the key, by the
+    // address it signs for itself, whose wallet stays where the phrase is.
+    let read = read_account(&keys, &[], &[], &[]);
+    let row = &read.keys[2];
+    assert_eq!(row.kind, "ML-DSA-44 key");
+    assert!(row.lone);
+    assert_eq!(row.address, Some(address));
+    assert_eq!(row.hash, None);
+    assert_eq!(
+        row.note,
+        "A key of the account, at the address it signs for itself. Its wallet stays on the device that holds the recovery phrase. Nothing is made on chain."
+    );
+
+    // A device that holds it makes the wallet.
+    let here = account("Ops", None);
+    let held = [here.id];
+    let read = read_account(&keys, &[], std::slice::from_ref(&here), &held);
+    assert_eq!(read.keys[2].address, Some(address));
+    assert_eq!(read.keys[2].hash, None);
+    assert_eq!(
+        read.keys[2].note,
+        "A key of the account, at the address it signs for itself. Its wallet is made here from the recovery phrase. Nothing is made on chain."
+    );
+
+    // A key with no address says what it said.
+    assert_eq!(
+        lone_key_note(false, true),
+        "A key of the account, with no wallet. Nothing is made on chain."
+    );
+    assert_eq!(lone_key_note(false, false), lone_key_note(false, true));
 }

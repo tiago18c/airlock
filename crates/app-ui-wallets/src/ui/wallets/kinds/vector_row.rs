@@ -1014,13 +1014,13 @@ fn leaves_left(account: &VectorAccount) -> Option<u32> {
 
 /// The name of the line that shows a key by [`SchemeId::show_key`]: "Key"
 /// for an Ed25519 key, which is shown as itself, and what is shown for any
-/// other.
+/// other: the address an ML-DSA-44 key signs for itself, which is not the
+/// Vector wallet's, and the SHA-256 of any other key.
 pub(in crate::ui) fn key_fact_name(scheme: SchemeId) -> &'static str {
     match scheme {
         SchemeId::Ed25519 => "Key",
-        SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
-            "Key's SHA-256"
-        }
+        SchemeId::MlDsa44 => "Key's own address",
+        SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => "Key's SHA-256",
     }
 }
 

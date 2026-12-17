@@ -1,17 +1,19 @@
-//! What is said before a key's own wallet is added: an ML-DSA-44 key that
-//! signs for an address of its own, in v2 transactions (SIMD-0759). The
-//! format is a proposal no public network takes yet, and may change, the
-//! derivation of the address included, so what is sent to it on a real
-//! network may never move. **Add wallet** adds it; **Cancel** (and Escape,
-//! and a press outside it), which has the focus, adds nothing.
+//! What is said before an account's ML-DSA-44 key is added: the key comes
+//! with its wallet, at an address it signs for itself, in v2 transactions
+//! (SIMD-0759). The format is a proposal no public network takes yet, and
+//! may change, the derivation of the address included, so what is sent to
+//! it on a real network may never move. **Add wallet** adds the key and
+//! its wallet; **Cancel** (and Escape, and a press outside it), which has
+//! the focus, adds nothing. The offer of the key's Vector wallet follows
+//! (`key_row::VectorAskModal`).
 
-use super::number::{add_wallet_now, number_name, sub_label_of};
+use super::number::{add_key_now, number_name, sub_label_of};
 use super::*;
 use std::rc::Rc;
 use wallet_core::TYPED_SIGNER_PROPOSAL;
 
-/// The key of `scheme` at number `index` of an account, whose own wallet
-/// is told about before it is added.
+/// The key of `scheme` at number `index` of an account, whose wallet is
+/// told about before they are added.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::ui) struct TypedAsk {
     pub seed: SeedId,
@@ -32,22 +34,22 @@ pub(in crate::ui) struct TypedQuestion {
     pub cost: String,
 }
 
-/// The button that adds the wallet.
+/// The button that adds the key and its wallet.
 pub(in crate::ui) const TYPED_ADD: &str = "Add wallet";
 
-/// What is said of the own wallet of the `scheme` key of `name` (an
-/// account or a sub-account, as its card names it).
+/// What is said of the wallet of the `scheme` key of `name` (an account or
+/// a sub-account, as its card names it).
 pub(in crate::ui) fn typed_question(scheme: SchemeId, name: &str) -> TypedQuestion {
     let scheme = scheme.label();
     TypedQuestion {
-        title: format!("Add the {scheme} key of {name} as a wallet of its own?"),
+        title: format!("Add the {scheme} wallet of {name}?"),
         lede: format!(
-            "This gives the key an address it signs for itself, with no program in between. It is the same key as the Vector · {scheme} wallet of {name}, at another address, and what it signs for one never passes for the other."
+            "This adds the {scheme} key of {name}, made from its recovery phrase, as a wallet: an address the key signs for itself, with no program in between. The Vector · {scheme} wallet of {name} is of the same key, at another address, and what it signs for one never passes for the other."
         ),
         proposal: format!(
             "It signs a new kind of transaction, v2 ({TYPED_SIGNER_PROPOSAL}), which is still a proposal. Mainnet, devnet and testnet do not take it yet: on those, nothing sent to this address can be moved until they do. The proposal may change before then, the way this address is made from the key included, and what was sent to it could then stay there for good. Send nothing to it on a real network that you cannot lose."
         ),
-        cost: "Adding it puts nothing on chain and costs nothing. On a custom network that takes these transactions it sends and receives like any wallet, and can pay the fees of the other wallets here.".into(),
+        cost: "Adding it puts nothing on chain and costs nothing. On a custom network that takes these transactions it sends and receives like any wallet, and can pay the fees of the other wallets here. Its Vector wallet, which works on every network, is offered next.".into(),
     }
 }
 
@@ -77,15 +79,7 @@ pub(in crate::ui) fn TypedAskModal(ask: TypedAsk) -> Element {
             scheme,
         } = ask.clone();
         work.ask_typed(None);
-        add_wallet_now(
-            session,
-            work,
-            network,
-            seed,
-            account_label,
-            index,
-            SeedKind::TypedSigner { scheme },
-        );
+        add_key_now(session, work, network, seed, account_label, index, scheme);
     };
     let mut keep = move |slot: usize, mounted: Rc<MountedData>| {
         let mut all = focus.write();
