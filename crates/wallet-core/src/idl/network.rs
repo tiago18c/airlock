@@ -36,6 +36,14 @@ impl IdlNetwork {
         }
     }
 
+    /// The network whose IDLs explain transactions in place of `cluster`'s
+    /// own, when the developer setting "IDLs from" names another one.
+    /// `None` when it names none, or the one `cluster` reads anyway.
+    pub fn borrowed_on(cluster: &Cluster, chosen: Option<KnownCluster>) -> Option<Self> {
+        let chosen = Self::of(&chosen?.cluster());
+        (chosen != Self::of(cluster)).then_some(chosen)
+    }
+
     /// Lower case, used in file names and storage keys.
     pub fn key(self) -> &'static str {
         match self {
@@ -83,6 +91,34 @@ mod tests {
         let local = Cluster::custom("local", "http://127.0.0.1:8899").unwrap();
         assert_eq!(IdlNetwork::of(&local), IdlNetwork::Localnet);
         assert_eq!(IdlNetwork::of(&Cluster::Devnet), IdlNetwork::Devnet);
+    }
+
+    #[test]
+    fn idls_are_borrowed_only_from_another_network_than_the_clusters_own() {
+        let local = Cluster::custom("local", "http://127.0.0.1:8899").unwrap();
+        assert_eq!(IdlNetwork::borrowed_on(&local, None), None);
+        assert_eq!(
+            IdlNetwork::borrowed_on(&local, Some(KnownCluster::Devnet)),
+            Some(IdlNetwork::Devnet)
+        );
+        assert_eq!(
+            IdlNetwork::borrowed_on(&Cluster::MainnetBeta, Some(KnownCluster::Devnet)),
+            Some(IdlNetwork::Devnet)
+        );
+        // Its own network's are not borrowed, on the cluster or on a fork of it.
+        assert_eq!(
+            IdlNetwork::borrowed_on(&Cluster::Devnet, Some(KnownCluster::Devnet)),
+            None
+        );
+        let fork = Cluster::Custom {
+            name: "fork".into(),
+            rpc_url: "http://127.0.0.1:8899".into(),
+            known: Some(KnownCluster::Devnet),
+        };
+        assert_eq!(
+            IdlNetwork::borrowed_on(&fork, Some(KnownCluster::Devnet)),
+            None
+        );
     }
 
     #[test]

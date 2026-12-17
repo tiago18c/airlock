@@ -179,6 +179,11 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Key for the Tokens API, which prices the portfolio.
     pub tokens_api_key: Option<ApiKey>,
+    /// The developer setting "IDLs from": the network whose IDLs explain
+    /// transactions in place of the connected one's. Always `None` in an
+    /// app started without developer settings, whatever the workspace file
+    /// holds ([`crate::developer`]).
+    pub idls_from: Option<wallet_core::KnownCluster>,
 }
 
 /// An API key. Its `Debug` does not print it, so it stays out of logs.
@@ -203,12 +208,19 @@ impl Default for Settings {
             auto_lock: Self::DEFAULT_AUTO_LOCK,
             close_to_tray: false,
             tokens_api_key: None,
+            idls_from: None,
         }
     }
 }
 
 /// Settings published from a workspace file (or defaults for missing fields).
 pub fn settings_from(workspace: &AppWorkspace) -> Arc<Settings> {
+    settings_with(workspace, crate::developer::settings_on())
+}
+
+/// [`settings_from`], for an app started with developer settings on or
+/// off. Off, what they chose before is not read.
+fn settings_with(workspace: &AppWorkspace, developer: bool) -> Arc<Settings> {
     let data = wallet_core::WorkspaceStore::data(workspace);
     let secs = if data.auto_lock_secs == 0 {
         wallet_core::DEFAULT_AUTO_LOCK_SECS
@@ -225,6 +237,7 @@ pub fn settings_from(workspace: &AppWorkspace) -> Arc<Settings> {
             .map(str::trim)
             .filter(|key| !key.is_empty())
             .map(|key| ApiKey(key.to_string())),
+        idls_from: data.developer_idls_from.filter(|_| developer),
     })
 }
 
@@ -298,6 +311,28 @@ pub fn vault_state_from(vault: &AppVault) -> VaultState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A choice kept from a start with developer settings on is not read by
+    /// one without them.
+    #[test]
+    fn a_developer_choice_has_effect_only_in_an_app_started_with_developer_settings() {
+        use crate::storage::BoxedStore;
+        use wallet_core::{KnownCluster, WorkspaceStore};
+        use wallet_vault::store::MemoryStore;
+        let store = || BoxedStore(Box::new(MemoryStore::new()));
+        let mut workspace: AppWorkspace = WorkspaceStore::open(store(), store(), store());
+        // Off by default, with the section on or not.
+        assert_eq!(settings_with(&workspace, true).idls_from, None);
+        assert_eq!(*settings_with(&workspace, false), Settings::default());
+
+        workspace.data_mut().developer_idls_from = Some(KnownCluster::Devnet);
+        assert_eq!(
+            settings_with(&workspace, true).idls_from,
+            Some(KnownCluster::Devnet)
+        );
+        assert_eq!(settings_with(&workspace, false).idls_from, None);
+        assert_eq!(*settings_with(&workspace, false), Settings::default());
+    }
 
     #[test]
     fn the_same_value_again_wakes_nobody_and_keeps_what_was_out() {

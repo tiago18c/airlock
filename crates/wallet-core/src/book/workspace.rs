@@ -1,6 +1,6 @@
 use crate::book::address_book::{AddressBook, ChainState};
 use crate::book::connections::Connections;
-use crate::cluster::Cluster;
+use crate::cluster::{Cluster, KnownCluster};
 use crate::error::VaultError;
 use serde::{Deserialize, Serialize};
 use solana_hash::Hash;
@@ -45,6 +45,12 @@ pub struct Workspace {
     /// [`Workspace::settle_offline_network`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offline_network_chosen: bool,
+    /// The developer setting "IDLs from": the network whose IDLs explain
+    /// transactions in place of the connected one's. It is offered, and has
+    /// any effect, only in an app started with developer settings on
+    /// (`app_core::developer`); any other start leaves it here unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub developer_idls_from: Option<KnownCluster>,
     pub book: AddressBook,
 }
 
@@ -66,6 +72,7 @@ impl Default for Workspace {
             tokens_api_key: None,
             connections: Connections::default(),
             offline_network_chosen: false,
+            developer_idls_from: None,
             book: AddressBook::default(),
         }
     }

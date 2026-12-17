@@ -122,7 +122,7 @@ pub async fn counterpart(
             }
             Ok(bytes)
         }
-        IdlOrigin::Builtin | IdlOrigin::File | IdlOrigin::Anchor => {
+        IdlOrigin::Builtin | IdlOrigin::File | IdlOrigin::Anchor | IdlOrigin::Borrowed(_) => {
             let address = anchor_idl_address(program_id)?;
             let Some(account) = rpc.get_account(&address).await? else {
                 return Err(IdlReadError::Remote(
