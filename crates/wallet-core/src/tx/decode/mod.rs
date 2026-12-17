@@ -14,14 +14,14 @@ use solana_message::v1::{TransactionConfig, V1_PREFIX};
 
 /// The most bytes of a legacy or v0 transaction: one network packet.
 pub const PACKET_DATA_SIZE: usize = 1232;
+use solana_message::v2::V2_PREFIX;
 use solana_message::{MessageHeader, VersionedMessage};
 use solana_pubkey::Pubkey;
 use solana_signature::{Signature, SIGNATURE_BYTES};
 use solana_transaction::versioned::VersionedTransaction;
+use solana_typed_signature::{SignatureScheme, TypedSignature};
 use std::collections::HashMap;
 use std::ops::Range;
-use typed_transaction::v2::V2_PREFIX;
-use typed_transaction::{verify_typed_signature, SignatureScheme, TransactionView};
 
 #[cfg(test)]
 mod tests;
@@ -53,8 +53,8 @@ impl TxFormat {
     /// and a legacy or v0 one what fits one network packet, 1,232.
     pub fn size_limit(self) -> usize {
         match self {
-            Self::V2 => typed_transaction::v2::MAX_TRANSACTION_SIZE,
-            Self::V1 => solana_message::v1::MAX_TRANSACTION_SIZE,
+            Self::V2 => solana_message::v2::MAX_TRANSACTION_SIZE,
+            Self::V1 => crate::limits::MAX_TRANSACTION_SIZE,
             Self::Legacy | Self::V0 => PACKET_DATA_SIZE,
         }
     }
@@ -126,16 +126,17 @@ impl SignatureSlot {
     /// `message`: an Ed25519 signature that verifies under the signer's
     /// address, or an entry of another scheme whose bump and public key
     /// derive that address and whose signature verifies under that key.
+    ///
+    /// The check is the SDK's (`TypedSignature::verify`), the one a
+    /// validator makes.
     fn valid(&self, wire: &[u8], signer: &Pubkey, message: &[u8]) -> bool {
-        let (Some(signature), Some(bump), Some(public_key)) = (
-            wire.get(self.range()),
-            wire.get(self.bump.clone()),
-            wire.get(self.public_key.clone()),
-        ) else {
+        // The bump, public key and signature follow each other.
+        let Some(data) = wire.get(self.bump.start..self.range().end) else {
             return false;
         };
-        signature.iter().any(|b| *b != 0)
-            && verify_typed_signature(self.scheme, bump, public_key, signature, signer, message)
+        self.filled(wire)
+            && TypedSignature::new(self.scheme, data)
+                .is_ok_and(|entry| entry.verify(signer, message))
     }
 }
 
@@ -455,8 +456,8 @@ impl DecodedTx {
             TxFormat::V1 => "a transaction",
             TxFormat::V2 => "a v2 transaction",
         };
-        let fits_v1 = !self.format.is_v1_like()
-            && self.wire.len() <= solana_message::v1::MAX_TRANSACTION_SIZE;
+        let fits_v1 =
+            !self.format.is_v1_like() && self.wire.len() <= crate::limits::MAX_TRANSACTION_SIZE;
         let way = match (from_site, fits_v1) {
             (true, _) => "Ask the site for smaller transactions: no node will take this one.",
             (false, true) => "Edit on Build makes it a v1 transaction, which holds up to 4,096 bytes, or split its instructions over several transactions.",
@@ -499,8 +500,8 @@ impl DecodedTx {
 /// What [`read_wire`] finds: a [`WireView`], with the message it read and
 /// without a copy of the wire.
 struct ReadWire {
-    /// The message. A v2 message is held as the v1 message it is behind its
-    /// version byte: [`format`](Self::format) says which it was.
+    /// The message. A v2 message is the SDK's `VersionedMessage::V2`, the v1
+    /// message it is behind its version byte.
     versioned: VersionedMessage,
     format: TxFormat,
     message: Vec<u8>,
@@ -538,6 +539,8 @@ fn read_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
         VersionedMessage::Legacy(_) => TxFormat::Legacy,
         VersionedMessage::V0(_) => TxFormat::V0,
         VersionedMessage::V1(_) => TxFormat::V1,
+        // `read_v2_wire` reads those: their first byte is `0x82`.
+        VersionedMessage::V2(_) => return Err(DecodeError::Truncated),
     };
     let message = tx.message.serialize();
     let nsig = usize::from(tx.message.header().num_required_signatures);
@@ -562,7 +565,6 @@ fn read_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
         .collect();
 
     let signature_offsets: Vec<usize> = match format {
-        // `read_v2_wire` reads those: the SDK's reader gives no v2 message.
         TxFormat::V2 => return Err(DecodeError::Truncated),
         TxFormat::V1 => {
             if !wire.starts_with(&message) {
@@ -602,27 +604,22 @@ fn read_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
 }
 
 /// Reads a v2 wire (SIMD-0759): a v1 message behind the version byte `0x82`,
-/// then one typed entry per required signer. One longer than a v2
-/// transaction may be is read too, as a v1 wire is, so that it can be shown
-/// and said to be too large.
+/// then one typed entry per required signer, by the SDK's reader. One longer
+/// than a v2 transaction may be is read too, as a v1 wire is, so that it can
+/// be shown and said to be too large.
 fn read_v2_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
-    let unreadable =
-        |err: typed_transaction::Error| DecodeError::Message(format!("v2 transaction: {err}"));
-    let view = TransactionView::try_new_unbounded(wire).map_err(unreadable)?;
-    let message =
-        typed_transaction::v2::Message::deserialize(view.message_data()).map_err(unreadable)?;
-    // As for v1: the bytes that were signed must be the ones this message
-    // writes, so that what is shown is what is signed.
-    if message.serialize() != view.message_data() {
+    let read = crate::typed_tx::read_v2(wire).map_err(|err| match err {
+        crate::typed_tx::V2WireError::NotCanonical => DecodeError::Truncated,
+        err => DecodeError::Message(format!("v2 transaction: {err}")),
+    })?;
+    let message = read.transaction.message;
+    let nsig = usize::from(message.header().num_required_signatures);
+    let static_keys = message.static_account_keys().to_vec();
+    if nsig > static_keys.len() || read.entries.len() != nsig {
         return Err(DecodeError::Truncated);
     }
-    let nsig = usize::from(message.header.num_required_signatures);
-    let static_keys = message.account_keys.clone();
-    if nsig > static_keys.len() || view.entries().len() != nsig {
-        return Err(DecodeError::Truncated);
-    }
-    let slots = view
-        .entries()
+    let slots = read
+        .entries
         .iter()
         .map(|entry| SignatureSlot {
             scheme: entry.scheme,
@@ -633,8 +630,8 @@ fn read_v2_wire(wire: &[u8]) -> Result<ReadWire, DecodeError> {
         })
         .collect();
     Ok(ReadWire {
-        message: view.message_data().to_vec(),
-        versioned: VersionedMessage::V1(message.into_v1()),
+        message: read.message,
+        versioned: message,
         format: TxFormat::V2,
         slots,
         static_keys,
@@ -689,7 +686,7 @@ pub fn decode_transaction(wire: &[u8], tables: &LookupTables) -> Result<DecodedT
     }
 
     let (accounts, instructions, lifetime, budget) = match &view.versioned {
-        VersionedMessage::V1(message) => {
+        VersionedMessage::V1(message) | VersionedMessage::V2(message) => {
             let accounts = view
                 .static_keys
                 .iter()

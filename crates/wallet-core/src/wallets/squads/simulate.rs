@@ -33,6 +33,7 @@
 
 use super::*;
 use crate::ids::COMPUTE_BUDGET_PROGRAM_ID;
+use crate::limits::{MAX_ADDRESSES, MAX_INSTRUCTIONS, MAX_SIGNATURES};
 use crate::simulate::Simulation;
 use crate::tx::builder::{compile_message, DEFAULT_LOADED_ACCOUNTS_DATA_SIZE, MAX_CU_LIMIT};
 use crate::tx::decode::{
@@ -169,9 +170,9 @@ fn as_v1(instructions: &[Instruction], fee_payer: Pubkey) -> Option<DecodedTx> {
     )
     .ok()?;
     let tx = decode_v1_transaction(&compiled.wire).ok()?;
-    let fits = tx.signers.len() <= usize::from(v1::MAX_SIGNATURES)
-        && tx.accounts.len() <= usize::from(v1::MAX_ADDRESSES)
-        && tx.instructions.len() <= usize::from(v1::MAX_INSTRUCTIONS);
+    let fits = tx.signers.len() <= usize::from(MAX_SIGNATURES)
+        && tx.accounts.len() <= usize::from(MAX_ADDRESSES)
+        && tx.instructions.len() <= usize::from(MAX_INSTRUCTIONS);
     fits.then_some(tx)
 }
 
@@ -199,7 +200,7 @@ fn as_v0(
     .ok()?;
     let signatures = usize::from(message.header.num_required_signatures);
     let wire = wincode::serialize(&solana_transaction::versioned::VersionedTransaction {
-        signatures: vec![solana_signature::Signature::default(); signatures],
+        signatures: solana_typed_signature::TypedSignatures::unsigned(signatures),
         message: solana_message::VersionedMessage::V0(message),
     })
     .ok()?;

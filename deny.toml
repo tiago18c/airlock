@@ -23,7 +23,9 @@ ignore = [
     # which solana-secp256k1-recover links for the secp256k1 syscall of
     # solana-syscalls, which litesvm runs: the flow tests' local validator,
     # never in the app. The app has no secp256k1 Vector wallets, and its
-    # Vector crates link no k256 since they moved off vector-core.
+    # Vector crates link no k256 since they moved off vector-core. litesvm is
+    # out of the tree for now (crates/flow-tests/README.md), so this matches
+    # nothing, and stays for when it is back.
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 via k256 0.13 in solana-syscalls, which only the flow tests' litesvm links" },
     # curve25519-dalek 4.1.3 is fixed only in 5.1.0, and the Solana crates
     # (solana-address, solana-curve25519, solana-zk-sdk), ed25519-dalek 2 and
@@ -96,4 +98,11 @@ allow-git = [
     # solana-mayo2 at the revision the MAYO-2 verifier links: crates.io's
     # 0.0.1 lacks `prepare_range_into`. The root `[patch.crates-io]` again.
     "https://github.com/blueshift-gg/solana-mayo2",
+    # v2 transactions with typed signatures (SIMD-0759), from the Solana
+    # SDK's unreleased `transaction-v2` branch: `solana-message`,
+    # `solana-transaction`, `solana-signer`, `solana-keypair`,
+    # `solana-typed-signature`, `solana-ml-dsa-keypair`, and the SDK crates
+    # under them, which the root `[patch.crates-io]` takes from the same
+    # commit.
+    "https://github.com/blueshift-gg/solana-sdk",
 ]

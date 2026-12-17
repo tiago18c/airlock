@@ -773,8 +773,8 @@ pub fn legacy_transfer(from: Pubkey, to: Pubkey) -> Vec<u8> {
 /// of `seed` at its own address: the transaction a typed signer wallet
 /// sends, named by the hash of its message.
 pub fn v2_transfer(seed: u8, to: Pubkey) -> Vec<u8> {
-    use wallet_core::{MlDsa44Keypair, MlDsa44Signer, TypedSigners, WalletSigner};
-    let key = MlDsa44Signer::from_keypair(MlDsa44Keypair::from_seed(&[seed; 32]).unwrap());
+    use wallet_core::{MlDsa44Signer, TypedSigners, WalletSigner};
+    let key = MlDsa44Signer::from_seed(&[seed; 32]).unwrap();
     let mut typed = TypedSigners::new();
     typed.insert(key.description()).unwrap();
     let unsigned = wallet_core::compile_for_signers(

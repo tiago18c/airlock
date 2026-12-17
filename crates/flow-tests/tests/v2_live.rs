@@ -29,9 +29,12 @@ use std::time::Duration;
 use base64::Engine;
 use serde_json::{json, Value};
 use solana_keypair::Keypair;
+use solana_message::v1::{self, TransactionConfig};
+use solana_message::VersionedMessage;
 use solana_signer::Signer;
-use typed_transaction::{v2, MlDsa44Keypair, Transaction, TypedSigner};
-use wallet_core::{Cluster, ConfirmationLevel, SolanaRpc, TxId};
+use solana_transaction::versioned::VersionedTransaction;
+use solana_typed_signature::{TypedSigner, ML_DSA_44_PUBLIC_KEY_BYTES, ML_DSA_44_SIGNATURE_BYTES};
+use wallet_core::{Cluster, ConfirmationLevel, MlDsa44Signer, SolanaRpc, TxId};
 use wallet_rpc::naming::Named;
 use wallet_rpc::Rpc;
 
@@ -273,7 +276,7 @@ async fn v2_transfer(
     rpc: &Rpc,
     signers: &[&dyn TypedSigner],
     to: &solana_pubkey::Pubkey,
-) -> Transaction {
+) -> VersionedTransaction {
     let payer = signers[0].try_address().expect("the payer's address");
     let instructions: Vec<_> = signers
         .iter()
@@ -283,10 +286,24 @@ async fn v2_transfer(
         })
         .collect();
     let blockhash = rpc.get_latest_blockhash().await.expect("a blockhash");
-    let message = v2::Message::try_compile(&payer, &instructions, blockhash).expect("a message");
-    let transaction = Transaction::try_new(message, signers).expect("signed");
-    assert!(transaction.verify(), "this crate's own verifier takes it");
+    let message = v1::Message::try_compile_with_config(
+        &payer,
+        &instructions,
+        blockhash,
+        TransactionConfig::empty(),
+    )
+    .expect("a message");
+    let transaction = VersionedTransaction::try_new_typed(VersionedMessage::V2(message), signers)
+        .expect("signed");
+    assert!(
+        transaction.verify_and_hash_message().is_ok(),
+        "the SDK's own verifier takes it"
+    );
     transaction
+}
+
+fn serialize(transaction: &VersionedTransaction) -> Vec<u8> {
+    wincode::serialize(transaction).expect("a wire")
 }
 
 #[tokio::test]
@@ -307,9 +324,9 @@ async fn v2_transactions_land_on_a_node_that_takes_them() {
         Err(e) => println!("node: getVersion failed: {e}"),
     }
 
-    let ml_dsa = MlDsa44Keypair::from_seed(&ML_DSA_SEED).expect("the ML-DSA-44 key");
+    let ml_dsa = MlDsa44Signer::from_seed(&ML_DSA_SEED).expect("the ML-DSA-44 key");
     let ed25519 = Keypair::new_from_array(ED25519_SEED);
-    let typed = ml_dsa.address();
+    let typed = ml_dsa.try_address().expect("its address");
     let to = Keypair::new_from_array([0x54; 32]).pubkey();
     println!(
         "ML-DSA-44 typed signer: {typed} (bump {})\nEd25519: {}\nto: {to}",
@@ -327,7 +344,7 @@ async fn v2_transactions_land_on_a_node_that_takes_them() {
 
     // 1. Paid and signed by the ML-DSA-44 typed signer alone.
     let alone = v2_transfer(&rpc, &[&ml_dsa], &to).await;
-    note(send_and_follow(&rpc, "1. ML-DSA-44 pays and signs", &alone.serialize()).await);
+    note(send_and_follow(&rpc, "1. ML-DSA-44 pays and signs", &serialize(&alone)).await);
 
     // 2. An Ed25519 fee payer, the ML-DSA-44 key second.
     let mixed = v2_transfer(&rpc, &[&ed25519, &ml_dsa], &to).await;
@@ -335,21 +352,19 @@ async fn v2_transactions_land_on_a_node_that_takes_them() {
         send_and_follow(
             &rpc,
             "2. Ed25519 pays, ML-DSA-44 signs second",
-            &mixed.serialize(),
+            &serialize(&mixed),
         )
         .await,
     );
 
     // 3. Ed25519 signers only.
     let plain = v2_transfer(&rpc, &[&ed25519], &to).await;
-    note(send_and_follow(&rpc, "3. Ed25519 only", &plain.serialize()).await);
+    note(send_and_follow(&rpc, "3. Ed25519 only", &serialize(&plain)).await);
 
     // 4. What must be refused. A transaction the ML-DSA-44 key pays ends
     // with that key's entry: scheme, bump, public key, signature.
-    let fresh = v2_transfer(&rpc, &[&ml_dsa], &to).await.serialize();
-    let entry = fresh.len()
-        - (2 + typed_transaction::ML_DSA_44_PUBLIC_KEY_LEN
-            + typed_transaction::ML_DSA_44_SIGNATURE_LEN);
+    let fresh = serialize(&v2_transfer(&rpc, &[&ml_dsa], &to).await);
+    let entry = fresh.len() - (2 + ML_DSA_44_PUBLIC_KEY_BYTES + ML_DSA_44_SIGNATURE_BYTES);
     assert_eq!(fresh[entry], 0x01, "the entry's scheme byte");
     assert_eq!(fresh[entry + 1], ml_dsa.bump(), "the entry's bump");
 

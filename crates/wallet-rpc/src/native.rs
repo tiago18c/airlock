@@ -22,7 +22,7 @@ use solana_commitment_config::CommitmentConfig;
 use solana_hash::Hash;
 use solana_pubkey::Pubkey;
 use solana_signature::Signature;
-use solana_transaction::versioned::VersionedTransaction;
+use solana_transaction_agave::versioned::VersionedTransaction;
 use solana_transaction_status_client_types::{
     EncodedConfirmedTransactionWithStatusMeta, UiTransactionEncoding,
 };
@@ -512,7 +512,10 @@ impl Backend {
 pub(crate) mod tests {
     use super::*;
     use solana_message::{Message as LegacyMessage, MessageHeader, VersionedMessage};
+    // The workspace's transaction, which writes the wires these tests hand
+    // to `typed`: it reads them into the one Agave's client takes.
     use solana_signature::Signature;
+    use solana_transaction::versioned::VersionedTransaction;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use wallet_core::{KeypairSigner, WalletSigner, SYSTEM_PROGRAM_ID};
@@ -569,7 +572,7 @@ pub(crate) mod tests {
     fn any_wire() -> Vec<u8> {
         let payer = KeypairSigner::new_random().pubkey();
         wincode::serialize(&VersionedTransaction {
-            signatures: vec![Signature::default()],
+            signatures: vec![Signature::default()].into(),
             message: VersionedMessage::Legacy(LegacyMessage::new(&[], Some(&payer))),
         })
         .unwrap()
@@ -861,7 +864,7 @@ pub(crate) mod tests {
             }],
         };
         let legacy_wire = wincode::serialize(&VersionedTransaction {
-            signatures: vec![Signature::default()],
+            signatures: vec![Signature::default()].into(),
             message: VersionedMessage::Legacy(legacy),
         })
         .unwrap();
@@ -879,7 +882,7 @@ pub(crate) mod tests {
             address_table_lookups: vec![],
         };
         let v0_wire = wincode::serialize(&VersionedTransaction {
-            signatures: vec![Signature::default()],
+            signatures: vec![Signature::default()].into(),
             message: VersionedMessage::V0(v0),
         })
         .unwrap();

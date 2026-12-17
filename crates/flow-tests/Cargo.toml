@@ -9,31 +9,44 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The flows against the real programs (tests/integration) run in litesvm,
+# and are off: README.md beside this file says why and how they come back.
+# The feature only keeps `cargo test -p flow-tests` from building them.
+[features]
+litesvm = []
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+required-features = ["litesvm"]
+
 [dev-dependencies]
-# The runtime's feature gates, to turn on what devnet runs ahead of mainnet.
-# Already in the tree through litesvm.
-agave-feature-set = { version = "4.3", features = ["agave-unstable-api"] }
+# What tests/integration runs in. Commented out, not optional: litesvm 0.18
+# requires `solana-address <2.9` and `solana-hash ~4.6`, and one named here,
+# even behind a feature, holds every crate of the workspace to those two from
+# crates.io while the SDK branch's crates use their own. See README.md.
+# agave-feature-set = { version = "4.3", features = ["agave-unstable-api"] }
+# litesvm = "0.18"
 async-trait.workspace = true
 base64.workspace = true
 # The opt-in test against a node that takes v2 transactions (tests/v2_live.rs).
 bs58.workspace = true
 idl-pack = { workspace = true, features = ["build"] }
-litesvm = "0.18"
 pollster.workspace = true
 serde_json.workspace = true
 solana-account.workspace = true
 solana-hash = { workspace = true, features = ["default"] }
 solana-instruction = { workspace = true, features = ["default"] }
-solana-keypair = "3.1"
+solana-keypair.workspace = true
 solana-message.workspace = true
 solana-pubkey = { workspace = true, features = ["default"] }
 solana-signature = { workspace = true, features = ["default"] }
-solana-signer = "3.0"
+solana-signer.workspace = true
 solana-system-interface.workspace = true
 solana-vote-interface = { version = "7.0", features = ["bincode"] }
-solana-transaction = { workspace = true, features = ["default"] }
+solana-transaction = { workspace = true, features = ["default", "verify"] }
+solana-typed-signature.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
-typed-transaction.workspace = true
 wallet-core.workspace = true
 wallet-flows.workspace = true
 wallet-rpc = { path = "../wallet-rpc" }

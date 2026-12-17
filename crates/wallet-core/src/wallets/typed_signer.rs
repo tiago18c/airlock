@@ -20,14 +20,13 @@ use crate::error::SignError;
 use crate::ids::WalletId;
 use crate::keys::signer::MlDsa44Signer;
 use crate::keys::typed::TypedSigners;
+use crate::typed_tx::SignerDescription;
 use crate::wallets::record::{PublicBytes, WalletKind, WalletRecord};
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::SchemeId;
 use solana_pubkey::Pubkey;
+use solana_typed_signature::{derive_address, find_address, SignatureScheme};
 use std::collections::BTreeSet;
-use typed_transaction::{
-    create_typed_signer_address, find_typed_signer_address, SignatureScheme, SignerDescription,
-};
 use wallet_vault::SecretBytes;
 
 /// The schemes whose key has a typed signer address, and so a wallet of its
@@ -51,7 +50,7 @@ pub const fn typed_scheme(scheme: SchemeId) -> Option<SignatureScheme> {
 /// and that bump. `None` for a scheme with no such address, or bytes that
 /// are no key of it.
 pub fn typed_signer_address(scheme: SchemeId, key: &[u8]) -> Option<(Pubkey, u8)> {
-    find_typed_signer_address(typed_scheme(scheme)?, key).ok()
+    find_address(typed_scheme(scheme)?, key)
 }
 
 /// Why a typed signer wallet cannot be made of a key.
@@ -104,14 +103,14 @@ impl TypedSignerFacts<'_> {
 
     /// The wallet's address, from its scheme, key and bump.
     pub fn address(&self) -> Option<Pubkey> {
-        create_typed_signer_address(typed_scheme(self.scheme)?, self.key, self.bump).ok()
+        derive_address(typed_scheme(self.scheme)?, self.bump, self.key)
     }
 
     /// What an unsigned v2 transaction holds of this signer.
     pub fn description(&self) -> Option<SignerDescription> {
         match typed_scheme(self.scheme)? {
             SignatureScheme::MlDsa44 => {
-                SignerDescription::ml_dsa_44_with_bump(self.key.try_into().ok()?, self.bump).ok()
+                SignerDescription::ml_dsa_44_with_bump(self.key.try_into().ok()?, self.bump)
             }
             SignatureScheme::Ed25519 => None,
         }
@@ -120,7 +119,7 @@ impl TypedSignerFacts<'_> {
     /// The bytes this signer's entry takes in a v2 transaction: its scheme,
     /// bump, public key and signature.
     pub fn entry_len(&self) -> usize {
-        typed_scheme(self.scheme).map_or(0, SignatureScheme::entry_len)
+        typed_scheme(self.scheme).map_or(0, SignatureScheme::prefixed_len)
     }
 
     /// The bytes of one signature of this key.

@@ -119,7 +119,7 @@ fn wire_fields(wire: &[u8]) -> (String, String, String) {
             Some(_) => bs58_encode(bytes),
             None => format!(
                 "{}:sha256:{}",
-                view.slots[i].scheme,
+                wallet_core::scheme_name(view.slots[i].scheme),
                 hex::encode(sha256_bytes(bytes))
             ),
         };

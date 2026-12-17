@@ -15,12 +15,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
+use solana_hash::Hash;
 use solana_pubkey::Pubkey;
 use solana_transaction_status_client_types::{
     EncodedConfirmedTransactionWithStatusMeta, TransactionConfirmationStatus, UiTransactionError,
 };
 use tracing::{info, warn};
-use typed_transaction::TransactionId;
 use wallet_core::simulate::{SimulationReply, SimulationRequest};
 use wallet_core::{AddressSignature, LandedTx, RpcError, SignatureStatus, TxId};
 
@@ -192,7 +192,7 @@ fn read_status(status: &Value) -> Option<SignatureStatus> {
 async fn ask<T>(
     backend: &Backend,
     naming: &TxNaming,
-    id: &TransactionId,
+    id: &Hash,
     request: Raw,
     params: impl Fn(&str) -> Value,
     read: impl Fn(&Value) -> Result<Option<T>, RpcError>,
@@ -235,7 +235,7 @@ async fn ask<T>(
 pub async fn status(
     backend: &Backend,
     naming: &TxNaming,
-    id: &TransactionId,
+    id: &Hash,
 ) -> Result<Option<SignatureStatus>, RpcError> {
     ask(
         backend,
@@ -255,7 +255,7 @@ pub async fn status(
 pub async fn search(
     backend: &Backend,
     naming: &TxNaming,
-    id: &TransactionId,
+    id: &Hash,
 ) -> Result<(u64, Option<SignatureStatus>), RpcError> {
     let slot = AtomicU64::new(u64::MAX);
     let found = ask(
@@ -283,7 +283,7 @@ pub async fn search(
 pub async fn landed(
     backend: &Backend,
     naming: &TxNaming,
-    id: &TransactionId,
+    id: &Hash,
 ) -> Result<Option<LandedTx>, RpcError> {
     let commitment = backend.commitment();
     ask(
@@ -366,7 +366,7 @@ pub async fn history_before(
     naming: &TxNaming,
     address: &Pubkey,
     limit: usize,
-    before: &TransactionId,
+    before: &Hash,
 ) -> Result<Vec<AddressSignature>, RpcError> {
     let mut refusal = None;
     for (form, name) in naming.lookups(before) {

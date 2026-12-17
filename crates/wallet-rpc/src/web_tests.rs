@@ -276,7 +276,7 @@ static SIGNED: LazyLock<(Vec<u8>, Signature)> = LazyLock::new(|| {
     let message = VersionedMessage::Legacy(Message::new(&[], Some(&payer.pubkey())));
     let signature = payer.try_sign_message(&message.serialize()).unwrap();
     let wire = wincode::serialize(&VersionedTransaction {
-        signatures: vec![signature],
+        signatures: vec![signature].into(),
         message,
     });
     (wire.unwrap(), signature)

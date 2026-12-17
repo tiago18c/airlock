@@ -10,11 +10,14 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
 use solana_hash::Hash;
+use solana_message::v1::{self, TransactionConfig};
+use solana_message::VersionedMessage;
 use solana_pubkey::Pubkey;
 use solana_signature::Signature;
-use typed_transaction::{MlDsa44Keypair, Transaction, TypedSigner};
+use solana_transaction::versioned::VersionedTransaction;
 use wallet_core::simulate::SimulationRequest;
 use wallet_core::{parse_wire, ConfirmationLevel, RpcError, SolanaRpc, TxFormat, TxId};
+use wallet_core::{MlDsa44Signer, WalletSigner as _};
 
 use crate::naming::{Named, TxNameForm, CANDIDATES};
 use crate::Rpc;
@@ -22,30 +25,32 @@ use crate::Rpc;
 /// A v2 transfer of one lamport, paid and signed by an ML-DSA-44 key, on
 /// `blockhash`.
 pub(crate) fn v2_wire(blockhash: [u8; 32]) -> Vec<u8> {
-    let key = MlDsa44Keypair::from_seed(&[1; 32]).unwrap();
-    let payer = key.address();
+    let key = MlDsa44Signer::from_seed(&[1; 32]).unwrap();
+    let payer = key.pubkey();
     let to = Pubkey::new_from_array([2; 32]);
     let transfer = solana_system_interface::instruction::transfer(&payer, &to, 1);
-    let message = typed_transaction::v2::Message::try_compile(
+    let message = v1::Message::try_compile_with_config(
         &payer,
         &[transfer],
         Hash::new_from_array(blockhash),
+        TransactionConfig::empty(),
     )
     .unwrap();
-    let signers: [&dyn TypedSigner; 1] = [&key];
-    Transaction::try_new(message, &signers).unwrap().serialize()
+    let transaction =
+        VersionedTransaction::try_new_typed(VersionedMessage::V2(message), &[&key]).unwrap();
+    wincode::serialize(&transaction).unwrap()
 }
 
 /// A legacy transfer, signed with `signature`.
 fn legacy_wire(signature: Signature) -> Vec<u8> {
-    use solana_message::{Message, VersionedMessage};
+    use solana_message::Message;
     let payer = Pubkey::new_from_array([5; 32]);
     let to = Pubkey::new_from_array([2; 32]);
     let transfer = solana_system_interface::instruction::transfer(&payer, &to, 1);
     let mut message = Message::new(&[transfer], Some(&payer));
     message.recent_blockhash = Hash::new_from_array([9; 32]);
     wincode::serialize(&solana_transaction::versioned::VersionedTransaction {
-        signatures: vec![signature],
+        signatures: vec![signature].into(),
         message: VersionedMessage::Legacy(message),
     })
     .unwrap()
@@ -240,7 +245,7 @@ async fn a_v2_transaction_is_sent_as_its_bytes_and_followed_by_its_message_hash(
     let wire = v2_wire([9; 32]);
     assert_eq!(parse_wire(&wire).unwrap().format, TxFormat::V2);
     let named = Named::of_wire(&wire).unwrap();
-    let hex = named.hash.to_string();
+    let hex = solana_transaction::txid::to_hex(&named.hash);
     let reply = hex.clone();
     let (rpc, seen) = node(move |_, _| Answer::Result(json!(reply)));
 
@@ -260,7 +265,7 @@ async fn a_v2_transaction_is_sent_as_its_bytes_and_followed_by_its_message_hash(
     );
     assert_eq!(sent[0]["params"].as_array().unwrap().len(), 2);
     // The node answered in a form that is known: it is the one it takes.
-    assert_eq!(rpc.naming().accepted(), Some(TxNameForm::Sha256Hex));
+    assert_eq!(rpc.naming().accepted(), Some(TxNameForm::TxidHex));
     assert_eq!(rpc.naming().node_reply(&named.hash), None);
 }
 
@@ -374,7 +379,7 @@ async fn a_v2_transaction_is_missing_only_from_a_node_that_takes_its_name() {
     assert_eq!(found, Ok((1, vec![None])));
 
     let (known, seen) = node(|_, _| Answer::Result(unknown()));
-    known.naming().found(TxNameForm::Sha256Hex);
+    known.naming().found(TxNameForm::TxidHex);
     let found = known.search_signature_statuses(&[id]).await;
     assert_eq!(found, Ok((1, vec![None])));
     assert_eq!(
@@ -459,7 +464,7 @@ async fn a_landed_v2_transaction_is_read_from_its_bytes() {
     // A `version` no type of this build reads, and one it does.
     for version in [json!(2), json!("v2")] {
         let blob = STANDARD.encode(&wire);
-        let hex = named.hash.to_string();
+        let hex = solana_transaction::txid::to_hex(&named.hash);
         let (rpc, seen) = node(move |_, params| {
             if params[0] != json!(hex) {
                 return Answer::Refused("Invalid param: Invalid");
@@ -495,10 +500,10 @@ async fn a_landed_v2_transaction_is_read_from_its_bytes() {
             requests[0].to_string(),
             format!(
                 r#"{{"method":"getTransaction","params":["{}",{{"commitment":"confirmed","encoding":"base64","maxSupportedTransactionVersion":2}}]}}"#,
-                named.hash
+                solana_transaction::txid::to_hex(&named.hash)
             )
         );
-        assert_eq!(rpc.naming().accepted(), Some(TxNameForm::Sha256Hex));
+        assert_eq!(rpc.naming().accepted(), Some(TxNameForm::TxidHex));
     }
 
     // A node that does not have it, by any name.
@@ -514,7 +519,7 @@ async fn a_page_of_history_keeps_every_entry_it_can_read() {
     let signature = Signature::from([7u8; 64]);
     let hash = TxId::of_v2_message(&[0x82, 1, 2, 3]);
     let padded = TxId::of_v2_message(&[0x82, 4, 5, 6]);
-    let padded_name = TxNameForm::PaddedSha256
+    let padded_name = TxNameForm::IndexKey
         .write(&Named::of_hash(padded.message_hash().unwrap()))
         .unwrap();
     let hex = hash.to_string();
@@ -547,7 +552,7 @@ async fn a_page_of_history_keeps_every_entry_it_can_read() {
     );
     assert_eq!(listed[1].block_time, Some(1_800_000_008));
     // The first form the node wrote is the one it is asked with.
-    assert_eq!(rpc.naming().accepted(), Some(TxNameForm::Sha256Hex));
+    assert_eq!(rpc.naming().accepted(), Some(TxNameForm::TxidHex));
     let used = rpc.get_signatures_for_address(&address(), 4).await.unwrap();
     assert_eq!(used.len(), 3);
     asked(&seen);

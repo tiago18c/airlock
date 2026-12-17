@@ -22,10 +22,11 @@
 //! wallet. The `Execute` carries its header and instructions and takes its
 //! account keys from the instruction's own accounts.
 
+use crate::limits::{MAX_ADDRESSES, MAX_SIGNATURES};
 use solana_hash::Hash;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_message::compiled_instruction::CompiledInstruction;
-use solana_message::v1::{self, TransactionConfig, MAX_ADDRESSES, MAX_SIGNATURES};
+use solana_message::v1::{self, TransactionConfig};
 use solana_message::MessageHeader;
 use solana_pubkey::Pubkey;
 use solana_signature::{Signature, SIGNATURE_BYTES};
