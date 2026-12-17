@@ -145,9 +145,9 @@ Output is under `target/dx/<app>/bundle/`. `--features bundle` hides the console
 cargo test --workspace --exclude flow-tests
 
 # flow-tests: built transactions against the real programs in an in-process VM (LiteSVM).
-# The program binaries are downloaded from devnet, or from mainnet for a program whose devnet
-# build differs, and checked against pinned hashes.
-node scripts/fetch-programs.mjs
+# Off for now: LiteSVM cannot be built beside the SDK branch the workspace is on, and this
+# builds only the test against a node that takes v2 transactions. crates/flow-tests/README.md
+# says why and how the rest comes back.
 cargo test -p flow-tests
 
 # the extension
@@ -211,11 +211,11 @@ A screen collects input and shows state. To do something, it calls an action in 
 - `wallet-rpc` implements `SolanaRpc` and is the only crate that talks to a node: Agave's `solana-client` on desktop, a small JSON-RPC client of its own in a browser.
 - `wallet-vault` seals whatever document it is given (Argon2id at 256 MiB and three passes, then XChaCha20-Poly1305) and wipes secrets. It does not know what a wallet is. A document names its format, and may read one older format and bring it up as it is unlocked (`Document::READS` and `upgrade`): the vault is at format 5, and reads format 3 to group the wallets of one recovery phrase into an account, and format 4 as it is.
 - `qr-protocol` is the QRS1 format. It knows bytes, not Solana.
-- `typed-transaction` is the v2 transaction format SIMD-0759 proposes, where a signer, the fee payer included, may be an ML-DSA-44 key: it builds, signs, reads and verifies one, on its own. The proposal is an Idea no validator runs. `wallet-core` reads, builds and signs a v2 transaction with it, and builds one only when a signer is such a key: no wallet holds one yet, so the app makes none.
+- The v2 transaction format SIMD-0759 proposes, where a signer, the fee payer included, may be an ML-DSA-44 key, is not a crate of this repository: it is on the Solana SDK's unreleased `transaction-v2` branch ([blueshift-gg/solana-sdk](https://github.com/blueshift-gg/solana-sdk/tree/transaction-v2)), as `VersionedMessage::V2`, the typed signatures every `VersionedTransaction` holds, the transaction id (`solana_transaction::txid`) and the crate `solana-typed-signature`, which build, sign, read and verify one. The root `Cargo.toml` pins the branch by commit and takes the SDK crates under those from it too, so that an address or a hash is one type everywhere. What the SDK leaves out, `wallet-core` does in `typed_tx.rs` (laying out an unsigned typed entry, finding each entry in a wire) and `limits.rs` (the limits v1 and v2 transactions are held to). The proposal is an Idea no validator runs. `wallet-core` reads, builds and signs a v2 transaction with them, and builds one only when a signer is such a key.
 - `qr-codec` draws and reads QR codes, with no dependencies. `qr-codec-wasm` builds its scanner into the WebAssembly module the camera loop runs.
 - `hw-protocol` is what Ledger, Trezor and Keystone devices say, as bytes, with no I/O. `hw-transport` is the only crate that opens one: HID for a Ledger and USB for a Trezor on desktop, both over USB on Android. `ur-codec` is the BC-UR encoding of a Keystone's QR codes.
 - `idl-pack` is the format of the compressed file of IDLs (`resources/idls`) that ships beside the app.
-- `flow-tests` runs transactions built by `wallet-core` against the real on-chain programs in an in-process VM.
+- `flow-tests` runs transactions built by `wallet-core` against the real on-chain programs in an in-process VM. Those tests are off while the VM cannot be built beside the SDK branch (see its [README](crates/flow-tests/README.md)).
 
 QRS1 carries a payload of one to 64 typed objects, written with wincode, as one QR code or a numbered set of codes of the same size: a transaction, its signatures, a context note that lists the IDLs it was read with, or any of them together, and also wallet keys and Vector key rotations. [docs/signing.md](docs/signing.md#the-pipeline) lists the kinds. A reader accepts the payload only when every frame is present and the CRC matches. The frame layout is documented on the `qr-protocol` crate.
 
@@ -240,7 +240,6 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 | `crates/tokens-api` | Prices and token checks from the Tokens API, for the Portfolio |
 | `crates/wallet-vault` | Password seal, secret wiping, and stores |
 | `crates/qr-protocol` | QRS1 frames |
-| `crates/typed-transaction` | Solana v2 transactions with typed signatures (SIMD-0759, a proposal): Ed25519 and ML-DSA-44 signers, and the check a validator would make (see its [README](crates/typed-transaction/README.md)) |
 | `crates/ur-codec` | Uniform Resources (BC-UR): bytewords, fountain codes and CBOR, for Keystone's QR codes |
 | `crates/hw-protocol`, `hw-transport` | Hardware wallets: what Ledger, Trezor and Keystone say, as bytes; and the only crate that opens a device (HID, USB, and a scripted fake) |
 | `crates/idl-pack` | The compressed file of IDLs the app ships beside its binary |
@@ -248,7 +247,7 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 | `crates/qr-codec`, `qr-codec-wasm` | The QR encoder and camera decoder, and the WebAssembly module built from it (see its [README](crates/qr-codec/README.md)) |
 | `crates/bridge-protocol` | The bridge's framing and message shapes, shared by the app and `bridge-host` |
 | `crates/bridge-host` | Native messaging host for the extension |
-| `crates/flow-tests` | Transactions and use cases run in an in-process Solana VM (programmatic, Vector, Squads, …) |
+| `crates/flow-tests` | Transactions and use cases run in an in-process Solana VM (programmatic, Vector, Squads, …), off for now, and the test against a node that takes v2 transactions (see its [README](crates/flow-tests/README.md)) |
 | `crates/codama` | The Codama dynamic client: reads IDLs, builds and explains instructions, for `wallet-core` (see its [README](crates/codama/README.md)) |
 | `extension` | The browser extension |
 | `resources/idls` | The IDL pack: third-party programs' IDLs, listed with their sources in `manifest.toml` |

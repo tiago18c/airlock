@@ -227,6 +227,7 @@ Settings has **Open log folder** (desktop) and **Copy diagnostics**: the version
 | A new online action inside a shared pane | `wallet-flows` (the logic, over `SolanaRpc`) plus `use_network()` in the pane |
 | Logging for a new area | a new `airlock::<area>` target, added to the table above |
 | A template that ships with the app | a file in `crates/wallet-core/templates/`, listed in `BUILTIN_TEMPLATES`, with its flow tests: see [templates.md](templates.md#adding-a-shipped-template) |
+| v2 transactions (SIMD-0759) | the format, its typed signatures, their check and the transaction id are the Solana SDK's, from its `transaction-v2` branch, pinned in the root `Cargo.toml`; what it leaves out is `wallet-core`'s `typed_tx.rs` (an unsigned wire's typed entries, where each entry lies) and `limits.rs` (the sizes and counts the SDK no longer refuses); how a node names one is `wallet-rpc/src/naming.rs` |
 
 The rules behind the table:
 
