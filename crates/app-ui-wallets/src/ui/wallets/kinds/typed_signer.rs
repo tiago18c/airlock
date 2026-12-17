@@ -9,7 +9,6 @@
 
 use crate::state::session::Session;
 use dioxus::prelude::*;
-use wallet_core::vector::SchemeId;
 use wallet_core::{cannot_act_note, Cluster, TypedKey, MAX_V2_TRANSACTION_SIZE};
 
 /// The name of its row's note, for a screen reader.
@@ -59,11 +58,6 @@ pub(in crate::ui) fn typed_facts(key: &TypedKey, cluster: &Cluster) -> Vec<Typed
             true,
         ),
         fact("Bump", key.bump.to_string(), false),
-        fact(
-            "SHA-256 of its public key",
-            hex::encode(SchemeId::key_hash(&key.key.0)),
-            true,
-        ),
         fact(
             "Key size",
             format!(
@@ -133,6 +127,7 @@ pub(in crate::ui) fn TypedSignerFacts(typed: TypedKey) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wallet_core::vector::SchemeId;
     use wallet_core::{typed_signer_address, PublicBytes, WalletClass, WalletId, WalletSummary};
 
     fn key() -> TypedKey {
@@ -371,7 +366,7 @@ mod tests {
         let (address, bump) = typed_signer_address(SchemeId::MlDsa44, &key.key.0).unwrap();
         assert_eq!(of("Address"), address.to_string());
         assert_eq!(of("Bump"), bump.to_string());
-        assert_eq!(of("SHA-256 of its public key").len(), 64);
+        assert!(facts.iter().all(|fact| !fact.name.contains("SHA-256")));
         assert_eq!(
             of("Key size"),
             "1,312 byte public key, 2,420 byte signatures"
