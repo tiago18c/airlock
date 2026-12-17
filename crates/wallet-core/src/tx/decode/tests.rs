@@ -10,7 +10,6 @@ use solana_hash::Hash;
 use solana_instruction::Instruction;
 use solana_message::v0::{Message as V0Message, MessageAddressTableLookup};
 use solana_message::{Message as LegacyMessage, VersionedMessage};
-use solana_signature::Signature;
 use solana_transaction::versioned::VersionedTransaction;
 
 fn hash_from_byte(b: u8) -> Hash {
@@ -152,8 +151,8 @@ fn account_indexes_are_resolved_or_refused() {
     );
 }
 
-fn empty_sigs(n: usize) -> Vec<Signature> {
-    vec![Signature::default(); n]
+fn empty_sigs(n: usize) -> solana_typed_signature::TypedSignatures {
+    solana_typed_signature::TypedSignatures::unsigned(n)
 }
 
 fn legacy_transfer_wire(from: &KeypairSigner, to: Pubkey) -> Vec<u8> {

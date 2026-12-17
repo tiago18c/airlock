@@ -264,18 +264,25 @@ impl WasmClient {
         let response = SendVersionedTransactionResponse::from(self.send(request).await?);
 
         let signature: Signature = response.into();
+        // The fee payer's signature. A v2 transaction (SIMD-0759) may have
+        // none that is Ed25519, and is not sent through here.
+        let expected = transaction
+            .signatures
+            .first()
+            .and_then(|first| first.as_ed25519().copied())
+            .unwrap_or_default();
 
         // A mismatching RPC response signature indicates an issue with the RPC node, and
         // should not be passed along to confirmation methods. The transaction may or may
         // not have been submitted to the cluster, so callers should verify the success of
         // the correct transaction signature independently.
-        if signature != transaction.signatures[0] {
+        if signature != expected {
             Err(ClientError::new(&format!(
                 "RPC node returned mismatched signature {:?}, expected {:?}",
-                signature, transaction.signatures[0]
+                signature, expected
             )))
         } else {
-            Ok(transaction.signatures[0])
+            Ok(expected)
         }
     }
 

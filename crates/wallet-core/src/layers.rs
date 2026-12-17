@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const LAYERS: &[&[&str]] = &[
-    &["ids", "units", "cluster"],
+    &["ids", "units", "cluster", "limits", "typed_tx"],
     &["chain", "error", "keys", "phrase", "program_code"],
     &["tx", "market", "vector", "stake", "spl"],
     &[

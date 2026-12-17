@@ -3,13 +3,15 @@
 //!
 //! A legacy, v0 or v1 transaction is named by its fee payer's signature, in
 //! base58, and nothing here touches one. A v2 transaction (SIMD-0759) cannot
-//! be named by a signature. What names it instead is not settled (the
-//! Transaction ID discussion, solana-improvement-documents #763), and no
-//! node runs v2 yet, so how a node's RPC will write that name is not known.
+//! be named by a signature. The Solana SDK's prototype for the Transaction ID
+//! discussion (solana-improvement-documents #763, `solana_transaction::txid`)
+//! names it by its message hash, and no node runs v2 yet, so how a node's
+//! RPC will write that name is not known.
 //!
-//! The app follows a v2 transaction by [`TxId::MessageHash`], the SHA-256 of
-//! its message, which it computes itself. This module turns that id into the
-//! text a node is asked with, and a node's text back into an id:
+//! The app follows a v2 transaction by [`TxId::MessageHash`], the SDK's
+//! transaction id: BLAKE3 of `"solana-tx-message-v1"` then its message, which
+//! it computes itself. This module turns that id into the text a node is
+//! asked with, and a node's text back into an id:
 //!
 //! - [`TxNameForm`] lists the forms a node may use, and [`CANDIDATES`] the
 //!   order they are tried in.
@@ -27,15 +29,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use solana_hash::Hash;
 use solana_signature::Signature;
-use typed_transaction::{TransactionId, TransactionView};
+use solana_transaction::txid;
 use wallet_core::TxId;
-
-/// The domain of the BLAKE3 form.
-pub const BLAKE3_DOMAIN: &str = "solana-tx-message-v1";
-
-/// What the padded form fills a signature's other 32 bytes with.
-const PAD: u8 = 0xff;
 
 /// How many sent transactions one node's names are kept for.
 const KEPT: usize = 256;
@@ -46,29 +43,26 @@ pub enum TxNameForm {
     /// Whatever the node answered `sendTransaction` with, when that is none
     /// of the forms below.
     NodeReply,
-    /// `sha256(message)` as 64 lowercase hexadecimal digits: what the
-    /// discussion leans to, told from a signature by its length.
-    Sha256Hex,
-    /// BLAKE3 of the message, keyed by the domain [`BLAKE3_DOMAIN`], as 64
-    /// hexadecimal digits.
-    Blake3Hex,
-    /// `sha256(message)` then 32 bytes of `0xff`, in base58: a hash made
-    /// to fit an interface that takes 64-byte signatures.
-    PaddedSha256,
-    /// The recent blockhash then `sha256(message)`, in base58.
-    BlockhashSha256,
-    /// `sha256(message)`, its 32 bytes in base58.
-    Sha256Base58,
+    /// The id as 64 lowercase hexadecimal digits, told from a signature by
+    /// its length: how the SDK writes it (`txid::to_hex`).
+    TxidHex,
+    /// The SDK's index key (`txid::index_key`), the id then 32 bytes of
+    /// `0xff`, in base58: what an index keyed by signatures holds it by,
+    /// written as a signature is.
+    IndexKey,
+    /// The recent blockhash then the id, in base58.
+    BlockhashTxid,
+    /// The id, its 32 bytes in base58.
+    TxidBase58,
 }
 
 /// The forms a node is asked with, in this order, until it is known which
 /// it takes.
-pub const CANDIDATES: [TxNameForm; 5] = [
-    TxNameForm::Sha256Hex,
-    TxNameForm::Blake3Hex,
-    TxNameForm::PaddedSha256,
-    TxNameForm::BlockhashSha256,
-    TxNameForm::Sha256Base58,
+pub const CANDIDATES: [TxNameForm; 4] = [
+    TxNameForm::TxidHex,
+    TxNameForm::IndexKey,
+    TxNameForm::BlockhashTxid,
+    TxNameForm::TxidBase58,
 ];
 
 impl TxNameForm {
@@ -76,36 +70,30 @@ impl TxNameForm {
     pub fn label(self) -> &'static str {
         match self {
             Self::NodeReply => "the node's own reply",
-            Self::Sha256Hex => "hex(sha256(message))",
-            Self::Blake3Hex => "hex(blake3(\"solana-tx-message-v1\", message))",
-            Self::PaddedSha256 => "base58(sha256(message) || 32 x 0xff)",
-            Self::BlockhashSha256 => "base58(recent_blockhash || sha256(message))",
-            Self::Sha256Base58 => "base58(sha256(message))",
+            Self::TxidHex => "hex(txid)",
+            Self::IndexKey => "base58(txid || 32 x 0xff)",
+            Self::BlockhashTxid => "base58(recent_blockhash || txid)",
+            Self::TxidBase58 => "base58(txid)",
         }
     }
 
     /// The name of the transaction `of` in this form. `None` when the form
-    /// needs more of the transaction than is known: the BLAKE3 and blockhash
-    /// forms need its message, which only a transaction sent from here in
-    /// this session has.
+    /// needs more of the transaction than is known: the blockhash form needs
+    /// its message, which only a transaction sent from here in this session
+    /// has.
     pub fn write(self, of: &Named) -> Option<String> {
         let hash = of.hash.as_bytes();
         match self {
             Self::NodeReply => of.reply.clone(),
-            Self::Sha256Hex => Some(of.hash.to_string()),
-            Self::Blake3Hex => of.blake3.map(hex::encode),
-            Self::PaddedSha256 => {
-                let mut bytes = [PAD; 64];
-                bytes[..32].copy_from_slice(hash);
-                Some(bs58::encode(bytes).into_string())
-            }
-            Self::BlockhashSha256 => of.blockhash.map(|blockhash| {
+            Self::TxidHex => Some(txid::to_hex(&of.hash)),
+            Self::IndexKey => Some(txid::index_key(&of.hash).to_string()),
+            Self::BlockhashTxid => of.blockhash.map(|blockhash| {
                 let mut bytes = [0u8; 64];
                 bytes[..32].copy_from_slice(&blockhash);
                 bytes[32..].copy_from_slice(hash);
                 bs58::encode(bytes).into_string()
             }),
-            Self::Sha256Base58 => Some(bs58::encode(hash).into_string()),
+            Self::TxidBase58 => Some(bs58::encode(hash).into_string()),
         }
     }
 }
@@ -113,10 +101,8 @@ impl TxNameForm {
 /// What is known of one v2 transaction, to write its names from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
-    /// `sha256(message)`: the id the app follows it by.
-    pub hash: TransactionId,
-    /// BLAKE3 of its message, keyed by the domain.
-    pub blake3: Option<[u8; 32]>,
+    /// Its id, the SDK's message hash: what the app follows it by.
+    pub hash: Hash,
     /// Its recent blockhash, or its nonce's value.
     pub blockhash: Option<[u8; 32]>,
     /// What the node answered when it was sent.
@@ -125,10 +111,9 @@ pub struct Named {
 
 impl Named {
     /// A transaction of which only the id is known.
-    pub fn of_hash(hash: TransactionId) -> Self {
+    pub fn of_hash(hash: Hash) -> Self {
         Self {
             hash,
-            blake3: None,
             blockhash: None,
             reply: None,
         }
@@ -137,20 +122,10 @@ impl Named {
     /// The v2 transaction `wire`, of which every form can be written.
     /// `None` when `wire` is not one.
     pub fn of_wire(wire: &[u8]) -> Option<Self> {
-        let view = TransactionView::try_new_unbounded(wire).ok()?;
-        let message = view.message_data();
-        let blockhash = typed_transaction::v2::Message::deserialize(message)
-            .ok()
-            .map(|message| message.lifetime_specifier.to_bytes());
+        let read = wallet_core::typed_tx::read_v2(wire).ok()?;
         Some(Self {
-            hash: view.id(),
-            blake3: Some(
-                *blake3::Hasher::new_derive_key(BLAKE3_DOMAIN)
-                    .update(message)
-                    .finalize()
-                    .as_bytes(),
-            ),
-            blockhash,
+            hash: read.transaction.txid(),
+            blockhash: Some(read.transaction.message.recent_blockhash().to_bytes()),
             reply: None,
         })
     }
@@ -170,28 +145,25 @@ impl Named {
 /// a legacy, v0 or v1 transaction, as ever. `None` for text that is none of
 /// them.
 ///
-/// 64 bytes in base58 that are not a padded hash read as a signature: a
+/// 64 bytes in base58 that are not an index key read as a signature: a
 /// node that names a v2 transaction by some other 64 bytes is asked about
 /// it by those bytes, which is what it listed.
 pub fn read_name(text: &str) -> Option<(TxId, Option<TxNameForm>)> {
     let text = text.trim();
     if let Ok(signature) = text.parse::<Signature>() {
-        let bytes: [u8; 64] = signature.into();
-        let (hash, pad) = bytes.split_at(32);
-        if pad.iter().all(|byte| *byte == PAD) {
-            let hash = TransactionId::new_from_array(hash.try_into().ok()?);
-            return Some((TxId::MessageHash(hash), Some(TxNameForm::PaddedSha256)));
+        if let Some(hash) = txid::from_index_key(&signature) {
+            return Some((TxId::MessageHash(hash), Some(TxNameForm::IndexKey)));
         }
         return Some((TxId::Signature(signature), None));
     }
-    if let Ok(hash) = text.parse::<TransactionId>() {
-        return Some((TxId::MessageHash(hash), Some(TxNameForm::Sha256Hex)));
+    if let Some(hash) = txid::from_hex(text) {
+        return Some((TxId::MessageHash(hash), Some(TxNameForm::TxidHex)));
     }
     let mut hash = [0u8; 32];
     match bs58::decode(text).onto(&mut hash) {
         Ok(32) => Some((
-            TxId::MessageHash(TransactionId::new_from_array(hash)),
-            Some(TxNameForm::Sha256Base58),
+            TxId::MessageHash(Hash::new_from_array(hash)),
+            Some(TxNameForm::TxidBase58),
         )),
         _ => None,
     }
@@ -237,7 +209,7 @@ impl TxNaming {
 
     /// What the node answered when the transaction `id` was sent, as it
     /// wrote it.
-    pub fn node_reply(&self, id: &TransactionId) -> Option<String> {
+    pub fn node_reply(&self, id: &Hash) -> Option<String> {
         let inner = self.inner();
         inner
             .sent
@@ -250,7 +222,7 @@ impl TxNaming {
     /// Gives the id it is followed by: the hash of its message, whatever
     /// the node answered. A reply in one of the candidate forms shows the
     /// form the node takes. Any other is kept, and asked with first.
-    pub fn sent(&self, wire: &[u8], reply: &str) -> Option<TransactionId> {
+    pub fn sent(&self, wire: &[u8], reply: &str) -> Option<Hash> {
         let mut named = Named::of_wire(wire)?;
         let reply = reply.trim();
         let form = named
@@ -277,7 +249,7 @@ impl TxNaming {
     /// it answered the send with, then the form it is known to take, or
     /// until one is known every candidate that can be written, in the order
     /// of [`CANDIDATES`].
-    pub fn lookups(&self, id: &TransactionId) -> Vec<(TxNameForm, String)> {
+    pub fn lookups(&self, id: &Hash) -> Vec<(TxNameForm, String)> {
         let inner = self.inner();
         let named = inner
             .sent
@@ -323,8 +295,8 @@ impl TxNaming {
             }
         }
         let (id, form) = read_name(text)?;
-        // A form already shown stands: the two forms in hexadecimal read
-        // the same, and a send's answer tells them apart where this cannot.
+        // A form already shown stands: a send's answer tells forms apart
+        // where a name read alone cannot.
         if let Some(form) = form {
             self.inner().accepted.get_or_insert(form);
         }
@@ -335,7 +307,6 @@ impl TxNaming {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
 
     /// A v2 transfer nobody signed: one Ed25519 signer, on `blockhash`.
     pub(crate) fn v2_wire(blockhash: [u8; 32]) -> Vec<u8> {
@@ -346,37 +317,43 @@ mod tests {
     fn every_form_is_written_from_a_wire_in_the_documented_order() {
         let blockhash = [9u8; 32];
         let wire = v2_wire(blockhash);
-        let view = TransactionView::try_new(&wire).unwrap();
-        let message = view.message_data();
-        let sha: [u8; 32] = Sha256::digest(message).into();
+        let read = wallet_core::typed_tx::read_v2(&wire).unwrap();
+        // The SDK's id: BLAKE3 of the domain then the message, as plain
+        // prefixed bytes (not BLAKE3's derive_key mode).
+        let id: [u8; 32] = blake3::Hasher::new()
+            .update(b"solana-tx-message-v1")
+            .update(&read.message)
+            .finalize()
+            .into();
         let named = Named::of_wire(&wire).unwrap();
-        assert_eq!(named.hash.to_bytes(), sha);
+        assert_eq!(named.hash.to_bytes(), id);
+        assert_ne!(
+            id,
+            blake3::derive_key("solana-tx-message-v1", &read.message)
+        );
 
         let names = named.candidates();
         let forms: Vec<TxNameForm> = names.iter().map(|(form, _)| *form).collect();
         assert_eq!(forms, CANDIDATES);
-        assert_eq!(forms[0], TxNameForm::Sha256Hex);
+        assert_eq!(forms[0], TxNameForm::TxidHex);
 
-        assert_eq!(names[0].1, hex::encode(sha));
+        assert_eq!(names[0].1, hex::encode(id));
         assert_eq!(names[0].1.len(), 64);
-        let blake = blake3::derive_key(BLAKE3_DOMAIN, message);
-        assert_eq!(names[1].1, hex::encode(blake));
-        assert_ne!(names[1].1, names[0].1);
-        let padded = bs58::decode(&names[2].1).into_vec().unwrap();
+        let padded = bs58::decode(&names[1].1).into_vec().unwrap();
         assert_eq!(padded.len(), 64);
-        assert_eq!(padded[..32], sha);
+        assert_eq!(padded[..32], id);
         assert_eq!(padded[32..], [0xff; 32]);
-        let with_blockhash = bs58::decode(&names[3].1).into_vec().unwrap();
+        let with_blockhash = bs58::decode(&names[2].1).into_vec().unwrap();
         assert_eq!(with_blockhash[..32], blockhash);
-        assert_eq!(with_blockhash[32..], sha);
-        assert_eq!(bs58::decode(&names[4].1).into_vec().unwrap(), sha);
+        assert_eq!(with_blockhash[32..], id);
+        assert_eq!(bs58::decode(&names[3].1).into_vec().unwrap(), id);
     }
 
     /// From the id alone, as after a restart: the forms that need the
     /// message are left out.
     #[test]
     fn an_id_alone_writes_the_forms_a_hash_gives() {
-        let hash = TransactionId::new_from_array([3; 32]);
+        let hash = Hash::new_from_array([3; 32]);
         let forms: Vec<TxNameForm> = Named::of_hash(hash)
             .candidates()
             .into_iter()
@@ -385,21 +362,21 @@ mod tests {
         assert_eq!(
             forms,
             [
-                TxNameForm::Sha256Hex,
-                TxNameForm::PaddedSha256,
-                TxNameForm::Sha256Base58
+                TxNameForm::TxidHex,
+                TxNameForm::IndexKey,
+                TxNameForm::TxidBase58
             ]
         );
     }
 
     #[test]
     fn a_name_reads_back_as_the_id_it_was_written_from() {
-        let hash = TransactionId::new_from_array([3; 32]);
+        let hash = Hash::new_from_array([3; 32]);
         let named = Named::of_hash(hash);
         for form in [
-            TxNameForm::Sha256Hex,
-            TxNameForm::PaddedSha256,
-            TxNameForm::Sha256Base58,
+            TxNameForm::TxidHex,
+            TxNameForm::IndexKey,
+            TxNameForm::TxidBase58,
         ] {
             let name = form.write(&named).unwrap();
             assert_eq!(
@@ -409,8 +386,8 @@ mod tests {
             );
         }
         assert_eq!(
-            read_name(&hash.to_string().to_uppercase()),
-            Some((TxId::MessageHash(hash), Some(TxNameForm::Sha256Hex)))
+            read_name(&txid::to_hex(&hash).to_uppercase()),
+            Some((TxId::MessageHash(hash), Some(TxNameForm::TxidHex)))
         );
         // A signature is a signature, and other text is nothing.
         let signature = Signature::from([7u8; 64]);
@@ -448,19 +425,17 @@ mod tests {
         assert_eq!(naming.read("node-made-name"), Some(TxId::MessageHash(id)));
 
         // The node found it by one form: only that one is asked with after.
-        naming.found(TxNameForm::PaddedSha256);
-        assert_eq!(naming.accepted(), Some(TxNameForm::PaddedSha256));
+        naming.found(TxNameForm::IndexKey);
+        assert_eq!(naming.accepted(), Some(TxNameForm::IndexKey));
         let lookups = naming.lookups(&id);
         assert_eq!(lookups.len(), 2);
-        assert_eq!(lookups[1].0, TxNameForm::PaddedSha256);
-        let other = TransactionId::new_from_array([4; 32]);
+        assert_eq!(lookups[1].0, TxNameForm::IndexKey);
+        let other = Hash::new_from_array([4; 32]);
         assert_eq!(
             naming.lookups(&other),
             vec![(
-                TxNameForm::PaddedSha256,
-                TxNameForm::PaddedSha256
-                    .write(&Named::of_hash(other))
-                    .unwrap()
+                TxNameForm::IndexKey,
+                TxNameForm::IndexKey.write(&Named::of_hash(other)).unwrap()
             )]
         );
     }
@@ -484,8 +459,8 @@ mod tests {
     #[test]
     fn a_form_that_cannot_be_written_falls_back_to_the_ones_that_can() {
         let naming = TxNaming::default();
-        naming.found(TxNameForm::Blake3Hex);
-        let other = TransactionId::new_from_array([4; 32]);
+        naming.found(TxNameForm::BlockhashTxid);
+        let other = Hash::new_from_array([4; 32]);
         assert_eq!(naming.lookups(&other).len(), 3);
     }
 
@@ -498,12 +473,12 @@ mod tests {
             Some(TxId::Signature(signature))
         );
         assert_eq!(naming.accepted(), None);
-        let hash = TransactionId::new_from_array([3; 32]);
+        let hash = Hash::new_from_array([3; 32]);
         assert_eq!(
-            naming.read(&hash.to_string()),
+            naming.read(&txid::to_hex(&hash)),
             Some(TxId::MessageHash(hash))
         );
-        assert_eq!(naming.accepted(), Some(TxNameForm::Sha256Hex));
+        assert_eq!(naming.accepted(), Some(TxNameForm::TxidHex));
         assert_eq!(naming.read("junk"), None);
     }
 
@@ -512,8 +487,8 @@ mod tests {
         let one = TxNaming::of_node("http://node.example/a");
         let same = TxNaming::of_node("http://node.example/a");
         let other = TxNaming::of_node("http://node.example/b");
-        one.found(TxNameForm::Sha256Hex);
-        assert_eq!(same.accepted(), Some(TxNameForm::Sha256Hex));
+        one.found(TxNameForm::TxidHex);
+        assert_eq!(same.accepted(), Some(TxNameForm::TxidHex));
         assert_eq!(other.accepted(), None);
     }
 }

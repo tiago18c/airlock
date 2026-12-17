@@ -38,14 +38,18 @@ sha2.workspace = true
 solana-account.workspace = true
 solana-hash.workspace = true
 solana-derivation-path = "3"
-solana-keypair = { version = "3.1", features = ["seed-derivable"] }
+solana-keypair = { workspace = true, features = ["seed-derivable"] }
 solana-seed-derivable = "3"
 solana-message.workspace = true
 solana-nonce.workspace = true
 solana-pubkey = { workspace = true, features = ["serde", "curve25519"] }
 solana-signature = { workspace = true, features = ["serde", "verify"] }
-solana-signer = "3.0"
-solana-transaction.workspace = true
+solana-signer.workspace = true
+# `blake3`: the id of a v2 transaction (SIMD-0759), its message hash.
+solana-transaction = { workspace = true, features = ["blake3"] }
+# The typed signatures of a v2 transaction, their signer addresses and
+# their verifier (`verify`, on RustCrypto's ml-dsa).
+solana-typed-signature = { workspace = true, features = ["verify"] }
 solana-stake-interface.workspace = true
 solana-system-interface.workspace = true
 solana-instruction.workspace = true
@@ -54,9 +58,6 @@ solana-sdk-ids = "3.1"
 # The program's client crate lays it out with the same version.
 solana-instructions-sysvar = "5"
 thiserror.workspace = true
-# v2 transactions with typed signatures (SIMD-0759): their layout, entries,
-# verifier and the ML-DSA-44 key that signs them.
-typed-transaction.workspace = true
 # Templates on Build are TOML files. The version idl-pack and program-watch use.
 toml = "1"
 # Vector, from our forks of the repositories upstream splits it into: the
@@ -99,5 +100,10 @@ getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] 
 agave-reserved-account-keys = { version = "4.3", features = ["agave-unstable-api"] }
 idl-pack = { workspace = true, features = ["build"] }
 pollster.workspace = true
+# The SDK's own ML-DSA-44 signer, on RustCrypto's ml-dsa, to check Airlock's
+# fips204 keys and signatures against.
+solana-ml-dsa-keypair.workspace = true
+# `verify`: the check a validator would make of a whole v2 transaction.
+solana-transaction = { workspace = true, features = ["blake3", "verify"] }
 tempfile.workspace = true
 wallet-vault = { workspace = true, features = ["test-hook"] }

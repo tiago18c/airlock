@@ -405,7 +405,6 @@ ${table(pack)}
 ## Other code in this repository
 
 - \`vendor/solana-client-wasm\` is a vendored copy of the WebAssembly RPC client from regolith-labs/solana-playground, under Apache-2.0. Its origin and changes are in [\`vendor/ORIGIN.md\`](vendor/ORIGIN.md).
-- \`crates/typed-transaction\` adapts three functions of \`VersionedTransaction\` from \`solana-transaction\` 4.3.0 in [anza-xyz/solana-sdk](https://github.com/anza-xyz/solana-sdk), under Apache-2.0: the signer matching of \`try_new\`, the signature count rules of \`sanitize\`, and \`uses_durable_nonce\`. Its \`src/transaction.rs\` says so where they are.
 - The Rust crates and npm packages the apps are built from are under their own licences, which their packages declare. They are not listed here.
 `;
 }

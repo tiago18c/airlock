@@ -92,6 +92,7 @@ impl Submission {
             instructions,
         );
         message.validate().ok()?;
+        crate::limits::check_v1(&message).ok()?;
         // Nothing after the instructions, and every length written the one
         // way the program writes it.
         let signatures: Vec<_> = places
