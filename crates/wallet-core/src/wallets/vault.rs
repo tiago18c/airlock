@@ -151,6 +151,11 @@ fn wipe(value: &mut serde_json::Value) {
 /// format 4 as it is, so that upgrade changes nothing but the number: the
 /// number is what keeps a build from before, which cannot read such a
 /// record, from opening a vault that may hold one.
+/// Since then an ML-DSA-44 key is kept with its typed signer wallet. That
+/// changes no shape, so the number stays: a vault with such a key and no
+/// wallet, of any format read here, is given the wallet as it is unlocked
+/// (`VaultData::give_typed_signers`, called by `app-core`'s unlock), and a
+/// build of format 5 from before reads what that leaves.
 impl wallet_vault::Document for VaultData {
     const FORMAT: u32 = 5;
     const READS: u32 = 3;

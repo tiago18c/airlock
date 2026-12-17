@@ -565,19 +565,43 @@ fn a_key_is_shown_the_way_its_scheme_writes_it() {
         SchemeId::Ed25519.show_key(&ed25519.to_bytes()),
         ed25519.to_string()
     );
+    // A key with no address is shown by its hash.
+    for scheme in [SchemeId::Falcon512, SchemeId::Xmss, SchemeId::Mayo2] {
+        let long = key_of(scheme);
+        let shown = scheme.show_key(&long);
+        use sha2::Digest;
+        let hash: [u8; 32] = sha2::Sha256::digest(&long).into();
+        assert_eq!(SchemeId::key_hash(&long), hash);
+        assert_eq!(shown, hex::encode(hash));
+        assert_eq!(shown.len(), 64);
+        // Hex, never base58: it must not read as an address.
+        assert!(shown.parse::<Pubkey>().is_err());
+        assert_eq!(scheme.shown_key_is(), "SHA-256 of its public key");
+        assert_eq!(scheme.key_address(&long), None);
+    }
+    // An ML-DSA-44 key by the address it signs for itself (SIMD-0759),
+    // which is its wallet's, and never by its hash.
     let long = key_of(SchemeId::MlDsa44);
     let shown = SchemeId::MlDsa44.show_key(&long);
-    use sha2::Digest;
-    let hash: [u8; 32] = sha2::Sha256::digest(&long).into();
-    assert_eq!(SchemeId::key_hash(&long), hash);
-    assert_eq!(shown, hex::encode(hash));
-    assert_eq!(shown.len(), 64);
-    // Hex, never base58: it must not read as an address.
-    assert!(shown.parse::<Pubkey>().is_err());
+    let (address, _) = solana_typed_signature::find_address(
+        solana_typed_signature::SignatureScheme::MlDsa44,
+        &long,
+    )
+    .unwrap();
+    assert_eq!(shown, address.to_string());
+    assert_eq!(SchemeId::MlDsa44.key_address(&long), Some(address));
+    assert_ne!(shown, hex::encode(SchemeId::key_hash(&long)));
     assert_eq!(
         SchemeId::MlDsa44.shown_key_is(),
-        "SHA-256 of its public key"
+        "The address its key signs for itself"
     );
+    // Bytes that are no key have no address, and fall back to the hash.
+    assert_eq!(SchemeId::MlDsa44.key_address(&[1, 2, 3]), None);
+    assert_eq!(
+        SchemeId::MlDsa44.show_key(&[1, 2, 3]),
+        hex::encode(SchemeId::key_hash(&[1, 2, 3]))
+    );
+    assert_eq!(SchemeId::Ed25519.key_address(&ed25519.to_bytes()), None);
 }
 
 #[test]

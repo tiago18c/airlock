@@ -5,8 +5,11 @@
 //! so the wallet is a key of this vault as a hot Ed25519 wallet is, and no
 //! program stands behind it. Only ML-DSA-44 has such an address.
 //!
-//! The key is the one an account already makes for the scheme (and that its
-//! Vector wallet signs with): nothing new is derived. One key under two
+//! The key is the one an account makes for the scheme (and that its Vector
+//! wallet signs with): nothing new is derived. To a person the key and this
+//! wallet are one thing, named by this address: the wallet is added with
+//! the key, a vault from before gets it as it is unlocked
+//! (`VaultData::give_typed_signers`), and removing the key removes it. One key under two
 //! wallets is safe because what each signs cannot pass for the other: a
 //! Vector wallet's key signs the 39 bytes `"vector:" || digest`, and a typed
 //! signer signs a v2 message, which starts with `0x82` and is longer.

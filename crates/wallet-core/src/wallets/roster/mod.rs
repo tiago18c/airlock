@@ -114,8 +114,6 @@ pub enum RosterError {
     KeyAlwaysThere,
     #[error("{wallet} is the Vector wallet of this {key} key. Remove that wallet first.")]
     KeyInUse { key: &'static str, wallet: String },
-    #[error("{wallet} is the wallet of this {key} key. Remove that wallet first.")]
-    KeyHasWallet { key: &'static str, wallet: String },
     #[error("Number 0 is the account itself, not a sub-account.")]
     NotASub,
     #[error("Sub-account {0} is already here.")]

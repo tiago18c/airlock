@@ -456,24 +456,45 @@ impl SchemeId {
         hex::encode(&nonce[..4])
     }
 
-    /// What names a key of this scheme that is not an Ed25519 key: the
-    /// SHA-256 of its public key, as its holder has it. It is no address.
-    /// An ML-DSA-44 key has one under a proposal, as a wallet of its own
-    /// (`typed_signer_address`, SIMD-0759), which is not this hash.
+    /// The SHA-256 of a public key that is not an Ed25519 key, as its
+    /// holder has it: what names a Falcon-512, XMSS or MAYO-2 key. It is no
+    /// address. An ML-DSA-44 key has an address of its own under a proposal
+    /// (`typed_signer_address`, SIMD-0759), which is not this hash, and is
+    /// named by that address ([`Self::show_key`]).
     pub fn key_hash(key: &[u8]) -> [u8; 32] {
         Sha256::digest(key).into()
     }
 
-    /// `key` as a person reads it: base58 for an Ed25519 key, which is its
-    /// address. Any other key is shown by [`Self::key_hash`], all 32 bytes
-    /// in hex: base58 of 32 bytes would read as a Solana address, and SOL
-    /// sent to it would be lost.
+    /// The address a key of this scheme signs for itself, when its scheme
+    /// has one: an ML-DSA-44 key's typed signer address (SIMD-0759), at its
+    /// canonical bump. `None` for any other scheme (an Ed25519 key is its
+    /// address already), and for bytes that are no key.
+    pub fn key_address(self, key: &[u8]) -> Option<Pubkey> {
+        match self {
+            Self::MlDsa44 => solana_typed_signature::find_address(
+                solana_typed_signature::SignatureScheme::MlDsa44,
+                key,
+            )
+            .map(|(address, _)| address),
+            Self::Ed25519 | Self::Falcon512 | Self::Xmss | Self::Mayo2 => None,
+        }
+    }
+
+    /// `key` as a person reads it. An Ed25519 key in base58, which is its
+    /// address. An ML-DSA-44 key by the address it signs for itself
+    /// ([`Self::key_address`]): to a person the key and its wallet at that
+    /// address are one thing. Any other key by [`Self::key_hash`], all 32
+    /// bytes in hex: base58 of 32 bytes would read as a Solana address,
+    /// and SOL sent to it would be lost.
     pub fn show_key(self, key: &[u8]) -> String {
         match self {
             Self::Ed25519 => bs58::encode(key).into_string(),
-            Self::Falcon512 | Self::MlDsa44 | Self::Xmss | Self::Mayo2 => {
-                hex::encode(Self::key_hash(key))
-            }
+            Self::MlDsa44 => match self.key_address(key) {
+                Some(address) => address.to_string(),
+                // Bytes that are no key have no address.
+                None => hex::encode(Self::key_hash(key)),
+            },
+            Self::Falcon512 | Self::Xmss | Self::Mayo2 => hex::encode(Self::key_hash(key)),
         }
     }
 
@@ -482,9 +503,8 @@ impl SchemeId {
     pub const fn shown_key_is(self) -> &'static str {
         match self {
             Self::Ed25519 => "Its address",
-            Self::Falcon512 | Self::MlDsa44 | Self::Xmss | Self::Mayo2 => {
-                "SHA-256 of its public key"
-            }
+            Self::MlDsa44 => "The address its key signs for itself",
+            Self::Falcon512 | Self::Xmss | Self::Mayo2 => "SHA-256 of its public key",
         }
     }
 

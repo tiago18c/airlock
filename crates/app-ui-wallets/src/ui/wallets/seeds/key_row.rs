@@ -2,13 +2,18 @@
 //! inside it (D27), and the dialog that asks whether to add a post-quantum
 //! key's Vector wallet once it is added.
 //!
-//! A post-quantum key is not a wallet: it has no balance and no Send, and
-//! is never a default wallet. It is shown by the SHA-256 of its public key,
-//! in hex and in full ([`SchemeId::show_key`]): base58 would read as an
-//! address, and SOL sent to one would be lost. An ML-DSA-44 key can be made
-//! a wallet of its own (`SeedKind::TypedSigner`, SIMD-0759), which then
-//! heads its row with its address; the key's line, by its hash, stays
-//! under it.
+//! A Falcon-512, XMSS or MAYO-2 key is not a wallet: it has no balance and
+//! no Send, and is never a default wallet. It is shown by the SHA-256 of
+//! its public key, in hex and in full ([`SchemeId::show_key`]): base58
+//! would read as an address, and SOL sent to one would be lost.
+//!
+//! An ML-DSA-44 key is a wallet: the one at the address it signs for
+//! itself (`SeedKind::TypedSigner`, SIMD-0759), added with the key. That
+//! wallet's line is the key's, so the key has no line of its own, and what
+//! a key's line offers (Copy public key, removing the key) is in that
+//! wallet's menu. Only on a device without its account's recovery phrase,
+//! which has the key and not its wallet, does the key keep a line: it
+//! shows that address.
 
 use super::number::{add_wallet, number_name, sub_label_of};
 use super::*;
@@ -24,10 +29,24 @@ pub(in crate::ui) fn short_hash(hash: &str) -> String {
     }
 }
 
-/// A key's hash with what it is, and a copy button that copies all of it.
+/// What names a key on its own line, and a copy button that copies all of
+/// it: the SHA-256 of its public key, or for an ML-DSA-44 key the address
+/// it signs for itself, as a wallet's line shows an address.
 #[component]
 fn KeyHash(scheme: SchemeId, public: Vec<u8>, #[props(default)] full: bool) -> Element {
     let phone = crate::ui::use_phone_layout();
+    if let Some(address) = scheme.key_address(&public) {
+        return rsx! {
+            if phone && !full {
+                crate::ui::CopyAddress { pubkey: address }
+            } else {
+                div { class: "addr-full",
+                    code { class: "mono", title: "{scheme.shown_key_is()}", "{address}" }
+                    CopyButton { text: address.to_string() }
+                }
+            }
+        };
+    }
     let hash = scheme.show_key(&public);
     let shown = if phone && !full {
         short_hash(&hash)
@@ -47,7 +66,7 @@ fn KeyHash(scheme: SchemeId, public: Vec<u8>, #[props(default)] full: bool) -> E
 
 /// One key of a number, as one item of its card: its header line, led by
 /// the key's scheme, shows the wallet that stands for the key (or for a
-/// post-quantum key with no wallet, the SHA-256 of its public key), and
+/// post-quantum key with no wallet, what names it: [`KeyHash`]), and
 /// under it, the key's other wallets, each a line led by its own chip. A
 /// folded card keeps only the header.
 #[component]
@@ -76,10 +95,6 @@ pub(in crate::ui) fn KeyRowItem(
         .wallets
         .iter()
         .any(|(kind, _)| matches!(kind, SeedKind::Vector { .. }));
-    let own = row
-        .wallets
-        .iter()
-        .any(|(kind, _)| matches!(kind, SeedKind::TypedSigner { .. }));
     let line = |chips: Vec<LineChip>, offer_add: bool| {
         row.public.clone().map(|public| {
             rsx! {
@@ -92,7 +107,6 @@ pub(in crate::ui) fn KeyRowItem(
                     chips,
                     name: name.clone(),
                     vector,
-                    own,
                     closed,
                     held,
                     offer_add,
@@ -117,7 +131,11 @@ pub(in crate::ui) fn KeyRowItem(
                             RowLine::Key => rsx! {
                                 {line(vec![LineChip {
                                     word: row.scheme.label().into(),
-                                    title: format!("{name}: the SHA-256 of its public key. It is no address."),
+                                    title: if wallet_core::TYPED_SIGNER_SCHEMES.contains(&row.scheme) {
+                                        format!("{name}: the address it signs for itself. Its wallet is on the device that holds its account's recovery phrase.")
+                                    } else {
+                                        format!("{name}: the SHA-256 of its public key. It is no address.")
+                                    },
                                 }], false)}
                             },
                         }
@@ -128,7 +146,7 @@ pub(in crate::ui) fn KeyRowItem(
     }
 }
 
-/// A post-quantum key's own line: its chips, the SHA-256 of its public key,
+/// A post-quantum key's own line: its chips, what names it ([`KeyHash`]),
 /// and where its Vector wallet can be added and is not here, a button that
 /// adds it; then its menu (Copy public key, Remove key).
 #[component]
@@ -143,8 +161,6 @@ fn KeyLine(
     name: String,
     /// Its Vector wallet is here.
     vector: bool,
-    /// Its own wallet is here: the address the key signs for itself.
-    own: bool,
     /// Its Vector wallet was closed from here, and is not added again.
     closed: bool,
     /// This device holds the account's seed.
@@ -186,11 +202,9 @@ fn KeyLine(
             if held && !locked {
                 button { class: "{class} danger",
                     role,
-                    disabled: vector || own,
+                    disabled: vector,
                     title: if vector {
                         "Its Vector wallet is here. Remove that wallet first."
-                    } else if own {
-                        "The key's own wallet is here. Remove that wallet first."
                     } else {
                         "Remove this key from this device. It can be added again from the same recovery phrase, and is the same key."
                     },
@@ -271,6 +285,47 @@ pub(in crate::ui) fn chain_sentence(read: &[KindStatus], kind: SeedKind) -> Opti
     })
 }
 
+/// What the dialog that follows a key just added says of it and of its
+/// Vector wallet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ui) struct VectorOffer {
+    pub title: String,
+    /// What names the key, above the hash or the address.
+    pub named_by: &'static str,
+    /// What the button that copies that says.
+    pub copy: &'static str,
+    /// What a Vector wallet of it is.
+    pub vector: &'static str,
+    /// For a key added with its own wallet: where that wallet acts.
+    pub own: Option<String>,
+}
+
+/// [`VectorOffer`] for a `scheme` key. An ML-DSA-44 key was added with its
+/// wallet, and is named by that wallet's address.
+pub(in crate::ui) fn vector_offer(scheme: SchemeId) -> VectorOffer {
+    let label = scheme.label();
+    let title = format!("Add a Vector wallet for the {label} key?");
+    if wallet_core::TYPED_SIGNER_SCHEMES.contains(&scheme) {
+        return VectorOffer {
+            title,
+            named_by: "Address",
+            copy: "Copy its address",
+            vector: "A Vector wallet is an account on chain that this key controls, at another address.",
+            own: Some(format!(
+                "The {label} wallet is added. No public network takes its signatures yet ({}), so it acts only on a custom network.",
+                wallet_core::TYPED_SIGNER_PROPOSAL
+            )),
+        };
+    }
+    VectorOffer {
+        title,
+        named_by: "SHA-256",
+        copy: "Copy the SHA-256 of its public key",
+        vector: "A Vector wallet is an account on chain that this key controls.",
+        own: None,
+    }
+}
+
 /// Asked once a post-quantum key is added: the key, what a Vector wallet of it is for, what the chain has
 /// where it would be, and Add Vector wallet or Not now. Escape, and a press
 /// outside it, are Not now.
@@ -313,7 +368,7 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
         (true, None) if reading => Some("Reading what the chain has there…".to_string()),
         (true, None) => None,
     };
-    let own_label = Addable::Wallet(SeedKind::TypedSigner { scheme }).label();
+    let offer = vector_offer(scheme);
     let not_now = move |_| work.ask(None);
     let label = account_label.clone();
     let add = move |_| {
@@ -322,38 +377,40 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
     };
     rsx! {
         Modal {
-            title: "Add a Vector wallet for the {scheme.label()} key?",
+            title: offer.title.clone(),
             class: "vector-ask",
             on_dismiss: move |_| work.ask(None),
             div { class: "stack",
-                h3 { "Add a Vector wallet for the {scheme.label()} key?" }
+                h3 { "{offer.title}" }
                 if let Some(public) = public {
                     div { class: "vector-ask-key",
                         div { class: "vector-ask-key-head",
-                            span { class: "key-hash-label", "SHA-256" }
+                            span { class: "key-hash-label", "{offer.named_by}" }
                             span {
-                                CopyButton { text: scheme.show_key(&public), label: "Copy the SHA-256 of its public key" }
+                                CopyButton { text: scheme.show_key(&public), label: offer.copy }
                             }
                         }
                         {
-                            let hash = scheme.show_key(&public);
-                            let (start, end) = hash.split_at(hash.len() / 2);
+                            let shown = scheme.show_key(&public);
+                            // An address is one line; a hash is two halves.
+                            let (start, end) = match scheme.key_address(&public) {
+                                Some(_) => (shown.as_str(), ""),
+                                None => shown.split_at(shown.len() / 2),
+                            };
                             rsx! {
                                 code { class: "mono vector-ask-hash",
                                     span { "{start}" }
-                                    span { "{end}" }
+                                    if !end.is_empty() {
+                                        span { "{end}" }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                p {
-                    "A Vector wallet is an account on chain that this key controls."
-                }
-                if wallet_core::TYPED_SIGNER_SCHEMES.contains(&scheme) {
-                    p { class: "muted",
-                        "A proposal ({wallet_core::TYPED_SIGNER_PROPOSAL}) would let this key sign for an address of its own. No public network takes it yet. The + adds that wallet too, as {own_label}."
-                    }
+                p { "{offer.vector}" }
+                if let Some(own) = offer.own.as_ref() {
+                    p { class: "muted", "{own}" }
                 }
                 if let Some(chain) = chain {
                     p { class: "muted", role: "status", "{chain}" }

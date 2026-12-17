@@ -11,6 +11,13 @@
 //! upgraded it, with the same password, and `fixtures/format-5/vault.json`
 //! is that one as this build upgraded it. Format 5 has the shape of format
 //! 4 and one more kind of wallet, so its upgrade changes only the number.
+//!
+//! `fixtures/format-5-keys/vault.json` is the format 5 vault as the build
+//! before an ML-DSA-44 key came with its wallet left it, with the keys a
+//! person could have there: at number 0 an ML-DSA-44 key and a Falcon-512
+//! key, each with no wallet; at number 1 an ML-DSA-44 key under its Vector
+//! wallet ("Vector one"); at number 2 an ML-DSA-44 key with its own wallet,
+//! named by hand ("Own two"). Same password.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -256,4 +263,114 @@ async fn a_format_5_vault_is_not_upgraded_or_saved_on_unlock() {
     );
     assert_eq!(decrypted::<5>(&path).unwrap(), document);
     assert!(!dir.path().join("vault.json.bak").exists());
+}
+
+/// A vault from before an ML-DSA-44 key came with its wallet: unlocking it
+/// gives each such key the wallet at the address it signs for itself, with
+/// nothing asked, names it in the address book, and saves at once in the
+/// same format. Nothing else changes, and the next unlock writes nothing.
+#[tokio::test]
+async fn a_vault_from_before_gives_each_ml_dsa_44_key_its_wallet_on_unlock() {
+    use wallet_core::vector::SchemeId;
+    use wallet_core::{typed_signer_address, SeedKind};
+
+    const TYPED: SeedKind = SeedKind::TypedSigner {
+        scheme: SchemeId::MlDsa44,
+    };
+    let fixture = fixtures().join("format-5-keys/vault.json");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.json");
+    std::fs::copy(&fixture, &path).unwrap();
+    let before: VaultData = serde_json::from_value(decrypted::<5>(&fixture).unwrap()).unwrap();
+    // What the fixture holds: see the top of this file.
+    assert_eq!(before.wallets.len(), 22);
+    let seed = before.seeds[0].id;
+    let key_at = |data: &VaultData, sub: u32| {
+        data.seeds[0]
+            .sub(sub)
+            .and_then(|open| open.key(SchemeId::MlDsa44))
+            .map(<[u8]>::to_vec)
+    };
+    for sub in [0, 1, 2] {
+        assert!(key_at(&before, sub).is_some(), "number {sub}");
+    }
+    assert_eq!(before.seed_wallet(seed, 0, TYPED), None);
+    assert_eq!(before.seed_wallet(seed, 1, TYPED), None);
+    let by_hand = before.seed_wallet(seed, 2, TYPED).expect("Own two");
+    assert!(before.lacks_typed_signers());
+
+    let core = core_on(dir.path());
+    core.unlock(PASSWORD).unwrap();
+    let wallets = core.slices().wallets.get();
+    assert_eq!(wallets.summaries.len(), 24);
+    let book = core.slices().book.get();
+    let after = core.with_vault(|vault| vault.data().unwrap().clone());
+    assert!(!after.lacks_typed_signers());
+
+    // Every wallet from before is as it was, in its place, and the two
+    // new ones come after them.
+    assert_eq!(after.wallets[..22], before.wallets[..]);
+    assert_eq!(after.selected, before.selected);
+    for sub in [0, 1] {
+        let id = after.seed_wallet(seed, sub, TYPED).expect("given");
+        let wallet = after.wallets.iter().find(|wallet| wallet.id == id).unwrap();
+        // The same key, at the address the proposal derives from it.
+        let key = key_at(&after, sub).unwrap();
+        assert_eq!(Some(&key), key_at(&before, sub).as_ref());
+        let (address, _) = typed_signer_address(SchemeId::MlDsa44, &key).unwrap();
+        assert_eq!(wallet.address(), Some(address));
+        assert_eq!(wallet.label, after.seeds[0].default_label(sub, TYPED));
+        // It holds the key's private half, so it signs.
+        assert!(wallet.typed_signer_key().is_ok());
+        // Listed, and named in the address book as one added by hand is.
+        let listed = wallets
+            .summaries
+            .iter()
+            .find(|summary| summary.id == id)
+            .expect("listed");
+        assert_eq!(listed.address, Some(address));
+        assert_eq!(listed.seed_kind, Some(TYPED));
+        assert_eq!(
+            book.get(&address).map(|entry| entry.label.as_str()),
+            Some(wallet.label.as_str())
+        );
+    }
+    // The one added by hand keeps its name, and no second one is made.
+    assert_eq!(after.seed_wallet(seed, 2, TYPED), Some(by_hand));
+    let typed = after
+        .wallets
+        .iter()
+        .filter(|wallet| wallet.seed_kind() == Some(TYPED))
+        .count();
+    assert_eq!(typed, 3);
+    // The Falcon-512 key has no address, and gets no wallet.
+    assert!(after.seeds[0]
+        .sub(0)
+        .unwrap()
+        .key(SchemeId::Falcon512)
+        .is_some());
+    // The keys are the keys from before.
+    for (now, then) in after.seeds[0].subs.iter().zip(&before.seeds[0].subs) {
+        assert_eq!(now.keys, then.keys, "number {}", now.index);
+    }
+
+    core.lock();
+    core.flush();
+    // Saved in the same format, which the build from before still opens,
+    // with the file from before kept as the backup.
+    let saved: VaultData = serde_json::from_value(decrypted::<5>(&path).unwrap()).unwrap();
+    assert_eq!(saved.wallets, after.wallets);
+    assert_eq!(saved.seeds, after.seeds);
+    assert_eq!(
+        std::fs::read(dir.path().join("vault.json.bak")).unwrap(),
+        std::fs::read(&fixture).unwrap()
+    );
+
+    // Unlocked again, nothing is left to give and nothing is written.
+    let written = std::fs::read(&path).unwrap();
+    core.unlock(PASSWORD).unwrap();
+    assert_eq!(core.slices().wallets.get().summaries.len(), 24);
+    core.lock();
+    core.flush();
+    assert_eq!(std::fs::read(&path).unwrap(), written);
 }
