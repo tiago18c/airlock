@@ -5,6 +5,7 @@
 use crate::error::BuildError;
 use crate::ids::COMPUTE_BUDGET_PROGRAM_ID;
 use crate::keys::typed::TypedSigners;
+use crate::limits::{MAX_ADDRESSES, MAX_INSTRUCTIONS, MAX_SIGNATURES};
 use crate::tx::builder::{
     compile_message_for, runtime_default_cu_limit, ComputeBudgetSpec,
     DEFAULT_LOADED_ACCOUNTS_DATA_SIZE, MAX_CU_LIMIT,
@@ -13,7 +14,6 @@ use crate::tx::compose::with_margin;
 use crate::tx::decode::{compute_budget_values, DecodedTx, TxFormat};
 use crate::tx::renew::swap_in_data;
 use solana_instruction::Instruction;
-use solana_message::v1::{MAX_ADDRESSES, MAX_INSTRUCTIONS, MAX_SIGNATURES};
 use solana_pubkey::Pubkey;
 use thiserror::Error;
 
@@ -334,15 +334,14 @@ mod tests {
     use solana_instruction::Instruction;
     use solana_message::v0::{Message as V0Message, MessageAddressTableLookup};
     use solana_message::{Message as LegacyMessage, VersionedMessage};
-    use solana_signature::Signature;
     use solana_transaction::versioned::VersionedTransaction;
 
     fn hash_from_byte(b: u8) -> Hash {
         Hash::new_from_array([b; 32])
     }
 
-    fn empty_sigs(n: usize) -> Vec<Signature> {
-        vec![Signature::default(); n]
+    fn empty_sigs(n: usize) -> solana_typed_signature::TypedSignatures {
+        solana_typed_signature::TypedSignatures::unsigned(n)
     }
 
     fn legacy_wire(instructions: &[Instruction], payer: &Pubkey) -> Vec<u8> {

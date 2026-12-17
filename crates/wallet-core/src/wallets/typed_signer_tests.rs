@@ -6,6 +6,7 @@ use crate::book::workspace::Workspace;
 use crate::ids::SeedId;
 use crate::keys::derive::Bip39Seed;
 use crate::keys::signer::WalletSigner;
+use crate::keys::signer::ML_DSA_44_PRIVATE_KEY_LEN;
 use crate::wallets::record::{Authority, WalletClass};
 use crate::wallets::roster::{shareable_accounts, RosterError};
 use crate::wallets::route::{refuse_payer_not_taken, signing_route, RouteError, RouteStep};
@@ -17,7 +18,9 @@ use crate::wallets::squads::Squad;
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{self, tree_key, PROGRAM_ID};
 use serde::{Deserialize, Serialize};
-use typed_transaction::{ML_DSA_44_PRIVATE_KEY_LEN, ML_DSA_44_PUBLIC_KEY_LEN, TYPED_SIGNER_SEED};
+use solana_typed_signature::{
+    TypedSignatures, ML_DSA_44_PUBLIC_KEY_BYTES as ML_DSA_44_PUBLIC_KEY_LEN, TYPED_SIGNER_SEED,
+};
 use wallet_vault::MemoryStore;
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
@@ -137,7 +140,9 @@ fn it_is_a_hot_key_that_signs_v2_and_pays_and_makes_no_ed25519_signature() {
     assert!(matches!(wallet.signer(), Err(SignError::CannotSign)));
     let key = wallet.typed_signer_key().unwrap();
     assert_eq!(key.pubkey(), wallet.address().unwrap());
-    let entry = key.try_sign_typed(b"message").unwrap();
+    let mut signatures = TypedSignatures::new();
+    key.try_sign_typed(b"message", &mut signatures).unwrap();
+    let entry = signatures.first().unwrap();
     assert!(entry.verify(&wallet.address().unwrap(), b"message"));
     assert!(key.try_sign_message(b"message").is_err());
     // No other wallet has such a key.
@@ -803,8 +808,11 @@ fn what_the_keys_vector_wallet_signs_is_no_v2_message() {
     let named = vector::signed_message(&[7u8; 32]);
     assert_eq!(named.len(), 39);
     assert!(named.starts_with(b"vector:"));
-    assert_ne!(named[0], typed_transaction::v2::V2_PREFIX);
-    assert!(typed_transaction::v2::Message::deserialize(&named).is_err());
+    assert_ne!(named[0], solana_message::v2::V2_PREFIX);
+    assert!(!matches!(
+        wincode::deserialize::<solana_message::VersionedMessage>(&named),
+        Ok(solana_message::VersionedMessage::V2(_))
+    ));
 
     // The shortest v2 message this key signs is longer than 39 bytes.
     let directory = data.typed_signers();
@@ -817,6 +825,6 @@ fn what_the_keys_vector_wallet_signs_is_no_v2_message() {
         &directory,
     )
     .unwrap();
-    assert_eq!(compiled.message[0], typed_transaction::v2::V2_PREFIX);
+    assert_eq!(compiled.message[0], solana_message::v2::V2_PREFIX);
     assert!(compiled.message.len() > named.len());
 }

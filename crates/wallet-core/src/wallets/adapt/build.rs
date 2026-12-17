@@ -321,7 +321,7 @@ impl AdaptPlan {
                 Err(Err(skip)) => {
                     previous_failure = Some(match skip {
                         ShapeSkip::Size(bytes, max)
-                            if max == typed_transaction::v2::MAX_TRANSACTION_SIZE =>
+                            if max == solana_message::v2::MAX_TRANSACTION_SIZE =>
                         {
                             HeldBack::SizeV2 { bytes }
                         }

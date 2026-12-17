@@ -20,16 +20,32 @@ use crate::tx::signatures::{apply_local_signatures, insert_signature, insert_typ
 use crate::tx::site_message::{check_message, SiteMessageError};
 use solana_instruction::{AccountMeta, Instruction};
 use solana_message::v1::V1_PREFIX;
+use solana_message::v2::V2_PREFIX;
 use solana_message::{Message as LegacyMessage, VersionedMessage};
 use solana_pubkey::Pubkey;
 use solana_signature::{Signature, SIGNATURE_BYTES};
 use solana_transaction::versioned::VersionedTransaction;
-use typed_transaction::v2::V2_PREFIX;
-use typed_transaction::{MlDsa44Keypair, SignatureScheme, Transaction, TypedSignature};
+use solana_typed_signature::{SignatureScheme, TypedSignature, TypedSignatures};
 
 /// An ML-DSA-44 key, the same for the same `seed`.
 fn ml_dsa(seed: u8) -> MlDsa44Signer {
-    MlDsa44Signer::from_keypair(MlDsa44Keypair::from_seed(&[seed; 32]).unwrap())
+    MlDsa44Signer::from_seed(&[seed; 32]).unwrap()
+}
+
+/// The one entry `signer` makes over `message`.
+fn entry_of(signer: &dyn WalletSigner, message: &[u8]) -> TypedSignatures {
+    let mut entry = TypedSignatures::new();
+    signer.try_sign_typed(message, &mut entry).unwrap();
+    entry
+}
+
+/// An ML-DSA-44 entry of these parts.
+fn ml_dsa_entry(bump: u8, public_key: &[u8], signature: &[u8]) -> TypedSignatures {
+    let mut entry = TypedSignatures::new();
+    entry
+        .push_parts(SignatureScheme::MlDsa44, bump, public_key, signature)
+        .unwrap();
+    entry
 }
 
 fn ed25519(seed: u8) -> KeypairSigner {
@@ -79,11 +95,12 @@ fn decoded(wire: &[u8]) -> crate::tx::decode::DecodedTx {
 }
 
 /// Whether every entry of the v2 `wire` verifies by the proposal's rules,
-/// as `typed-transaction` reads them, and the transaction is one a
-/// validator would take.
+/// as the SDK reads them, and the transaction is one a validator would
+/// take: the SDK's `verify_and_hash_message` sanitizes it and verifies
+/// every entry.
 fn all_valid(wire: &[u8]) -> bool {
-    let tx = Transaction::deserialize(wire).unwrap();
-    tx.sanitize().is_ok() && tx.verify()
+    let tx: VersionedTransaction = wincode::deserialize_exact(wire).unwrap();
+    matches!(tx.message, VersionedMessage::V2(_)) && tx.verify_and_hash_message().is_ok()
 }
 
 #[test]
@@ -223,13 +240,13 @@ fn a_typed_fee_payer_makes_a_v2_transaction_that_reads_back() {
     assert!(DecodeError::V2NotCarried.to_string().contains("v2"));
     assert_eq!(decode_v1_like_transaction(&built.wire).unwrap(), tx);
     assert_eq!(decode_v1_like_transaction(&v1.wire).unwrap(), v1);
-    // The SDK's reader, which the node client uses, knows no v2.
-    assert!(wincode::deserialize::<VersionedTransaction>(&built.wire).is_err());
-    // And typed-transaction reads what was built.
-    let read = Transaction::deserialize(&built.wire).unwrap();
+    // The SDK reads what was built, as a v2 transaction.
+    let read: VersionedTransaction = wincode::deserialize_exact(&built.wire).unwrap();
+    assert!(matches!(read.message, VersionedMessage::V2(_)));
     assert_eq!(read.sanitize(), Ok(()));
-    assert_eq!(read.message_data(), built.message);
-    assert!(!read.is_signed());
+    assert_eq!(read.message.serialize(), built.message);
+    assert_eq!(wincode::serialize(&read).unwrap(), built.wire);
+    assert!(!read.is_signed() && !tx.fully_signed());
 }
 
 #[test]
@@ -307,13 +324,34 @@ fn a_signer_whose_entry_was_laid_out_for_another_key_or_scheme_is_refused() {
     let payer = ml_dsa(1);
     let undescribed = ml_dsa(2);
     // The second signer is an ML-DSA key the directory did not hold, so its
-    // entry is an Ed25519 one, which it cannot fill.
+    // entry is an empty Ed25519 one, as the SDK lays out every signer's
+    // (`VersionedTransaction::new_unsigned`). The key's entry takes its
+    // place, and the wire grows by the difference.
     let wire = two_signers(payer.pubkey(), undescribed.pubkey(), &directory(&[&payer])).wire;
     assert_eq!(
         parse_wire(&wire).unwrap().slots[1].scheme,
         SignatureScheme::Ed25519
     );
-    let refused = apply_local_signatures(&wire, &[&undescribed as &dyn WalletSigner]).unwrap_err();
+    let grown = apply_local_signatures(&wire, &[&undescribed as &dyn WalletSigner]).unwrap();
+    assert_eq!(grown.len(), wire.len() + 3734 - 65);
+    let view = parse_wire(&grown).unwrap();
+    assert_eq!(view.slots[1].scheme, SignatureScheme::MlDsa44);
+    assert_eq!(view.valid_signatures(), 1);
+    let signed = apply_local_signatures(&grown, &[&payer as &dyn WalletSigner]).unwrap();
+    assert!(all_valid(&signed));
+    // An Ed25519 entry that holds a signature is no placeholder.
+    let by_ed25519 = ed25519(4);
+    let wire = two_signers(payer.pubkey(), by_ed25519.pubkey(), &directory(&[&payer])).wire;
+    let filled = apply_local_signatures(&wire, &[&by_ed25519 as &dyn WalletSigner]).unwrap();
+    let pretender = MlDsa44Signer::from_seed(&[4; 32]).unwrap();
+    let refused = insert_typed_signature(
+        &filled,
+        &by_ed25519.pubkey(),
+        entry_of(&pretender, &parse_wire(&filled).unwrap().message)
+            .first()
+            .unwrap(),
+    )
+    .unwrap_err();
     assert!(refused.to_string().contains("Ed25519"), "{refused}");
 
     // In a v1 wire every signature is Ed25519: the key makes none.
@@ -332,18 +370,15 @@ fn a_signer_whose_entry_was_laid_out_for_another_key_or_scheme_is_refused() {
     // The same key at another bump is another address, and its entry is
     // not the one laid out.
     let wire = two_signers(payer.pubkey(), ed25519(3).pubkey(), &directory(&[&payer])).wire;
-    let entry = payer
-        .try_sign_typed(&parse_wire(&wire).unwrap().message)
-        .unwrap();
-    let TypedSignature::MlDsa44(entry) = entry else {
-        panic!("an ML-DSA-44 key makes an ML-DSA-44 entry");
-    };
-    let moved = TypedSignature::new_ml_dsa_44(
-        entry.bump.wrapping_sub(1),
-        entry.public_key,
-        entry.signature,
+    let entry = entry_of(&payer, &parse_wire(&wire).unwrap().message);
+    let entry = entry.first().unwrap();
+    assert_eq!(entry.scheme(), SignatureScheme::MlDsa44);
+    let moved = ml_dsa_entry(
+        entry.bump().wrapping_sub(1),
+        entry.public_key(),
+        entry.signature(),
     );
-    assert!(insert_typed_signature(&wire, &payer.pubkey(), &moved).is_err());
+    assert!(insert_typed_signature(&wire, &payer.pubkey(), moved.first().unwrap()).is_err());
 }
 
 #[test]
@@ -380,12 +415,11 @@ fn a_transaction_is_named_by_its_signature_or_by_its_message() {
     let id = view.id().unwrap();
     assert_eq!(
         id,
-        TxId::MessageHash(typed_transaction::TransactionId::of_message(&view.message))
+        TxId::MessageHash(VersionedMessage::txid_raw_message(&view.message))
     );
-    assert_eq!(
-        id.message_hash(),
-        Some(Transaction::deserialize(&by_payer).unwrap().id())
-    );
+    // The SDK's transaction id, of the transaction it reads.
+    let read: VersionedTransaction = wincode::deserialize_exact(&by_payer).unwrap();
+    assert_eq!(id.message_hash(), Some(read.txid()));
     assert_eq!(id.to_string().len(), 64);
     assert_eq!(id.to_string().parse(), Ok(id));
     // The id is of the message: another signature, or a second one by the
@@ -429,7 +463,7 @@ fn a_signature_made_elsewhere_goes_into_its_entry_once_it_verifies() {
         insert_typed_signature(
             &wire,
             &device.pubkey(),
-            &TypedSignature::Ed25519(Signature::from(signature))
+            TypedSignature::from(&Signature::from(signature))
         )
         .unwrap(),
         inserted
@@ -454,23 +488,21 @@ fn a_signature_made_elsewhere_goes_into_its_entry_once_it_verifies() {
     assert!(insert_signature(&wire, &pk(2), &signature).is_err());
 
     // The ML-DSA entry, made elsewhere with the same key.
-    let entry = payer.try_sign_typed(&message).unwrap();
-    let with_payer = insert_typed_signature(&inserted, &payer.pubkey(), &entry).unwrap();
+    let entry = entry_of(&payer, &message);
+    let entry = entry.first().unwrap();
+    let with_payer = insert_typed_signature(&inserted, &payer.pubkey(), entry).unwrap();
     assert!(all_valid(&with_payer));
     // Another key's entry, a tampered one, one over another message, and
     // one offered for the wrong signer.
-    let stranger = ml_dsa(5).try_sign_typed(&message).unwrap();
-    assert!(insert_typed_signature(&wire, &payer.pubkey(), &stranger).is_err());
-    let TypedSignature::MlDsa44(parts) = &entry else {
-        panic!("an ML-DSA-44 key makes an ML-DSA-44 entry");
-    };
-    let mut bad = parts.signature;
+    let stranger = entry_of(&ml_dsa(5), &message);
+    assert!(insert_typed_signature(&wire, &payer.pubkey(), stranger.first().unwrap()).is_err());
+    let mut bad = entry.signature().to_vec();
     bad[100] ^= 1;
-    let bad = TypedSignature::new_ml_dsa_44(parts.bump, parts.public_key, bad);
-    assert!(insert_typed_signature(&wire, &payer.pubkey(), &bad).is_err());
-    let elsewhere = payer.try_sign_typed(b"another message").unwrap();
-    assert!(insert_typed_signature(&wire, &payer.pubkey(), &elsewhere).is_err());
-    assert!(insert_typed_signature(&wire, &device.pubkey(), &entry).is_err());
+    let bad = ml_dsa_entry(entry.bump(), entry.public_key(), &bad);
+    assert!(insert_typed_signature(&wire, &payer.pubkey(), bad.first().unwrap()).is_err());
+    let elsewhere = entry_of(&payer, b"another message");
+    assert!(insert_typed_signature(&wire, &payer.pubkey(), elsewhere.first().unwrap()).is_err());
+    assert!(insert_typed_signature(&wire, &device.pubkey(), entry).is_err());
     // A tampered wire: a signature that was valid no longer is.
     let mut changed = with_payer.clone();
     // The last byte of the message: the amount the second transfer moves.
@@ -492,11 +524,11 @@ fn a_signature_made_elsewhere_goes_into_its_entry_once_it_verifies() {
     )
     .unwrap()
     .wire;
-    assert!(insert_typed_signature(&v1, &device.pubkey(), &entry).is_err());
+    assert!(insert_typed_signature(&v1, &device.pubkey(), entry).is_err());
     let message = parse_wire(&v1).unwrap().message;
     let signature = device.try_sign_message(&message).unwrap();
     assert_eq!(
-        insert_typed_signature(&v1, &device.pubkey(), &TypedSignature::Ed25519(signature)).unwrap(),
+        insert_typed_signature(&v1, &device.pubkey(), TypedSignature::from(&signature)).unwrap(),
         insert_signature(&v1, &device.pubkey(), &signature.into()).unwrap()
     );
 }
@@ -686,7 +718,7 @@ fn legacy_wire(instructions: &[Instruction], payer: &Pubkey) -> Vec<u8> {
     message.recent_blockhash = blockhash(1);
     let nsig = usize::from(message.header.num_required_signatures);
     wincode::serialize(&VersionedTransaction {
-        signatures: vec![Signature::default(); nsig],
+        signatures: TypedSignatures::unsigned(nsig),
         message: VersionedMessage::Legacy(message),
     })
     .unwrap()
@@ -802,8 +834,11 @@ fn each_format_is_refused_one_byte_past_its_own_limit() {
     // Nothing offers to make a v2 transaction a v1 one.
     assert!(!note.contains("v1"), "{note}");
     assert!(tx.too_large_note(true).unwrap().contains("Ask the site"));
-    // typed-transaction, which decides what a validator takes, refuses it.
-    assert!(Transaction::deserialize(&wire).is_err());
+    // The SDK reads it all the same: the limit is a validator's, which the
+    // SDK names (`solana_message::v2::MAX_TRANSACTION_SIZE`) and leaves to
+    // validators, so the builder and the review hold transactions to it.
+    assert!(wincode::deserialize_exact::<VersionedTransaction>(&wire).is_ok());
+    assert_eq!(solana_message::v2::MAX_TRANSACTION_SIZE, 8_192);
 }
 
 #[test]

@@ -12,6 +12,7 @@
 //! The plan is made from what was read, and the steps are compiled later,
 //! one at a time, by whoever runs them. Nothing here reads the chain.
 
+use crate::limits::MAX_TRANSACTION_SIZE;
 use crate::spl::{
     associated_token_address, burn_checked, close_account, create_ata_idempotent,
     harvest_withheld_to_mint, is_native_mint, memo, transfer_checked, Mint, TokenAccount,
@@ -20,7 +21,6 @@ use crate::tx::compile_v1;
 use crate::TOKEN_2022_PROGRAM_ID;
 use solana_hash::Hash;
 use solana_instruction::Instruction;
-use solana_message::v1::MAX_TRANSACTION_SIZE;
 use solana_pubkey::Pubkey;
 
 /// A token account of the wallet, as read from the chain.

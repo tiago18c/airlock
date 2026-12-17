@@ -25,7 +25,7 @@ Vector is no longer one repository. The core (the Vector program, `vector-interf
 | Program IDs | Vector and the verifiers of its five schemes on devnet: see [Deployment](#deployment-devnet) |
 | Binary pins | SHA-256 of each dumped program in `scripts/fetch-programs.mjs`; the `get-program-hash`, upgrade authority, source and IDL SHA-256 of each in `resources/program-builds.toml`; the on-chain IDL's SHA-256 of each in `crates/wallet-core/src/idl/builtin.rs` |
 
-`deny.toml` allows those six repositories, `blueshift-gg/solana-ml-dsa` and `blueshift-gg/solana-mayo2` as git sources, and no other. The core still links the secp256k1 verifier library through `solana-syscalls`, which brings `k256` 0.13, and LiteSVM brings it to the flow tests: the advisory ignore for that `k256` stays in `deny.toml`.
+`deny.toml` allows those six repositories, `blueshift-gg/solana-ml-dsa` and `blueshift-gg/solana-mayo2` as git sources, and one more that is not Vector's: `blueshift-gg/solana-sdk`, the Solana SDK's `transaction-v2` branch with v2 transactions (the root `Cargo.toml` says what comes from it). The core still links the secp256k1 verifier library through `solana-syscalls`, which brings `k256` 0.13, and LiteSVM brings it to the flow tests: the advisory ignore for that `k256` stays in `deny.toml`, and matches nothing while LiteSVM is out of the tree (`crates/flow-tests/README.md`).
 
 Addresses under our program ID are not the addresses the same keys have under another deployment. A wallet made here does not move there.
 
@@ -232,7 +232,7 @@ When a repository moves:
 3. Upgrade each devnet program with the upgrade authority (`solana program deploy --program-id <ID> target/deploy/<name>.so`), check each dump against the build, and write each IDL with `program-metadata write idl <ID> <file>`.
 4. Read each IDL back from its program-metadata account and vendor the bytes unchanged in `crates/wallet-core/idls/`. Update the SHA-256 of each binary in `scripts/fetch-programs.mjs` (`node scripts/fetch-programs.mjs --print` prints them), the entries in `resources/program-builds.toml` (`program-watch --networks devnet --no-osec` prints what the chain holds), and the on-chain IDL SHA-256s in `wallet-core/src/idl/builtin.rs`. Update the explanation tests (`review/explain/tests.rs`) to what the IDLs read. Run `node scripts/third-party-notices.mjs` if the set of IDL files changed.
 5. Bump the `rev` of the six git dependencies in `crates/wallet-core/Cargo.toml`, check each verifier's `program/src/lib.rs` against `wallets/vector/sign.rs` and its lockfile against the `=` versions of the verification libraries, and refresh `Cargo.lock` with `cargo update -p` of those crates only.
-6. Re-run `cargo test -p flow-tests` (after `node scripts/fetch-programs.mjs`) and the Vector tests in `wallet-core`.
+6. Re-run `cargo test -p flow-tests` (after `node scripts/fetch-programs.mjs`) and the Vector tests in `wallet-core`. While the flows in LiteSVM are off (`crates/flow-tests/README.md`), run the `vector-close`, `vector-migrate` and `xmss-restored` scenarios of `scripts/drive-desktop.mjs` against a local validator with the new programs instead.
 7. If the account layout or the message changed, accounts made before the upgrade are unreadable or unsignable; decide whether that is acceptable before upgrading in place, or deploy at new addresses. New addresses also need the Squads clear signing program upgraded to name the new Vector program (see Risks).
 
 Do not point `vector-signer` at crates.io without checking that the name there is this crate.

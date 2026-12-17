@@ -355,7 +355,6 @@ pub fn read_offchain_v1(bytes: &[u8]) -> Option<(Vec<Pubkey>, &[u8])> {
 mod tests {
     use super::*;
     use solana_message::{Message, VersionedMessage};
-    use solana_signature::Signature;
 
     const ORIGIN: &str = "https://app.example:8080";
 
@@ -430,7 +429,7 @@ mod tests {
     #[test]
     fn a_whole_legacy_transaction_is_refused() {
         let tx = VersionedTransaction {
-            signatures: vec![Signature::default()],
+            signatures: solana_typed_signature::TypedSignatures::unsigned(1),
             message: VersionedMessage::Legacy(legacy_message()),
         };
         let wire = wincode::serialize(&tx).unwrap();

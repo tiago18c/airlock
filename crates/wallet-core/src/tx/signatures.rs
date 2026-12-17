@@ -3,19 +3,22 @@
 use crate::error::SignError;
 use crate::keys::signer::WalletSigner;
 use crate::tx::decode::{parse_wire, TxFormat, WireView};
+use crate::typed_tx::{scheme_name, with_entry};
 use solana_pubkey::Pubkey;
 use solana_signature::{Signature, SIGNATURE_BYTES};
-use typed_transaction::{SignatureScheme, TypedSignature};
+use solana_typed_signature::{SignatureScheme, TypedSignature, TypedSignatures};
 
 /// Fill empty (or invalid) signature slots with matching local signers.
 /// Already-valid signatures are kept. Partial signing is allowed. Works on
 /// legacy, v0, v1 and v2 wires.
 ///
-/// In a v2 wire a signer fills its typed entry, which has to be the one the
-/// unsigned wire laid out for it: of its scheme, and for a scheme with a
-/// public key, with its bump and public key. What it makes is verified
-/// before it is written. In any other wire every signature is an Ed25519
-/// one, so a key of another scheme cannot sign it.
+/// In a v2 wire a signer fills its typed entry. One the unsigned wire laid
+/// out for it holds its scheme, and for a scheme with a public key its bump
+/// and public key: those must be the signer's. An empty Ed25519 entry, as
+/// the SDK lays out an unsigned transaction for every signer, takes a typed
+/// signer's entry in its place, and the wire grows. What a signer makes is
+/// verified before it is written. In any other wire every signature is an
+/// Ed25519 one, so a key of another scheme cannot sign it.
 pub fn apply_local_signatures(
     wire: &[u8],
     signers: &[&dyn WalletSigner],
@@ -35,9 +38,16 @@ pub fn apply_local_signatures(
             continue;
         };
         if view.format == TxFormat::V2 {
-            let entry = signer.try_sign_typed(&view.message)?;
-            check_entry(&view, i, &pubkey, &entry)?;
-            out[slot.range()].copy_from_slice(entry.signature());
+            let mut entry = TypedSignatures::new();
+            signer.try_sign_typed(&view.message, &mut entry)?;
+            let entry = entry
+                .first()
+                .ok_or_else(|| SignError::Message("the signer made no signature".into()))?;
+            check_entry(&view, i, &pubkey, entry)?;
+            // The message does not change, so neither do the other slots'
+            // places before this one: an entry that grows moves only those
+            // after it, which are read again below.
+            out = with_entry(&out, i, entry).map_err(|e| SignError::Message(e.to_string()))?;
         } else {
             let signature = signer.try_sign_message(&view.message)?;
             out[slot.range()].copy_from_slice(signature.as_ref());
@@ -47,6 +57,18 @@ pub fn apply_local_signatures(
 
     if wrote == 0 && missing > 0 {
         return Err(SignError::NoLocalSigner);
+    }
+    // An entry that grew may take the transaction past what a validator
+    // takes, which the SDK leaves to the validator.
+    if view.format == TxFormat::V2
+        && out.len() > view.wire.len()
+        && out.len() > solana_message::v2::MAX_TRANSACTION_SIZE
+    {
+        return Err(SignError::Message(format!(
+            "signed, the transaction would be {} bytes, more than the {} a v2 transaction can be",
+            out.len(),
+            solana_message::v2::MAX_TRANSACTION_SIZE
+        )));
     }
     Ok(out)
 }
@@ -61,24 +83,25 @@ fn slot_of(view: &WireView, pubkey: &Pubkey) -> Result<usize, SignError> {
 }
 
 /// Whether `entry` may be written into slot `index` of the v2 wire `view`,
-/// the slot of `pubkey`: it is the entry laid out there, and its signature
-/// verifies for `pubkey` over the message.
+/// the slot of `pubkey`: it is the entry laid out there, or that is an empty
+/// Ed25519 placeholder, and its signature verifies for `pubkey` over the
+/// message.
 fn check_entry(
     view: &WireView,
     index: usize,
     pubkey: &Pubkey,
-    entry: &TypedSignature,
+    entry: TypedSignature<'_>,
 ) -> Result<(), SignError> {
     let slot = &view.slots[index];
-    let bump = entry.bump();
-    if slot.scheme != entry.scheme()
-        || view.wire[slot.bump.clone()] != *bump.as_slice()
-        || view.wire[slot.public_key.clone()] != *entry.public_key()
-        || slot.len != entry.signature().len()
-    {
+    let placeholder = slot.scheme == SignatureScheme::Ed25519 && !view.slot_filled(index);
+    let laid_out = slot.scheme == entry.scheme()
+        && view.wire[slot.bump.clone()] == *bump_bytes(&entry)
+        && view.wire[slot.public_key.clone()] == *entry.public_key()
+        && slot.len == entry.signature().len();
+    if !placeholder && !laid_out {
         return Err(SignError::Message(format!(
             "the transaction's entry for this signer ({}) is not the one this key fills: it is of another scheme, bump or public key",
-            slot.scheme
+            scheme_name(slot.scheme)
         )));
     }
     if !entry.verify(pubkey, &view.message) {
@@ -87,6 +110,12 @@ fn check_entry(
         ));
     }
     Ok(())
+}
+
+/// The bump as an entry holds it: one byte, or none for Ed25519.
+fn bump_bytes(entry: &TypedSignature<'_>) -> Vec<u8> {
+    let (bump, _) = entry.data().split_at(entry.scheme().bump_len());
+    bump.to_vec()
 }
 
 /// Write one verified Ed25519 signature into the slot for `pubkey`, as one
@@ -103,7 +132,7 @@ pub fn insert_signature(
     if slot.scheme != SignatureScheme::Ed25519 {
         return Err(SignError::Message(format!(
             "this signer signs with {}, not with an Ed25519 signature",
-            slot.scheme
+            scheme_name(slot.scheme)
         )));
     }
     let sig = Signature::from(*signature);
@@ -119,31 +148,30 @@ pub fn insert_signature(
 
 /// Write one verified typed signature into the slot for `pubkey`.
 ///
-/// In a v2 wire the entry has to be the one laid out for `pubkey`: of its
-/// scheme, and for a scheme with a public key, with the same bump and
-/// public key. In any other wire only an Ed25519 signature has a place.
+/// In a v2 wire the entry has to be the one laid out for `pubkey`, of its
+/// scheme, and for a scheme with a public key with the same bump and public
+/// key, or that slot an empty Ed25519 placeholder. In any other wire only an
+/// Ed25519 signature has a place.
 pub fn insert_typed_signature(
     wire: &[u8],
     pubkey: &Pubkey,
-    signature: &TypedSignature,
+    signature: TypedSignature<'_>,
 ) -> Result<Vec<u8>, SignError> {
     let view = parse_wire(wire).map_err(|e| SignError::Message(e.to_string()))?;
     if view.format != TxFormat::V2 {
-        return match signature {
-            TypedSignature::Ed25519(signature) => {
+        return match signature.as_ed25519() {
+            Some(signature) => {
                 insert_signature(wire, pubkey, &<[u8; SIGNATURE_BYTES]>::from(*signature))
             }
-            other => Err(SignError::Message(format!(
+            None => Err(SignError::Message(format!(
                 "only a v2 transaction holds a {} signature",
-                other.scheme()
+                scheme_name(signature.scheme())
             ))),
         };
     }
     let index = slot_of(&view, pubkey)?;
     check_entry(&view, index, pubkey, signature)?;
-    let mut out = view.wire.clone();
-    out[view.slots[index].range()].copy_from_slice(signature.signature());
-    Ok(out)
+    with_entry(&view.wire, index, signature).map_err(|e| SignError::Message(e.to_string()))
 }
 
 #[cfg(test)]
@@ -163,7 +191,7 @@ mod tests {
         message.recent_blockhash = Hash::new_from_array([1; 32]);
         let nsig = usize::from(message.header.num_required_signatures);
         wincode::serialize(&VersionedTransaction {
-            signatures: vec![Signature::default(); nsig],
+            signatures: TypedSignatures::unsigned(nsig),
             message: VersionedMessage::Legacy(message),
         })
         .unwrap()
@@ -192,7 +220,7 @@ mod tests {
             address_table_lookups: vec![],
         };
         wincode::serialize(&VersionedTransaction {
-            signatures: vec![Signature::default()],
+            signatures: TypedSignatures::unsigned(1),
             message: VersionedMessage::V0(message),
         })
         .unwrap()

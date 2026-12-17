@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use solana_hash::Hash;
 use solana_pubkey::Pubkey;
 use solana_signature::Signature;
 
@@ -212,22 +213,24 @@ pub fn short_pubkey(pubkey: &Pubkey) -> String {
 /// A legacy, v0 or v1 transaction is named by its fee payer's signature. A
 /// v2 transaction (SIMD-0759) cannot be: a signer's entry may be of a scheme
 /// whose signing is randomized, so one transaction has many valid
-/// signatures. It is named by the hash of its message, which is provisional:
-/// see [`typed_transaction::TransactionId`].
+/// signatures. It is named by its transaction id, the hash of its message,
+/// as the SDK defines it ([`solana_transaction::txid`], from the transaction
+/// id discussion, solana-improvement-documents #763, which is not decided).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TxId {
     /// The fee payer's signature, written in base58.
     Signature(Signature),
-    /// `sha256(message)` of a v2 transaction, written as 64 hexadecimal
-    /// digits.
-    MessageHash(typed_transaction::TransactionId),
+    /// The message hash of a v2 transaction, BLAKE3 of
+    /// `"solana-tx-message-v1" || message`, written as 64 lowercase
+    /// hexadecimal digits.
+    MessageHash(Hash),
 }
 
 impl TxId {
     /// The id of the v2 transaction whose message, version byte included, is
     /// `message`.
     pub fn of_v2_message(message: &[u8]) -> Self {
-        Self::MessageHash(typed_transaction::TransactionId::of_message(message))
+        Self::MessageHash(solana_message::VersionedMessage::txid_raw_message(message))
     }
 
     /// The signature, for a transaction named by one. `None` for a v2
@@ -257,7 +260,7 @@ impl TxId {
     }
 
     /// The message hash that names a v2 transaction. `None` for any other.
-    pub fn message_hash(&self) -> Option<typed_transaction::TransactionId> {
+    pub fn message_hash(&self) -> Option<Hash> {
         match self {
             Self::Signature(_) => None,
             Self::MessageHash(hash) => Some(*hash),
@@ -281,8 +284,8 @@ impl From<Signature> for TxId {
     }
 }
 
-impl From<typed_transaction::TransactionId> for TxId {
-    fn from(hash: typed_transaction::TransactionId) -> Self {
+impl From<Hash> for TxId {
+    fn from(hash: Hash) -> Self {
         Self::MessageHash(hash)
     }
 }
@@ -291,7 +294,7 @@ impl std::fmt::Display for TxId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Signature(signature) => signature.fmt(f),
-            Self::MessageHash(hash) => hash.fmt(f),
+            Self::MessageHash(hash) => f.write_str(&solana_transaction::txid::to_hex(hash)),
         }
     }
 }
@@ -312,9 +315,9 @@ impl std::str::FromStr for TxId {
         if let Ok(signature) = text.parse::<Signature>() {
             return Ok(Self::Signature(signature));
         }
-        text.parse::<typed_transaction::TransactionId>()
+        solana_transaction::txid::from_hex(text)
             .map(Self::MessageHash)
-            .map_err(|_| BadTxId)
+            .ok_or(BadTxId)
     }
 }
 
@@ -326,7 +329,9 @@ impl Serialize for TxId {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Signature(signature) => signature.serialize(serializer),
-            Self::MessageHash(hash) => serializer.serialize_str(&hash.to_string()),
+            Self::MessageHash(hash) => {
+                serializer.serialize_str(&solana_transaction::txid::to_hex(hash))
+            }
         }
     }
 }
@@ -395,7 +400,7 @@ mod tx_id_tests {
         assert_eq!(by_hash.as_ref().len(), 32);
         assert_eq!(
             by_hash.message_hash(),
-            Some(typed_transaction::TransactionId::of_message(&[
+            Some(solana_message::VersionedMessage::txid_raw_message(&[
                 0x82, 1, 2, 3
             ]))
         );
@@ -430,6 +435,17 @@ mod tx_id_tests {
         ] {
             assert!(serde_json::from_str::<TxId>(bad).is_err(), "{bad}");
         }
+    }
+
+    /// The id is the SDK's transaction id: BLAKE3 of
+    /// `"solana-tx-message-v1" || message`, in lowercase hexadecimal. The
+    /// value is the SDK's own test vector.
+    #[test]
+    fn a_message_hash_is_the_sdk_s_transaction_id() {
+        assert_eq!(
+            TxId::of_v2_message(&[]).to_string(),
+            "794a539e81ca6392362871431c3db146c088f025db658ed4d7047d6f7e4cf7b8"
+        );
     }
 
     #[test]

@@ -355,7 +355,7 @@ fn legacy_transfer_wire(payer: &Pubkey) -> Vec<u8> {
     message.recent_blockhash = solana_hash::Hash::new_from_array([1; 32]);
     let nsig = usize::from(message.header.num_required_signatures);
     wincode::serialize(&solana_transaction::versioned::VersionedTransaction {
-        signatures: vec![solana_signature::Signature::default(); nsig],
+        signatures: vec![solana_signature::Signature::default(); nsig].into(),
         message: solana_message::VersionedMessage::Legacy(message),
     })
     .unwrap()
@@ -388,7 +388,7 @@ fn v0_transfer_wire(payer: &Pubkey) -> Vec<u8> {
         address_table_lookups: vec![],
     };
     wincode::serialize(&solana_transaction::versioned::VersionedTransaction {
-        signatures: vec![solana_signature::Signature::default()],
+        signatures: vec![solana_signature::Signature::default()].into(),
         message: solana_message::VersionedMessage::V0(message),
     })
     .unwrap()
@@ -1199,7 +1199,7 @@ fn paid_by(payer: &Pubkey, from: &Pubkey) -> Vec<u8> {
     message.recent_blockhash = solana_hash::Hash::new_from_array([1; 32]);
     let signers = usize::from(message.header.num_required_signatures);
     wincode::serialize(&solana_transaction::versioned::VersionedTransaction {
-        signatures: vec![solana_signature::Signature::default(); signers],
+        signatures: vec![solana_signature::Signature::default(); signers].into(),
         message: solana_message::VersionedMessage::Legacy(message),
     })
     .unwrap()

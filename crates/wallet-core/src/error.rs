@@ -5,10 +5,10 @@ use thiserror::Error;
 pub enum BuildError {
     #[error("offline builds need a durable nonce (recent blockhash is online-only)")]
     BlockhashOffline,
-    #[error("compiled transaction is {len} bytes; a v1 transaction holds at most {max}", max = solana_message::v1::MAX_TRANSACTION_SIZE)]
+    #[error("compiled transaction is {len} bytes; a v1 transaction holds at most {max}", max = crate::limits::MAX_TRANSACTION_SIZE)]
     TooLarge { len: usize },
     /// As [`Self::TooLarge`], for a v2 transaction, which holds more.
-    #[error("compiled transaction is {len} bytes; a v2 transaction holds at most {max}", max = typed_transaction::v2::MAX_TRANSACTION_SIZE)]
+    #[error("compiled transaction is {len} bytes; a v2 transaction holds at most {max}", max = solana_message::v2::MAX_TRANSACTION_SIZE)]
     TooLargeV2 { len: usize },
     #[error("{0}")]
     Message(String),
@@ -19,8 +19,8 @@ impl BuildError {
     /// its format holds.
     pub fn too_large(&self) -> Option<(usize, usize)> {
         match self {
-            Self::TooLarge { len } => Some((*len, solana_message::v1::MAX_TRANSACTION_SIZE)),
-            Self::TooLargeV2 { len } => Some((*len, typed_transaction::v2::MAX_TRANSACTION_SIZE)),
+            Self::TooLarge { len } => Some((*len, crate::limits::MAX_TRANSACTION_SIZE)),
+            Self::TooLargeV2 { len } => Some((*len, solana_message::v2::MAX_TRANSACTION_SIZE)),
             _ => None,
         }
     }

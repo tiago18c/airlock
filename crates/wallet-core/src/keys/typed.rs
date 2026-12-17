@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 
 use solana_pubkey::Pubkey;
-use typed_transaction::{SignatureScheme, SignerDescription, TransactionView, TypedSignature};
+use solana_typed_signature::{SignatureScheme, TypedSignatures};
+
+use crate::typed_tx::{has_typed_signer_address, read_v2, SignerDescription};
 
 /// What the builder needs to lay out a transaction its signers may make a v2
 /// one: the description of each typed signer it may meet, by address.
@@ -32,17 +34,14 @@ impl TypedSigners {
     }
 
     /// Adds a signer, and gives the address a message names it by. An
-    /// Ed25519 key needs no description and is not kept. Fails when the
+    /// Ed25519 key needs no description and is not kept. `None` when the
     /// description's bump gives no address.
-    pub fn insert(
-        &mut self,
-        description: SignerDescription,
-    ) -> Result<Pubkey, typed_transaction::Error> {
+    pub fn insert(&mut self, description: SignerDescription) -> Option<Pubkey> {
         let address = description.address()?;
-        if description.scheme().has_typed_signer_address() {
+        if has_typed_signer_address(description.scheme()) {
             self.by_address.insert(address, description);
         }
-        Ok(address)
+        Some(address)
     }
 
     /// The typed signers `wire` holds, when it is a v2 transaction: the
@@ -51,29 +50,17 @@ impl TypedSigners {
     /// address the message names, whether or not they derive it: a rebuild
     /// leaves that as it found it. Empty for any other wire.
     pub fn of_wire(wire: &[u8]) -> Self {
-        let Ok(view) = TransactionView::try_new(wire) else {
+        let Ok(read) = read_v2(wire) else {
             return Self::default();
         };
-        let mut by_address = BTreeMap::new();
-        for (index, entry) in view.entries().iter().enumerate() {
-            if !entry.scheme.has_typed_signer_address() {
-                continue;
-            }
-            let (Some(address), Ok(signature)) = (
-                view.address(index),
-                TypedSignature::from_parts(
-                    entry.scheme,
-                    &wire[entry.bump.clone()],
-                    &wire[entry.public_key.clone()],
-                    &wire[entry.signature.clone()],
-                ),
-            ) else {
-                continue;
-            };
-            if let Some(description) = description_of(&signature) {
-                by_address.insert(address, description);
-            }
-        }
+        let keys = read.transaction.message.static_account_keys();
+        let by_address = read
+            .transaction
+            .signatures
+            .iter()
+            .zip(keys)
+            .filter_map(|(entry, address)| Some((*address, SignerDescription::of_entry(&entry)?)))
+            .collect();
         Self {
             by_address,
             stay_v2: true,
@@ -122,12 +109,13 @@ impl TypedSigners {
         self.stay_v2 || required.iter().any(|signer| self.contains(signer))
     }
 
-    /// The entry of the signer at `address` before it signs: the typed
-    /// signer's, with its bump and public key, or an Ed25519 one.
-    pub fn unsigned_entry(&self, address: &Pubkey) -> TypedSignature {
-        self.get(address)
-            .map(SignerDescription::unsigned_signature)
-            .unwrap_or_default()
+    /// Appends the entry of the signer at `address` before it signs: the
+    /// typed signer's, with its bump and public key, or an Ed25519 one.
+    pub fn push_unsigned(&self, address: &Pubkey, signatures: &mut TypedSignatures) {
+        match self.get(address) {
+            Some(description) => description.push_unsigned(signatures),
+            None => signatures.push_ed25519(&Default::default()),
+        }
     }
 
     /// The bytes one signature of the signer at `address` takes in a
@@ -139,28 +127,19 @@ impl TypedSigners {
         }
         self.get(address)
             .map_or(SignatureScheme::Ed25519, SignerDescription::scheme)
-            .entry_len()
-    }
-}
-
-/// What an unsigned entry of `signature`'s signer holds. `None` for Ed25519.
-fn description_of(signature: &TypedSignature) -> Option<SignerDescription> {
-    match signature {
-        TypedSignature::Ed25519(_) => None,
-        TypedSignature::MlDsa44(entry) => Some(SignerDescription::MlDsa44 {
-            bump: entry.bump,
-            public_key: Box::new(entry.public_key),
-        }),
+            .prefixed_len()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use typed_transaction::{v2, MlDsa44Keypair, Transaction};
+    use crate::keys::signer::{KeypairSigner, MlDsa44Signer, WalletSigner};
+    use solana_message::{v1, VersionedMessage};
+    use solana_transaction::versioned::VersionedTransaction;
 
-    fn key(seed: u8) -> MlDsa44Keypair {
-        MlDsa44Keypair::from_seed(&[seed; 32]).unwrap()
+    fn key(seed: u8) -> MlDsa44Signer {
+        MlDsa44Signer::from_seed(&[seed; 32]).unwrap()
     }
 
     #[test]
@@ -169,7 +148,7 @@ mod tests {
         let mut signers = TypedSigners::new();
         assert!(signers.is_empty());
         let address = signers.insert(key.description()).unwrap();
-        assert_eq!(address, key.address());
+        assert_eq!(address, key.pubkey());
         assert_eq!(signers.get(&address), Some(&key.description()));
         assert_eq!(signers.len(), 1);
         assert!(signers.makes_v2(&[Pubkey::new_from_array([9; 32]), address]));
@@ -192,36 +171,42 @@ mod tests {
         );
         assert!(signers.is_empty());
         assert!(!signers.makes_v2(&[ed25519]));
-        assert_eq!(signers.unsigned_entry(&ed25519), TypedSignature::default());
+        let mut unsigned = TypedSignatures::new();
+        signers.push_unsigned(&ed25519, &mut unsigned);
+        assert_eq!(unsigned, TypedSignatures::unsigned(1));
     }
 
     #[test]
     fn a_v2_wire_gives_its_typed_signers_back_and_stays_v2() {
-        let payer = key(1).with_bump(key(1).bump()).unwrap();
-        let other = crate::keys::signer::WalletSigner::pubkey(
-            &crate::keys::signer::KeypairSigner::from_seed(&[5; 32]).unwrap(),
-        );
+        let payer = key(1);
+        let other = KeypairSigner::from_seed(&[5; 32]).unwrap().pubkey();
         let instruction = solana_instruction::Instruction::new_with_bytes(
             Pubkey::new_from_array([9; 32]),
             &[1],
             vec![
-                solana_instruction::AccountMeta::new(payer.address(), true),
+                solana_instruction::AccountMeta::new(payer.pubkey(), true),
                 solana_instruction::AccountMeta::new_readonly(other, true),
             ],
         );
-        let message = v2::Message::try_compile(
-            &payer.address(),
+        let message = v1::Message::try_compile_with_config(
+            &payer.pubkey(),
             &[instruction],
             solana_hash::Hash::default(),
+            v1::TransactionConfig::empty(),
         )
         .unwrap();
-        let wire = Transaction::new_unsigned(message, &[payer.description()])
-            .unwrap()
-            .serialize();
+        let mut signatures = TypedSignatures::new();
+        payer.description().push_unsigned(&mut signatures);
+        signatures.push_ed25519(&Default::default());
+        let wire = wincode::serialize(&VersionedTransaction {
+            signatures,
+            message: VersionedMessage::V2(message),
+        })
+        .unwrap();
 
         let read = TypedSigners::of_wire(&wire);
         assert_eq!(read.len(), 1);
-        assert_eq!(read.get(&payer.address()), Some(&payer.description()));
+        assert_eq!(read.get(&payer.pubkey()), Some(&payer.description()));
         assert!(!read.contains(&other));
         // With no typed signer left among them, it still says v2.
         assert!(read.makes_v2(&[other]));

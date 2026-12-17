@@ -13,6 +13,7 @@ pub mod explorer;
 pub mod idl;
 mod ids;
 pub mod keys;
+mod limits;
 mod market;
 pub mod migrate;
 mod phrase;
@@ -24,6 +25,7 @@ pub mod template;
 pub mod token_plan;
 pub mod transport;
 pub mod tx;
+pub mod typed_tx;
 mod units;
 pub mod wallets;
 
@@ -31,6 +33,8 @@ pub mod wallets;
 mod fixtures;
 #[cfg(test)]
 mod layers;
+#[cfg(test)]
+mod typed_tx_golden_tests;
 
 // Every group is public, and the root names everything in them, so
 // `wallet_core::X` and `wallet_core::<group>::X` are the same item. Modules
@@ -69,7 +73,7 @@ pub use idl::{
 pub use keys::{
     concrete_path, derive_batch, new_phrase, path_has_wildcard, secret_seed_from_import,
     sub_account_of, sub_account_path, Bip39Seed, DerivedAccount, KeypairSigner, MlDsa44Signer,
-    TypedSigners, WalletSigner, DERIVE_BATCH, SOLANA_PATH_TEMPLATE,
+    TypedSigners, WalletSigner, DERIVE_BATCH, ML_DSA_44_PRIVATE_KEY_LEN, SOLANA_PATH_TEMPLATE,
 };
 pub use phrase::{Part, Phrase};
 pub use review::{
@@ -90,6 +94,12 @@ pub use review::{
     SimulationStage, StoredContent, StoredTarget, TxLifetime, V4Vote, FRESH_BLOCKHASH_BLOCKS,
     SECONDS_PER_BLOCK,
 };
+/// Typed signatures of a v2 transaction (SIMD-0759), from the SDK crate that
+/// defines them.
+pub use solana_typed_signature::{
+    SignatureScheme, TypedSignature, TypedSignatures, ML_DSA_44_PUBLIC_KEY_BYTES,
+    ML_DSA_44_SIGNATURE_BYTES,
+};
 pub use template::{builtin_template, BuiltinTemplate, Template, TemplateError, BUILTIN_TEMPLATES};
 pub use transport::{protocol, signature_objects, SignatureObject};
 pub use tx::site_message;
@@ -105,12 +115,7 @@ pub use tx::{
     LAMPORTS_PER_SIGNATURE, LOOKUP_TABLE_META_SIZE,
 };
 pub use tx::{change_for, landed_accounts, landed_balances, LandedChange, TokenDelta};
-/// Typed signatures of a v2 transaction (SIMD-0759), from the crate that
-/// defines them.
-pub use typed_transaction::{
-    MlDsa44Keypair, SignatureScheme, SignerDescription, TypedSignature, ML_DSA_44_PRIVATE_KEY_LEN,
-    ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,
-};
+pub use typed_tx::{scheme_name, SignerDescription};
 pub use wallets::seed_status;
 pub use wallets::typed_signer::{
     self, cannot_act_note, typed_scheme, typed_signer_address, typed_signers_of, TypedKey,
@@ -147,12 +152,15 @@ pub use ids::{
     ASSOCIATED_TOKEN_PROGRAM_ID, COMPUTE_BUDGET_PROGRAM_ID, MEMO_PROGRAM_ID, NATIVE_MINT,
     NATIVE_MINT_2022, STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
 };
+/// The most bytes of a v1 transaction. The SDK no longer keeps the limits of
+/// one: they are in `limits`.
+pub use limits::MAX_TRANSACTION_SIZE;
 pub use solana_instruction::Instruction;
-/// Limits and sizes of a Solana v1 transaction, from the crates that define them.
-pub use solana_message::v1::{MAX_TRANSACTION_SIZE, V1_PREFIX};
-pub use solana_signature::SIGNATURE_BYTES;
+/// The version byte of a v1 transaction, from the crate that defines it.
+pub use solana_message::v1::V1_PREFIX;
 /// The most bytes of a v2 transaction, and its version byte.
-pub use typed_transaction::v2::{MAX_TRANSACTION_SIZE as MAX_V2_TRANSACTION_SIZE, V2_PREFIX};
+pub use solana_message::v2::{MAX_TRANSACTION_SIZE as MAX_V2_TRANSACTION_SIZE, V2_PREFIX};
+pub use solana_signature::SIGNATURE_BYTES;
 pub use units::{format_sol, format_token_amount, group_thousands, parse_amount, LAMPORTS_PER_SOL};
 pub use wallet_vault::{
     password_problem, LoadProblem, MemoryStore, PasswordChange, SealKey, SecretBytes, SecretString,
