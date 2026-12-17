@@ -290,7 +290,12 @@ async fn v2_transfer(
         &payer,
         &instructions,
         blockhash,
-        TransactionConfig::empty(),
+        // A v1 body's limits default to nothing: a node refuses a
+        // transaction that names no loaded accounts data size with
+        // "exceeded max loaded accounts data size cap".
+        TransactionConfig::empty()
+            .with_compute_unit_limit(10_000)
+            .with_loaded_accounts_data_size_limit(128 * 1024),
     )
     .expect("a message");
     let transaction = VersionedTransaction::try_new_typed(VersionedMessage::V2(message), signers)
