@@ -24,6 +24,7 @@ use thiserror::Error;
 use wallet_vault::store::{check_saveable, load_json, LoadProblem, VaultStore};
 
 mod bodies;
+mod borrow;
 mod bundle;
 mod companions;
 mod onchain;
@@ -60,6 +61,9 @@ pub struct IdlStore<S: VaultStore, B: IdlBodies> {
     /// The IDLs that ship with the app, of every network: the core, then
     /// the IDL pack's. They fill the slots nothing imported holds.
     embedded: Vec<EmbeddedIdl>,
+    /// Another network's IDLs, as last worked out for
+    /// [`IdlStore::view_borrowing`], with what they were worked out from.
+    borrowed: Mutex<Option<(borrow::Basis, Arc<borrow::BorrowedSet>)>>,
     problem: Option<LoadProblem>,
 }
 
@@ -169,6 +173,7 @@ impl<S: VaultStore, B: IdlBodies> IdlStore<S, B> {
             clients: Arc::new(Mutex::new(BTreeMap::new())),
             peeked: BTreeMap::new(),
             embedded: Vec::new(),
+            borrowed: Mutex::new(None),
             problem,
         };
         let mut changed = false;

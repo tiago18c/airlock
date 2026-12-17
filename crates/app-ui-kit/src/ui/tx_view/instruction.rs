@@ -50,6 +50,12 @@ pub fn IdlInstruction(idl: IdlExplanation, data: Vec<u8>, inspect: bool) -> Elem
             "{intent}"
             // Words its program's controller wrote: the note above the
             // instructions says so once.
+            if let Some(network) = idl.origin.borrowed_from() {
+                span { class: "chip warn ix-origin",
+                    title: "Put in words by the IDL kept for {network.words()}, because Settings, Developer says so. The program at this address here may be another one",
+                    "{network.words()} IDL"
+                }
+            }
             if from_chain {
                 span { class: "chip warn ix-origin", "IDL from the chain" }
             }

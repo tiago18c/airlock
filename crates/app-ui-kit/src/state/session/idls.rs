@@ -12,6 +12,39 @@ impl Session {
         self.idls.read().network()
     }
 
+    /// The network whose IDLs explain transactions in place of the connected
+    /// one's: the developer setting "IDLs from", in an app started with
+    /// developer settings on, when it names another network than this one.
+    pub fn borrowed_idls(&self) -> Option<wallet_core::IdlNetwork> {
+        wallet_core::IdlNetwork::borrowed_on(&(self.network)().cluster, (self.settings)().idls_from)
+    }
+
+    /// The catalog as it stands, for reading a transaction: with the IDLs
+    /// of [`Self::borrowed_idls`] in place of this network's when there is
+    /// one. Everything that explains an instruction reads through this.
+    /// Build, Programs and the account inspector read the catalog itself.
+    pub fn reading_idls(&self) -> wallet_core::CatalogView {
+        let idls = self.idls.read();
+        match self.borrowed_idls() {
+            Some(from) => idls.view_borrowing(from),
+            None => idls.view(),
+        }
+    }
+
+    /// [`Self::reading_idls`], for an effect that is not to run again when
+    /// the catalog or the setting changes.
+    pub fn reading_idls_untracked(&self) -> wallet_core::CatalogView {
+        let idls = self.idls.peek();
+        let from = wallet_core::IdlNetwork::borrowed_on(
+            &self.network.peek().cluster,
+            self.settings.peek().idls_from,
+        );
+        match from {
+            Some(from) => idls.view_borrowing(from),
+            None => idls.view(),
+        }
+    }
+
     /// The IDL that ships with the app for a program on the network shown,
     /// core or from the IDL pack: where it came from, and what was changed.
     pub fn embedded_idl(&self, program_id: &Pubkey) -> Option<wallet_core::EmbeddedIdl> {

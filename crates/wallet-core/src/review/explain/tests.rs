@@ -3541,3 +3541,82 @@ fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() 
     );
     assert!(said.iter().all(|it| !it.contains(" of 12")), "{said:?}");
 }
+
+/// The developer setting "IDLs from": on a network that ships no Vector
+/// IDL, a wrap's `Verify` and `Advance` read raw; with devnet's borrowed
+/// they read as on devnet, each marked as borrowed, the notice is given,
+/// and the prompt does not take them as vetted. The transfer inside, worded
+/// by the System IDL every network ships, is not borrowed.
+#[test]
+fn a_vector_instruction_on_a_custom_network_reads_with_devnets_idl_when_borrowed() {
+    use crate::idl::catalog::IdlOrigin;
+    use crate::keys::signer::{KeypairSigner, WalletSigner};
+    use crate::review::{borrowed_idls_in, borrowed_idls_note, quick_sign};
+    use crate::wallets::vector::{address, SchemeId, PROGRAM_ID};
+    use crate::IdlNetwork;
+
+    let payer = KeypairSigner::new_random();
+    let key = KeypairSigner::new_random();
+    let account = address(&PROGRAM_ID, SchemeId::Ed25519, key.pubkey().as_ref()).unwrap();
+    let wallet = crate::wallets::vector::system_pda(&account);
+    let tx = vector_wrapped(
+        payer.pubkey(),
+        SchemeId::Ed25519,
+        key.pubkey().as_ref(),
+        &[],
+        10_000,
+        &[transfer(&wallet, &pk(2), 1_000)],
+    );
+    let custom = IdlStore::open_on(
+        MemoryStore::new(),
+        MemoryBodies::new(),
+        IdlNetwork::Localnet,
+    )
+    .with_builtins();
+
+    // Off, which is how the app starts: no IDL, and nothing said.
+    let plain = explain_transaction(&custom.view(), &tx);
+    assert!(plain.instructions[0].idl.is_none());
+    assert!(plain.instructions[1].idl.is_none());
+    assert_eq!(borrowed_idls_note(&plain.instructions), None);
+    assert_eq!(
+        missing_catalog_programs(&custom.view(), &tx),
+        [SchemeId::Ed25519.verifier(), PROGRAM_ID]
+    );
+
+    let view = custom.view_borrowing(IdlNetwork::Devnet);
+    let explained = explain_transaction(&view, &tx);
+    let verify = explained.instructions[0].idl.as_ref().unwrap();
+    assert_eq!(verify.intent, "Verify Ed25519 signature");
+    assert_eq!(verify.origin, IdlOrigin::Borrowed(IdlNetwork::Devnet));
+    let advance = explained.instructions[1].idl.as_ref().unwrap();
+    assert_eq!(advance.origin, IdlOrigin::Borrowed(IdlNetwork::Devnet));
+    assert_eq!(field(advance, "Signers #1"), account.to_string());
+    let carried = &explained.instructions[2].inner().unwrap().instructions[0];
+    assert_eq!(carried.idl.as_ref().unwrap().origin, IdlOrigin::Builtin);
+    // Nothing is left to look up on the connected node.
+    assert!(missing_catalog_programs(&view, &tx).is_empty());
+
+    assert_eq!(
+        borrowed_idls_in(&explained.instructions),
+        Some(IdlNetwork::Devnet)
+    );
+    let note = borrowed_idls_note(&explained.instructions).unwrap();
+    assert!(note.contains("the IDLs of Devnet"), "{note}");
+    // No more trusted than an IDL read from the chain.
+    let verdict = quick_sign(&tx, &[payer.pubkey()], &explained);
+    assert_eq!(verdict.unread, 0);
+    assert!(verdict.unvetted >= 2, "{verdict:?}");
+    assert!(!verdict.vetted() && !verdict.allowed());
+
+    // On devnet itself nothing is borrowed, whatever is chosen.
+    let devnet = IdlStore::open_on(MemoryStore::new(), MemoryBodies::new(), IdlNetwork::Devnet)
+        .with_builtins();
+    let own = explain_transaction(&devnet.view_borrowing(IdlNetwork::Devnet), &tx);
+    assert_eq!(own, explain_transaction(&devnet, &tx));
+    assert_eq!(borrowed_idls_note(&own.instructions), None);
+    assert_eq!(
+        own.instructions[0].idl.as_ref().unwrap().origin,
+        IdlOrigin::Builtin
+    );
+}

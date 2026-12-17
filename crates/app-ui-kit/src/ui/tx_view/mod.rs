@@ -166,6 +166,7 @@ pub fn TxView(
                 "Instructions marked \"IDL from the chain\" are explained by an IDL that whoever controls the program wrote. Review the transaction before signing it."
             }
         }
+        BorrowedIdlsNote { instructions: explained.instructions.clone() }
         ReadingNote { waiting, gave_up }
         // Above the cards, so the numbers they start at explain themselves.
         if let Some((places, on_inspect)) = left_out {

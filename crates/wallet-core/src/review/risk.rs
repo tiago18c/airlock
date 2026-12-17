@@ -12,6 +12,7 @@
 //! [`super::blind`].
 
 use crate::idl::catalog::IdlOrigin;
+use crate::idl::network::IdlNetwork;
 use crate::ids::{
     SQUADS_SMART_ACCOUNT_PROGRAM_ID, SQUADS_V4_PROGRAM_ID, STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID,
     TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
@@ -244,6 +245,31 @@ fn program_control_is_said(instructions: &[ExplainedIx]) -> bool {
     })
 }
 
+/// The network whose IDLs word any of `instructions`, at any depth, in place
+/// of this network's own: the developer setting "IDLs from"
+/// ([`IdlOrigin::Borrowed`]).
+pub fn borrowed_idls_in(instructions: &[ExplainedIx]) -> Option<IdlNetwork> {
+    instructions.iter().find_map(|instruction| {
+        let own = instruction
+            .idl
+            .as_ref()
+            .and_then(|idl| idl.origin.borrowed_from());
+        own.or_else(|| borrowed_idls_in(&instruction.inner()?.instructions))
+    })
+}
+
+/// What a screen says above instructions another network's IDLs word, and
+/// nothing when none does. A borrowed IDL is never counted as shipped or
+/// imported, as one read from the chain is not: it does not count toward
+/// signing from a site's prompt (`quick_sign`), and a program change it
+/// words is still told ([`risks_told`]).
+pub fn borrowed_idls_note(instructions: &[ExplainedIx]) -> Option<String> {
+    let network = borrowed_idls_in(instructions)?.words();
+    Some(format!(
+        "Instructions marked \"{network} IDL\" were put in words by the IDLs of {network}, not of the network in use, because Settings, Developer says so. A program here may not be the one at its address on {network}, so they may not do what they say. Check them in Inspect before signing."
+    ))
+}
+
 fn told_once(found: &mut Vec<&'static str>, more: impl Iterator<Item = &'static str>) {
     for what in more {
         if !found.contains(&what) {
@@ -454,6 +480,8 @@ mod tests {
             Some(IdlOrigin::File),
             Some(IdlOrigin::ProgramMetadata),
             Some(IdlOrigin::Anchor),
+            // The loader's file, read on a network it was not shipped for.
+            Some(IdlOrigin::Borrowed(IdlNetwork::Devnet)),
         ] {
             let explained = worded_by(other);
             assert_eq!(risks_told(&explained), [PROGRAM_CONTROL], "{other:?}");

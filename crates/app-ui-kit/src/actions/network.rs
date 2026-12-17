@@ -133,4 +133,84 @@ mod tests {
             Cluster::Devnet
         );
     }
+
+    /// The developer setting "IDLs from", through the real session. No other
+    /// test keeps a choice, so setting the variable for this process changes
+    /// nothing for them.
+    #[tokio::test]
+    async fn a_session_borrows_another_networks_idls_only_with_developer_settings_on() {
+        use wallet_core::{IdlCatalog, IdlOrigin, KnownCluster};
+        let vector = wallet_core::vector::PROGRAM_ID;
+        let variable = app_core::developer::settings_env_var();
+        std::env::remove_var(&variable);
+        let kit = kit();
+        kit.core.create_vault("pw").unwrap();
+        let (mut dom, session) = open(&kit.core);
+        let custom = Cluster::custom("test", "http://127.0.0.1:8899").unwrap();
+        dom.in_scope(ScopeId::ROOT, || {
+            session.edit_workspace(|ws| {
+                ws.use_cluster(custom);
+                ws.developer_idls_from = Some(KnownCluster::Devnet);
+            })
+        });
+        settle(&mut dom).await;
+        let origin_of_vector = |dom: &VirtualDom| {
+            dom.in_scope(ScopeId::ROOT, || {
+                let view = session.reading_idls();
+                let untracked = session.reading_idls_untracked();
+                assert_eq!(view.records(), untracked.records());
+                view.records()
+                    .iter()
+                    .find(|record| record.program_id == vector)
+                    .map(|record| record.origin)
+            })
+        };
+        // A choice is stored, and the app was started without the variable.
+        assert_eq!(
+            dom.in_scope(ScopeId::ROOT, || session.borrowed_idls()),
+            None
+        );
+        assert_eq!(origin_of_vector(&dom), None);
+
+        // The same file, read by an app started with it.
+        std::env::set_var(&variable, "1");
+        drop(dom);
+        let started_again = app_core::testing::kit_on(kit.storage.clone());
+        started_again.core.unlock("pw").unwrap();
+        let (mut dom, session) = open(&started_again.core);
+        settle(&mut dom).await;
+        assert_eq!(
+            dom.in_scope(ScopeId::ROOT, || session.borrowed_idls()),
+            Some(IdlNetwork::Devnet)
+        );
+        let origin = dom.in_scope(ScopeId::ROOT, || {
+            session
+                .reading_idls()
+                .records()
+                .iter()
+                .find(|record| record.program_id == vector)
+                .map(|record| record.origin)
+        });
+        assert_eq!(origin, Some(IdlOrigin::Borrowed(IdlNetwork::Devnet)));
+        // The catalog itself stays on the network in use.
+        assert_eq!(
+            dom.in_scope(ScopeId::ROOT, || session.idl_network()),
+            IdlNetwork::Localnet
+        );
+        assert!(dom.in_scope(ScopeId::ROOT, || session
+            .idl_records()
+            .iter()
+            .all(|record| record.program_id != vector)));
+
+        // "This network" again: nothing is borrowed.
+        dom.in_scope(ScopeId::ROOT, || {
+            session.edit_workspace(|ws| ws.developer_idls_from = None)
+        });
+        settle(&mut dom).await;
+        assert_eq!(
+            dom.in_scope(ScopeId::ROOT, || session.borrowed_idls()),
+            None
+        );
+        std::env::remove_var(&variable);
+    }
 }

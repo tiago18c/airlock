@@ -55,7 +55,7 @@ pub fn SimulationStrip(
                 Some(Glyph::X),
                 Some(wallet_core::word_simulation_error(
                     error,
-                    &*session.idls.read(),
+                    &session.reading_idls(),
                 )),
             ),
         },
