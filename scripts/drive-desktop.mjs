@@ -4348,14 +4348,19 @@ const typedSignerScreen = async () => {
   // message hash. solana-test-validator does not read one yet: it refuses
   // it, and Submit says that the node does not take them, in its own words.
   const sent = await step("sign and submit", `
-    for (let i = 0; i < 40; i++) {
+    let sent = false;
+    for (let i = 0; i < 60; i++) {
       const said = document.body.innerText;
       if (said.includes(t.landed)) return document.querySelector(t.sentHash)?.innerText.trim() === t.hash ? 'ok: landed' : 'it landed, and Submit does not name it by its ' + t.hash;
       if (said.includes(t.notLanded)) return said.includes(t.refused) ? 'ok: refused by the node: ' + (document.querySelector('.submit-view .error, .submit-view .hint, .submit-title + p')?.innerText ?? '').slice(0, 300) : 'it did not land, and Submit does not say: ' + t.refused + ' | ' + said.slice(-600);
       const enabled = [...document.querySelectorAll('button')].filter((b) => visible(b) && !b.disabled && !b.closest('nav'));
       const submit = enabled.find((b) => b.innerText.trim() === t.submit);
       const sign = enabled.find((b) => /^Sign( transaction)?( and submit)?( \\(\\d+\\))?$/.test(b.innerText.trim()));
-      (submit ?? sign)?.click();
+      // Sent once only: on a node that takes it, a second Submit while the
+      // first is waited for is answered "already processed".
+      const press = sent ? null : (submit ?? sign);
+      press?.click();
+      if (press && (press === submit || /and submit/.test(press.innerText))) sent = true;
       await w(1500);
     }
     return 'Submit said neither ' + t.landed + ' nor ' + t.notLanded + ' | ' + buttons();
