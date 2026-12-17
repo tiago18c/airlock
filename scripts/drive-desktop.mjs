@@ -4328,9 +4328,10 @@ const typedSignerScreen = async () => {
     if (!facts) return 'no facts in its Settings';
     await w(800);
     const said = document.querySelector('.wallet-dialog').innerText;
-    for (const needed of ['Scheme', 'Address', 'Bump', 'SHA-256 of its public key', '1,312 byte public key, 2,420 byte signatures', '8,192 bytes', t.noteText, 'proposal']) {
+    for (const needed of ['Scheme', 'Address', 'Bump', '1,312 byte public key, 2,420 byte signatures', '8,192 bytes', t.noteText, 'proposal']) {
       if (!said.includes(needed)) return 'its Settings do not say: ' + needed;
     }
+    if (said.includes('SHA-256')) return 'its Settings name it by SHA-256';
     return 'ok';
   `);
   await shotPage(join(out, `${name}-settings.png`));
