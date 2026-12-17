@@ -217,6 +217,9 @@ struct RowWords {
     program: Option<(Pubkey, Option<String>)>,
     /// How many more things it does.
     more: usize,
+    /// The network whose IDLs read it in place of this one's, if any: the
+    /// developer setting "IDLs from".
+    borrowed: Option<wallet_core::IdlNetwork>,
 }
 
 /// The transaction of `entry`, read from the node's copy or from what was
@@ -251,6 +254,7 @@ fn HistoryList(
         Worked::Done(words) => words,
         Worked::Waiting | Worked::GaveUp => Vec::new(),
     };
+    let borrowed = words.iter().find_map(|(_, words)| words.borrowed);
     let now = app_ui_kit::actions::unix_now();
     let mut last_day = None;
     let rows: Vec<Row> = entries
@@ -286,6 +290,11 @@ fn HistoryList(
         .collect();
 
     rsx! {
+        if let Some(network) = borrowed {
+            p { class: "warn borrowed-idls", role: "note",
+                "Some of these transactions are put in words by the IDLs of {network.words()}, not of the network in use, because Settings, Developer says so. A program here may not be the one at its address on {network.words()}, so they may not have done what their line says."
+            }
+        }
         div { class: "history-list",
             for row in rows {
                 div { class: "history-item", key: "{row.signature}",
@@ -415,6 +424,7 @@ fn read_rows(view: &CatalogView, txs: &Vec<(TxId, DecodedTx)>) -> Vec<(TxId, Row
                 title: first.and_then(|ix| Some(ix.idl.as_ref()?.intent.clone())),
                 program: first.map(|ix| (ix.program_id, name_of(&ix.program_id))),
                 more: doing.len().saturating_sub(1),
+                borrowed: wallet_core::borrowed_idls_in(&explained.instructions),
             };
             (*signature, words)
         })

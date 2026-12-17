@@ -9,7 +9,7 @@ fn note_for(session: Session, tx: &DecodedTx) -> Result<wallet_core::protocol::T
     let form = session.forms.sign;
     let known = form.vector.peek().clone();
     let stored = form.stored_behind.read().clone().unwrap_or_default();
-    context_note_for(&*session.idls.read(), tx, &known)
+    context_note_for(&session.reading_idls(), tx, &known)
         .map(|note| wallet_core::carrying_stored(note, &stored))
         .map_err(|err| err.to_string())
 }

@@ -2,7 +2,7 @@ use crate::state::session::Session;
 use crate::ui::{SelectedChip, ThemeToggle};
 use app_ui_kit::state::slices::VaultState;
 use dioxus::prelude::*;
-use wallet_core::{Cluster, LOCAL_RPC_URL};
+use wallet_core::{Cluster, KnownCluster, LOCAL_RPC_URL};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Auto-lock choices offered in Settings (seconds). Includes 1 minute for the
@@ -301,7 +301,73 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
 
             {extra}
 
+            // Only an app with a node, started with developer settings on.
+            if online && app_core::developer::settings_on() {
+                DeveloperCard {}
+            }
+
             DiagnosticsCard {}
+        }
+    }
+}
+
+/// What only an app started with `AIRLOCK_DEVELOPER_SETTINGS` offers
+/// (`app_core::developer`). "IDLs from" reads transactions with another
+/// network's IDLs, for a test network that runs a public one's programs and
+/// publishes no IDL for them. It changes what explains an instruction and
+/// nothing else (`Session::reading_idls`).
+#[component]
+fn DeveloperCard() -> Element {
+    let session = use_context::<Session>();
+    let chosen = (session.settings)().idls_from;
+    let borrowed = session.borrowed_idls();
+    let selected = match chosen {
+        None => "here",
+        Some(KnownCluster::MainnetBeta) => "mainnet-beta",
+        Some(KnownCluster::Devnet) => "devnet",
+        Some(KnownCluster::Testnet) => "testnet",
+    };
+    let variable = app_core::developer::settings_env_var();
+    rsx! {
+        div { class: "card developer-settings",
+            h3 { "Developer" }
+            label { "IDLs from"
+                select {
+                    value: "{selected}",
+                    onchange: move |e| {
+                        let choice = match e.value().as_str() {
+                            "here" => None,
+                            "mainnet-beta" => Some(KnownCluster::MainnetBeta),
+                            "devnet" => Some(KnownCluster::Devnet),
+                            "testnet" => Some(KnownCluster::Testnet),
+                            _ => return,
+                        };
+                        session.edit_workspace(|ws| ws.developer_idls_from = choice);
+                    },
+                    option { value: "here", selected: selected == "here", "This network" }
+                    option { value: "mainnet-beta", selected: selected == "mainnet-beta", "Mainnet" }
+                    option { value: "devnet", selected: selected == "devnet", "Devnet" }
+                    option { value: "testnet", selected: selected == "testnet", "Testnet" }
+                }
+            }
+            if let Some(network) = borrowed {
+                p { class: "warn", role: "note",
+                    "Transactions are explained with the IDLs of {network.words()}, not of the network in use."
+                }
+            } else if chosen.is_some() {
+                p { class: "hint", role: "note",
+                    "That is the network in use, so nothing changes."
+                }
+            }
+            p { class: "hint",
+                "Review and Sign, a site's request and History explain a program's instructions with the IDL kept for the network chosen here, when it has one: what ships with the app for it, and the files you imported for it. A program it has none for reads as on this network, and is still looked up on the connected node. Balances, sending, simulation, Build and Programs stay on the network in use."
+            }
+            p { class: "hint",
+                "An IDL decides what you are told you are signing, and the same address can hold another program, or another version of one, on another network. So with another network's IDLs an instruction may not do what it says: each one is marked with the network its IDL is from, and counts for no more than an IDL read from the chain. A site's request that has one points to Review, and its Sign is the amber one."
+            }
+            p { class: "hint",
+                "This section is here because the app was started with {variable} set. Started without it, the app reads this network's own IDLs, whatever was chosen here."
+            }
         }
     }
 }

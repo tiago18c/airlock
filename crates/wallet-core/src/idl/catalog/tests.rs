@@ -1081,3 +1081,124 @@ fn an_import_says_which_shipped_idls_it_would_replace() {
     let files = [("index.json", index.as_bytes())];
     assert_eq!(store.shipped_replaced_by_bundle(&files), replaced);
 }
+
+/// The developer setting "IDLs from": another network's shipped IDLs explain
+/// a program this network has none for, marked as borrowed, and the catalog
+/// itself stays as it was.
+#[test]
+fn a_view_borrows_the_idls_another_network_ships_and_marks_them() {
+    use crate::wallets::vector::PROGRAM_ID as VECTOR;
+    let local = IdlStore::open_on(
+        MemoryStore::new(),
+        MemoryBodies::new(),
+        IdlNetwork::Localnet,
+    )
+    .with_builtins();
+    let has = |view: &CatalogView, program: &Pubkey| {
+        view.records()
+            .iter()
+            .find(|record| record.program_id == *program)
+            .map(|record| record.origin)
+    };
+    // Vector ships for devnet only, so a local network reads it raw.
+    assert_eq!(has(&local.view(), &VECTOR), None);
+    let before = local.records().to_vec();
+
+    let borrowing = local.view_borrowing(IdlNetwork::Devnet);
+    assert_eq!(
+        has(&borrowing, &VECTOR),
+        Some(IdlOrigin::Borrowed(IdlNetwork::Devnet))
+    );
+    assert!(borrowing.program_client(&VECTOR).is_some());
+    // What ships for every network is the same file here: not borrowed.
+    assert_eq!(
+        has(&borrowing, &crate::ids::SYSTEM_PROGRAM_ID),
+        Some(IdlOrigin::Builtin)
+    );
+    assert_eq!(
+        has(&borrowing, &crate::ids::TOKEN_PROGRAM_ID),
+        Some(IdlOrigin::Builtin)
+    );
+    // The catalog is not changed, and nothing was stored.
+    assert_eq!(local.records(), &before[..]);
+    assert_eq!(local.network(), IdlNetwork::Localnet);
+    assert!(local.index_store.load().unwrap().is_none());
+    // A network with nothing more to give borrows nothing.
+    let testnet = local.view_borrowing(IdlNetwork::Testnet);
+    assert!(testnet
+        .records()
+        .iter()
+        .all(|record| record.origin.borrowed_from().is_none()));
+    // Its own network's are its own.
+    assert_eq!(
+        local.view_borrowing(IdlNetwork::Localnet).records(),
+        &before[..]
+    );
+    let devnet = IdlStore::open_on(MemoryStore::new(), MemoryBodies::new(), IdlNetwork::Devnet)
+        .with_builtins();
+    assert_eq!(
+        devnet.view_borrowing(IdlNetwork::Devnet).records(),
+        devnet.records()
+    );
+}
+
+/// The files imported for the other network come with it and win over this
+/// network's own; what was read from either chain does not move.
+#[test]
+fn a_view_borrows_the_files_imported_for_that_network_and_no_chain_read() {
+    let mut store = IdlStore::open_on(MemoryStore::new(), MemoryBodies::new(), IdlNetwork::Mainnet);
+    let (both, only_here, read_here, read_there) = (pk(4), pk(5), pk(6), pk(7));
+    store.import(&codama(both, "0.1.0"), None).unwrap();
+    store.import(&codama(only_here, "0.1.0"), None).unwrap();
+    store
+        .import_with_origin(
+            &codama(read_here, "0.1.0"),
+            None,
+            IdlOrigin::ProgramMetadata,
+        )
+        .unwrap();
+    // Devnet's: a newer file for one program, and something its chain said.
+    store.set_network(IdlNetwork::Devnet);
+    let theirs = store.import(&codama(both, "0.2.0"), None).unwrap();
+    store
+        .import_with_origin(&codama(read_there, "0.1.0"), None, IdlOrigin::Anchor)
+        .unwrap();
+    store.set_network(IdlNetwork::Mainnet);
+
+    let view = store.view_borrowing(IdlNetwork::Devnet);
+    let of = |program: Pubkey| {
+        view.records()
+            .iter()
+            .find(|record| record.program_id == program)
+            .map(|record| (record.origin, record.sha256))
+    };
+    assert_eq!(
+        of(both),
+        Some((IdlOrigin::Borrowed(IdlNetwork::Devnet), theirs.sha256))
+    );
+    assert_eq!(
+        view.program_client(&both).unwrap().root().program.version,
+        "0.2.0"
+    );
+    assert_eq!(
+        of(only_here).map(|(origin, _)| origin),
+        Some(IdlOrigin::File)
+    );
+    assert_eq!(
+        of(read_here).map(|(origin, _)| origin),
+        Some(IdlOrigin::ProgramMetadata)
+    );
+    assert_eq!(of(read_there), None);
+    // The catalog still reads its own file for the program.
+    assert_eq!(
+        store.program_client(&both).unwrap().root().program.version,
+        "0.1.0"
+    );
+
+    // A file imported for the other network since is in the next view.
+    store
+        .import_for(IdlNetwork::Devnet, &codama(read_there, "0.3.0"), None)
+        .unwrap();
+    let view = store.view_borrowing(IdlNetwork::Devnet);
+    assert!(view.program_client(&read_there).is_some());
+}

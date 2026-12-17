@@ -6,6 +6,7 @@
 //! handle services get: it reaches no secrets. See `docs/architecture.md`.
 
 pub mod bridge;
+pub mod developer;
 pub mod diagnostics;
 pub mod events;
 pub mod history;

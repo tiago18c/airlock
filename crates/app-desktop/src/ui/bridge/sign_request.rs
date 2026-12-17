@@ -186,7 +186,7 @@ fn ModalSimulation(simulation: Signal<SimState>) -> Element {
         },
         SimState::Done(done) => match done.error {
             Some(error) => {
-                let worded = wallet_core::word_simulation_error(&error, &*session.idls.read());
+                let worded = wallet_core::word_simulation_error(&error, &session.reading_idls());
                 let why = worded.trim_end_matches('.');
                 rsx! {
                     p { class: "warn", role: "alert", "Simulation fails: {why}." }
@@ -457,6 +457,7 @@ fn prepared_body(prep: &PreparedRequest) -> Element {
                 if verdict.risky > 0 {
                     RiskNotice { explained: explained.clone() }
                 }
+                BorrowedIdlsNote { instructions: explained.instructions.clone() }
                 if fetching() {
                     p { class: "muted", role: "status", "Looking for the IDLs of its programs…" }
                 } else if verdict.cleartext() {
@@ -473,9 +474,15 @@ fn prepared_body(prep: &PreparedRequest) -> Element {
                     // with. One read from the chain was written by whoever
                     // controls the program: only that is said, not the
                     // usual case.
+                    // Another network's IDL counts no more than one from
+                    // the chain, and the note above says which those are.
                     if !verdict.vetted() {
                         p { class: "warn",
-                            "{verdict.unvetted} instruction(s) above were put in words by an IDL read from the chain, which whoever controls the program wrote. Review before signing."
+                            if wallet_core::borrowed_idls_in(&explained.instructions).is_some() {
+                                "{verdict.unvetted} instruction(s) above were put in words by an IDL of another network, or by one read from the chain, which whoever controls the program wrote. Review before signing."
+                            } else {
+                                "{verdict.unvetted} instruction(s) above were put in words by an IDL read from the chain, which whoever controls the program wrote. Review before signing."
+                            }
                         }
                     }
                 } else {

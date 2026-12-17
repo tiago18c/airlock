@@ -41,15 +41,19 @@ pub struct Answer<T> {
     pub stale: bool,
 }
 
-/// Which IDLs a catalog holds, to tell whether an answer was read with these.
-fn marks_of(session: &Session) -> Vec<(Pubkey, [u8; 32])> {
-    session
+/// Which IDLs a catalog holds, and the network whose IDLs are read in place
+/// of its own, to tell whether an answer was read with these.
+type Marks = (Vec<(Pubkey, [u8; 32])>, Option<wallet_core::IdlNetwork>);
+
+fn marks_of(session: &Session) -> Marks {
+    let held = session
         .idls
         .read()
         .records()
         .iter()
         .map(|record| (record.program_id, record.sha256))
-        .collect()
+        .collect();
+    (held, session.borrowed_idls())
 }
 
 /// What `work` makes of `key` with the catalog as it is, worked out away from the
@@ -66,14 +70,13 @@ where
     K: Clone + PartialEq + Send + 'static,
     T: Clone + Send + 'static,
 {
-    type Marks = Vec<(Pubkey, [u8; 32])>;
     let session = use_context::<Session>();
     let mut answer = use_signal(|| None::<(K, Marks, Worked<T>)>);
     let mut running = use_signal(|| None::<Task>);
     let current = key.clone();
     let marks = marks_of(&session);
     use_effect(use_reactive!(|(key)| {
-        let view = session.idls.read().view();
+        let view = session.reading_idls();
         let read_with = marks_of(&session);
         if let Some(earlier) = *running.peek() {
             earlier.cancel();
@@ -299,6 +302,19 @@ pub fn use_explained_for_site(
     Some(TxReading::of(answer, bare?))
 }
 
+/// Says that another network's IDLs put some of `instructions` in words: the
+/// developer setting "IDLs from" (`wallet_core::borrowed_idls_note`). Shown
+/// wherever instructions are explained.
+#[component]
+pub fn BorrowedIdlsNote(instructions: Vec<ExplainedIx>) -> Element {
+    let note = wallet_core::borrowed_idls_note(&instructions);
+    rsx! {
+        if let Some(note) = note {
+            p { class: "warn borrowed-idls", role: "note", "{note}" }
+        }
+    }
+}
+
 /// Says that a reading is under way, or took too long.
 #[component]
 pub fn ReadingNote(waiting: bool, gave_up: bool) -> Element {
@@ -339,6 +355,7 @@ pub fn ReadInstructions(
     };
     rsx! {
         ReadingNote { waiting, gave_up }
+        BorrowedIdlsNote { instructions: shown.clone() }
         // They run in a transaction of their own, so a check among them pins
         // no vote of this one.
         if risks {

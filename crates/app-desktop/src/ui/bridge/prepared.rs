@@ -209,7 +209,7 @@ pub(in crate::ui) fn use_prepared_request(
             return;
         }
         fetched_for.set(Some(digest));
-        let missing = missing_catalog_programs(&*session.idls.peek(), &tx);
+        let missing = missing_catalog_programs(&session.reading_idls_untracked(), &tx);
         if missing.is_empty() {
             return;
         }
