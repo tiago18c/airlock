@@ -909,7 +909,9 @@ const WALLETS = {
   ask: ".modal.vector-ask",
   notNow: "Not now",
   addVector: "Add Vector wallet",
-  keyAlone: "ML-DSA-44", // answered Not now
+  keyAlone: "ML-DSA-44", // answered Not now: the key and its wallet, no Vector wallet
+  typedAsk: ".modal.typed-ask", // what the ML-DSA-44 key says before it is added
+  typedAdd: "Add wallet", // its button
   keyWithVector: "Falcon-512", // answered Add Vector wallet
 };
 // The public test phrase. Never fund what it makes.
@@ -1060,7 +1062,7 @@ const walletsScreen = async () => {
   // A post-quantum key of the account's number 0, added from the +, and the
   // dialog that asks for its Vector wallet: answered Not now for one key
   // and Add Vector wallet for another.
-  const addKey = (scheme) => run(`
+  const addKey = (scheme, before = false) => run(`
     const t = ${t};
     const account = () => document.querySelector(t.account);
     const plus = account()?.querySelector(t.accountHead + ' ' + t.plus);
@@ -1070,6 +1072,13 @@ const walletsScreen = async () => {
     const item = await until(() => [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === ${JSON.stringify(scheme)}));
     if (!item) { document.querySelector('.pane-menu-backdrop')?.click(); return 'no key ' + ${JSON.stringify(scheme)} + ' in the +'; }
     item.click();
+    // A key that is a wallet too (ML-DSA-44) says so first, and is added
+    // with it once that is answered.
+    const first = await until(() => document.querySelector(t.ask) || document.querySelector(t.typedAsk), 60000);
+    if (first?.matches(t.typedAsk)) {
+      if (${JSON.stringify(!!before)}) { await w(600); return 'asked'; }
+      button(t.typedAdd, first).click();
+    }
     const ask = await until(() => document.querySelector(t.ask), 60000);
     if (!ask) return 'no dialog: ' + (account().querySelector('.error')?.innerText ?? buttons());
     // What the chain has there, once read.
@@ -1092,12 +1101,26 @@ const walletsScreen = async () => {
   `);
   /** Scroll the account's first row that names `text` to the middle. */
   const showRow = (text) => evaluate(`(() => { const t = ${t}; const r = [...document.querySelectorAll(t.account + ' ' + t.row)].find((r) => r.innerText.includes(${JSON.stringify(text)}) || r.getAttribute('aria-label')?.includes(${JSON.stringify(text)})); r?.scrollIntoView({ block: 'center' }); return !!r; })()`);
-  const alone = await addKey(WALLETS.keyAlone);
+  // The ML-DSA-44 key is a wallet too: the dialog that says so, answered
+  // Add wallet, then the one that offers its Vector wallet.
+  let alone = await addKey(WALLETS.keyAlone, true);
+  if (alone === "asked") {
+    await shotPage(join(out, "wallets-key-typed-ask.png"));
+    alone = await run(`
+      const t = ${t};
+      button(t.typedAdd, document.querySelector(t.typedAsk)).click();
+      const ask = await until(() => document.querySelector(t.ask), 60000);
+      if (!ask) return 'no dialog: ' + (document.querySelector(t.account).querySelector('.error')?.innerText ?? buttons());
+      await until(() => !ask.innerText.includes('Reading what the chain'), 60000);
+      await w(500);
+      return 'ok';
+    `);
+  }
   console.log(`wallets: key ${WALLETS.keyAlone}: ${alone}`);
   if (alone === "ok") {
     await shotPage(join(out, "wallets-key-ask.png"));
     console.log(`wallets: not now: ${await answerKey("not now")}`);
-    await showRow(WALLETS.keyAlone + " key");
+    await showRow(WALLETS.keyAlone);
     await sleep(300);
     await shotPage(join(out, "wallets-key-alone.png"));
   }
@@ -1301,7 +1324,7 @@ const walletsScreen = async () => {
     // A sub-account's card, and a post-quantum key's line with no wallet.
     await phoneShot("wallets-sub-phone.png", accountName, { crop: WALLETS.sub, cropText: WALLETS.subName });
     await phoneShot("wallets-sub-phone-360.png", accountName, { width: PHONE_NARROW, crop: WALLETS.sub, cropText: WALLETS.subName });
-    await phoneShot("wallets-key-alone-phone-360.png", accountName, { width: PHONE_NARROW, crop: WALLETS.keyRow, cropText: WALLETS.keyAlone + " key" });
+    await phoneShot("wallets-key-alone-phone-360.png", accountName, { width: PHONE_NARROW, crop: WALLETS.keyRow, cropText: WALLETS.keyAlone });
   }
   if (fromFixture) await phoneShot("wallets-phone-key.png", WALLETS.authorityKey);
   // The + of the account's first sub-account, open, after its status read.
@@ -2073,6 +2096,9 @@ const vectorCloseScreen = async () => {
       const key = await item(scheme);
       if (!key) return 'no ${name} and no key of it to add';
       key.click();
+      // A key that is a wallet too (ML-DSA-44) says so first.
+      const first = await until(() => document.querySelector(t.ask) || document.querySelector(t.typedAsk), 60000);
+      if (first?.matches(t.typedAsk)) button(t.typedAdd, first).click();
       const ask = await until(() => document.querySelector(t.ask), 60000);
       if (!ask) return 'no dialog after the key: ' + (account().querySelector('.error')?.innerText ?? '');
       button(t.addVector, ask).click();
@@ -4089,12 +4115,17 @@ const xmssRestoredScreen = async () => {
 // What the scenario reads, beside WALLETS, VECTOR and REFILL. The pull
 // requests that change them change this table.
 const TYPED = {
-  key: "ML-DSA-44", // the key, in the +, and the wallet's chip on its row
-  own: "ML-DSA-44 · own address", // the wallet, in the +
+  key: "ML-DSA-44", // the key and its wallet, one entry of the +, and the wallet's chip on its row
   vector: "Vector · ML-DSA-44", // the same key's Vector wallet, in the +
   ask: ".modal.typed-ask", // what is said before it is added
   add: "Add wallet", // its button
   proposal: "still a proposal", // what the dialog must say
+  offeredNext: "Its Vector wallet, which works on every network, is offered next.", // and how it ends
+  added: "ML-DSA-44 wallet added", // the title of the dialog that follows, which offers its Vector wallet
+  sha: "SHA-256", // what nothing on the list names the key by
+  copyKey: "Copy public key", // in its row's menu, as on a key's line
+  removesKey: "This removes the ML-DSA-44 key and its wallet from this device.", // what Remove says first
+  removeFirst: "Remove that wallet first.", // why Remove is disabled beside the key's Vector wallet
   note: "Cannot act on this network", // its row's note, by name
   noteText: "This network does not take ML-DSA-44 signatures yet (SIMD-0759). Nothing sent to this address can be moved until it does.",
   cannotSend: "cannot send on this network", // why its Send is disabled
@@ -4169,52 +4200,57 @@ const typedSignerScreen = async () => {
     await w(1000);
     return 'ok';
   `);
-  // Its ML-DSA-44 key, from the +: the dialog that follows says the key can
-  // also be a wallet of its own. Not now.
-  await step("key", `
-    const key = await item(t.key);
-    if (!key) return 'no ' + t.key + ' in the +';
-    key.click();
-    const ask = await until(() => document.querySelector(t.keyAsk), 60000);
-    if (!ask) return 'no dialog after the key';
-    await w(1500);
-    return ask.innerText.includes(t.own) ? 'ok' : 'the dialog does not name ' + t.own + ': ' + ask.innerText.slice(0, 600);
-  `);
-  await shotPage(join(out, `${name}-key-ask.png`));
-  await step("key alone", `
-    button(t.notNow, document.querySelector(t.keyAsk)).click();
-    await until(() => !document.querySelector(t.keyAsk));
-    await w(800);
-    return account().querySelector(t.keyLine) ? 'ok' : 'no key line';
-  `);
-  // The + now offers the key's own wallet, before its Vector wallet.
+  // The + has one entry for its ML-DSA-44 key, which is its wallet too, and
+  // no second one for the wallet.
   await step("plus", `
     account().querySelector(t.accountHead + ' ' + t.plus)?.click();
     const names = await until(() => { const k = [...document.querySelectorAll('.pane-menu-list ' + t.kindName)].map((k) => k.innerText.trim()); return k.length && k; }, 5000);
     if (!names) return 'the + did not open';
     await w(1500);
-    const at = names.indexOf(t.own), vector = names.indexOf(t.vector);
-    return at >= 0 && at < vector ? 'ok: ' + names.join(', ') : 'not offered before its Vector wallet: ' + names.join(', ');
+    const entries = names.filter((n) => n.startsWith(t.key));
+    if (entries.length !== 1 || entries[0] !== t.key) return 'not one ' + t.key + ' entry: ' + names.join(', ');
+    // Its Vector wallet is offered once the key is here, after the key.
+    if (names.includes(t.vector)) return t.vector + ' is offered before its key is here: ' + names.join(', ');
+    return 'ok: ' + names.join(', ');
   `);
   await shotPage(join(out, `${name}-plus.png`));
   // Picking it adds nothing yet: the dialog says what it is, and that its
   // format is a proposal.
   await step("ask", `
-    const kind = [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === t.own);
+    const kind = [...document.querySelectorAll('.pane-menu-list ' + t.kind)].find((k) => k.querySelector(t.kindName)?.innerText.trim() === t.key);
     kind.click();
     const ask = await until(() => document.querySelector(t.ask));
     if (!ask) return 'no dialog before it is added';
     await w(600);
-    if (rowOf(t.key)) return 'added before the dialog was answered';
+    if (rowOf(t.key) || account().querySelector(t.keyLine)) return 'added before the dialog was answered';
+    if (!ask.innerText.includes(t.offeredNext)) return 'the dialog does not say: ' + t.offeredNext;
     return ask.innerText.includes(t.proposal) ? 'ok: ' + ask.querySelector('h3').innerText : 'the dialog does not say ' + t.proposal;
   `);
   await shotPage(join(out, `${name}-ask.png`));
   await phoneShot(TYPED.ask, `${name}-ask-phone.png`);
+  // Add wallet adds the key and its wallet in one step, and the dialog that
+  // offers the key's Vector wallet follows: it names what was added by its
+  // address, never by the hash of its key.
   await step("add", `
     button(t.add, document.querySelector(t.ask)).click();
     if (!await until(() => rowOf(t.key), 60000)) return 'not added: ' + (account().querySelector('.error')?.innerText ?? buttons());
-    await w(2500);
-    return 'ok: ' + rowOf(t.key).getAttribute('aria-label') + ' at ' + rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();
+    const ask = await until(() => document.querySelector(t.keyAsk), 60000);
+    if (!ask) return 'no dialog that offers its Vector wallet';
+    await w(1500);
+    const address = rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();
+    if (!address) return 'its row has no address';
+    if (!ask.innerText.replace(/\\s+/g, '').includes(address)) return 'the dialog does not name it by its address ' + address + ': ' + ask.innerText.slice(0, 600);
+    if (ask.innerText.includes(t.sha)) return 'the dialog names it by ' + t.sha;
+    if (!ask.querySelector('h3').innerText.includes(t.added)) return 'the dialog is titled: ' + ask.querySelector('h3').innerText;
+    return 'ok: ' + rowOf(t.key).getAttribute('aria-label') + ' at ' + address;
+  `);
+  await shotPage(join(out, `${name}-key-ask.png`));
+  await phoneShot(VECTOR.keyAsk, `${name}-key-ask-phone.png`);
+  await step("not now", `
+    button(t.notNow, document.querySelector(t.keyAsk)).click();
+    if (!await until(() => !document.querySelector(t.keyAsk))) return 'the dialog stayed open';
+    await w(800);
+    return rowOf(t.vector) ? 'its Vector wallet was added' : 'ok';
   `);
   // On a public network it cannot act, and says so as every wallet that
   // cannot: a note, no balance, Send disabled. On DRIVE_RPC's it can.
@@ -4230,8 +4266,9 @@ const typedSignerScreen = async () => {
     if (row.querySelector('.balance')) return 'it shows a balance: ' + row.querySelector('.balance').innerText;
     if (!send?.disabled) return 'Send is not disabled';
     if (!send.title.includes(t.cannotSend)) return 'Send says: ' + send.title;
-    // The key's own line, by its hash, stays under its wallet.
-    if (!account().querySelector(t.keyInside + ' ' + t.keyLine)) return 'no key line under its wallet';
+    // The key has no line of its own: its wallet's line, by its address, is it.
+    if (account().querySelector(t.keyLine)) return 'a key line: ' + account().querySelector(t.keyLine).getAttribute('aria-label');
+    if (account().innerText.includes(t.sha)) return 'the account names a key by ' + t.sha;
     return 'ok';
   `);
   await tall();
@@ -4240,6 +4277,47 @@ const typedSignerScreen = async () => {
   await shotPage(join(out, `${name}-note.png`));
   await run(`${pre} ${row} note.click(); note.blur(); await w(300); return 1;`);
   await phoneShot(WALLETS.account, `${name}-row-phone.png`);
+  // What the key's line offered is in its wallet's menu: Copy public key,
+  // and Remove, which removes the key with it.
+  const menu = `
+    const more = own(rowOf(t.key)).find((b) => b.getAttribute('aria-label') === t.menu && visible(b));
+    if (!more) return 'no menu on its row';
+    more.scrollIntoView({ block: 'center' });
+    more.click();
+    const items = await until(() => { const i = [...document.querySelectorAll('.pane-menu-list [role=menuitem]')].filter(visible); return i.length && i; }, 3000);
+    if (!items) return 'its menu did not open';
+    await w(400);
+    const copy = items.find((i) => i.innerText.trim() === t.copyKey);
+    const remove = items.find((i) => i.innerText.trim() === t.remove);
+    const shut = async () => { document.querySelector('.pane-menu-backdrop')?.click(); await w(300); };
+  `;
+  await step("menu", `
+    ${menu}
+    if (!copy || copy.disabled) return 'no ' + t.copyKey + ' in: ' + items.map((i) => i.innerText.trim()).join(' / ');
+    if (!remove || remove.disabled) return 'no ' + t.remove + ' to press in: ' + items.map((i) => i.innerText.trim()).join(' / ');
+    return 'ok: ' + items.map((i) => i.innerText.trim()).join(' / ');
+  `);
+  await shotPage(join(out, `${name}-menu.png`));
+  // Remove says it removes the key too. Left.
+  await step("remove asks", `
+    const remove = [...document.querySelectorAll('.pane-menu-list [role=menuitem]')].find((i) => visible(i) && i.innerText.trim() === t.remove);
+    remove.click();
+    const confirm = await until(() => [...document.querySelectorAll('.modal')].find((m) => m.querySelector('h3')?.innerText.startsWith('Remove')));
+    if (!confirm) return 'no confirmation';
+    await w(500);
+    const said = confirm.innerText;
+    const left = async () => { button(t.cancel, confirm)?.click(); await until(() => !document.querySelector('.modal')); await w(300); };
+    if (!said.includes(t.removesKey)) { await left(); return 'the confirmation does not say: ' + t.removesKey + ': ' + said.slice(0, 400); }
+    return 'ok';
+  `);
+  await shotPage(join(out, `${name}-remove.png`));
+  await step("remove left", `
+    const confirm = [...document.querySelectorAll('.modal')].find((m) => m.querySelector('h3')?.innerText.startsWith('Remove'));
+    button(t.cancel, confirm)?.click();
+    if (!await until(() => !document.querySelector('.modal'))) return 'the confirmation stayed open';
+    await w(300);
+    return rowOf(t.key) ? 'ok' : 'the wallet is gone';
+  `);
   // Its Settings: its scheme, address, bump, hash and sizes, and the network.
   await step("settings", `
     ${row}
@@ -4250,16 +4328,18 @@ const typedSignerScreen = async () => {
     if (!facts) return 'no facts in its Settings';
     await w(800);
     const said = document.querySelector('.wallet-dialog').innerText;
-    for (const needed of ['Scheme', 'Address', 'Bump', 'SHA-256 of its public key', '1,312 byte public key, 2,420 byte signatures', '8,192 bytes', t.noteText, 'proposal']) {
+    for (const needed of ['Scheme', 'Address', 'Bump', '1,312 byte public key, 2,420 byte signatures', '8,192 bytes', t.noteText, 'proposal']) {
       if (!said.includes(needed)) return 'its Settings do not say: ' + needed;
     }
+    if (said.includes('SHA-256')) return 'its Settings name it by SHA-256';
     return 'ok';
   `);
   await shotPage(join(out, `${name}-settings.png`));
   await phoneShot(".modal.wallet-dialog-modal", `${name}-settings-phone.png`);
   await step("settings closed", `button(t.cancel, document.querySelector('.wallet-dialog'))?.click(); await until(() => !document.querySelector('.wallet-dialog')); await w(400); return 'ok';`);
   // The same key's Vector wallet, beside it: one key, two wallets, two
-  // addresses. Its key cannot be removed while either is here.
+  // addresses, and still no line for the key. While its Vector wallet is
+  // here the key's own wallet cannot be removed, and says which is in the way.
   await step("vector", `
     const kind = await item(t.vector);
     if (!kind) return 'no ' + t.vector + ' in the +';
@@ -4270,14 +4350,25 @@ const typedSignerScreen = async () => {
     const a = rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();
     const b = rowOf(t.vector).querySelector('.addr-full code')?.innerText.trim();
     if (!a || a === b) return 'the two wallets share an address: ' + a;
+    if (account().querySelector(t.keyLine)) return 'a key line: ' + account().querySelector(t.keyLine).getAttribute('aria-label');
+    if (account().innerText.includes(t.sha)) return 'the account names a key by ' + t.sha;
     return 'ok: ' + a + ' and ' + b;
+  `);
+  await step("remove blocked", `
+    ${menu}
+    const title = remove?.getAttribute('title') ?? '';
+    await shut();
+    if (!remove) return 'no ' + t.remove + ' in its menu';
+    if (!remove.disabled) return t.remove + ' is not disabled beside its Vector wallet';
+    return title.includes(t.removeFirst) ? 'ok: ' + title : t.remove + ' says: ' + title;
   `);
   await tall();
   await shotPage(join(out, `${name}-with-vector.png`));
+  await phoneShot(WALLETS.account, `${name}-with-vector-phone.png`);
   await resize(VIEW);
   if (!rpcUrl) {
     console.log(`${name}: a network that takes it not driven (no DRIVE_RPC)`);
-    console.log(`${name}: ${name}-key-ask, ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-settings, ${name}-settings-phone, ${name}-with-vector`);
+    console.log(`${name}: ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-key-ask, ${name}-key-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-menu, ${name}-remove, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-with-vector-phone`);
     return;
   }
   // DRIVE_RPC as the cluster, as a person sets it: a custom network, where
@@ -4367,7 +4458,7 @@ const typedSignerScreen = async () => {
   `);
   await shotPage(join(out, `${name}-submit.png`));
   if (String(sent).startsWith("ok: landed")) {
-    console.log(`${name}: ${name}-key-ask, ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-custom-row, ${name}-review, ${name}-submit`);
+    console.log(`${name}: ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-key-ask, ${name}-key-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-menu, ${name}-remove, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-with-vector-phone, ${name}-custom-row, ${name}-review, ${name}-submit`);
     return;
   }
   // Refused: back on Review its signature is in, and says how long it is.
@@ -4387,7 +4478,7 @@ const typedSignerScreen = async () => {
   await tall();
   await shotPage(join(out, `${name}-inspect.png`));
   await resize(VIEW);
-  console.log(`${name}: ${name}-key-ask, ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-custom-row, ${name}-review, ${name}-submit, ${name}-signed, ${name}-inspect`);
+  console.log(`${name}: ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-key-ask, ${name}-key-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-menu, ${name}-remove, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-with-vector-phone, ${name}-custom-row, ${name}-review, ${name}-submit, ${name}-signed, ${name}-inspect`);
 };
 
 if (!signing.length) {

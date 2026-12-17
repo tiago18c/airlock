@@ -6,7 +6,10 @@
 //! right under its row, then each sub-account (numbers 1 and up) nested once
 //! more. A number has one row per key, Ed25519 then each post-quantum key
 //! added, with that key's wallets inside it and the one that stands for the
-//! key on its header (D27); a + adds the keys and wallets not added yet. Every entry carries a chip that
+//! key on its header (D27); a + adds the keys and wallets not added yet. An
+//! ML-DSA-44 key is its wallet, at the address it signs for itself: it has
+//! no line of its own, and is named by that address wherever it is named.
+//! Every entry carries a chip that
 //! says what holds it, which the header's filter narrows the list by.
 //!
 //! A wallet one key controls is listed under that key: a programmatic signer
@@ -372,20 +375,26 @@ impl NumberView {
     /// closed here, which is listed but not added again: first the keys not
     /// added (each post-quantum scheme, and "Ed25519" where the Ed25519
     /// key's wallet is not here), then the wallets not added whose key is
-    /// here.
+    /// here. An ML-DSA-44 key is added with its own wallet, so that wallet
+    /// is no entry of its own: it is listed, in the key's place and under
+    /// the key's name, only where the key is here without it.
     pub(in crate::ui) fn to_add(&self) -> Vec<(Addable, bool)> {
         let mut out = Vec::new();
         if !self.has(SeedKind::Key) {
             out.push((Addable::Wallet(SeedKind::Key), false));
         }
         for scheme in SEED_SCHEMES {
+            let own = SeedKind::TypedSigner { scheme };
             if self.key(scheme).is_none() {
                 out.push((Addable::Key(scheme), false));
+            } else if kinds_offered().contains(&own) && !self.has(own) {
+                out.push((Addable::Wallet(own), false));
             }
         }
         for kind in kinds_offered() {
             let key_here = match kind {
-                SeedKind::Key => continue,
+                // Listed above, with the keys.
+                SeedKind::Key | SeedKind::TypedSigner { .. } => continue,
                 SeedKind::Signer => true,
                 SeedKind::Vector { scheme } => match scheme {
                     SchemeId::Ed25519 => true,
@@ -393,7 +402,6 @@ impl NumberView {
                         self.key(scheme).is_some()
                     }
                 },
-                SeedKind::TypedSigner { scheme } => self.key(scheme).is_some(),
             };
             if key_here && !self.has(kind) {
                 out.push((Addable::Wallet(kind), self.closed(kind)));
@@ -452,8 +460,9 @@ pub(in crate::ui) enum RowLine {
         wallet: Box<WalletSummary>,
         chips: Vec<LineChip>,
     },
-    /// A post-quantum key's own line, the SHA-256 of its public key, where
-    /// its Vector wallet heads the row.
+    /// A post-quantum key's own line, where its Vector wallet heads the
+    /// row: the SHA-256 of its public key, or for an ML-DSA-44 key whose
+    /// own wallet is not here (its seed is on another device), its address.
     Key,
 }
 
@@ -479,19 +488,24 @@ impl KeyRowView {
     /// ([`row_chip`]), which names the key's scheme, or with no wallet the
     /// scheme alone.
     pub(in crate::ui) fn head_chips(&self) -> Vec<LineChip> {
-        let scheme = self.scheme.label();
         match self.head() {
             Some((kind, wallet)) => vec![row_chip(kind, &wallet.label)],
-            None => vec![LineChip {
-                word: scheme.into(),
-                title: format!("{scheme} key. It is no wallet."),
-            }],
+            None => vec![key_chip(self.scheme)],
         }
+    }
+
+    /// Whether the key's own wallet, at the address it signs for itself,
+    /// is here: then the key has no line of its own.
+    pub(in crate::ui) fn has_own_wallet(&self) -> bool {
+        self.wallets
+            .iter()
+            .any(|(kind, _)| matches!(kind, SeedKind::TypedSigner { .. }))
     }
 
     /// The lines under its header: its other wallets, then for a
     /// post-quantum key whose Vector wallet heads the row, the key's own
-    /// line, then the wallets of no account it controls.
+    /// line, then the wallets of no account it controls. A key whose own
+    /// wallet is here has no line: that wallet's is the key's.
     pub(in crate::ui) fn inside(&self) -> Vec<RowLine> {
         let mut out: Vec<RowLine> = self
             .wallets
@@ -502,7 +516,7 @@ impl KeyRowView {
                 wallet: Box::new(wallet.clone()),
             })
             .collect();
-        if self.public.is_some() && self.head().is_some() {
+        if self.public.is_some() && self.head().is_some() && !self.has_own_wallet() {
             out.push(RowLine::Key);
         }
         out.extend(self.controlled.iter().map(|wallet| RowLine::Wallet {
@@ -513,6 +527,22 @@ impl KeyRowView {
             wallet: Box::new(wallet.clone()),
         }));
         out
+    }
+}
+
+/// The chip of a post-quantum key's own line: its scheme, and that the key
+/// is no wallet. An ML-DSA-44 key has such a line only where its wallet is
+/// not here, on a device without its account's recovery phrase.
+pub(in crate::ui) fn key_chip(scheme: SchemeId) -> LineChip {
+    let label = scheme.label();
+    let title = if TYPED_SIGNER_SCHEMES.contains(&scheme) {
+        format!("{label} key, by the address it signs for itself ({TYPED_SIGNER_PROPOSAL}). Its wallet is on the device that holds its account's recovery phrase.")
+    } else {
+        format!("{label} key. It is no wallet.")
+    };
+    LineChip {
+        word: label.into(),
+        title,
     }
 }
 
@@ -527,7 +557,7 @@ pub(in crate::ui) fn row_chip(kind: SeedKind, label: &str) -> LineChip {
         SeedKind::Signer => format!("{scheme} programmatic signer"),
         SeedKind::Vector { .. } => format!("Vector wallet of its {scheme} key"),
         SeedKind::TypedSigner { .. } => format!(
-            "The {scheme} key's own wallet: the key signs for its address itself ({TYPED_SIGNER_PROPOSAL})"
+            "The {scheme} key, a wallet of its own: the key signs for its address itself ({TYPED_SIGNER_PROPOSAL})"
         ),
     };
     LineChip {
@@ -553,22 +583,22 @@ fn authority_of(wallet: &WalletSummary) -> Option<WalletId> {
 /// What the + of a number adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum Addable {
-    /// A post-quantum key, which is no wallet.
+    /// A post-quantum key. A Falcon-512, XMSS or MAYO-2 key is no wallet;
+    /// an ML-DSA-44 key comes with its wallet, at its own address.
     Key(SchemeId),
-    /// A wallet of a key here. `SeedKind::Key` is the Ed25519 key's.
+    /// A wallet of a key here. `SeedKind::Key` is the Ed25519 key's, and
+    /// `SeedKind::TypedSigner` an ML-DSA-44 key's own, offered only where
+    /// the key is here without it.
     Wallet(SeedKind),
 }
 
 impl Addable {
     /// Its name in the + menu: "ML-DSA-44", "Ed25519", "EPS · Ed25519", "Vector ·
-    /// XMSS". A key and the Ed25519 key's wallet are named by their scheme.
+    /// XMSS". A key and a key's own wallet are named by their scheme: an
+    /// ML-DSA-44 key and its wallet are one entry, under one name.
     pub(in crate::ui) fn label(self) -> String {
         match self {
             Addable::Key(scheme) => scheme.label().to_string(),
-            // The key is named by its scheme alone, so its wallet says more.
-            Addable::Wallet(kind @ SeedKind::TypedSigner { .. }) => {
-                format!("{} · own address", kind.chip())
-            }
             Addable::Wallet(kind) => kind.chip(),
         }
     }
@@ -586,7 +616,9 @@ fn acting_as(wallet: &WalletSummary) -> String {
         (Some(SeedKind::Key), _) => "its Ed25519 key".to_string(),
         (Some(SeedKind::Signer), _) => "its programmatic signer".to_string(),
         (Some(kind @ SeedKind::Vector { .. }), _) => format!("its {}", kind.label()),
-        (Some(kind @ SeedKind::TypedSigner { .. }), _) => format!("its {} key", kind.label()),
+        (Some(kind @ SeedKind::TypedSigner { .. }), _) => {
+            format!("its {} wallet", kind.label())
+        }
         (None, Some(path)) => format!("its wallet at {path}"),
         (None, None) => wallet.label.clone(),
     }
@@ -1053,8 +1085,9 @@ pub(in crate::ui) struct SeedWork {
     /// An XMSS wallet about to be added, which another copy of its words
     /// may hold: the person is asked first.
     pub xmss: Signal<Option<XmssAsk>>,
-    /// A key's own wallet about to be added, which signs in a transaction
-    /// format that is still a proposal: the person is told first.
+    /// An ML-DSA-44 key about to be added with its wallet, which signs in
+    /// a transaction format that is still a proposal: the person is told
+    /// first.
     pub typed: Signal<Option<TypedAsk>>,
 }
 
@@ -1173,7 +1206,8 @@ impl SeedWork {
         };
     }
 
-    /// Say what a key's own wallet is before it is added, or stop.
+    /// Say what an ML-DSA-44 key's wallet is before they are added, or
+    /// stop.
     pub(in crate::ui) fn ask_typed(self, ask: Option<TypedAsk>) {
         let mut typed = self.typed;
         if let Ok(mut now) = typed.try_write() {

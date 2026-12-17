@@ -38,6 +38,13 @@ pub(in crate::ui) fn target_name(
     }
 }
 
+/// What names a key the picker offers, for a pointer resting on it: its
+/// address for an Ed25519 key, the address it signs for itself for an
+/// ML-DSA-44 key, and the SHA-256 of its public key for any other.
+pub(in crate::ui) fn key_tip(scheme: SchemeId, key: &[u8]) -> String {
+    format!("{}: {}", scheme.shown_key_is(), scheme.show_key(key))
+}
+
 /// What the picker's value is for a key, and back.
 fn target_value(target: MigrationTarget) -> String {
     match target {
@@ -141,11 +148,10 @@ pub(in crate::ui) fn VectorMigrateSection(
     let options: Vec<(String, String, String)> = candidates
         .iter()
         .map(|candidate| {
-            let hash = candidate.scheme.show_key(&candidate.key);
             (
                 target_value(candidate.target),
                 target_name(candidate, &wallets, &seeds),
-                format!("SHA-256 of its public key: {hash}"),
+                key_tip(candidate.scheme, &candidate.key),
             )
         })
         .collect();

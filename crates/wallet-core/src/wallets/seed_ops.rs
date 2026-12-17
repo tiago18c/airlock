@@ -13,7 +13,7 @@ use crate::wallets::import::NewSigner;
 use crate::wallets::record::{Authority, KeyPhrase, Protocol, WalletKind, WalletRecord};
 use crate::wallets::roster::RosterError;
 use crate::wallets::seeds::{SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
-use crate::wallets::typed_signer::{typed_scheme, TypedSignerError};
+use crate::wallets::typed_signer::{typed_scheme, TypedSignerError, TYPED_SIGNER_SCHEMES};
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::{self, SchemeId};
 use solana_pubkey::Pubkey;
@@ -67,7 +67,9 @@ impl VaultData {
 
     /// The account of `seed`: a new one, or the one already here with that
     /// mark. One already here keeps its label and `made_here`, and keeps
-    /// the seed from now on when it came from another device without it.
+    /// the seed from now on when it came from another device without it:
+    /// each ML-DSA-44 key it brought then gets its own wallet
+    /// ([`Self::give_typed_signers`]).
     pub fn add_seed(
         &mut self,
         label: &str,
@@ -76,10 +78,14 @@ impl VaultData {
     ) -> Result<SeedId, RosterError> {
         let mark = SeedMark(seed.mark());
         if let Some(known) = self.seeds.iter_mut().find(|record| record.mark == mark) {
+            let id = known.id;
             if known.secret.is_none() {
                 known.secret = Some(SecretBytes(seed.as_bytes().to_vec()));
+                // Its ML-DSA-44 keys arrived with no wallet: each has one
+                // from now on, as one added here does.
+                self.give_typed_signers();
             }
-            return Ok(known.id);
+            return Ok(id);
         }
         if label.trim().is_empty() {
             return Err(RosterError::NoLabel);
@@ -99,13 +105,23 @@ impl VaultData {
 
     /// Add the key of `scheme` at number `sub` of the account, opening the
     /// number when it is not open. It makes the key and keeps its public
-    /// key, which takes a moment for XMSS, and nothing else: no wallet, and
-    /// nothing on chain. A key added already is left as it is.
+    /// key, which takes a moment for XMSS, and nothing on chain. A key
+    /// added already is left as it is.
+    ///
+    /// A key that signs for an address of its own (ML-DSA-44,
+    /// [`TYPED_SIGNER_SCHEMES`]) is added with its wallet at that address,
+    /// under its default name: to a person the key and that wallet are one
+    /// thing. Answers the wallets added: that one, or none.
     ///
     /// Refused for Ed25519, whose key every number has from the start, for
     /// a scheme an account makes no key of, and when the account's seed is
     /// on another device. Nothing changes on a refusal.
-    pub fn add_key(&mut self, seed: SeedId, sub: u32, scheme: SchemeId) -> Result<(), RosterError> {
+    pub fn add_key(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        scheme: SchemeId,
+    ) -> Result<Vec<WalletId>, RosterError> {
         match scheme {
             SchemeId::Ed25519 => return Err(RosterError::KeyAlwaysThere),
             SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {}
@@ -114,48 +130,143 @@ impl VaultData {
         if record.secret.is_none() {
             return Err(RosterError::SeedElsewhere(record.label.clone()));
         }
-        self.open_sub_with(seed, sub, &[scheme])
+        // Worked on a copy, so that a refusal half way leaves nothing behind.
+        let mut next = self.clone();
+        next.open_sub_with(seed, sub, &[scheme])?;
+        let added = next.give_typed_signer(seed, sub, scheme)?;
+        *self = next;
+        Ok(added.into_iter().collect())
+    }
+
+    /// Make sure the key of `scheme` at number `sub`, when it is kept there
+    /// and signs for an address of its own, has its wallet at that address.
+    /// Answers the wallet when it was added, or taken into the account from
+    /// a standalone one. Nothing is done for a scheme with no such address,
+    /// a key not kept, or a wallet already here.
+    pub(crate) fn give_typed_signer(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+        scheme: SchemeId,
+    ) -> Result<Option<WalletId>, RosterError> {
+        let kind = SeedKind::TypedSigner { scheme };
+        if !TYPED_SIGNER_SCHEMES.contains(&scheme) || self.seed_wallet(seed, sub, kind).is_some() {
+            return Ok(None);
+        }
+        let account = self.seed_record(seed)?;
+        let Some(open) = account.sub(sub).filter(|open| open.key(scheme).is_some()) else {
+            return Ok(None);
+        };
+        let open = open.clone();
+        let label = account.default_label(sub, kind);
+        let tree = self.seed_of(seed)?;
+        let source = SeedSource {
+            seed,
+            sub,
+            path: None,
+        };
+        let id = self.add_typed_signer(&tree, &source, &open, scheme, &label)?;
+        if let Some(opened) = self.seed_record_mut(seed)?.sub_mut(sub) {
+            opened.note_opened(kind);
+        }
+        Ok(Some(id))
+    }
+
+    /// Give every ML-DSA-44 key of an account whose seed is here the wallet
+    /// at its own address that it lacks: a vault from before a key was
+    /// added with that wallet, where the person never added it, and an
+    /// account whose seed arrived after its keys. Answers the wallets
+    /// added. A key whose wallet cannot be made is left as it was, and
+    /// tried again the next time.
+    pub fn give_typed_signers(&mut self) -> Vec<WalletId> {
+        let lacking: Vec<(SeedId, u32, SchemeId)> = self
+            .seeds
+            .iter()
+            .filter(|account| account.secret.is_some())
+            .flat_map(|account| {
+                account.subs.iter().flat_map(move |open| {
+                    TYPED_SIGNER_SCHEMES
+                        .into_iter()
+                        .filter(|scheme| open.key(*scheme).is_some())
+                        .map(move |scheme| (account.id, open.index, scheme))
+                })
+            })
+            .filter(|(seed, sub, scheme)| {
+                self.seed_wallet(*seed, *sub, SeedKind::TypedSigner { scheme: *scheme })
+                    .is_none()
+            })
+            .collect();
+        let mut added = Vec::new();
+        for (seed, sub, scheme) in lacking {
+            let mut next = self.clone();
+            if let Ok(Some(id)) = next.give_typed_signer(seed, sub, scheme) {
+                *self = next;
+                added.push(id);
+            }
+        }
+        added
+    }
+
+    /// Whether [`Self::give_typed_signers`] has a key to look at: an
+    /// account whose seed is here keeps an ML-DSA-44 key with no wallet at
+    /// its own address. It derives nothing.
+    pub fn lacks_typed_signers(&self) -> bool {
+        self.seeds
+            .iter()
+            .filter(|account| account.secret.is_some())
+            .any(|account| {
+                account.subs.iter().any(|open| {
+                    TYPED_SIGNER_SCHEMES.into_iter().any(|scheme| {
+                        open.key(scheme).is_some()
+                            && self
+                                .seed_wallet(
+                                    account.id,
+                                    open.index,
+                                    SeedKind::TypedSigner { scheme },
+                                )
+                                .is_none()
+                    })
+                })
+            })
     }
 
     /// Remove the key of `scheme` at number `sub` of the account. Refused
-    /// while a wallet here is of it: its Vector wallet, or its own wallet
-    /// at its typed signer address, which go first.
-    /// It can be added again from the same phrase, and is the same key. A
-    /// key not added is no change.
+    /// while its Vector wallet is here, which goes first. The key's own
+    /// wallet, at its typed signer address, goes with it: they are one
+    /// thing, and it is answered so that what named it can forget it.
+    /// It can be added again from the same phrase, and is the same key at
+    /// the same address. A key not added is no change.
     pub fn remove_key(
         &mut self,
         seed: SeedId,
         sub: u32,
         scheme: SchemeId,
-    ) -> Result<(), RosterError> {
+    ) -> Result<Option<WalletId>, RosterError> {
         match scheme {
             SchemeId::Ed25519 => return Err(RosterError::KeyAlwaysThere),
             SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {}
         }
         self.seed_record(seed)?;
-        let label_of = |wallet: WalletId| {
-            self.wallets
+        if let Some(wallet) = self.seed_wallet(seed, sub, SeedKind::Vector { scheme }) {
+            let wallet = self
+                .wallets
                 .iter()
                 .find(|record| record.id == wallet)
                 .map(|record| record.label.clone())
-                .unwrap_or_default()
-        };
-        if let Some(wallet) = self.seed_wallet(seed, sub, SeedKind::Vector { scheme }) {
+                .unwrap_or_default();
             return Err(RosterError::KeyInUse {
                 key: scheme.label(),
-                wallet: label_of(wallet),
+                wallet,
             });
         }
-        if let Some(wallet) = self.seed_wallet(seed, sub, SeedKind::TypedSigner { scheme }) {
-            return Err(RosterError::KeyHasWallet {
-                key: scheme.label(),
-                wallet: label_of(wallet),
-            });
+        let own = self.seed_wallet(seed, sub, SeedKind::TypedSigner { scheme });
+        if let Some(own) = own {
+            self.remove_wallet(own);
         }
         if let Some(open) = self.seed_record_mut(seed)?.sub_mut(sub) {
             open.drop_key(scheme);
         }
-        Ok(())
+        Ok(own)
     }
 
     /// Open number `sub`, and make the keys of `schemes` not kept yet.
@@ -222,10 +333,13 @@ impl VaultData {
     /// number when it is not open. `label` names that wallet. A Vector
     /// wallet is of a key: the key of its scheme is added first when it is
     /// not, and the wallet keeps its own copy of it to sign with. So is a
-    /// key's own wallet at its typed signer address, of the same key. A Signer and
+    /// key's own wallet at its typed signer address, of the same key, which
+    /// an ML-DSA-44 key always has: it is added with the key, before the
+    /// Vector wallet asked for. A Signer and
     /// a Vector · Ed25519 wallet need the Key's wallet: one is added first,
     /// under its default name ([`SeedRecord::default_label`]), when it is not
-    /// here. Answers the wallets added, the Key first.
+    /// here. Answers the wallets added, the Key first and the one asked for
+    /// last.
     ///
     /// A standalone hot wallet already here at the Key's address is taken
     /// into the account, and answered as if added. Nothing changes when the
@@ -321,8 +435,14 @@ impl VaultData {
         if let Some(key_label) = key {
             added.push(self.add_seed_key(&tree, &source, open.ed25519, &key_label)?);
         }
-        if let SeedKind::TypedSigner { scheme } = kind {
-            added.push(self.add_typed_signer(&tree, &source, &open, scheme, label)?);
+        match kind {
+            SeedKind::TypedSigner { scheme } => {
+                added.push(self.add_typed_signer(&tree, &source, &open, scheme, label)?);
+            }
+            // The key's own wallet goes with the key, under its default
+            // name, whichever of its wallets was asked for.
+            SeedKind::Vector { scheme } => added.extend(self.give_typed_signer(seed, sub, scheme)?),
+            SeedKind::Key | SeedKind::Signer => {}
         }
         let key_wallet = || {
             self.seed_wallet(seed, sub, SeedKind::Key)
@@ -459,9 +579,10 @@ impl VaultData {
     }
 
     /// Add the wallet of the key of `scheme` at number `source.sub` itself,
-    /// at its typed signer address. The key is the one the number already
-    /// has: it is made from the seed again, for its private half, and must
-    /// be the public key kept at the number.
+    /// at its typed signer address, or take a standalone one of the same
+    /// key into the account. The key is the one the number already has: it
+    /// is made from the seed again, for its private half, and must be the
+    /// public key kept at the number.
     fn add_typed_signer(
         &mut self,
         tree: &Bip39Seed,
@@ -484,6 +605,16 @@ impl VaultData {
         let pubkey = wallet
             .address()
             .ok_or_else(|| RosterError::BadKey(TypedSignerError::BadKey(scheme).to_string()))?;
+        // The same wallet kept when its account was removed comes back
+        // into it, with the name it has.
+        if let Some(standalone) = self.wallets.iter_mut().find(|known| {
+            known.source.is_none()
+                && known.address() == Some(pubkey)
+                && known.kind.typed_signer().is_some()
+        }) {
+            standalone.source = Some(source.clone());
+            return Ok(standalone.id);
+        }
         self.add_signers(&[NewSigner {
             wallet,
             pubkey,

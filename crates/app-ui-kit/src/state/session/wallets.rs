@@ -954,6 +954,27 @@ pub struct AddedSeed {
     pub new: bool,
 }
 
+/// The wallets at a key's own address (`SeedKind::TypedSigner`) that are
+/// in `data` and were not among `known`: those an account just gave its
+/// ML-DSA-44 keys.
+fn own_wallets_since(data: &VaultData, known: &[WalletId]) -> Vec<(Pubkey, String)> {
+    data.wallets
+        .iter()
+        .filter(|wallet| !known.contains(&wallet.id))
+        .filter(|wallet| matches!(wallet.seed_kind(), Some(SeedKind::TypedSigner { .. })))
+        .filter_map(|wallet| Some((wallet.address()?, wallet.label.clone())))
+        .collect()
+}
+
+/// Name the wallets of [`own_wallets_since`] in the address book, as
+/// `open_kind` names one: an address made from an account, tied to no
+/// wallet whose key is its address.
+fn name_own_wallets(book: &mut AddressBook, named: &[(Pubkey, String)]) {
+    for (address, label) in named {
+        book.insert_account(*address, label.clone(), wallet_core::Origin::Derived, None);
+    }
+}
+
 /// A wallet an account added, as the address book names it.
 struct Named {
     id: WalletId,
@@ -1098,12 +1119,20 @@ impl Session {
         made_here: bool,
     ) -> Result<AddedSeed, EnrollError> {
         let seed = seed_of_words(phrase, passphrase)?;
-        self.change_seeds("add_seed", |data| {
-            let mark = wallet_core::SeedMark(seed.mark());
-            let new = !data.seeds.iter().any(|known| known.mark == mark);
-            let id = data.add_seed(label, &seed, made_here)?;
-            Ok(AddedSeed { id, new })
-        })
+        // An account here without its seed gets it, and each ML-DSA-44 key
+        // it brought then gets its wallet, named in the book as one added.
+        let (added, _) = self.enroll(
+            "add_seed",
+            |data| {
+                let mark = wallet_core::SeedMark(seed.mark());
+                let new = !data.seeds.iter().any(|known| known.mark == mark);
+                let known: Vec<WalletId> = data.wallets.iter().map(|wallet| wallet.id).collect();
+                let id = data.add_seed(label, &seed, made_here)?;
+                Ok((AddedSeed { id, new }, own_wallets_since(data, &known)))
+            },
+            |book, (_, named)| name_own_wallets(book, named),
+        )?;
+        Ok(added)
     }
 
     /// Make sure number `sub` of the account is open, with its Ed25519 key.
@@ -1117,32 +1146,52 @@ impl Session {
         })
     }
 
-    /// Add the key of `scheme` at number `sub` of the account: a key, not a
-    /// wallet, so nothing is made on chain and the address book is not
-    /// touched. Made away from the window: an XMSS key takes seconds.
+    /// Add the key of `scheme` at number `sub` of the account. Nothing is
+    /// made on chain. A Falcon-512, XMSS or MAYO-2 key is a key, not a
+    /// wallet, and the address book is not touched. An ML-DSA-44 key comes
+    /// with its wallet, at the address it signs for itself, which is named
+    /// in the address book: answers the wallets added, that one or none.
+    /// Made away from the window: an XMSS key takes seconds.
     pub async fn add_key(
         &self,
         seed: SeedId,
         sub: u32,
         scheme: wallet_core::vector::SchemeId,
-    ) -> Result<(), EnrollError> {
-        let prepared = self
-            .prepare_off_window(move |data| data.add_key(seed, sub, scheme))
-            .await?;
-        self.change_seeds("add_key", |data| {
-            prepared.apply(data, |data| data.add_key(seed, sub, scheme))
-        })
+    ) -> Result<Vec<WalletId>, EnrollError> {
+        let add = move |data: &mut VaultData| {
+            let known: Vec<WalletId> = data.wallets.iter().map(|wallet| wallet.id).collect();
+            let added = data.add_key(seed, sub, scheme)?;
+            Ok((added, own_wallets_since(data, &known)))
+        };
+        let prepared = self.prepare_off_window(add).await?;
+        let (added, _) = self.enroll(
+            "add_key",
+            |data| prepared.apply(data, add),
+            |book, (_, named)| name_own_wallets(book, named),
+        )?;
+        Ok(added)
     }
 
     /// Remove the key of `scheme` at number `sub` of the account. Refused
-    /// while its Vector wallet is here.
+    /// while its Vector wallet is here. An ML-DSA-44 key's own wallet goes
+    /// with it, as [`Self::remove_wallet`] takes one: out of the selection,
+    /// and untied from its address in the book.
     pub fn remove_key(
         &self,
         seed: SeedId,
         sub: u32,
         scheme: wallet_core::vector::SchemeId,
     ) -> Result<(), EnrollError> {
-        self.change_seeds("remove_key", |data| data.remove_key(seed, sub, scheme))
+        self.enroll(
+            "remove_key",
+            |data| data.remove_key(seed, sub, scheme),
+            |book, removed| {
+                if let Some(id) = removed {
+                    book.forget_wallet(*id);
+                }
+            },
+        )
+        .map(|_| ())
     }
 
     /// The first XMSS key of number `sub` of the account, whose account's
@@ -1281,10 +1330,13 @@ impl Session {
         let add = move |data: &mut VaultData| {
             let known: Vec<WalletId> = data.wallets.iter().map(|wallet| wallet.id).collect();
             let added = data.add_seed_keys(&keys, &labels, fee_payer)?;
+            // Every wallet new here: an ML-DSA-44 key that arrived on a
+            // device with the account's seed has its own wallet too, which
+            // no key that arrived answers for.
             let named = data
                 .wallets
                 .iter()
-                .filter(|wallet| added.contains(&wallet.id) && !known.contains(&wallet.id))
+                .filter(|wallet| !known.contains(&wallet.id))
                 .filter_map(|wallet| {
                     let kind = wallet.seed_kind()?;
                     let held = wallet.source.as_ref().is_some_and(|source| {

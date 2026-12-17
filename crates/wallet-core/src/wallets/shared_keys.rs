@@ -493,8 +493,9 @@ impl VaultData {
     /// Each is checked to be at the address that arrived. A key that arrived
     /// with no wallet ([`KeyRole::Key`]), and the key of each Vector wallet,
     /// is added as a key of the number: made from the seed where this
-    /// device holds it, and kept as it arrived otherwise, checked against
-    /// one kept already. A key with no wallet makes no wallet, so nothing is
+    /// device holds it (an ML-DSA-44 key with its own wallet, as
+    /// [`VaultData::add_key`] adds it), and kept as it arrived otherwise,
+    /// checked against one kept already. A key with no wallet makes no wallet, so nothing is
     /// answered for it, and its label is not read. One that cannot be added
     /// refuses them all, and nothing changes.
     pub fn add_seed_keys(

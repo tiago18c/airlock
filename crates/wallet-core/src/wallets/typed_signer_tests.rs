@@ -152,19 +152,21 @@ fn it_is_a_hot_key_that_signs_v2_and_pays_and_makes_no_ed25519_signature() {
 }
 
 #[test]
-fn an_account_makes_it_from_the_key_the_number_already_has() {
+fn adding_the_key_adds_its_wallet_of_that_key() {
     for sub in [0, 2] {
         let (mut data, seed_id) = vault();
-        // The key added first, as the + does: the wallet is of that key.
-        data.add_key(seed_id, sub, SchemeId::MlDsa44).unwrap();
+        // The key, as the + adds it: its own wallet comes with it, under
+        // its default name.
+        let added = data.add_key(seed_id, sub, SchemeId::MlDsa44).unwrap();
+        assert_eq!(added.len(), 1, "sub {sub}");
         let kept = data.seeds[0]
             .sub(sub)
             .unwrap()
             .key(SchemeId::MlDsa44)
             .unwrap()
             .to_vec();
-        let added = data.open_kind(seed_id, sub, TYPED, "Quantum").unwrap();
         let wallet = record(&data, added[0]);
+        assert_eq!(wallet.label, data.seeds[0].default_label(sub, TYPED));
         let facts = wallet.kind.typed_signer().unwrap();
         assert_eq!(facts.key, kept.as_slice());
         assert_eq!(facts.scheme, SchemeId::MlDsa44);
@@ -178,15 +180,31 @@ fn an_account_makes_it_from_the_key_the_number_already_has() {
         );
         // No Ed25519 wallet was added for it: it pays for itself.
         assert_eq!(data.wallets.len(), 1);
+        // The key is named by the wallet's address.
+        assert_eq!(
+            SchemeId::MlDsa44.show_key(&kept),
+            wallet.address().unwrap().to_string()
+        );
+        assert!(!data.lacks_typed_signers());
+
+        // Added again, nothing changes and nothing is answered.
+        let before = serde_json::to_value(&data).unwrap();
+        assert_eq!(
+            data.add_key(seed_id, sub, SchemeId::MlDsa44),
+            Ok(Vec::new())
+        );
+        assert_eq!(serde_json::to_value(&data).unwrap(), before);
 
         // The key is the one the tree makes, and its Vector wallet's.
         let (public, secret) = tree_key(&seed(), SchemeId::MlDsa44, sub, 0).unwrap();
         assert_eq!(public, kept);
+        let wallet = record(&data, added[0]);
         let WalletKind::TypedSigner { secret: held, .. } = &wallet.kind else {
             panic!("a typed signer");
         };
         assert_eq!(held.0, secret.to_vec());
         let vector = data.open_kind(seed_id, sub, VECTOR, "Vector").unwrap();
+        assert_eq!(vector.len(), 1, "its own wallet is here already");
         let settings = record(&data, vector[0]).kind.vector_settings().unwrap();
         assert_eq!(settings.key, kept.as_slice());
         let Authority::Held {
@@ -197,6 +215,157 @@ fn an_account_makes_it_from_the_key_the_number_already_has() {
         };
         assert_eq!(of_vector.0, secret.to_vec());
     }
+    // No other scheme's key comes with a wallet.
+    let (mut data, seed_id) = vault();
+    for scheme in [SchemeId::Falcon512, SchemeId::Mayo2] {
+        assert_eq!(data.add_key(seed_id, 0, scheme), Ok(Vec::new()));
+    }
+    assert!(data.wallets.is_empty());
+}
+
+#[test]
+fn its_vector_wallet_added_first_brings_the_key_and_its_own_wallet() {
+    let (mut data, seed_id) = vault();
+    let added = data.open_kind(seed_id, 1, VECTOR, "Vector").unwrap();
+    // Its own wallet, under its default name, then the one asked for.
+    assert_eq!(added.len(), 2);
+    assert_eq!(record(&data, added[0]).seed_kind(), Some(TYPED));
+    assert_eq!(record(&data, added[0]).label, "Treasury 1 · ML-DSA-44");
+    assert_eq!(record(&data, added[1]).seed_kind(), Some(VECTOR));
+    assert_eq!(record(&data, added[1]).label, "Vector");
+    assert_eq!(data.seeds[0].sub(1).unwrap().opened, vec![TYPED, VECTOR]);
+    assert!(!data.lacks_typed_signers());
+    // A Vector wallet of a scheme with no address of its own adds only
+    // itself.
+    let falcon = SeedKind::Vector {
+        scheme: SchemeId::Falcon512,
+    };
+    assert_eq!(
+        data.open_kind(seed_id, 1, falcon, "Falcon").unwrap().len(),
+        1
+    );
+}
+
+/// A vault as a build before this wrote it: an ML-DSA-44 key with no
+/// wallet of its own, alone and under its Vector wallet.
+fn key_without_its_wallet() -> (VaultData, SeedId) {
+    let (mut data, seed_id) = vault();
+    data.add_key(seed_id, 0, SchemeId::MlDsa44).unwrap();
+    data.add_key(seed_id, 0, SchemeId::Falcon512).unwrap();
+    data.open_kind(seed_id, 1, VECTOR, "Vector").unwrap();
+    data.open_kind(seed_id, 2, TYPED, "Named by hand").unwrap();
+    let old: Vec<WalletId> = data
+        .wallets
+        .iter()
+        .filter(|wallet| {
+            wallet.seed_kind() == Some(TYPED)
+                && wallet.source.as_ref().is_some_and(|source| source.sub < 2)
+        })
+        .map(|wallet| wallet.id)
+        .collect();
+    assert_eq!(old.len(), 2);
+    for id in old {
+        data.remove_wallet(id);
+    }
+    for sub in [0, 1] {
+        data.seeds[0]
+            .sub_mut(sub)
+            .unwrap()
+            .opened
+            .retain(|kind| *kind != TYPED);
+    }
+    (data, seed_id)
+}
+
+#[test]
+fn a_key_from_before_gets_its_wallet_and_nothing_else_changes() {
+    let (mut data, seed_id) = key_without_its_wallet();
+    assert!(data.lacks_typed_signers());
+    let before = data.clone();
+    let added = data.give_typed_signers();
+    assert_eq!(added.len(), 2);
+    assert!(!data.lacks_typed_signers());
+    for (id, sub) in added.iter().zip([0, 1]) {
+        let wallet = record(&data, *id);
+        assert_eq!(wallet.seed_kind(), Some(TYPED));
+        assert_eq!(wallet.source.as_ref().unwrap().number(), Some(sub));
+        assert_eq!(wallet.label, data.seeds[0].default_label(sub, TYPED));
+        let key = data.seeds[0]
+            .sub(sub)
+            .unwrap()
+            .key(SchemeId::MlDsa44)
+            .unwrap();
+        assert_eq!(
+            wallet.address(),
+            typed_signer_address(SchemeId::MlDsa44, key).map(|(address, _)| address)
+        );
+        // It signs: its private key is the one of that public key.
+        assert!(wallet.typed_signer_key().is_ok());
+        assert!(data.seeds[0].sub(sub).unwrap().opened.contains(&TYPED));
+    }
+    // The wallets from before are as they were, in their places, and the
+    // new ones come after them. The one named by hand keeps its name.
+    assert_eq!(data.wallets[..before.wallets.len()], before.wallets[..]);
+    assert_eq!(data.wallets.len(), before.wallets.len() + 2);
+    assert_eq!(data.selected, before.selected);
+    let by_hand = data.seed_wallet(seed_id, 2, TYPED).unwrap();
+    assert_eq!(record(&data, by_hand).label, "Named by hand");
+    // The keys are the same keys.
+    for sub in [0, 1, 2] {
+        assert_eq!(
+            data.seeds[0].sub(sub).unwrap().keys,
+            before.seeds[0].sub(sub).unwrap().keys
+        );
+    }
+    // A second time adds nothing.
+    let once = serde_json::to_value(&data).unwrap();
+    assert!(data.give_typed_signers().is_empty());
+    assert_eq!(serde_json::to_value(&data).unwrap(), once);
+}
+
+#[test]
+fn a_key_whose_seed_is_elsewhere_gets_no_wallet_until_the_seed_arrives() {
+    let (mut data, seed_id) = key_without_its_wallet();
+    let secret = data.seeds[0].secret.take();
+    assert!(!data.lacks_typed_signers());
+    let before = serde_json::to_value(&data).unwrap();
+    assert!(data.give_typed_signers().is_empty());
+    assert_eq!(serde_json::to_value(&data).unwrap(), before);
+    assert!(secret.is_some());
+
+    // Its words typed in on this device: the keys that arrived get theirs.
+    assert_eq!(data.add_seed("Again", &seed(), false), Ok(seed_id));
+    assert!(!data.lacks_typed_signers());
+    for sub in [0, 1, 2] {
+        assert!(data.seed_wallet(seed_id, sub, TYPED).is_some(), "sub {sub}");
+    }
+}
+
+#[test]
+fn a_key_kept_that_the_seed_does_not_make_is_left_without_a_wallet() {
+    let (mut data, _) = key_without_its_wallet();
+    data.seeds[0]
+        .sub_mut(0)
+        .unwrap()
+        .keep_key(SchemeId::MlDsa44, vec![7; ML_DSA_44_PUBLIC_KEY_LEN]);
+    let added = data.give_typed_signers();
+    // Number 1's is added, and number 0's is refused and left as it was.
+    assert_eq!(added.len(), 1);
+    assert_eq!(record(&data, added[0]).source.as_ref().unwrap().sub, 1);
+    assert!(data.lacks_typed_signers());
+}
+
+#[test]
+fn its_wallet_kept_when_its_account_was_removed_comes_back_into_it() {
+    use crate::wallets::seed_ops::SeedWallets;
+    let (mut data, seed_id) = vault();
+    let id = data.add_key(seed_id, 0, SchemeId::MlDsa44).unwrap()[0];
+    data.remove_seed(seed_id, SeedWallets::Keep).unwrap();
+    assert_eq!(record(&data, id).source, None);
+    let seed_id = data.add_seed("Treasury", &seed(), false).unwrap();
+    assert_eq!(data.add_key(seed_id, 0, SchemeId::MlDsa44), Ok(vec![id]));
+    assert_eq!(data.wallets.len(), 1);
+    assert_eq!(data.seed_wallet(seed_id, 0, TYPED), Some(id));
 }
 
 #[test]
@@ -235,7 +404,7 @@ fn adding_it_adds_its_key_and_twice_is_refused_with_nothing_changed() {
     assert_eq!(serde_json::to_value(&data).unwrap(), before);
 
     let (mut tampered, seed_id) = vault();
-    tampered.add_key(seed_id, 0, SchemeId::MlDsa44).unwrap();
+    tampered.add_key(seed_id, 0, SchemeId::Falcon512).unwrap();
     tampered.seeds[0]
         .sub_mut(0)
         .unwrap()
@@ -280,12 +449,8 @@ fn the_keys_own_wallet_goes_first_and_stands_for_its_key() {
     );
 
     let (mut data, seed_id) = vault();
-    let vector = data.open_kind(seed_id, 0, VECTOR, "Vector").unwrap()[0];
-    assert_eq!(
-        data.key_default_wallet(seed_id, 0, SchemeId::MlDsa44),
-        Some(vector)
-    );
-    let typed = data.open_kind(seed_id, 0, TYPED, "Quantum").unwrap()[0];
+    let added = data.open_kind(seed_id, 0, VECTOR, "Vector").unwrap();
+    let (typed, vector) = (added[0], added[1]);
     assert_eq!(data.kinds_here(seed_id, 0), vec![TYPED, VECTOR]);
     // Its own wallet stands for the key (D27), until another is chosen.
     assert_eq!(
@@ -336,44 +501,48 @@ fn it_is_listed_where_it_would_be_before_the_keys_vector_wallet() {
     );
     assert_eq!(typed.account, None);
     assert_eq!(typed.key, key);
-    // It is where the wallet is, once added.
-    let added = data.open_kind(seed_id, 0, TYPED, "Quantum").unwrap();
-    assert_eq!(record(&data, added[0]).address(), Some(typed.address));
+    // It is where the wallet added with the key is.
+    let added = data.seed_wallet(seed_id, 0, TYPED).unwrap();
+    assert_eq!(record(&data, added).address(), Some(typed.address));
 }
 
 #[test]
-fn its_key_is_not_removed_while_it_is_here() {
+fn removing_its_key_removes_it_once_the_keys_vector_wallet_is_gone() {
     let (mut data, seed_id, id) = with_typed(0);
+    let address = record(&data, id).address();
+
+    // With its Vector wallet here, the key stays, and so does its wallet.
+    let vector = data.open_kind(seed_id, 0, VECTOR, "Vector").unwrap();
+    assert_eq!(vector.len(), 1);
     let before = serde_json::to_value(&data).unwrap();
     let refused = data.remove_key(seed_id, 0, SchemeId::MlDsa44);
     assert_eq!(
         refused,
-        Err(RosterError::KeyHasWallet {
+        Err(RosterError::KeyInUse {
             key: "ML-DSA-44",
-            wallet: "Quantum".into()
+            wallet: "Vector".into()
         })
     );
     assert_eq!(
         refused.unwrap_err().to_string(),
-        "Quantum is the wallet of this ML-DSA-44 key. Remove that wallet first."
+        "Vector is the Vector wallet of this ML-DSA-44 key. Remove that wallet first."
     );
     assert_eq!(serde_json::to_value(&data).unwrap(), before);
 
-    // With its Vector wallet here too, that one is named first.
-    data.open_kind(seed_id, 0, VECTOR, "Vector").unwrap();
-    assert!(matches!(
-        data.remove_key(seed_id, 0, SchemeId::MlDsa44),
-        Err(RosterError::KeyInUse { .. })
-    ));
+    // The Vector wallet gone, the key and its own wallet go together, and
+    // what pointed at the wallet is cleared as for any wallet removed.
+    data.remove_wallet(vector[0]);
+    data.selected = Some(id);
+    assert_eq!(data.remove_key(seed_id, 0, SchemeId::MlDsa44), Ok(Some(id)));
+    assert!(data.wallets.is_empty());
+    assert_eq!(data.selected, None);
+    assert_eq!(data.seeds[0].sub(0).unwrap().key(SchemeId::MlDsa44), None);
+    assert!(!data.lacks_typed_signers());
+    // A key not added is no change.
+    assert_eq!(data.remove_key(seed_id, 0, SchemeId::MlDsa44), Ok(None));
 
-    // Both gone, the key goes, and added again the wallet is the same.
-    let address = record(&data, id).address();
-    let ids: Vec<WalletId> = data.wallets.iter().map(|wallet| wallet.id).collect();
-    for id in ids {
-        data.remove_wallet(id);
-    }
-    data.remove_key(seed_id, 0, SchemeId::MlDsa44).unwrap();
-    let again = data.open_kind(seed_id, 0, TYPED, "Quantum").unwrap();
+    // Added again, it is the same key at the same address.
+    let again = data.add_key(seed_id, 0, SchemeId::MlDsa44).unwrap();
     assert_eq!(record(&data, again[0]).address(), address);
 }
 

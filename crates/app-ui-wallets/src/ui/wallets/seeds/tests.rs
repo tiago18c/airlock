@@ -681,6 +681,16 @@ fn a_closed_vector_wallet_is_listed_but_its_key_can_still_be_added() {
     }
 }
 
+/// What a key's own line shows: the address an ML-DSA-44 key signs for
+/// itself, the SHA-256 of any other key.
+fn key_named_by(row: &KeyRowView) -> &'static str {
+    let public = row.public.as_deref().expect("a key's line has its key");
+    match row.scheme.key_address(public) {
+        Some(_) => "address",
+        None => "SHA-256",
+    }
+}
+
 /// A number's rows and lines, one string each: a row's header as its
 /// chips, its wallet's name and `default` where it is the number's, then
 /// the lines inside it, a step in; then the lines after the rows.
@@ -690,7 +700,7 @@ fn layout(number: &NumberView) -> Vec<String> {
         let chips: Vec<String> = row.head_chips().into_iter().map(|chip| chip.word).collect();
         let head = match row.head() {
             Some((_, wallet)) => wallet.label.clone(),
-            None => "SHA-256".into(),
+            None => key_named_by(&row).into(),
         };
         let default = if row.number_default { " default" } else { "" };
         out.push(format!("[{}] {head}{default}", chips.join(" ")));
@@ -700,7 +710,7 @@ fn layout(number: &NumberView) -> Vec<String> {
                     let chips: Vec<String> = chips.into_iter().map(|chip| chip.word).collect();
                     format!("  [{}] {}", chips.join(" "), wallet.label)
                 }
-                RowLine::Key => format!("  [{}] SHA-256", row.scheme.label()),
+                RowLine::Key => format!("  [{}] {}", row.scheme.label(), key_named_by(&row)),
             });
         }
     }
@@ -768,8 +778,9 @@ fn a_number_has_one_row_per_key_with_that_keys_wallets_inside() {
             "[Ed25519] Key default",
             "  [EPS · Ed25519] Signer",
             "  [Vector · Ed25519] Vector Ed25519",
-            // No Vector wallet: the header is the key's hash.
-            "[ML-DSA-44] SHA-256",
+            // Its recovery phrase is on another device, so its wallet is
+            // not here: the header is the key, by its address.
+            "[ML-DSA-44] address",
             // Falcon-512's key was never added here: its Vector wallet
             // heads its row, with no key line inside.
             "[Vector · Falcon-512] Vector Falcon-512",
@@ -944,12 +955,182 @@ fn a_key_with_its_vector_wallet_here_says_so_and_cannot_be_removed() {
     assert!(rows[0].number_default);
 }
 
+/// The wallet at the address the ML-DSA-44 key `public` signs for itself,
+/// of number 0 of `seed`.
+fn own_wallet(n: u8, seed: SeedId, public: &[u8]) -> WalletSummary {
+    let (address, bump) = wallet_core::typed_signer_address(SchemeId::MlDsa44, public).unwrap();
+    let mut own = of(
+        wallet(n, WalletClass::Hot, None),
+        seed,
+        0,
+        Some(SeedKind::TypedSigner {
+            scheme: SchemeId::MlDsa44,
+        }),
+    );
+    own.label = "Treasury · ML-DSA-44".into();
+    own.address = Some(address);
+    own.typed_signer = Some(wallet_core::TypedKey {
+        scheme: SchemeId::MlDsa44,
+        key: wallet_core::PublicBytes(public.to_vec()),
+        bump,
+    });
+    own
+}
+
+#[test]
+fn an_ml_dsa_44_key_is_its_wallet_and_has_no_line_of_its_own() {
+    let typed = SeedKind::TypedSigner {
+        scheme: SchemeId::MlDsa44,
+    };
+    let vector_kind = SeedKind::Vector {
+        scheme: SchemeId::MlDsa44,
+    };
+    let public = vec![2; 1312];
+    let mut zero = sub(0);
+    zero.keep_key(SchemeId::MlDsa44, public.clone());
+    zero.keep_key(SchemeId::Falcon512, vec![7; 897]);
+    let treasury = seed("Treasury", vec![zero]);
+    let own = own_wallet(20, treasury.id, &public);
+    let mut vector = of(
+        wallet(10, WalletClass::SmartContract, Some(signer_kind(10))),
+        treasury.id,
+        0,
+        Some(vector_kind),
+    );
+    vector.label = "Vector ML-DSA-44".into();
+
+    // The key alone: one line, its wallet's, led by the scheme's chip. No
+    // line names the key by its SHA-256.
+    let list = entries(std::slice::from_ref(&own), std::slice::from_ref(&treasury));
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    let number = account.own().unwrap();
+    assert_eq!(
+        layout(number),
+        [
+            "[ML-DSA-44] Treasury · ML-DSA-44 default",
+            // A key with no address keeps its line, by its hash.
+            "[Falcon-512] SHA-256",
+        ]
+    );
+    let row = &number.rows()[0];
+    assert!(row.has_own_wallet());
+    assert_eq!(row.head().map(|(kind, _)| kind), Some(typed));
+    assert!(row.inside().is_empty());
+    // The + lists neither the key nor its wallet again, and offers the
+    // key's Vector wallet.
+    let on: Vec<Addable> = number.to_add().into_iter().map(|(what, _)| what).collect();
+    assert!(!on.contains(&Addable::Key(SchemeId::MlDsa44)));
+    assert!(!on.contains(&Addable::Wallet(typed)));
+    assert!(on.contains(&Addable::Wallet(vector_kind)));
+
+    // With its Vector wallet: the two wallets, the key's own first, and
+    // still no line for the key.
+    let both = [vector.clone(), own.clone()];
+    let list = entries(&both, std::slice::from_ref(&treasury));
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    assert_eq!(
+        layout(account.own().unwrap())[..2],
+        [
+            "[ML-DSA-44] Treasury · ML-DSA-44 default",
+            "  [Vector · ML-DSA-44] Vector ML-DSA-44",
+        ]
+    );
+    // The Vector wallet chosen to stand for the key: it heads the row, and
+    // the key's own wallet is the line inside.
+    let mut chosen = treasury.clone();
+    chosen.subs[0].choose_key_default(vector_kind, &[typed, vector_kind]);
+    let list = entries(&both, std::slice::from_ref(&chosen));
+    let Entry::Account(account) = &list[0] else {
+        panic!("an account");
+    };
+    assert_eq!(
+        layout(account.own().unwrap())[..2],
+        [
+            "[Vector · ML-DSA-44] Vector ML-DSA-44 default",
+            "  [ML-DSA-44] Treasury · ML-DSA-44",
+        ]
+    );
+}
+
+#[test]
+fn the_plus_has_one_ml_dsa_44_entry_whether_or_not_the_key_is_here() {
+    let typed = SeedKind::TypedSigner {
+        scheme: SchemeId::MlDsa44,
+    };
+    let number = |zero: SubAccount| NumberView {
+        index: 0,
+        sub: Some(zero),
+        kinds: Vec::new(),
+        paths: Vec::new(),
+        controlled: Vec::new(),
+    };
+    let named = |number: &NumberView| -> Vec<(Addable, String)> {
+        number
+            .to_add()
+            .into_iter()
+            .map(|(what, _)| (what, what.label()))
+            .filter(|(_, label)| label.contains("ML-DSA-44"))
+            .collect()
+    };
+    // No key yet: the key, which comes with its wallet.
+    let none = number(sub(0));
+    assert_eq!(
+        named(&none),
+        [(Addable::Key(SchemeId::MlDsa44), "ML-DSA-44".to_string())]
+    );
+    // The key here without its wallet, as an account whose words were
+    // just typed in may be for a moment: the wallet, in the key's place
+    // and under the key's name, then the key's Vector wallet.
+    let mut zero = sub(0);
+    zero.keep_key(SchemeId::MlDsa44, vec![2; 1312]);
+    let alone = number(zero);
+    assert_eq!(
+        named(&alone),
+        [
+            (Addable::Wallet(typed), "ML-DSA-44".to_string()),
+            (
+                Addable::Wallet(SeedKind::Vector {
+                    scheme: SchemeId::MlDsa44
+                }),
+                "Vector · ML-DSA-44".to_string()
+            ),
+        ]
+    );
+    // Both are listed among the keys, and say the wallet comes with it.
+    for what in [Addable::Key(SchemeId::MlDsa44), Addable::Wallet(typed)] {
+        assert!(number::is_key_offer(what), "{what:?}");
+        assert!(number::key_offer_title(what)
+            .contains("and its wallet at the address it signs for itself"));
+    }
+    assert!(!number::key_offer_title(Addable::Key(SchemeId::Falcon512)).contains("wallet"));
+    // "own address" is no entry any more.
+    assert!(none
+        .to_add()
+        .iter()
+        .chain(&alone.to_add())
+        .all(|(what, _)| !what.label().contains("own address")));
+}
+
 #[test]
 fn a_key_is_shown_by_its_hash_and_shortened_in_the_middle_on_a_phone() {
-    let hash = SchemeId::MlDsa44.show_key(&[2; 1312]);
+    let hash = SchemeId::Falcon512.show_key(&[2; 897]);
     assert_eq!(hash.len(), 64);
     let short = key_row::short_hash(&hash);
     assert_eq!(short, format!("{}…{}", &hash[..8], &hash[56..]));
+    // An ML-DSA-44 key is shown by the address it signs for itself.
+    let (address, _) = wallet_core::typed_signer_address(SchemeId::MlDsa44, &[2; 1312]).unwrap();
+    assert_eq!(SchemeId::MlDsa44.show_key(&[2; 1312]), address.to_string());
+    assert!(key_chip(SchemeId::MlDsa44)
+        .title
+        .starts_with("ML-DSA-44 key, by the address it signs for itself (SIMD-0759)."));
+    assert_eq!(
+        key_chip(SchemeId::Falcon512).title,
+        "Falcon-512 key. It is no wallet."
+    );
     assert_eq!(
         compact_chip(&{
             let mut key = wallet(2, WalletClass::Hot, None);

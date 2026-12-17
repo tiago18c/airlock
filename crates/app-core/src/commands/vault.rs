@@ -213,8 +213,13 @@ impl Inner {
                 let mut vault = locked(&self.vault);
                 if vault.finish_unlock(opened) {
                     info!(target: VAULT, "unlocked");
+                    let named = self.give_typed_signers(&mut vault);
                     self.adopt_locked_choice(&mut vault);
+                    // The wallet list comes before the workspace.
                     self.publish_vault(&vault);
+                    if named {
+                        self.publish_workspace(&self.workspace.lock());
+                    }
                 }
                 vault.take_recovered()
             };
@@ -252,6 +257,57 @@ impl Inner {
         info!(target: VAULT, reason = %reason, "locked");
         let _ = self.events.send(Event::VaultLocked { reason });
         let _ = self.notices_push(NoticeKind::VaultLocked { reason });
+    }
+
+    /// Give each ML-DSA-44 key of an account its wallet, at the address it
+    /// signs for itself, where a build from before left the key without
+    /// one (`VaultData::give_typed_signers`), and name each in the address
+    /// book as one added with its key is. Saved at once. A vault with no
+    /// such key is not written. One that cannot be saved is left as it
+    /// was, and tried again at the next unlock. Answers whether the address
+    /// book changed.
+    fn give_typed_signers(&self, vault: &mut AppVault) -> bool {
+        let lacks = Vault::data(vault).is_ok_and(VaultData::lacks_typed_signers);
+        if !lacks {
+            return false;
+        }
+        let mut workspace = self.workspace.lock();
+        let given = wallet_core::enroll_noting(
+            vault,
+            &mut *workspace,
+            |data| {
+                let added = data.give_typed_signers();
+                Ok(data
+                    .wallets
+                    .iter()
+                    .filter(|wallet| added.contains(&wallet.id))
+                    .filter_map(|wallet| Some((wallet.address()?, wallet.label.clone())))
+                    .collect::<Vec<_>>())
+            },
+            |book, named| {
+                for (address, label) in named {
+                    book.insert_account(
+                        *address,
+                        label.clone(),
+                        wallet_core::Origin::Derived,
+                        None,
+                    );
+                }
+            },
+        );
+        match given {
+            Ok((named, book_saved)) => {
+                info!(target: VAULT, wallets = named.len(), "ML-DSA-44 keys given their wallets");
+                if book_saved {
+                    self.workspace.saved();
+                }
+                book_saved
+            }
+            Err(err) => {
+                warn!(target: VAULT, error = %err, "could not give the ML-DSA-44 keys their wallets");
+                false
+            }
+        }
     }
 
     /// Take the wallet chosen while the vault was locked, when it is still
