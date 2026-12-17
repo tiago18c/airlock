@@ -4141,6 +4141,278 @@ const TYPED = {
   signed: "signed · 2,420 bytes", // the row of a signature of its key that is in
   inspect: "Inspect", // Review and Sign's other view
   size: "/ 8,192 bytes", // its size, against what a v2 transaction holds
+  sizeValue: "([\\d,]+) / 8,192 bytes", // and how it is read there
+  paysFees: "Pays fees", // the picker of a wallet's Settings
+  summary: "Summary", // Review and Sign's first view
+  sentId: ".submit-sig", // Submit's id of what it sent
+  clear: "Clear", // Submit's button that leaves it
+  view: "View transaction", // and the one that opens it in History
+  signerRow: ".signer-row", // a row of Review and Sign's Signatures
+  notInitialized: "Not initialized", // what a Vector wallet's Settings say before its account exists
+  tooLarge: "This node does not take a transaction as large as this one", // Submit, on a node whose largest transaction is smaller
+};
+
+/** Where DRIVE_RPC's node has the transaction Submit said landed (`said`,
+ * a step's answer that ends with its id): printed. A v2 transaction is
+ * asked for by the name the node takes for one, its message hash and
+ * thirty-two 0xff bytes in base58. A node that names it otherwise finds
+ * nothing, which is printed too: Submit's word that it landed is what the
+ * scenario goes by. */
+const landedOnNode = async (tag, said) => {
+  const named = String(said).split(": ").pop();
+  const id = /^[0-9a-f]{64}$/.test(named) ? b58encode(Buffer.concat([Buffer.from(named, "hex"), Buffer.alloc(32, 0xff)])) : named;
+  const ask = async (method, params) => (await (await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  })).json()).result;
+  try {
+    const status = (await ask("getSignatureStatuses", [[id], { searchTransactionHistory: true }]))?.value?.[0];
+    const read = await ask("getTransaction", [id, { encoding: "base64", commitment: "confirmed", maxSupportedTransactionVersion: 2 }]);
+    const wire = read?.transaction?.[0];
+    console.log(`${tag}: on the node: ${id}: ${status ? `slot ${status.slot}, ${status.confirmationStatus}, err ${JSON.stringify(status.err)}` : "not found by that name"}${wire ? `, ${Buffer.from(wire, "base64").length} bytes, fee ${read.meta?.fee}, ${read.meta?.computeUnitsConsumed} CU` : ""}`);
+  } catch (e) {
+    console.log(`${tag}: on the node: ${id}: ${e.message}`);
+  }
+};
+
+/** typed-signer, on a node that takes v2 transactions: the key's Vector
+ * wallet is paid for by the key's own wallet, so that no Ed25519 key signs
+ * anything. Its account is created, unless the node has it already, and it
+ * sends: each one v2 transaction, the fee payer's ML-DSA-44 signature after
+ * its message and, in a send, the Verify's in it.
+ *
+ * A node may take v2 transactions and none as large as these (5,283 bytes
+ * to create, about 6,542 to send). What it refuses for its size is said,
+ * and then paid by Main, an Ed25519 key, in a v1 transaction that has to
+ * land, so that the programs on the node are still driven. It answers the
+ * shots taken, and what the key's own wallet could not pay for: the
+ * scenario fails on any. */
+const typedPaysForVector = async ({ name, step, signAndSubmit, tall }) => {
+  const shots = [];
+  const failures = [];
+  const shot = async (file, whole = false) => {
+    if (whole) await tall();
+    await shotPage(join(out, `${name}-${file}.png`));
+    if (whole) await resize(VIEW);
+    shots.push(file);
+  };
+  const main = b58encode(payer);
+  const lib = `
+    // Submit, or the refusal Review keeps, left behind.
+    const leave = async () => {
+      const submit = document.querySelector('.submit-progress');
+      [...(submit?.querySelectorAll('button') ?? [])].find((b) => visible(b) && [t.clear, t.back].includes(b.innerText.trim()))?.click();
+      await until(() => !document.querySelector('.submit-progress'));
+      await w(500);
+      nav(t.walletsNav).click();
+      await until(() => rowOf(t.vector));
+    };
+    // The Vector wallet's Settings, read from the chain.
+    const settings = async () => {
+      nav(t.walletsNav).click();
+      const gear = await until(() => own(rowOf(t.vector)).find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Settings of') && visible(b)));
+      if (!gear) return null;
+      gear.click();
+      const dialog = await until(() => document.querySelector('.wallet-dialog'));
+      if (!dialog) return null;
+      await w(1500);
+      await until(() => !dialog.innerText.includes('Reading'), 30000);
+      await w(1000);
+      return dialog;
+    };
+    const paysFees = (dialog) => [...dialog.querySelectorAll('.picker')].find((p) => p.querySelector('label')?.innerText.trim().startsWith(t.paysFees));
+    // An address as a picker writes it: its two ends.
+    const names = (text, address) => text.includes(address.slice(0, 4)) && text.includes(address.slice(-4));
+    // Review and Sign, built: its signers. With typed, it is a v2
+    // transaction and every signature it needs is an ML-DSA-44 one. An
+    // Authority row is no signer of the transaction: it is the Vector
+    // wallet's key, whose signature goes in the Verify.
+    const review = async (typed) => {
+      if (!await until(() => document.body.innerText.includes(t.reviewed) && document.querySelector(t.signerRow), 90000)) return 'not on Review: ' + (document.querySelector('.modal .error, .wallet-dialog .error, .error')?.innerText ?? buttons());
+      await until(() => !document.body.innerText.includes('Looking for the IDLs'), 30000);
+      await w(2500);
+      const rows = [...document.querySelectorAll(t.signerRow)].map((r) => r.querySelector('.signer-role')?.innerText.trim() + ' ' + [...r.querySelectorAll('.chip')].map((c) => c.innerText.trim()).join(', '));
+      if (!typed) return document.body.innerText.includes(t.v2) ? 'Review says ' + t.v2 + ' of a transaction an Ed25519 key pays for' : 'ok: ' + rows.join(' | ');
+      if (!document.body.innerText.includes(t.v2)) return 'Review does not say ' + t.v2;
+      const id = document.querySelector(t.hashValue)?.innerText.trim() ?? '';
+      if (!/^[0-9a-f]{64}$/.test(id)) return 'Review does not name it by its ' + t.hash + ': ' + id;
+      const other = rows.filter((r) => !/^authority /i.test(r) && !r.includes(t.key));
+      if (other.length) return 'a signer that is no ' + t.key + ' key: ' + other.join(' | ');
+      if (rows.some((r) => r.includes(t.ed25519))) return 'an Ed25519 signer: ' + rows.join(' | ');
+      return 'ok: ' + rows.join(' | ');
+    };
+  `;
+  /** Pays fees, in the Vector wallet's Settings: the ML-DSA-44 wallet,
+   * which a custom network offers, or Main. Left open. */
+  const paidBy = (typed) => step(`vector paid by ${typed ? TYPED.key : "Main"}`, `
+    ${lib}
+    await leave();
+    const payer = ${typed ? "rowOf(t.key).querySelector('.addr-full code')?.innerText.trim()" : JSON.stringify(main)};
+    const dialog = await settings();
+    if (!dialog) return 'no Settings of its Vector wallet';
+    const picker = paysFees(dialog);
+    if (!picker) return 'no ' + t.paysFees + ' in its Settings';
+    const chosen = () => paysFees(document.querySelector('.wallet-dialog'))?.querySelector('.picker-button')?.innerText.replace(/\\s+/g, ' ').trim() ?? '';
+    if (!names(chosen(), payer)) {
+      picker.querySelector('.picker-button').click();
+      const items = await until(() => { const i = [...picker.querySelectorAll('.picker-menu .picker-item')]; return i.length && i; }, 5000);
+      if (!items) return 'its ' + t.paysFees + ' did not open';
+      const found = items.filter((i) => names(i.innerText, payer));
+      if (found.length !== 1) return payer + ' is not one of: ' + items.map((i) => i.innerText.replace(/\\s+/g, ' ').trim()).join(' / ');
+      found[0].click();
+      await w(500);
+      button(t.saveSettings, dialog).click();
+      if (!await until(() => !document.querySelector('.wallet-dialog'))) return 'its Settings stayed open: ' + (document.querySelector('.wallet-dialog .error')?.innerText ?? '');
+      await w(800);
+      if (!await settings()) return 'no Settings of its Vector wallet';
+    }
+    if (!names(chosen(), payer)) return t.paysFees + ' says: ' + chosen();
+    const not = document.querySelector('.wallet-dialog .payer-not-taken');
+    return not ? 'its Settings say: ' + not.innerText : 'ok: ' + chosen();
+  `);
+  const shut = () => run(`button(${JSON.stringify(VECTOR.cancel)}, document.querySelector('.wallet-dialog'))?.click(); await until(() => !document.querySelector('.wallet-dialog'), 3000); await w(400); return 1;`);
+  /** Initialize, in its Settings, open: "ok: to create" on Review and
+   * Sign, or "ok: already created" where the node has its account. */
+  const initialize = (typed) => step(`vector account${typed ? "" : ", paid by Main"}`, `
+    ${lib}
+    const dialog = document.querySelector('.wallet-dialog');
+    if (!dialog) return 'no Settings of its Vector wallet';
+    const initialize = button(t.initialize, dialog);
+    if (!initialize) return dialog.innerText.includes(t.notInitialized) ? 'not initialized, and no ' + t.initialize + ': ' + buttons() : 'ok: already created';
+    if (initialize.disabled) return t.initialize + ' is disabled: ' + initialize.title;
+    initialize.click();
+    const read = await review(${JSON.stringify(typed)});
+    return read.startsWith('ok') ? 'ok: to create: ' + read.slice(4) : read;
+  `);
+  /** Inspect's size of what is on Review and Sign, and back to Summary. */
+  const inspect = async (what, file) => {
+    await step(what, `
+      button(t.inspect)?.click();
+      await w(1500);
+      const size = document.body.innerText.match(new RegExp(t.sizeValue));
+      return size ? 'ok: ' + size[0] : 'Inspect does not say ' + t.size;
+    `);
+    await shot(file, true);
+    await run(`button(${JSON.stringify(TYPED.summary)})?.click(); await w(800); return 1;`);
+  };
+  /** What the key's own wallet was to pay for and the node did not take:
+   * kept, to fail on. Anything but its size stops here. */
+  const refusedForSize = async (what, said) => {
+    if (!String(said).startsWith("ok: too large")) {
+      console.error(`${name}: ${what}: it did not land on ${rpcUrl}`);
+      stop(1);
+    }
+    failures.push(`${what}, paid by its ${TYPED.key} wallet, did not land: ${String(said).slice(4)}`);
+    if (!(await airdrop(main, 1))) {
+      console.error(`${name}: no airdrop to Main from ${rpcUrl}`);
+      stop(1);
+    }
+  };
+  /** The same, paid by Main: it has to land. */
+  const mustLand = async (what) => {
+    const said = await signAndSubmit(what, false);
+    if (!String(said).startsWith("ok: landed")) {
+      console.error(`${name}: ${what}: it did not land on ${rpcUrl}`);
+      stop(1);
+    }
+    await landedOnNode(name, said);
+  };
+
+  await paidBy(true);
+  await shot("vector-settings");
+  // Its account: created by a v2 transaction the ML-DSA-44 wallet pays for
+  // and signs alone, unless the node has it from an earlier run.
+  const account = await initialize(true);
+  if (String(account).startsWith("ok: to create")) {
+    await shot("vector-review-create", true);
+    await inspect("vector create inspect", "vector-inspect-create");
+    const said = await signAndSubmit("vector create");
+    await shot("vector-submit-create");
+    if (String(said).startsWith("ok: landed")) {
+      await landedOnNode(name, said);
+    } else {
+      await refusedForSize("the creation of its Vector account", said);
+      await paidBy(false);
+      await initialize(false);
+      await mustLand("vector create, paid by Main");
+      await paidBy(true);
+    }
+  }
+  await shut();
+  // Created: its Settings offer no Initialize, once the node shows it.
+  await step("vector created", `
+    ${lib}
+    await leave();
+    for (let i = 0; i < 10; i++) {
+      const dialog = await settings();
+      if (!dialog) return 'no Settings of its Vector wallet';
+      if (!button(t.initialize, dialog) && !dialog.innerText.includes(t.notInitialized)) return 'ok';
+      button(t.cancel, dialog)?.click();
+      await w(3000);
+    }
+    return t.initialize + ' is still offered';
+  `);
+  await shot("vector-created");
+  await shut();
+  // SOL at its address, and a send of some of it to Main.
+  const vector = (await run(`${step.pre} return rowOf(t.vector).querySelector('.addr-full code')?.innerText.trim();`)) ?? "";
+  if (!(await airdrop(vector, 1))) {
+    console.error(`${name}: no airdrop to ${vector} from ${rpcUrl}`);
+    stop(1);
+  }
+  const send = (typed) => step(`vector send${typed ? "" : ", paid by Main"}`, `
+    ${lib}
+    nav(t.settingsNav).click();
+    await w(500);
+    nav(t.walletsNav).click();
+    const ready = await until(() => { const r = rowOf(t.vector); return r?.querySelector('.balance') && r; }, 40000);
+    if (!ready) return 'no balance on its row';
+    const send = own(ready).find((b) => b.classList.contains('wallet-send'));
+    if (!send || send.disabled) return 'Send is disabled: ' + (send?.title ?? '');
+    send.click();
+    const to = await until(() => modal() && field(t.to, modal())?.querySelector('input'), 20000);
+    if (!to) return 'no ' + t.to + ' field';
+    type(to, ${JSON.stringify(main)});
+    await w(500);
+    to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    to.blur();
+    await w(500);
+    type(field(t.amount, modal())?.querySelector('input'), '0.01');
+    await w(500);
+    button(t.review, modal())?.click();
+    return await review(${JSON.stringify(typed)});
+  `);
+  await send(true);
+  await shot("vector-review", true);
+  await inspect("vector inspect", "vector-inspect");
+  // The key signs twice: the Verify's message, then the transaction.
+  const said = await signAndSubmit("vector sign and submit");
+  await shot("vector-submit");
+  if (String(said).startsWith("ok: landed")) {
+    await landedOnNode(name, said);
+    // History names it by the same hash.
+    const hash = String(said).split(": ").pop();
+    await step("vector history", `
+      button(t.view, document.querySelector('.submit-progress'))?.click();
+      if (!await until(() => !document.querySelector('.submit-progress'))) return 'Submit stayed open';
+      if (!await until(() => document.body.innerText.replace(/\\s+/g, '').includes(${JSON.stringify(hash)}), 30000)) return 'History does not name ' + ${JSON.stringify(hash)} + ': ' + document.querySelector('section.page')?.innerText.slice(0, 600);
+      await w(3000);
+      return 'ok';
+    `);
+    await shot("vector-history", true);
+  } else {
+    await refusedForSize("a send from its Vector wallet", said);
+    await paidBy(false);
+    await shut();
+    await send(false);
+    await shot("vector-review-main", true);
+    await mustLand("vector sign and submit, paid by Main");
+    await shot("vector-submit-main");
+    await paidBy(true);
+    await shut();
+  }
+  return { shots, failures };
 };
 
 const typedSignerScreen = async () => {
@@ -4171,6 +4443,7 @@ const typedSignerScreen = async () => {
     }
     return got;
   };
+  step.pre = pre;
   /** The page as tall as the list, so a shot holds all of it. */
   const tall = async () => {
     const height = await evaluate(`Math.min(3000, Math.max(900, document.querySelector('section.page')?.scrollHeight + 120 || 0))`);
@@ -4434,19 +4707,21 @@ const typedSignerScreen = async () => {
   `);
   await tall();
   await shotPage(join(out, `${name}-review.png`));
-  // Its key signs it here, and it is sent to DRIVE_RPC's node as its bytes.
-  // A node that takes v2 transactions lands it, and Submit names it by its
-  // message hash. solana-test-validator does not read one yet: it refuses
-  // it, and Submit says that the node does not take them, in its own words.
-  const sent = await step("sign and submit", `
+  /** Sign what is on Review and Sign with this device's keys and submit it,
+   * once: what Submit shows, "ok: landed: " and its id, "ok: refused by
+   * the node: " or "ok: too large for the node: " and the node's words.
+   * `v2`: it is named by its message hash, as a v2 transaction is. */
+  const signAndSubmit = (what, v2 = true) => step(what, `
     let sent = false;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 80; i++) {
       const said = document.body.innerText;
-      if (said.includes(t.landed)) return document.querySelector(t.sentHash)?.innerText.trim() === t.hash ? 'ok: landed' : 'it landed, and Submit does not name it by its ' + t.hash;
-      if (said.includes(t.notLanded)) return said.includes(t.refused) ? 'ok: refused by the node: ' + (document.querySelector('.submit-view .error, .submit-view .hint, .submit-title + p')?.innerText ?? '').slice(0, 300) : 'it did not land, and Submit does not say: ' + t.refused + ' | ' + said.slice(-600);
+      const why = () => (document.querySelector('.submit-progress .error')?.innerText ?? '').replace(/\\s+/g, ' ').trim();
+      if (said.includes(t.landed)) return ${JSON.stringify(v2)} === (document.querySelector(t.sentHash)?.innerText.trim() === t.hash) ? 'ok: landed: ' + document.querySelector(t.sentId)?.innerText.trim() : 'it landed, and Submit ' + (${JSON.stringify(v2)} ? 'does not name' : 'names') + ' it by its ' + t.hash;
+      if (said.includes('It landed, and failed.')) return 'it landed, and failed: ' + why();
+      if (said.includes(t.notLanded)) return said.includes(t.refused) ? 'ok: refused by the node: ' + why() : said.includes(t.tooLarge) ? 'ok: too large for the node: ' + why() : 'it did not land: ' + why();
       const enabled = [...document.querySelectorAll('button')].filter((b) => visible(b) && !b.disabled && !b.closest('nav'));
       const submit = enabled.find((b) => b.innerText.trim() === t.submit);
-      const sign = enabled.find((b) => /^Sign( transaction)?( and submit)?( \\(\\d+\\))?$/.test(b.innerText.trim()));
+      const sign = enabled.find((b) => /^Sign( transaction| authorization)?( and submit)?( \\(\\d+\\))?$/.test(b.innerText.trim()));
       // Sent once only: on a node that takes it, a second Submit while the
       // first is waited for is answered "already processed".
       const press = sent ? null : (submit ?? sign);
@@ -4454,11 +4729,22 @@ const typedSignerScreen = async () => {
       if (press && (press === submit || /and submit/.test(press.innerText))) sent = true;
       await w(1500);
     }
-    return 'Submit said neither ' + t.landed + ' nor ' + t.notLanded + ' | ' + buttons();
+    return 'Submit said neither ' + t.landed + ' nor ' + t.notLanded + ' | ' + (document.querySelector('.error')?.innerText ?? '') + ' | ' + buttons();
   `);
+  // Its key signs it here, and it is sent to DRIVE_RPC's node as its bytes.
+  // A node that takes v2 transactions lands it, and Submit names it by its
+  // message hash. solana-test-validator does not read one yet: it refuses
+  // it, and Submit says that the node does not take them, in its own words.
+  const sent = await signAndSubmit("sign and submit");
   await shotPage(join(out, `${name}-submit.png`));
+  const shots = `${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-key-ask, ${name}-key-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-menu, ${name}-remove, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-with-vector-phone, ${name}-custom-row, ${name}-review, ${name}-submit`;
   if (String(sent).startsWith("ok: landed")) {
-    console.log(`${name}: ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-key-ask, ${name}-key-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-menu, ${name}-remove, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-with-vector-phone, ${name}-custom-row, ${name}-review, ${name}-submit`);
+    await landedOnNode(name, sent);
+    const more = await typedPaysForVector({ name, step, signAndSubmit, tall });
+    console.log(`${name}: ${shots}, ${more.shots.map((shot) => `${name}-${shot}`).join(", ")}`);
+    // What the key's own wallet was to pay for and the node did not take.
+    for (const failure of more.failures) console.error(`${name}: ${failure}`);
+    if (more.failures.length) stop(1);
     return;
   }
   // Refused: back on Review its signature is in, and says how long it is.
@@ -4478,7 +4764,7 @@ const typedSignerScreen = async () => {
   await tall();
   await shotPage(join(out, `${name}-inspect.png`));
   await resize(VIEW);
-  console.log(`${name}: ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-key-ask, ${name}-key-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-menu, ${name}-remove, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-with-vector-phone, ${name}-custom-row, ${name}-review, ${name}-submit, ${name}-signed, ${name}-inspect`);
+  console.log(`${name}: ${shots}, ${name}-signed, ${name}-inspect`);
 };
 
 if (!signing.length) {
