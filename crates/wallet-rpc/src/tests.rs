@@ -599,3 +599,42 @@ async fn a_node_that_refuses_a_v2_transaction_says_why() {
     );
     assert!(!err.may_have_gone_out());
 }
+
+/// A node that takes v2 transactions and refuses this one for its size is
+/// not said to take none: what is said is the size, and its own words. So
+/// edgenet's node (Agave 5.0.0-alpha.2) answered the 5,283 bytes that
+/// create a Vector · ML-DSA-44 account paid by the key's own wallet.
+#[tokio::test]
+async fn a_node_that_refuses_a_v2_transaction_for_its_size_says_so() {
+    const SAID: &str = "decoded data too large: 5283 bytes (max: 4096 bytes)";
+    let wire = v2_wire([9; 32]);
+    assert_eq!(wire.len(), 3_890);
+    let size = "3,890 bytes";
+    let (rpc, _) = node(|_, _| Answer::Refused(SAID));
+    let err = rpc.send_transaction(&wire).await.unwrap_err();
+    let RpcError::Message(text) = &err else {
+        panic!("{err:?}");
+    };
+    assert!(
+        text.starts_with(&format!(
+            "This node does not take a transaction as large as this one, {size}. A v2 transaction (SIMD-0759) may hold 8,192 bytes"
+        )),
+        "{text}"
+    );
+    assert!(text.ends_with(SAID), "{text}");
+    assert!(!text.contains("does not take v2 transactions"), "{text}");
+    assert!(!err.may_have_gone_out());
+
+    let request = SimulationRequest {
+        wire,
+        replace_recent_blockhash: true,
+        watched: Vec::new(),
+    };
+    let err = rpc.simulate(&request).await.unwrap_err();
+    assert_eq!(
+        err,
+        RpcError::Message(format!(
+            "This node does not simulate a transaction as large as this one, {size}."
+        ))
+    );
+}
