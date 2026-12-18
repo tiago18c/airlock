@@ -101,18 +101,18 @@ pub use solana_typed_signature::{
     ML_DSA_44_SIGNATURE_BYTES,
 };
 pub use template::{builtin_template, BuiltinTemplate, Template, TemplateError, BUILTIN_TEMPLATES};
-pub use transport::{protocol, signature_objects, SignatureObject};
+pub use transport::{protocol, signature_objects, signed_by, SignatureObject};
 pub use tx::site_message;
 pub use tx::{
     apply_local_signatures, compile_draft, compile_draft_for_signers, compile_for_signers,
     compile_probe, compile_probe_for_signers, compile_v1, compile_v1_budget, decode_landed,
     decode_transaction, decode_v1_like_transaction, decode_v1_transaction, insert_signature,
-    insert_typed_signature, lookup_tables_needed, onto_nonce, parse_lookup_table_addresses,
-    parse_wire, renew, runtime_default_cu_limit, simulate, sol_transfer, tables_from_loaded, to_v1,
-    to_v1_for_signers, to_v1_swapping, to_v1_with, CompiledTx, ComputeBudgetSpec, ConvertError,
-    Converted, DecodedAccount, DecodedSigner, DecodedTx, LimitFrom, Limits, LookupTables,
-    NonceSpec, RawInstruction, SignatureSlot, TxBudget, TxFormat, TxSettings, WireView,
-    LAMPORTS_PER_SIGNATURE, LOOKUP_TABLE_META_SIZE,
+    insert_typed_entry, insert_typed_signature, lookup_tables_needed, onto_nonce,
+    parse_lookup_table_addresses, parse_wire, renew, runtime_default_cu_limit, simulate,
+    sol_transfer, tables_from_loaded, to_v1, to_v1_for_signers, to_v1_swapping, to_v1_with,
+    CompiledTx, ComputeBudgetSpec, ConvertError, Converted, DecodedAccount, DecodedSigner,
+    DecodedTx, LimitFrom, Limits, LookupTables, NonceSpec, RawInstruction, SignatureSlot, TxBudget,
+    TxFormat, TxSettings, WireView, LAMPORTS_PER_SIGNATURE, LOOKUP_TABLE_META_SIZE,
 };
 pub use tx::{change_for, landed_accounts, landed_balances, LandedChange, TokenDelta};
 pub use typed_tx::{scheme_name, SignerDescription};

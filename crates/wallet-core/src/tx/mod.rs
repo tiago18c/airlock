@@ -33,4 +33,6 @@ pub use decode::{
 };
 pub use landed::{change_for, landed_accounts, landed_balances, LandedChange, TokenDelta};
 pub use renew::{onto_nonce, renew};
-pub use signatures::{apply_local_signatures, insert_signature, insert_typed_signature};
+pub use signatures::{
+    apply_local_signatures, insert_signature, insert_typed_entry, insert_typed_signature,
+};

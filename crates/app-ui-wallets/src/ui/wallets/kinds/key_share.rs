@@ -597,11 +597,11 @@ fn read_account(
 /// What is said of a key that arrived with no wallet. One with an address
 /// of its own (`own`: an ML-DSA-44 key) is that address's wallet, which a
 /// device that holds the account's recovery phrase (`holds_seed`) makes
-/// from it, and any other device leaves where the phrase is.
+/// from it, and any other device adds with its key elsewhere.
 fn lone_key_note(own: bool, holds_seed: bool) -> &'static str {
     match (own, holds_seed) {
         (true, true) => "A key of the account, at the address it signs for itself. Its wallet is made here from the recovery phrase. Nothing is made on chain.",
-        (true, false) => "A key of the account, at the address it signs for itself. Its wallet stays on the device that holds the recovery phrase. Nothing is made on chain.",
+        (true, false) => "A key of the account, at the address it signs for itself. Its wallet is added here with its key on the other device, which signs what this one builds for it. Nothing is made on chain.",
         (false, _) => "A key of the account, with no wallet. Nothing is made on chain.",
     }
 }

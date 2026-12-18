@@ -374,6 +374,23 @@ pub(in crate::ui) fn SignatureCard(
     #[props(default)]
     caption: Option<String>,
 ) -> Element {
+    // A typed signature goes as its whole entry, its key in it: what it
+    // is said, with its size.
+    let typed = match &signed {
+        Signed::TypedTransaction { entry } => entry
+            .first()
+            .and_then(|scheme| wallet_core::SignatureScheme::try_from(*scheme).ok())
+            .map(|scheme| {
+                (
+                    format!("{} signature", wallet_core::typed_tx::scheme_name(scheme)),
+                    format!(
+                        "Its whole entry, {} bytes: the key, the bump of its address and the signature. The other device derives the address from them and checks the signature before it takes it.",
+                        wallet_core::group_thousands(&entry.len().to_string())
+                    ),
+                )
+            }),
+        _ => None,
+    };
     let objects = vec![QrObject::Signature(signed)];
     rsx! {
         div { class: "card",
@@ -381,6 +398,8 @@ pub(in crate::ui) fn SignatureCard(
                 Address { pubkey }
                 if authorization {
                     span { class: "chip kind", "authorization" }
+                } else if let Some((label, title)) = typed {
+                    span { class: "chip", title: "{title}", "{label}" }
                 } else {
                     span { class: "chip", "transaction signature" }
                 }

@@ -11,6 +11,21 @@ fn v1_wire(len: usize) -> Vec<u8> {
     wire
 }
 
+fn v2_wire(len: usize) -> Vec<u8> {
+    let mut wire = vec![V2_PREFIX];
+    wire.resize(len, 7);
+    wire
+}
+
+/// An ML-DSA-44 entry of a v2 transaction: scheme 1, the bump, a 1,312-byte
+/// key and a 2,420-byte signature.
+fn ml_dsa_44_entry() -> Vec<u8> {
+    let mut entry = vec![1, 254];
+    entry.extend([5; 1312]);
+    entry.extend([6; 2420]);
+    entry
+}
+
 /// Every frame of `payload` through a collector, in order.
 fn transfer(payload: &[u8]) -> Vec<u8> {
     let mut collector = Collector::new();
@@ -207,17 +222,81 @@ fn a_payload_is_refused_empty_or_with_too_many_objects() {
 }
 
 #[test]
-fn a_transaction_object_is_a_v1_wire() {
+fn a_transaction_object_is_a_v1_or_v2_wire() {
     assert_eq!(
         encode_object(&QrObject::Transaction(vec![1, 0, 0])),
+        Err(ProtocolError::BadObject)
+    );
+    assert_eq!(
+        encode_object(&QrObject::Transaction(Vec::new())),
         Err(ProtocolError::BadObject)
     );
     assert_eq!(
         encode_object(&QrObject::Transaction(v1_wire(MAX_TRANSACTION_SIZE + 1))),
         Err(ProtocolError::BadObject)
     );
+    // A v2 wire holds twice as much, and no more.
+    let largest = QrObject::Transaction(v2_wire(MAX_V2_TRANSACTION_SIZE));
+    assert_eq!(
+        decode_object(&encode_object(&largest).unwrap()).unwrap(),
+        largest
+    );
+    assert_eq!(
+        encode_object(&QrObject::Transaction(v2_wire(MAX_V2_TRANSACTION_SIZE + 1))),
+        Err(ProtocolError::BadObject)
+    );
+    // The length is checked on the way in too, not only on the way out.
+    let mut over = encode_object(&QrObject::Transaction(v2_wire(MAX_V2_TRANSACTION_SIZE))).unwrap();
+    let len = (MAX_V2_TRANSACTION_SIZE + 1) as u16;
+    over[3..5].copy_from_slice(&len.to_le_bytes());
+    over.push(7);
+    assert_eq!(decode_payload(&over), Err(ProtocolError::BadObject));
+    // A v1 wire past 4,096 bytes is still refused, though a v2 one may be
+    // that long.
+    let mut v1_over =
+        encode_object(&QrObject::Transaction(v2_wire(MAX_TRANSACTION_SIZE + 1))).unwrap();
+    v1_over[5] = V1_PREFIX;
+    assert_eq!(decode_payload(&v1_over), Err(ProtocolError::BadObject));
     // A bare wire is not a payload.
     assert_eq!(decode_payload(&v1_wire(40)), Err(ProtocolError::BadObject));
+    assert_eq!(decode_payload(&v2_wire(40)), Err(ProtocolError::BadObject));
+}
+
+/// How many codes a transfer takes at the chunk every transfer uses.
+fn codes(payload: &[u8]) -> usize {
+    encode_frames(payload, DEFAULT_CHUNK).unwrap().len()
+}
+
+#[test]
+fn a_v2_transaction_crosses_in_a_handful_of_codes() {
+    // About what an ML-DSA-44 wallet's send to a Vector wallet is unsigned,
+    // with its entry laid out, and the largest a v2 transaction may be.
+    let unsigned = encode_object(&QrObject::Transaction(v2_wire(6_542))).unwrap();
+    assert_eq!(unsigned.len(), 6_547);
+    assert_eq!(codes(&unsigned), 9);
+    let full = encode_object(&QrObject::Transaction(v2_wire(MAX_V2_TRANSACTION_SIZE))).unwrap();
+    assert_eq!(full.len(), 8_197);
+    assert_eq!(codes(&full), 11);
+    assert_eq!(decode_payload(&transfer(&full)).unwrap().len(), 1);
+    // Its signature back, alone.
+    let signature = encode_object(&QrObject::Signature(Signed::TypedTransaction {
+        entry: ml_dsa_44_entry(),
+    }))
+    .unwrap();
+    assert_eq!(signature.len(), 2 + 1 + 1 + 2 + 3_734);
+    assert_eq!(codes(&signature), 5);
+    // Everything at once: the transaction, its signature again and a note.
+    let context = TxContext::new([5; 32], &[], &[]).unwrap();
+    let everything = encode_payload(&[
+        QrObject::Transaction(v2_wire(MAX_V2_TRANSACTION_SIZE)),
+        QrObject::Signature(Signed::TypedTransaction {
+            entry: ml_dsa_44_entry(),
+        }),
+        QrObject::Context(context),
+    ])
+    .unwrap();
+    assert!(everything.len() <= MAX_PAYLOAD);
+    assert_eq!(codes(&everything), 16);
 }
 
 #[test]
@@ -329,6 +408,48 @@ fn a_signature_says_what_it_signs() {
     let mut longer = a;
     longer.push(0);
     assert_eq!(decode_object(&longer), Err(ProtocolError::BadObject));
+}
+
+#[test]
+fn a_typed_signature_carries_its_whole_entry() {
+    let object = QrObject::Signature(Signed::TypedTransaction {
+        entry: ml_dsa_44_entry(),
+    });
+    let encoded = encode_object(&object).unwrap();
+    // Count, kind, what it signs, the entry's length, the entry.
+    assert_eq!(&encoded[..4], &[1, 0, 2, 3]);
+    assert_eq!(&encoded[4..6], &3_734u16.to_le_bytes());
+    assert_eq!(decode_object(&transfer(&encoded)).unwrap(), object);
+
+    // Cut short, or with a byte after it, it is no payload.
+    assert_eq!(
+        decode_object(&encoded[..encoded.len() - 1]),
+        Err(ProtocolError::BadObject)
+    );
+    let mut longer = encoded.clone();
+    longer.push(0);
+    assert_eq!(decode_object(&longer), Err(ProtocolError::BadObject));
+    // An entry is a scheme byte and more.
+    for entry in [Vec::new(), vec![1]] {
+        assert_eq!(
+            encode_object(&QrObject::Signature(Signed::TypedTransaction { entry })),
+            Err(ProtocolError::BadObject)
+        );
+    }
+    // And no longer than a v2 transaction, on the way out or in.
+    let huge = QrObject::Signature(Signed::TypedTransaction {
+        entry: vec![1; MAX_V2_TRANSACTION_SIZE + 1],
+    });
+    assert_eq!(encode_object(&huge), Err(ProtocolError::BadObject));
+    let mut stated = vec![1, 0, 2, 3];
+    stated.extend(((MAX_V2_TRANSACTION_SIZE + 1) as u16).to_le_bytes());
+    stated.extend(vec![1; MAX_V2_TRANSACTION_SIZE + 1]);
+    assert_eq!(decode_payload(&stated), Err(ProtocolError::BadObject));
+    // A length past the payload's limit is refused before anything is
+    // made for it.
+    let mut lying = vec![1, 0, 2, 3, 0xff, 0xff];
+    lying.extend([1; 10]);
+    assert_eq!(decode_payload(&lying), Err(ProtocolError::BadObject));
 }
 
 #[test]
@@ -769,6 +890,10 @@ fn every_kind() -> Vec<QrObject> {
             nonce: [6; 32],
             signature: vec![7; 2420],
         }),
+        QrObject::Transaction(v2_wire(6_000)),
+        QrObject::Signature(Signed::TypedTransaction {
+            entry: ml_dsa_44_entry(),
+        }),
         QrObject::Context(TxContext {
             message_sha256: [8; 32],
             pins: vec![ContextPin {
@@ -991,8 +1116,10 @@ fn json_that_breaks_a_rule_is_refused() {
     refused(&format!(
         r#"{{"type":"signature","signs":"transaction","pubkey":"{signature}","signature":"{signature}"}}"#
     ));
-    // A v1 transaction starts with 0x81.
+    // A transaction starts with 0x81 or 0x82.
     refused(r#"{"type":"transaction","wire":"AQID"}"#);
+    // A typed signature's entry is more than a scheme byte.
+    refused(r#"{"type":"signature","signs":"typedTransaction","entry":"AQ=="}"#);
     // An empty list of objects, and an empty key list.
     assert_eq!(parse_payload_json("[]"), Err(ProtocolError::Empty));
     refused(r#"{"type":"walletKeys","keys":[]}"#);
@@ -1154,4 +1281,123 @@ fn a_build_before_move_proofs_refuses_a_state_shown_with_one_whole() {
     let both =
         encode_payload(&[QrObject::AccountState(state), QrObject::MoveProof(proof)]).unwrap();
     assert!(decode_before_move_proof(&both).is_none());
+}
+
+/// What a build from before v2 transactions decodes a signature as: the
+/// three kinds it had, with the same tags and fields.
+#[derive(Debug, wincode::SchemaRead)]
+#[allow(dead_code)]
+enum BeforeV2Signed {
+    #[wincode(tag = 0)]
+    Transaction {
+        pubkey: [u8; PUBKEY_BYTES],
+        signature: [u8; SIGNATURE_BYTES],
+    },
+    #[wincode(tag = 1)]
+    Authorization {
+        authority: [u8; PUBKEY_BYTES],
+        signature: [u8; SIGNATURE_BYTES],
+    },
+    #[wincode(tag = 2)]
+    AccountAuthorization {
+        account: [u8; PUBKEY_BYTES],
+        nonce: [u8; 32],
+        signature: Vec<u8>,
+    },
+}
+
+/// The objects a build from before v2 transactions decodes: every kind it
+/// had, its signatures as [`BeforeV2Signed`].
+#[derive(Debug, wincode::SchemaRead)]
+#[allow(dead_code)]
+enum BeforeV2 {
+    #[wincode(tag = 1)]
+    Transaction(Vec<u8>),
+    #[wincode(tag = 2)]
+    Signature(BeforeV2Signed),
+    #[wincode(tag = 3)]
+    Context(TxContext),
+    #[wincode(tag = 4)]
+    PublicKey {
+        verifier: [u8; PUBKEY_BYTES],
+        key: Vec<u8>,
+    },
+    #[wincode(tag = 5)]
+    WalletKeys(Vec<WalletKey>),
+    #[wincode(tag = 6)]
+    KeyRotation(KeyRotation),
+    #[wincode(tag = 7)]
+    AccountState(AccountState),
+    #[wincode(tag = 8)]
+    SeedKeys(SeedKeys),
+    #[wincode(tag = 9)]
+    MoveProof(MoveProof),
+}
+
+/// `payload` as a build from before v2 transactions takes it: decoded, then
+/// each transaction checked as it checked one, a v1 wire of at most 4,096
+/// bytes. `None` when it refuses the payload.
+fn decode_before_v2(payload: &[u8]) -> Option<Vec<BeforeV2>> {
+    use wincode::config::Configuration;
+    use wincode::len::UseIntLen;
+    let config = Configuration::default()
+        .with_length_encoding::<UseIntLen<u16>>()
+        .with_tag_encoding::<u8>()
+        .with_preallocation_size_limit::<MAX_PAYLOAD>();
+    let objects: Vec<BeforeV2> = wincode::config::deserialize_exact(payload, config).ok()?;
+    objects
+        .iter()
+        .all(|object| match object {
+            BeforeV2::Transaction(wire) => {
+                wire.first() == Some(&V1_PREFIX) && wire.len() <= MAX_TRANSACTION_SIZE
+            }
+            _ => true,
+        })
+        .then_some(objects)
+}
+
+#[test]
+fn a_build_before_v2_refuses_what_carries_one_whole_and_reads_the_rest() {
+    // What it read before, it still reads: a v1 transaction and an Ed25519
+    // signature, which is also what an Ed25519 signer of a v2 transaction
+    // sends.
+    let v1 = encode_payload(&[
+        QrObject::Transaction(v1_wire(MAX_TRANSACTION_SIZE)),
+        QrObject::Signature(Signed::Transaction {
+            pubkey: [1; 32],
+            signature: [2; 64],
+        }),
+    ])
+    .unwrap();
+    assert!(matches!(
+        decode_before_v2(&v1).as_deref(),
+        Some([BeforeV2::Transaction(_), BeforeV2::Signature(_)])
+    ));
+    // A v2 transaction, small or large, is refused whole: never read as a
+    // v1 one, nor cut.
+    for len in [200, MAX_TRANSACTION_SIZE, MAX_V2_TRANSACTION_SIZE] {
+        let v2 = encode_object(&QrObject::Transaction(v2_wire(len))).unwrap();
+        assert!(decode_before_v2(&v2).is_none(), "{len}");
+    }
+    // A typed signature is a tag it does not know: the payload is refused
+    // whole, the Ed25519 signature beside it included.
+    let typed = encode_payload(&[
+        QrObject::Signature(Signed::Transaction {
+            pubkey: [1; 32],
+            signature: [2; 64],
+        }),
+        QrObject::Signature(Signed::TypedTransaction {
+            entry: ml_dsa_44_entry(),
+        }),
+    ])
+    .unwrap();
+    assert!(decode_before_v2(&typed).is_none());
+    // And so is the JSON of each, as text pasted there.
+    let mut json = payload_json(&[QrObject::Signature(Signed::TypedTransaction {
+        entry: ml_dsa_44_entry(),
+    })])
+    .unwrap();
+    assert!(json.contains(r#""signs": "typedTransaction""#), "{json}");
+    json = json.replace("typedTransaction", "poem");
+    assert_eq!(parse_payload_json(&json), Err(ProtocolError::BadObject));
 }

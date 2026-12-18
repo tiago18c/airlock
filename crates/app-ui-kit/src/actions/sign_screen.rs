@@ -473,15 +473,9 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                     return;
                 }
             };
-            if from == TxSource::Scanned && format == TxFormat::V2 {
-                error.set(Some(
-                    "Scanning v2 transactions is not supported yet. Paste it instead.".into(),
-                ));
-                return;
-            }
             if from == TxSource::Scanned && !format.crosses_devices() {
                 error.set(Some(
-                    "Scanning legacy and v0 transactions is not supported. Paste them instead, or use a v1 QR."
+                    "Scanning legacy and v0 transactions is not supported. Paste them instead, or use a v1 or v2 QR."
                         .into(),
                 ));
                 return;
@@ -545,11 +539,9 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
             let ctx = AuthContext { vector: &known };
             match accept_signature_in(&current, &signed, &ctx) {
                 Ok((next, used)) => {
-                    let who = Pubkey::new_from_array(match signed {
-                        Signed::Transaction { pubkey, .. } => pubkey,
-                        Signed::Authorization { authority, .. } => authority,
-                        Signed::AccountAuthorization { account, .. } => account,
-                    });
+                    // Written, so what it names was checked: a typed
+                    // entry's address is the one it derives.
+                    let who = wallet_core::signed_by(&signed).unwrap_or_default();
                     let flow = form.flow.peek().unwrap_or_else(next_flow_id);
                     let cluster = session.cluster();
                     TxLog {
