@@ -63,7 +63,11 @@ with tempfile.TemporaryDirectory() as folder:
         + bytes([0, 1]) + bytes([0xDE, 0xAD, 0xBE, 0xEF, 0x01])  # InstructionPayloads
     )
     (folder / "message").write_bytes(message)
-    signature = run("openssl", "pkeyutl", "-sign", "-inkey", str(key), "-rawin", "-in", str(folder / "message"))
+    # The context string of the signature is the signer's address.
+    signature = run(
+        "openssl", "pkeyutl", "-sign", "-inkey", str(key), "-rawin", "-in", str(folder / "message"),
+        "-pkeyopt", f"hexcontext-string:{address.hex()}",
+    )
     assert len(public_key) == 1312 and len(signature) == 2420
 
     # TypedSignature: scheme, bump, public_key, signature

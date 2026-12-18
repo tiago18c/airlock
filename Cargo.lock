@@ -7643,7 +7643,7 @@ dependencies = [
 [[package]]
 name = "solana-address"
 version = "2.9.1"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "borsh",
  "bytemuck",
@@ -7685,7 +7685,7 @@ dependencies = [
 [[package]]
 name = "solana-atomic-u64"
 version = "3.0.1"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "parking_lot",
 ]
@@ -8005,12 +8005,12 @@ checksum = "57e5b1c0bc1d4a4d10c88a4100499d954c09d3fecfae4912c1a074dff68b1738"
 [[package]]
 name = "solana-define-syscall"
 version = "5.4.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 
 [[package]]
 name = "solana-derivation-path"
 version = "3.0.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "derivation-path",
  "qstring",
@@ -8132,7 +8132,7 @@ dependencies = [
 [[package]]
 name = "solana-hash"
 version = "4.7.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "bytemuck",
  "bytemuck_derive",
@@ -8167,7 +8167,7 @@ dependencies = [
 [[package]]
 name = "solana-instruction"
 version = "4.0.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "bincode",
  "serde",
@@ -8192,7 +8192,7 @@ dependencies = [
 [[package]]
 name = "solana-instruction-error"
 version = "3.1.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "num-traits",
  "serde",
@@ -8282,7 +8282,7 @@ dependencies = [
 [[package]]
 name = "solana-keypair"
 version = "4.0.1"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "five8",
  "five8_core",
@@ -8378,7 +8378,7 @@ dependencies = [
 [[package]]
 name = "solana-message"
 version = "6.0.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "blake3",
  "serde",
@@ -8420,7 +8420,7 @@ dependencies = [
 [[package]]
 name = "solana-ml-dsa-keypair"
 version = "0.1.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "getrandom 0.3.4",
  "ml-dsa",
@@ -8491,7 +8491,7 @@ dependencies = [
 [[package]]
 name = "solana-nullable"
 version = "1.4.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "borsh",
  "bytemuck",
@@ -8569,7 +8569,7 @@ dependencies = [
 [[package]]
 name = "solana-program-error"
 version = "3.0.1"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "borsh",
 ]
@@ -8656,7 +8656,7 @@ dependencies = [
 [[package]]
 name = "solana-pubkey"
 version = "4.4.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "rand 0.9.5",
  "serde",
@@ -8873,7 +8873,7 @@ dependencies = [
 [[package]]
 name = "solana-sanitize"
 version = "3.0.1"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 
 [[package]]
 name = "solana-sbpf"
@@ -8895,7 +8895,7 @@ dependencies = [
 [[package]]
 name = "solana-sdk-ids"
 version = "3.1.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "solana-address 2.9.1",
 ]
@@ -8915,7 +8915,7 @@ dependencies = [
 [[package]]
 name = "solana-seed-derivable"
 version = "3.0.1"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "solana-derivation-path",
  "solana-seed-phrase",
@@ -8924,7 +8924,7 @@ dependencies = [
 [[package]]
 name = "solana-seed-phrase"
 version = "3.0.1"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "hmac 0.12.1",
  "pbkdf2",
@@ -8975,7 +8975,7 @@ dependencies = [
 [[package]]
 name = "solana-sha256-hasher"
 version = "3.1.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "sha2 0.10.9",
  "solana-define-syscall 5.4.0",
@@ -8991,7 +8991,7 @@ checksum = "01afca2d63fff9bb19b61ee09ecc0a7a570b949aee24544d4dc4301a78887d06"
 [[package]]
 name = "solana-short-vec"
 version = "3.3.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "serde_core",
  "wincode",
@@ -9000,7 +9000,7 @@ dependencies = [
 [[package]]
 name = "solana-signature"
 version = "3.6.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "bytemuck",
  "bytemuck_derive",
@@ -9027,7 +9027,7 @@ dependencies = [
 [[package]]
 name = "solana-signer"
 version = "4.0.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "solana-pubkey 4.4.0",
  "solana-signature",
@@ -9420,7 +9420,7 @@ dependencies = [
 [[package]]
 name = "solana-transaction"
 version = "6.0.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "serde",
  "serde_derive",
@@ -9471,7 +9471,7 @@ dependencies = [
 [[package]]
 name = "solana-transaction-error"
 version = "4.1.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "serde",
  "serde_derive",
@@ -9506,7 +9506,7 @@ dependencies = [
 [[package]]
 name = "solana-typed-signature"
 version = "0.1.0"
-source = "git+https://github.com/blueshift-gg/solana-sdk?rev=8259feca70875eac170ece593df7e24d16926744#8259feca70875eac170ece593df7e24d16926744"
+source = "git+https://github.com/blueshift-gg/solana-sdk?rev=68650ae75301f169e060698457594c9339b1bb4f#68650ae75301f169e060698457594c9339b1bb4f"
 dependencies = [
  "bs58",
  "bytemuck",

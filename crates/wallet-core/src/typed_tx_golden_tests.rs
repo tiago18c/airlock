@@ -58,14 +58,25 @@ fn independent_address(scheme: u8, public_key: &[u8], bump: u8) -> Option<Pubkey
     (!address.is_on_curve()).then_some(address)
 }
 
-/// ML-DSA.Verify with an empty context, by `solana-ml-dsa`: the verifier the
-/// Vector ML-DSA-44 program links, which shares no code with RustCrypto's
-/// ml-dsa (the SDK's) or fips204 (Airlock's signer).
-fn independent_ml_dsa_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+/// ML-DSA.Verify with the signer's address as the context, by
+/// `solana-ml-dsa`: the verifier the Vector ML-DSA-44 program links, which
+/// shares no code with RustCrypto's ml-dsa (the SDK's) or fips204 (Airlock's
+/// signer). The address is the one the public key and bump on the wire give,
+/// worked out here by hand.
+fn independent_ml_dsa_verify(
+    bump: u8,
+    public_key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
     use solana_ml_dsa::ml_dsa_44::{Signature, VerifyingKey};
+    let Some(address) = independent_address(1, public_key, bump) else {
+        return false;
+    };
     let key = VerifyingKey::<false>::from_bytes(public_key.try_into().unwrap());
     let signature = Signature::from_bytes(signature.try_into().unwrap());
-    key.verify(message, &signature).is_ok()
+    key.verify_with_context(message, address.as_ref(), &signature)
+        .is_ok()
 }
 
 /// A v2 message written out field by field, as SIMD-0385 lays a message out
@@ -277,12 +288,17 @@ fn golden_one_ml_dsa_44_fee_payer() {
     // must verify, by two other implementations, over the hand-made message.
     let signature = &wire[wire.len() - 2420..];
     assert!(independent_ml_dsa_verify(
+        payer.bump(),
         payer.public_key(),
         &by_hand,
         signature
     ));
     let fips204_key = ml_dsa_44::PublicKey::try_from_bytes(*payer.public_key()).unwrap();
-    assert!(fips204_key.verify(&by_hand, signature.try_into().unwrap(), &[]));
+    assert!(fips204_key.verify(
+        &by_hand,
+        signature.try_into().unwrap(),
+        payer.address().as_ref()
+    ));
 
     let mut expected = by_hand.clone();
     expected.push(0x01); // scheme
@@ -309,6 +325,7 @@ fn golden_ml_dsa_44_fee_payer_and_ed25519_second_signer() {
 
     let signature = &wire[198 + 1314..198 + 3734];
     assert!(independent_ml_dsa_verify(
+        payer.bump(),
         payer.public_key(),
         &by_hand,
         signature
@@ -339,6 +356,7 @@ fn golden_ed25519_fee_payer_and_ml_dsa_44_second_signer() {
 
     let signature = &wire[wire.len() - 2420..];
     assert!(independent_ml_dsa_verify(
+        second.bump(),
         second.public_key(),
         &by_hand,
         signature
@@ -395,6 +413,7 @@ fn golden_transaction_made_by_openssl_and_python() {
     let entry = &read.entries[0];
     assert_eq!((entry.bump.start, entry.public_key.start), (166, 167));
     assert!(independent_ml_dsa_verify(
+        wire[entry.bump.start],
         &wire[entry.public_key.clone()],
         &by_hand,
         &wire[entry.signature.clone()]
@@ -437,6 +456,7 @@ fn airlock_s_ml_dsa_signatures_verify_by_the_sdk_and_by_another_implementation()
         WalletSigner::try_sign_typed(&key, &by_hand, &mut signatures).unwrap();
         let entry = signatures.first().unwrap();
         assert!(independent_ml_dsa_verify(
+            key.bump(),
             key.public_key(),
             &by_hand,
             entry.signature()
@@ -456,6 +476,7 @@ fn airlock_s_ml_dsa_signatures_verify_by_the_sdk_and_by_another_implementation()
             let mut signature = entry.signature().to_vec();
             signature[index] ^= 0x10;
             assert!(!independent_ml_dsa_verify(
+                key.bump(),
                 key.public_key(),
                 &by_hand,
                 &signature
@@ -466,10 +487,11 @@ fn airlock_s_ml_dsa_signatures_verify_by_the_sdk_and_by_another_implementation()
     }
 }
 
-/// ML-DSA-44 of the proposal, in the SDK as in the earlier crate, is pure
-/// ML-DSA.Sign with an empty context string over the message itself.
+/// ML-DSA-44 in the SDK is pure ML-DSA.Sign over the message itself, with
+/// the 32 bytes of the signer's address as the context string: an empty
+/// context, another's address, or a pre-hash does not verify.
 #[test]
-fn ml_dsa_verification_is_pure_with_an_empty_context() {
+fn ml_dsa_verification_is_pure_with_the_address_as_the_context() {
     let key = ml_dsa(1);
     let (_, message) = golden_message(key.address(), None);
     let xi = sha256(&[b"solana-ml-dsa-44-key-derive-v1", &[1; 32]]);
@@ -480,16 +502,23 @@ fn ml_dsa_verification_is_pure_with_an_empty_context() {
             .unwrap()
             .verify(&key.address(), &message)
     };
-    assert!(verifies(private_key.try_sign(&message, &[]).unwrap()));
+    let address = key.address();
+    let context: &[u8] = address.as_ref();
+    assert!(verifies(private_key.try_sign(&message, context).unwrap()));
+    assert!(!verifies(private_key.try_sign(&message, &[]).unwrap()));
     assert!(!verifies(
         private_key.try_sign(&message, b"solana").unwrap()
     ));
+    let other = ml_dsa(2).address();
+    assert!(!verifies(
+        private_key.try_sign(&message, other.as_ref()).unwrap()
+    ));
     let pre_hashed = private_key
-        .try_hash_sign(&sha256(&[&message]), &[], &fips204::pre_hash::SHA2_256)
+        .try_hash_sign(&sha256(&[&message]), context, &fips204::pre_hash::SHA2_256)
         .unwrap();
     assert!(!verifies(pre_hashed));
     assert!(!verifies(
-        private_key.try_sign(&sha256(&[&message]), &[]).unwrap()
+        private_key.try_sign(&sha256(&[&message]), context).unwrap()
     ));
 }
 
