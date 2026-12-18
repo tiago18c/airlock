@@ -3,6 +3,7 @@
 use crate::transport::protocol::Signed;
 use crate::tx::decode::{parse_wire, DecodedTx};
 use solana_pubkey::Pubkey;
+use solana_typed_signature::TypedSignature;
 
 /// A filled, valid signature slot, as the signature object Assemble accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,9 +15,10 @@ pub struct SignatureObject {
 /// One object per valid signature in `tx`. Each carries its pubkey, so the
 /// receiver knows which slot to fill.
 ///
-/// An object holds a 64-byte Ed25519 signature. A signer of a v2
-/// transaction whose entry is of another scheme has none: nothing carries
-/// such a signature between devices yet.
+/// An Ed25519 signature goes as a 64-byte signature with its key, in any
+/// format. A signer of a v2 transaction whose entry is of another scheme
+/// goes as that entry, whole: its scheme, bump, public key and signature,
+/// from which the receiver derives the address it signs for.
 pub fn signature_objects(tx: &DecodedTx) -> Vec<SignatureObject> {
     let Ok(view) = parse_wire(&tx.wire) else {
         return Vec::new();
@@ -26,16 +28,38 @@ pub fn signature_objects(tx: &DecodedTx) -> Vec<SignatureObject> {
         .enumerate()
         .filter(|(_, slot)| slot.valid)
         .filter_map(|(index, slot)| {
-            let signature = view.ed25519_signature(index)?;
-            Some(SignatureObject {
-                pubkey: slot.pubkey,
-                signed: Signed::Transaction {
+            let signed = match view.ed25519_signature(index) {
+                Some(signature) => Signed::Transaction {
                     pubkey: slot.pubkey.to_bytes(),
                     signature,
                 },
+                None => Signed::TypedTransaction {
+                    entry: view.typed_entry(index)?,
+                },
+            };
+            Some(SignatureObject {
+                pubkey: slot.pubkey,
+                signed,
             })
         })
         .collect()
+}
+
+/// Who `signed` says made it: the key of a signature, the authority of an
+/// authorization, the account of an account's authorization, or the address
+/// a typed entry's bump and public key derive. `None` for an entry that
+/// cannot be read or derives none. What it says is checked where it is
+/// written, never here.
+pub fn signed_by(signed: &Signed) -> Option<Pubkey> {
+    match signed {
+        Signed::Transaction { pubkey, .. } => Some(Pubkey::new_from_array(*pubkey)),
+        Signed::Authorization { authority, .. } => Some(Pubkey::new_from_array(*authority)),
+        Signed::AccountAuthorization { account, .. } => Some(Pubkey::new_from_array(*account)),
+        Signed::TypedTransaction { entry } => {
+            let (entry, rest) = TypedSignature::from_prefixed_bytes(entry).ok()?;
+            rest.is_empty().then(|| entry.derived_address()).flatten()
+        }
+    }
 }
 
 #[cfg(test)]

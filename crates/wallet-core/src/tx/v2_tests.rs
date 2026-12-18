@@ -253,8 +253,8 @@ fn a_typed_fee_payer_makes_a_v2_transaction_that_reads_back() {
 fn formats_say_what_they_are() {
     assert!(TxFormat::V1.is_v1_like() && TxFormat::V2.is_v1_like());
     assert!(!TxFormat::Legacy.is_v1_like() && !TxFormat::V0.is_v1_like());
-    assert!(TxFormat::V1.crosses_devices());
-    for format in [TxFormat::Legacy, TxFormat::V0, TxFormat::V2] {
+    assert!(TxFormat::V1.crosses_devices() && TxFormat::V2.crosses_devices());
+    for format in [TxFormat::Legacy, TxFormat::V0] {
         assert!(!format.crosses_devices(), "{format:?}");
     }
     assert_eq!(
@@ -534,24 +534,194 @@ fn a_signature_made_elsewhere_goes_into_its_entry_once_it_verifies() {
 }
 
 #[test]
-fn only_ed25519_signatures_are_handed_to_another_device() {
+fn every_signature_of_a_v2_transaction_is_handed_to_another_device() {
+    use crate::transport::protocol::{decode_object, encode_object, QrObject, Signed};
+    use crate::transport::{signature_objects, signed_by};
+    use crate::wallets::relay::{accept_signature, SignatureUse};
+
     let payer = ml_dsa(1);
     let other = ed25519(2);
     let wire = two_signers(payer.pubkey(), other.pubkey(), &directory(&[&payer])).wire;
+    assert!(signature_objects(&decoded(&wire)).is_empty());
     let signed = apply_local_signatures(&wire, &[&payer as &dyn WalletSigner, &other]).unwrap();
-    let objects = crate::transport::signature_objects(&decoded(&signed));
-    assert_eq!(objects.len(), 1);
-    assert_eq!(objects[0].pubkey, other.pubkey());
-    let crate::transport::protocol::Signed::Transaction { signature, .. } = objects[0].signed
-    else {
+    let objects = signature_objects(&decoded(&signed));
+    assert_eq!(
+        objects.iter().map(|one| one.pubkey).collect::<Vec<_>>(),
+        [payer.pubkey(), other.pubkey()]
+    );
+    // The Ed25519 signer's goes as it does for v1: its 64 bytes.
+    let Signed::Transaction { signature, .. } = objects[1].signed else {
         panic!("a transaction signature");
     };
     assert_eq!(
         parse_wire(&signed).unwrap().ed25519_signature(1),
         Some(signature)
     );
-    // It goes back into an unsigned copy.
-    assert!(insert_signature(&wire, &other.pubkey(), &signature).is_ok());
+    // The ML-DSA-44 signer's goes as its whole entry, as the wire holds it.
+    let Signed::TypedTransaction { entry } = &objects[0].signed else {
+        panic!("a typed entry");
+    };
+    assert_eq!(entry.len(), 3_734);
+    assert_eq!(entry[0], 1);
+    let view = parse_wire(&signed).unwrap();
+    assert_eq!(view.typed_entry(0).as_ref(), Some(entry));
+    assert_eq!(view.typed_entry(1), None);
+    assert_eq!(signed_by(&objects[0].signed), Some(payer.pubkey()));
+
+    // Each crosses as a QR object and goes back into the unsigned copy, in
+    // either order, and the two make the transaction the signer made.
+    let crossed: Vec<Signed> = objects
+        .iter()
+        .map(|one| {
+            let object = QrObject::Signature(one.signed.clone());
+            let QrObject::Signature(signed) =
+                decode_object(&encode_object(&object).unwrap()).unwrap()
+            else {
+                panic!("a signature");
+            };
+            signed
+        })
+        .collect();
+    let (with_typed, used) = accept_signature(&wire, &crossed[0]).unwrap();
+    assert_eq!(used, SignatureUse::Transaction);
+    let view = parse_wire(&with_typed).unwrap();
+    assert!(view.slot_valid(0) && !view.slot_valid(1));
+    let (both, _) = accept_signature(&with_typed, &crossed[1]).unwrap();
+    assert_eq!(both, signed);
+    let (ed_first, _) = accept_signature(&wire, &crossed[1]).unwrap();
+    assert_eq!(accept_signature(&ed_first, &crossed[0]).unwrap().0, signed);
+    assert!(all_valid(&both));
+}
+
+#[test]
+fn a_typed_signature_from_another_device_is_refused_unless_it_verifies_for_its_signer() {
+    use crate::transport::protocol::Signed;
+    use crate::wallets::relay::accept_signature;
+
+    let payer = ml_dsa(1);
+    let other = ed25519(2);
+    let wire = two_signers(payer.pubkey(), other.pubkey(), &directory(&[&payer])).wire;
+    let message = parse_wire(&wire).unwrap().message;
+    let good = entry_of(&payer, &message).as_bytes().to_vec();
+    let typed = |entry: Vec<u8>| Signed::TypedTransaction { entry };
+    let refused = |entry: Vec<u8>| {
+        accept_signature(&wire, &typed(entry))
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(accept_signature(&wire, &typed(good.clone())).is_ok());
+
+    // A changed signature byte: it does not verify.
+    let mut tampered = good.clone();
+    let at = tampered.len() - 100;
+    tampered[at] ^= 1;
+    let why = refused(tampered);
+    assert!(why.contains("does not verify"), "{why}");
+    // Made over another message: the same.
+    let why = refused(entry_of(&payer, b"another message").as_bytes().to_vec());
+    assert!(why.contains("does not verify"), "{why}");
+    // A key that does not sign this transaction.
+    let stranger = ml_dsa(5);
+    let why = refused(entry_of(&stranger, &message).as_bytes().to_vec());
+    assert!(why.contains("does not sign this transaction"), "{why}");
+    assert!(why.contains(&stranger.pubkey().to_string()), "{why}");
+    // The signer's key at another bump is another address, which does not
+    // sign it: neither when it signed at that bump, nor when the bump of
+    // its good entry is changed on the way.
+    let lower = (0..payer.bump())
+        .rev()
+        .find(|bump| ml_dsa(1).with_bump(*bump).is_ok())
+        .unwrap();
+    let moved = ml_dsa(1).with_bump(lower).unwrap();
+    let why = refused(entry_of(&moved, &message).as_bytes().to_vec());
+    assert!(why.contains("does not sign this transaction"), "{why}");
+    let mut rebumped = good.clone();
+    rebumped[1] = lower;
+    let why = refused(rebumped);
+    assert!(why.contains("does not sign this transaction"), "{why}");
+    // A bump whose address is on the curve names no signer at all.
+    let on_curve = (0..=u8::MAX)
+        .find(|bump| {
+            solana_typed_signature::derive_address(
+                SignatureScheme::MlDsa44,
+                *bump,
+                payer.public_key(),
+            )
+            .is_none()
+        })
+        .unwrap();
+    let mut no_address = good.clone();
+    no_address[1] = on_curve;
+    let why = refused(no_address);
+    assert!(why.contains("names no address"), "{why}");
+    // Bytes that are no entry: an unknown scheme, cut short, too long, and
+    // an Ed25519 entry, which names no key.
+    let mut unknown = good.clone();
+    unknown[0] = 9;
+    assert!(refused(unknown).contains("cannot be read"));
+    assert!(refused(good[..good.len() - 1].to_vec()).contains("cannot be read"));
+    let mut longer = good.clone();
+    longer.push(0);
+    assert!(refused(longer).contains("more bytes"));
+    let mut ed_entry = vec![0];
+    ed_entry.extend([3; 64]);
+    assert!(refused(ed_entry).contains("names no address"));
+
+    // A v1 transaction has no place for it.
+    let v1 = compile_v1(
+        other.pubkey(),
+        vec![transfer(other.pubkey(), pk(2), 5)],
+        None,
+        Some(blockhash(1)),
+    )
+    .unwrap()
+    .wire;
+    let why = accept_signature(&v1, &typed(good)).unwrap_err().to_string();
+    assert!(why.contains("only a v2 transaction holds"), "{why}");
+}
+
+#[test]
+fn a_v2_transaction_of_any_size_up_to_its_limit_crosses_by_qr() {
+    use crate::transport::protocol::{
+        decode_object, encode_frames, encode_object, QrObject, DEFAULT_CHUNK,
+    };
+    let payer = ml_dsa(1);
+    let typed = directory(&[&payer]);
+    let codes = |wire: &[u8]| {
+        let payload = encode_object(&QrObject::Transaction(wire.to_vec())).unwrap();
+        assert_eq!(
+            decode_object(&payload).unwrap(),
+            QrObject::Transaction(wire.to_vec())
+        );
+        encode_frames(&payload, DEFAULT_CHUNK).unwrap().len()
+    };
+    // Some 6,500 bytes unsigned, its ML-DSA-44 entry laid out, then signed:
+    // the same length.
+    let unsigned = compile_typed(payer.pubkey(), vec![padded(payer.pubkey(), 2_700)], &typed).wire;
+    assert!(
+        (6_400..=6_600).contains(&unsigned.len()),
+        "{}",
+        unsigned.len()
+    );
+    let signed = apply_local_signatures(&unsigned, &[&payer as &dyn WalletSigner]).unwrap();
+    assert_eq!(signed.len(), unsigned.len());
+    assert_eq!(codes(&unsigned), 9);
+    assert_eq!(codes(&signed), 9);
+    // The largest a v2 transaction can be, signed.
+    let room = solana_message::v2::MAX_TRANSACTION_SIZE - unsigned.len();
+    let largest = compile_typed(
+        payer.pubkey(),
+        vec![padded(payer.pubkey(), 2_700 + room)],
+        &typed,
+    )
+    .wire;
+    let largest = apply_local_signatures(&largest, &[&payer as &dyn WalletSigner]).unwrap();
+    assert_eq!(largest.len(), solana_message::v2::MAX_TRANSACTION_SIZE);
+    assert_eq!(codes(&largest), 11);
+    // A byte more is no object.
+    let mut over = largest.clone();
+    over.push(0);
+    assert!(encode_object(&QrObject::Transaction(over)).is_err());
 }
 
 #[test]

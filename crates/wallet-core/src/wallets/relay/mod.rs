@@ -24,7 +24,7 @@ use crate::tx::compose::with_margin;
 #[cfg(test)]
 use crate::tx::decode::decode_v1_transaction;
 use crate::tx::decode::{decode_v1_like_transaction, DecodedTx};
-use crate::tx::signatures::insert_signature;
+use crate::tx::signatures::{insert_signature, insert_typed_entry};
 use crate::wallets::programmatic::ProgrammaticError;
 use solana_hash::Hash;
 use solana_message::v1;
@@ -168,6 +168,10 @@ pub fn accept_signature_in(
     match signed {
         Signed::Transaction { pubkey, signature } => {
             let wire = insert_signature(wire, &Pubkey::new_from_array(*pubkey), signature)?;
+            Ok((wire, SignatureUse::Transaction))
+        }
+        Signed::TypedTransaction { entry } => {
+            let (wire, _) = insert_typed_entry(wire, entry)?;
             Ok((wire, SignatureUse::Transaction))
         }
         Signed::Authorization {
