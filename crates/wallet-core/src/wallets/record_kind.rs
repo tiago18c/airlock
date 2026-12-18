@@ -47,7 +47,12 @@ impl WalletKind {
     pub fn can_sign(&self) -> bool {
         matches!(
             self,
-            Self::Keypair { .. } | Self::Seed { .. } | Self::TypedSigner { .. }
+            Self::Keypair { .. }
+                | Self::Seed { .. }
+                | Self::TypedSigner {
+                    elsewhere: false,
+                    ..
+                }
         )
     }
 
@@ -72,7 +77,11 @@ impl WalletKind {
     /// a hardware wallet or on another device. An offline payer's signature
     /// is brought in like any other signature made elsewhere.
     pub fn can_pay(&self) -> bool {
-        self.can_sign() || matches!(self, Self::Offline { .. } | Self::Hardware { .. })
+        self.can_sign()
+            || matches!(
+                self,
+                Self::Offline { .. } | Self::Hardware { .. } | Self::TypedSigner { .. }
+            )
     }
 
     /// A device connected here signs for this wallet: a hardware wallet.
@@ -121,6 +130,9 @@ impl WalletKind {
 
     pub fn class(&self) -> WalletClass {
         match self {
+            Self::TypedSigner {
+                elsewhere: true, ..
+            } => WalletClass::Offline,
             Self::Keypair { .. } | Self::Seed { .. } | Self::TypedSigner { .. } => WalletClass::Hot,
             Self::Hardware { .. } => WalletClass::Hardware,
             Self::Programmatic { .. } | Self::Squads { .. } => WalletClass::SmartContract,
