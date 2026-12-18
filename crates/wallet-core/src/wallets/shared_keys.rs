@@ -44,8 +44,10 @@ pub fn exportable(wallets: &[WalletSummary]) -> Vec<Exportable> {
 
 fn exportable_one(wallet: &WalletSummary) -> Option<Exportable> {
     // A typed signer's address is no Ed25519 key, so it is no offline
-    // wallet there, and kind 8 has no role for it yet: it is left out. Its
-    // key still goes, with its Vector wallet or as a key with no wallet.
+    // wallet there. It needs no entry of its own: its key goes, with its
+    // Vector wallet or as a key with no wallet, and the other device
+    // derives the wallet's address from it (`add_seed_keys`), as a build
+    // from before reads the same keys and nothing more.
     if wallet.wrong_key || wallet.typed_signer.is_some() {
         return None;
     }
@@ -498,7 +500,11 @@ impl VaultData {
     /// device holds it (an ML-DSA-44 key with its own wallet, as
     /// [`VaultData::add_key`] adds it), and kept as it arrived otherwise,
     /// checked against one kept already. A key with no wallet makes no wallet, so nothing is
-    /// answered for it, and its label is not read. One that cannot be added
+    /// answered for it, and its label is not read. An ML-DSA-44 key, with
+    /// its Vector wallet or alone, also gives the wallet at its own typed
+    /// signer address (SIMD-0759): made with its key where the seed is
+    /// here, and with its key elsewhere otherwise, at the address this
+    /// device derives from the key. That wallet is not answered either. One that cannot be added
     /// refuses them all, and nothing changes.
     pub fn add_seed_keys(
         &mut self,
@@ -692,6 +698,15 @@ impl VaultData {
                 .note_opened(one.kind);
             answered[one.at] = Some(id);
         }
+        // An ML-DSA-44 key is a wallet of its own too, at the address it
+        // signs for. Where the seed is here, `add_key` above made it with
+        // its key. Anywhere else it is added with its key elsewhere, its
+        // address derived here from the key that arrived: nothing carries
+        // an address or a bump for it, and none would be taken. No key that
+        // arrived answers for it, as for one made from the seed.
+        if !holds_seed {
+            self.give_typed_signers_elsewhere(seed, sub)?;
+        }
         Ok(answered.into_iter().flatten().collect())
     }
 
@@ -854,7 +869,8 @@ fn read_seed_key(at: usize, key: &WalletKey, label: &str) -> Result<SeedKey, Ros
             SchemeId::Ed25519 => as_address(),
             SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => None,
         },
-        // No key that arrives is one: see `exportable_one`.
+        // No key that arrives is one: the wallet is derived from the
+        // ML-DSA-44 key that arrives (see `exportable_one`).
         SeedKind::TypedSigner { .. } => None,
     };
     Ok(SeedKey {

@@ -227,6 +227,14 @@ pub fn signing_route(wallets: &[WalletRecord], id: WalletId) -> Result<SigningRo
                     scheme: scheme.label(),
                 });
             }
+            // Its key is on another device: what it signs is handed there.
+            WalletKind::TypedSigner {
+                elsewhere: true, ..
+            } => {
+                let pubkey = current.address().ok_or(RouteError::UnknownWallet)?;
+                steps.push(RouteStep::OutsideKey { pubkey });
+                break;
+            }
             WalletKind::Keypair { .. }
             | WalletKind::Seed { .. }
             | WalletKind::TypedSigner { .. } => {

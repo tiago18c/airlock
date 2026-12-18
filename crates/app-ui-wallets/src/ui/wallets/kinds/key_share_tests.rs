@@ -271,7 +271,7 @@ fn an_ml_dsa_44_key_that_arrives_is_listed_by_its_address_never_its_hash() {
     let (address, _) = wallet_core::typed_signer_address(scheme, &keys.keys[2].key).unwrap();
 
     // A device without the account's recovery phrase: the key, by the
-    // address it signs for itself, whose wallet stays where the phrase is.
+    // address it signs for itself, whose wallet comes with its key elsewhere.
     let read = read_account(&keys, &[], &[], &[]);
     let row = &read.keys[2];
     assert_eq!(row.kind, "ML-DSA-44 key");
@@ -280,7 +280,7 @@ fn an_ml_dsa_44_key_that_arrives_is_listed_by_its_address_never_its_hash() {
     assert_eq!(row.hash, None);
     assert_eq!(
         row.note,
-        "A key of the account, at the address it signs for itself. Its wallet stays on the device that holds the recovery phrase. Nothing is made on chain."
+        "A key of the account, at the address it signs for itself. Its wallet is added here with its key on the other device, which signs what this one builds for it. Nothing is made on chain."
     );
 
     // A device that holds it makes the wallet.
