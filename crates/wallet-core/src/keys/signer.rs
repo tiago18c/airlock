@@ -111,7 +111,8 @@ const KEY_PAIR_PROBE: &[u8] = b"airlock: do these two ML-DSA-44 keys belong toge
 /// another way (`wallets::vector::phrase`) and kept as FIPS 204's expanded
 /// private key, so this signer is fips204's, and hands the SDK the typed
 /// signature it makes ([`TypedSigner`]). Signing is ML-DSA.Sign of FIPS 204,
-/// hedged, with an empty context string, as the SDK's.
+/// hedged, with the 32 bytes of its address as the context string, as the
+/// SDK's: a signature holds for the address it was made for and no other.
 ///
 /// The private key is wiped when the signer is dropped (fips204 wipes it),
 /// and `Debug` shows the address and bump only.
@@ -216,12 +217,12 @@ impl MlDsa44Signer {
         self.bump
     }
 
-    /// A signature over `message` with an empty context string, not
-    /// pre-hashed: ML-DSA.Sign of FIPS 204, hedged, so two signatures of one
-    /// message differ and both verify.
+    /// A signature over `message` with the address as the context string,
+    /// not pre-hashed: ML-DSA.Sign of FIPS 204, hedged, so two signatures of
+    /// one message differ and both verify.
     pub fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_44_SIGNATURE_BYTES], SignError> {
         self.private_key
-            .try_sign(message, &[])
+            .try_sign(message, self.address.as_ref())
             .map_err(|error| SignError::Message(format!("ML-DSA-44 signing failed: {error}")))
     }
 }
@@ -365,7 +366,12 @@ mod tests {
                 .unwrap();
             let theirs = sdk_signed.first().unwrap();
             let public = ml_dsa_44::PublicKey::try_from_bytes(*ours.public_key()).unwrap();
-            assert!(public.verify(b"a v2 message", theirs.signature().try_into().unwrap(), &[]));
+            assert!(public.verify(
+                b"a v2 message",
+                theirs.signature().try_into().unwrap(),
+                sdk.address().as_ref()
+            ));
+            assert!(!public.verify(b"a v2 message", theirs.signature().try_into().unwrap(), &[]));
         }
         // The SDK's own vector for the seed 00 01 .. 1f.
         let vector = MlDsa44Signer::from_seed(&core::array::from_fn(|at| at as u8)).unwrap();
