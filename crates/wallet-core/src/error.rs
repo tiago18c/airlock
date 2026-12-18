@@ -30,8 +30,8 @@ impl BuildError {
 pub enum DecodeError {
     #[error("payload is not a Solana transaction v1 (expected 0x81 prefix)")]
     NotV1,
-    /// A v2 transaction (SIMD-0759) where only a v1 one is taken: over QR
-    /// and on the offline device.
+    /// A v2 transaction (SIMD-0759) where only a v1 one is taken: a path
+    /// that rebuilds or wraps what it reads as a v1 transaction.
     #[error("this is a v2 transaction (typed signatures), which cannot be carried or signed this way yet")]
     V2NotCarried,
     #[error("transaction is truncated or corrupt")]

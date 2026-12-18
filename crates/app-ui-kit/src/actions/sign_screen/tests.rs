@@ -1729,6 +1729,79 @@ async fn the_last_of_two_slow_arrivals_is_the_one_that_stays() {
     assert!(!names(&shown, pk(200)));
 }
 
+/// A v2 transaction another device's ML-DSA-44 key pays and this window's
+/// key signs too, unsigned, and that key.
+fn v2_with_typed_payer(screen: &Screen) -> (Vec<u8>, wallet_core::MlDsa44Signer) {
+    let typed = wallet_core::MlDsa44Signer::from_seed(&[9; 32]).unwrap();
+    let mut signers = wallet_core::TypedSigners::new();
+    signers.insert(typed.description()).unwrap();
+    let wire = wallet_core::compile_for_signers(
+        typed.pubkey(),
+        vec![
+            transfer_instruction(typed.pubkey(), pk(2)),
+            transfer_instruction(screen.key, pk(2)),
+        ],
+        None,
+        Some(solana_hash::Hash::new_from_array([3; 32])),
+        wallet_core::ComputeBudgetSpec::default(),
+        &signers,
+    )
+    .unwrap()
+    .wire;
+    (wire, typed)
+}
+
+#[tokio::test]
+async fn a_scanned_v2_transaction_loads_and_takes_a_typed_signature_that_verifies() {
+    use wallet_core::protocol::{decode_object, encode_object};
+    let mut screen = Screen::new().await;
+    let (wire, typed) = v2_with_typed_payer(&screen);
+    // It crosses as codes, and is loaded as it arrived.
+    let crossed =
+        decode_object(&encode_object(&QrObject::Transaction(wire.clone())).unwrap()).unwrap();
+    screen.act(|| accept(screen.session, crossed, TxSource::Scanned));
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| assert_eq!(*form.error.peek(), None));
+    assert_eq!(screen.wire().unwrap(), wire);
+
+    // The other device signs it and hands its entry back.
+    let signed = apply_local_signatures(&wire, &[&typed as &dyn WalletSigner]).unwrap();
+    let objects = wallet_core::signature_objects(&decode_v1_like_transaction(&signed).unwrap());
+    let [object] = &objects[..] else {
+        panic!("one signature");
+    };
+    // One changed on the way is refused, says why, and changes nothing.
+    let Signed::TypedTransaction { entry } = &object.signed else {
+        panic!("a typed entry");
+    };
+    let mut tampered = entry.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    screen.act(|| {
+        accept(
+            screen.session,
+            QrObject::Signature(Signed::TypedTransaction { entry: tampered }),
+            TxSource::Pasted,
+        )
+    });
+    screen.settle().await;
+    let said = screen.act(|| form.error.peek().clone()).unwrap();
+    assert!(said.contains("does not verify"), "{said}");
+    assert_eq!(screen.wire().unwrap(), wire);
+
+    // The good one fills its entry.
+    let back = decode_object(&encode_object(&QrObject::Signature(object.signed.clone())).unwrap())
+        .unwrap();
+    screen.act(|| accept(screen.session, back, TxSource::Scanned));
+    screen.settle().await;
+    screen.act(|| assert_eq!(*form.error.peek(), None));
+    let now = screen.wire().unwrap();
+    assert_eq!(now, signed);
+    let view = parse_wire(&now).unwrap();
+    assert!(view.slot_valid(0) && !view.slot_valid(1));
+}
+
 // ---- The form.
 
 #[tokio::test]

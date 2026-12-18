@@ -60,11 +60,12 @@ impl TxFormat {
     }
 
     /// Whether a transaction of this format can be handed to another
-    /// device, over QR or as a file, and signed there: a v1 one alone.
-    /// Nothing carries a legacy or v0 transaction, nor yet the typed
-    /// signatures of a v2 one.
+    /// device, over QR or as text, and signed there: a v1 or a v2 one.
+    /// Nothing carries a legacy or v0 transaction. A v2 one's typed
+    /// signatures come back whole, as their entries
+    /// (`Signed::TypedTransaction`).
     pub fn crosses_devices(self) -> bool {
-        self == Self::V1
+        self.is_v1_like()
     }
 
     /// The format's name, as a site or a log names it.
@@ -208,6 +209,21 @@ impl WireView {
             return None;
         }
         self.wire.get(slot.range())?.try_into().ok()
+    }
+
+    /// The whole entry of slot `index` of a v2 wire, for a scheme other
+    /// than Ed25519: the scheme byte, the bump, the public key and the
+    /// signature, as another device takes it back
+    /// (`Signed::TypedTransaction`). `None` for an Ed25519 slot, whose
+    /// signature goes alone, and for any other wire.
+    pub fn typed_entry(&self, index: usize) -> Option<Vec<u8>> {
+        let slot = self.slots.get(index)?;
+        if self.format != TxFormat::V2 || slot.scheme == SignatureScheme::Ed25519 {
+            return None;
+        }
+        let start = slot.bump.start.checked_sub(1)?;
+        let entry = self.wire.get(start..slot.range().end)?;
+        (entry.first() == Some(&(slot.scheme as u8))).then(|| entry.to_vec())
     }
 
     /// Whether something is in the signature's place of slot `index`.
@@ -828,9 +844,10 @@ pub fn tables_from_loaded(
     Ok(tables)
 }
 
-/// Strict v1 decode. The offline device, QRS1 handoff and transport stay on
-/// this: a v2 wire is refused with [`DecodeError::V2NotCarried`], since
-/// nothing there carries its typed signatures yet.
+/// Strict v1 decode, for what reads a transaction to rebuild or wrap it as
+/// a v1 one: a v2 wire is refused with [`DecodeError::V2NotCarried`]. What
+/// crosses devices, a v2 transaction among them, is read with
+/// [`decode_v1_like_transaction`].
 pub fn decode_v1_transaction(wire: &[u8]) -> Result<DecodedTx, DecodeError> {
     match wire.first().copied() {
         Some(V1_PREFIX) => {}

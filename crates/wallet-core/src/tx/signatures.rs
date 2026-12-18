@@ -196,6 +196,51 @@ pub fn insert_typed_signature(
     with_entry(&view.wire, index, signature).map_err(|e| SignError::Message(e.to_string()))
 }
 
+/// Write a typed signature that arrived from another device as its whole
+/// entry (`Signed::TypedTransaction`) into the slot of the signer it is
+/// for, and answer that signer.
+///
+/// Nothing the entry states is taken on trust: the address is derived from
+/// its bump and public key, and must be a required signer of `wire`, a v2
+/// transaction; the signature must verify for that address over the
+/// message; and the slot must be laid out for that same entry (or be an
+/// empty Ed25519 placeholder), as [`insert_typed_signature`] checks.
+pub fn insert_typed_entry(wire: &[u8], entry: &[u8]) -> Result<(Vec<u8>, Pubkey), SignError> {
+    let (signature, rest) = TypedSignature::from_prefixed_bytes(entry)
+        .map_err(|err| SignError::Message(format!("that signature cannot be read: {err}")))?;
+    if !rest.is_empty() {
+        return Err(SignError::Message(
+            "that signature has more bytes than its scheme's entry holds".into(),
+        ));
+    }
+    let scheme = scheme_name(signature.scheme());
+    // An Ed25519 entry names no key: it travels with its address instead.
+    let address = signature.derived_address().ok_or_else(|| {
+        SignError::Message(format!(
+            "that {scheme} signature names no address a transaction can be signed for"
+        ))
+    })?;
+    let view = parse_wire(wire).map_err(|e| SignError::Message(e.to_string()))?;
+    if view.format != TxFormat::V2 {
+        return Err(SignError::Message(format!(
+            "that is an {scheme} signature, which only a v2 transaction holds, and this one is {}",
+            view.format.name()
+        )));
+    }
+    if slot_of(&view, &address).is_err() {
+        return Err(SignError::Message(format!(
+            "that {scheme} signature is of {address}, which does not sign this transaction"
+        )));
+    }
+    if !signature.verify(&address, &view.message) {
+        return Err(SignError::Message(format!(
+            "that {scheme} signature of {address} does not verify for this transaction: it was made over another one, or changed on the way, so it was not added"
+        )));
+    }
+    let out = insert_typed_signature(wire, &address, signature)?;
+    Ok((out, address))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

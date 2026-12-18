@@ -9,12 +9,14 @@ use crate::tx::decode::parse_wire;
 const _: () = {
     assert!(qr_protocol::V1_PREFIX == solana_message::v1::V1_PREFIX);
     assert!(qr_protocol::MAX_TRANSACTION_SIZE == crate::limits::MAX_TRANSACTION_SIZE);
+    assert!(qr_protocol::V2_PREFIX == solana_message::v2::V2_PREFIX);
+    assert!(qr_protocol::MAX_V2_TRANSACTION_SIZE == solana_message::v2::MAX_TRANSACTION_SIZE);
     assert!(qr_protocol::PUBKEY_BYTES == solana_pubkey::PUBKEY_BYTES);
     assert!(qr_protocol::SIGNATURE_BYTES == solana_signature::SIGNATURE_BYTES);
 };
 
 /// The objects of pasted text: base64 of a payload, or a transaction alone
-/// in base64 or base58, legacy, v0 or v1.
+/// in base64 or base58, legacy, v0, v1 or v2.
 pub fn parse_payload_text(text: &str) -> Result<Vec<QrObject>, ProtocolError> {
     qr_protocol::parse_payload_text(text, |wire| parse_wire(wire).is_ok())
 }
