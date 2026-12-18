@@ -5,9 +5,9 @@
 //!
 //! ```text
 //! before                         after
-//!                                Verify       A: next key, zeroed signature
-//!                                Verify       B: next key, zeroed signature
-//!                                Verify       C: next key, zeroed signature
+//!                                Verify       A: update, zeroed signature
+//!                                Verify       B: update, zeroed signature
+//!                                Verify       C: update, zeroed signature
 //! ix 0  signed by A              Advance      A, B, C
 //! ix 1  signed by B              Passthrough  A, B: ix 0, ix 1
 //! ix 2  no Vector signer         ix 2
@@ -35,8 +35,8 @@ use crate::tx::builder::compile_message;
 use crate::tx::decode::TxBudget;
 use crate::wallets::programmatic::ED25519_SIGNER_PROGRAM_ID;
 use crate::wallets::vector::{
-    account_passthrough, advance, advance_message, close, demoted_writable, migrate,
-    multi_passthrough, name_message, passthrough_fits, system_pda, valid_until, xmss_next_key,
+    account_passthrough, advance, advance_message, close, demoted_writable, initialize_at, migrate,
+    multi_passthrough, name_message, passthrough_fits, system_pda, valid_until, xmss_update,
     AdvanceEntry, SchemeId, VectorError, PENDING_MESSAGE, XMSS_LEAVES,
 };
 use solana_instruction::Instruction;
@@ -70,12 +70,10 @@ pub struct VectorWrap {
     /// The account's nonce, as the chain holds it now. The message every
     /// account signs takes in each one's.
     pub nonce: [u8; 32],
-    /// What its `Verify` names for the account to hold next, which an XMSS
-    /// account needs and no other scheme takes: a key and the lowest leaf
-    /// that may sign after: [`xmss_keep`] of the key the account
-    /// holds now, which fixes the leaf it signs with, or [`xmss_rotate`] of a
-    /// new one when few leaves are left.
-    pub next_key: Option<Vec<u8>>,
+    /// The update of its state its `Verify` carries, which an XMSS account
+    /// needs and no other scheme takes: the lowest leaf that may sign after,
+    /// [`xmss_keep`] of the floor, which fixes the leaf it signs with.
+    pub update: Option<Vec<u8>>,
 }
 
 impl VectorWrap {
@@ -86,28 +84,21 @@ impl VectorWrap {
     }
 }
 
-/// What an XMSS `Verify` names to keep `current`, the key the account
-/// holds, when `floor` is the lowest leaf of it no signature may have used:
-/// that key at `floor + 1`. The key then has to sign with leaf `floor`,
-/// and the device that holds it refuses a leaf below its own count.
+/// The update an XMSS `Verify` carries when `floor` is the lowest leaf of
+/// the account's key no signature may have used: the leaf after it,
+/// `floor + 1`. The key then has to sign with leaf `floor`, and the device
+/// that holds it refuses a leaf below its own count.
 ///
 /// `floor` is the best the wrapping device knows: the account's
 /// `next_leaf` on chain, raised to this device's own count when it holds
 /// the key (`vector_wallets::local_leaf_floor`), or to the leaf the device
 /// that holds the key asked to rebuild for.
-pub fn xmss_keep(current: &[u8], floor: u32) -> Result<Vec<u8>, VectorError> {
+pub fn xmss_keep(floor: u32) -> Result<Vec<u8>, VectorError> {
     // The last leaf only signs a move to another key.
     if floor.saturating_add(1) >= XMSS_LEAVES {
         return Err(VectorError::TreeExhausted);
     }
-    xmss_next_key(current, floor + 1)
-}
-
-/// What an XMSS `Verify` names to move the account to `next`, a key made
-/// for it: that key at leaf 0. The leaf the current key signs with is the
-/// signing device's choice.
-pub fn xmss_rotate(next: &[u8]) -> Result<Vec<u8>, VectorError> {
-    xmss_next_key(next, 0)
+    Ok(xmss_update(floor + 1).to_vec())
 }
 
 /// Rebuild `tx` so that each of `accounts` it needs as a signer signs
@@ -252,7 +243,7 @@ pub fn wrap_for_vector(
 /// account holds (its rent) to `receiver`.
 ///
 /// ```text
-/// Verify       the account: next key, zeroed signature
+/// Verify       the account: update, zeroed signature
 /// Advance      the account
 /// Passthrough  as the account (flag 0): Close(account, receiver)
 /// ```
@@ -260,8 +251,8 @@ pub fn wrap_for_vector(
 /// Everything else is as [`wrap_for_vector`] does it: paid by
 /// `relay_payer`, which may be neither the account nor its address; on
 /// `blockhash`; the `Verify` names the message at `wrap.nonce`, with
-/// `wrap.next_key` (an XMSS account's key
-/// at the leaf after the one it signs with); valid as [`valid_until`] of
+/// `wrap.update` (an XMSS account's leaf after the one it signs with);
+/// valid as [`valid_until`] of
 /// `slot` says; and a compute limit of [`CLOSE_CU`], plus the signature's
 /// and the `Passthrough`'s.
 ///
@@ -294,22 +285,30 @@ pub fn wrap_close(
 }
 
 /// The transaction that moves the account of `wrap` to `key` of `scheme`:
-/// its `Verify`, signed by the key it holds now, the `Advance`, and a
+/// its `Verify`, signed by the key it holds now, the `Advance`, a
 /// `Passthrough` that signs as the account itself around the program's
-/// `Migrate`, which `relay_payer` pays the rent of.
+/// `Migrate`, which names `key` by its commitment, and then `key`'s first
+/// `Initialize`, which `relay_payer` pays the rent of.
 ///
 /// ```text
-/// Verify       the account: next key, zeroed signature
+/// Verify       the account: update, zeroed signature
 /// Advance      the account
-/// Passthrough  as the account (flag 0): Migrate(payer, account, new verifier, new key)
+/// Passthrough  as the account (flag 0): Migrate(account, new verifier,
+///              state_len, SHA256(new verifier || new key))
+/// Initialize   payer, account, new verifier: state_len, new key
 /// ```
+///
+/// The `Initialize` goes in the same transaction so that a key its verifier
+/// refuses fails the whole of it, and the account keeps its key: named
+/// alone, the account would wait for a key that never lands. The signature
+/// covers it, payer and all.
 ///
 /// Everything else is as [`wrap_close`] does it, with a compute limit of
 /// [`SchemeId::migrate_cu`] of the new scheme plus the signature's and the
 /// `Passthrough`'s. The address, its SOL and tokens stay; the account's
 /// nonce is cleared and nothing signs for it until its new identity is
 /// complete, which for ML-DSA-44 and MAYO-2 takes the `Initialize`s with no
-/// key that follow ([`initialize_at`](crate::wallets::vector::initialize_at)).
+/// key that follow ([`initialize_at`]).
 ///
 /// The new key does not sign, so the caller makes sure a key this device
 /// holds, or knows another device holds, is the one named: a key nobody
@@ -324,8 +323,13 @@ pub fn wrap_migrate(
 ) -> Result<Vec<u8>, WrapError> {
     let wraps = std::slice::from_ref(wrap);
     refuse_payer(wraps, relay_payer)?;
-    let inner = migrate(&relay_payer, &wrap.account, scheme, key)?;
-    let body = vec![account_passthrough(wrap.account, &[inner])?];
+    let inner = migrate(&wrap.account, scheme, key)?;
+    let first = initialize_at(&relay_payer, &wrap.account, scheme, key, None, 1)?
+        .into_iter()
+        .flatten()
+        .next()
+        .ok_or(VectorError::MalformedAdvance)?;
+    let body = vec![account_passthrough(wrap.account, &[inner])?, first];
     let instructions = authorize(&[wrap], body, relay_payer, slot)?;
     let limit = compute_limit(scheme.migrate_cu(), &[wrap], 1);
     let config = TxBudget::default().rebuilt_config(limit);
@@ -345,7 +349,7 @@ fn refuse_payer(accounts: &[VectorWrap], relay_payer: Pubkey) -> Result<(), Wrap
 }
 
 /// `body` behind the advance of `used`: a `Verify` for each, in order, with
-/// what it holds next and a zeroed signature, then the `Advance`, valid as
+/// its update and a zeroed signature, then the `Advance`, valid as
 /// [`valid_until`] of `slot` says. Every `Verify` names the message of the
 /// whole, paid by `relay_payer`, at the nonces `used` give.
 fn authorize(
@@ -364,7 +368,7 @@ fn authorize(
         .map(|(wrap, signature)| AdvanceEntry {
             scheme: wrap.scheme,
             account: wrap.account,
-            next_key: wrap.next_key.as_deref().unwrap_or_default(),
+            update: wrap.update.as_deref().unwrap_or_default(),
             signature,
         })
         .collect();

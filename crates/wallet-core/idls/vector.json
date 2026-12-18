@@ -5,7 +5,7 @@
   "program": {
     "kind": "programNode",
     "name": "vector",
-    "publicKey": "DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib",
+    "publicKey": "CWSpjDVMTpnnxadpt99jxDML7zKN2CNP4fKpBNt4Rbug",
     "version": "0.2.0-rc.1",
     "accounts": [
       {
@@ -91,18 +91,29 @@
             },
             {
               "kind": "structFieldTypeNode",
+              "name": "stateLen",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u16",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "commitment",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
               "name": "padding",
               "type": {
-                "kind": "arrayTypeNode",
-                "item": {
-                  "kind": "numberTypeNode",
-                  "format": "u8",
-                  "endian": "le"
-                },
-                "count": {
-                  "kind": "fixedCountNode",
-                  "value": 4
-                }
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
               }
             },
             {
@@ -300,6 +311,9 @@
           {
             "kind": "instructionArgumentNode",
             "name": "instructions",
+            "docs": [
+              "Each instruction: its account count, the index of each account that signs (increasing), and its data"
+            ],
             "type": {
               "kind": "arrayTypeNode",
               "item": {
@@ -312,6 +326,26 @@
                       "kind": "numberTypeNode",
                       "format": "u8",
                       "endian": "le"
+                    }
+                  },
+                  {
+                    "kind": "structFieldTypeNode",
+                    "name": "signers",
+                    "type": {
+                      "kind": "arrayTypeNode",
+                      "item": {
+                        "kind": "numberTypeNode",
+                        "format": "u8",
+                        "endian": "le"
+                      },
+                      "count": {
+                        "kind": "prefixedCountNode",
+                        "prefix": {
+                          "kind": "numberTypeNode",
+                          "format": "u8",
+                          "endian": "le"
+                        }
+                      }
                     }
                   },
                   {
@@ -434,6 +468,18 @@
             "display": {
               "kind": "structFieldDisplayNode",
               "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "stateLen",
+            "docs": [
+              "The length of the account's state, the start of the key; the verifier's own"
+            ],
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u16",
+              "endian": "le"
             }
           },
           {
@@ -712,36 +758,9 @@
         "accounts": [
           {
             "kind": "instructionAccountNode",
-            "name": "payer",
-            "isWritable": true,
-            "isSigner": true,
-            "defaultValue": {
-              "kind": "payerValueNode"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "label": "Payer"
-            }
-          },
-          {
-            "kind": "instructionAccountNode",
             "name": "vector",
             "isWritable": true,
             "isSigner": true
-          },
-          {
-            "kind": "instructionAccountNode",
-            "name": "systemProgram",
-            "isWritable": false,
-            "isSigner": false,
-            "defaultValue": {
-              "kind": "publicKeyValueNode",
-              "publicKey": "11111111111111111111111111111111"
-            },
-            "display": {
-              "kind": "instructionAccountDisplayNode",
-              "skip": "always"
-            }
           },
           {
             "kind": "instructionAccountNode",
@@ -778,9 +797,25 @@
           },
           {
             "kind": "instructionArgumentNode",
-            "name": "key",
+            "name": "stateLen",
             "type": {
-              "kind": "bytesTypeNode"
+              "kind": "numberTypeNode",
+              "format": "u16",
+              "endian": "le"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "keyHash",
+            "docs": [
+              "SHA256(verifier || key)"
+            ],
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 32,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
             }
           }
         ],

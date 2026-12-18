@@ -47,7 +47,7 @@ fn mayo2_account(key: &[u8], len: usize, finished: bool) -> RawAccount {
     }
     data[32..64].copy_from_slice(&seed(SchemeId::Mayo2, key));
     data[64..96].copy_from_slice(SchemeId::Mayo2.verifier().as_ref());
-    data[106..108].copy_from_slice(&2928u16.to_le_bytes());
+    wallet_flows::testing::vector_lens(&mut data, SchemeId::Mayo2);
     data[HEADER_LEN..HEADER_LEN + key.len()].copy_from_slice(key);
     RawAccount {
         lamports: 1,

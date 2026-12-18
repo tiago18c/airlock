@@ -557,6 +557,14 @@ fn an_xmss_and_a_falcon_member_sign_after_the_programmatic_authority_offline() {
                 .unwrap()
                 .key
                 .to_vec();
+            desk.past_creation(
+                &wallet_core::vector::WalletKeys::new(
+                    wallet_core::vector::SchemeId::Xmss,
+                    &first_key,
+                )
+                .unwrap()
+                .account,
+            );
             let prepared = run(wallet_flows::vector::rotate(
                 &desk.node,
                 desk.payer.pubkey(),
@@ -569,7 +577,11 @@ fn an_xmss_and_a_falcon_member_sign_after_the_programmatic_authority_offline() {
             ))
             .unwrap();
             let paid = desk.sign(&prepared.wire, &[]).unwrap();
-            desk.land(&paid.wire);
+            desk.land_rotation(xmss.wallet, &rotation, &paid.wire);
+            // The move leaves a nonce no one could tell in advance, so a
+            // note's nonce does not show the key device it landed: it is
+            // shown the account's state, which holds the next key.
+            assert!(!desk.row_takes_the_move(xmss.wallet));
         }
         let vault = squad.vault(0);
         let adapted = desk.rebuild(vault, vec![transfer(&vault, &receiver)]);

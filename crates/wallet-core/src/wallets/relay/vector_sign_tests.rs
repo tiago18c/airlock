@@ -8,8 +8,7 @@ use crate::fixtures::{blockhash, pk, transfer};
 use crate::keys::signer::KeypairSigner;
 use crate::tx::builder::compile_v1;
 use crate::wallets::vector::{
-    address, xmss_from_seed, xmss_next_key, SchemeId, VectorError, VectorKey, VectorSigner,
-    PROGRAM_ID,
+    address, commitment, xmss_from_seed, SchemeId, VectorError, VectorKey, VectorSigner, PROGRAM_ID,
 };
 use solana_instruction::Instruction;
 
@@ -47,20 +46,18 @@ impl Holder {
         }
     }
 
-    /// The wrap for this account, at nonce 1. Without a next key, an XMSS
-    /// account names the key it holds at leaf 1, which keeps it and has it
-    /// sign with leaf 0. A next key of XMSS is named at leaf 0.
-    fn wrap(&self, next_key: Option<Vec<u8>>) -> VectorWrap {
-        let next_key = match (self.scheme, next_key) {
-            (SchemeId::Xmss, None) => Some(xmss_keep(&self.key, 0).unwrap()),
-            (SchemeId::Xmss, Some(next)) => Some(xmss_rotate(&next).unwrap()),
-            (_, next) => next,
+    /// The wrap for this account, at nonce 1. An XMSS account's carries
+    /// leaf 1 as the lowest to sign next, which has it sign with leaf 0.
+    fn wrap(&self) -> VectorWrap {
+        let update = match self.scheme {
+            SchemeId::Xmss => Some(xmss_keep(0).unwrap()),
+            _ => None,
         };
         VectorWrap {
             account: self.account,
             scheme: self.scheme,
             nonce: [1; 32],
-            next_key,
+            update,
         }
     }
 
@@ -110,7 +107,7 @@ fn a_hash_based_key_waits_until_every_other_account_has_signed() {
     let plain = Holder::ed25519();
     let xmss = Holder::of(SchemeId::Xmss, [3; 32]);
     let wire = wrapped(
-        &[plain.wrap(None), xmss.wrap(None)],
+        &[plain.wrap(), xmss.wrap()],
         vec![
             transfer(crate::wallets::vector::system_pda(&plain.account), pk(5), 1),
             transfer(crate::wallets::vector::system_pda(&xmss.account), pk(6), 2),
@@ -146,7 +143,7 @@ fn only_accounts_that_sign_now_have_a_digest() {
     let plain = Holder::ed25519();
     let other = Holder::ed25519();
     let wire = wrapped(
-        &[plain.wrap(None)],
+        &[plain.wrap()],
         vec![transfer(
             crate::wallets::vector::system_pda(&plain.account),
             pk(5),
@@ -173,7 +170,7 @@ fn only_accounts_that_sign_now_have_a_digest() {
 fn a_hash_based_key_signs_only_as_the_key_the_account_holds_now() {
     let xmss = Holder::of(SchemeId::Xmss, [7; 32]);
     let wire = wrapped(
-        &[xmss.wrap(None)],
+        &[xmss.wrap()],
         vec![transfer(
             crate::wallets::vector::system_pda(&xmss.account),
             pk(5),
@@ -195,7 +192,7 @@ fn a_hash_based_key_signs_only_as_the_key_the_account_holds_now() {
 fn a_hash_based_key_with_nothing_recorded_does_not_sign() {
     let xmss = Holder::of(SchemeId::Xmss, [9; 32]);
     let wire = wrapped(
-        &[xmss.wrap(None)],
+        &[xmss.wrap()],
         vec![transfer(
             crate::wallets::vector::system_pda(&xmss.account),
             pk(5),
@@ -216,7 +213,7 @@ fn a_hash_based_key_signs_only_the_digest_it_was_recorded_for() {
     let scheme = SchemeId::Xmss;
     let holder = Holder::of(scheme, [9; 32]);
     let wire = wrapped(
-        &[holder.wrap(None)],
+        &[holder.wrap()],
         vec![transfer(
             crate::wallets::vector::system_pda(&holder.account),
             pk(5),
@@ -250,8 +247,8 @@ fn a_hash_based_key_signs_only_the_digest_it_was_recorded_for() {
 #[test]
 fn an_xmss_key_signs_with_the_leaf_the_transaction_names_and_no_other() {
     let xmss = Holder::of(SchemeId::Xmss, [10; 32]);
-    let mut wrap = xmss.wrap(None);
-    wrap.next_key = Some(xmss_keep(&xmss.key, 5).unwrap());
+    let mut wrap = xmss.wrap();
+    wrap.update = Some(xmss_keep(5).unwrap());
     let wire = wrapped(
         &[wrap],
         vec![transfer(
@@ -263,7 +260,8 @@ fn an_xmss_key_signs_with_the_leaf_the_transaction_names_and_no_other() {
     let known = [xmss.context(1)];
     let ctx = AuthContext { vector: &known };
     let to_sign = &to_sign_now(&wire, &[xmss.account], &known)[&xmss.account];
-    assert_eq!(xmss_leaf_named(&xmss.key, &to_sign.next_key), Some(5));
+    assert_eq!(xmss_leaf_named(&to_sign.update), Some(5));
+    assert_eq!(to_sign.migrates_to, None);
 
     // A leaf reserved other than the one named is not signed with.
     let mut key = xmss.signer(None);
@@ -280,31 +278,36 @@ fn an_xmss_key_signs_with_the_leaf_the_transaction_names_and_no_other() {
     assert_eq!(authority_slots_in(&after, &ctx)[0].verified, Some(true));
 }
 
+/// A `Migrate` the transaction runs as an XMSS account, to another XMSS
+/// key, is signed only when that key is the one this device made for it.
+/// One to a key of another scheme is the person's to approve, and an
+/// update that names no leaf is never signed.
 #[test]
-fn an_xmss_key_moves_only_to_the_key_this_device_made_at_its_first_leaf() {
+fn an_xmss_key_moves_only_to_the_xmss_key_this_device_made() {
     let xmss = Holder::of(SchemeId::Xmss, [11; 32]);
-    let theirs = xmss_from_seed(&[12; 32])
-        .unwrap()
-        .verifying_key()
-        .to_bytes()
-        .to_vec();
+    let theirs = next_key(12);
     let known = [xmss.context(1)];
     let ctx = AuthContext { vector: &known };
-    let wire = wrapped(
-        &[xmss.wrap(Some(theirs.clone()))],
-        vec![transfer(
-            crate::wallets::vector::system_pda(&xmss.account),
-            pk(5),
-            1,
-        )],
+    let migrating = |scheme: SchemeId, key: &[u8]| {
+        wrap_migrate(&xmss.wrap(), scheme, key, pk(1), blockhash(2), 1_000).unwrap()
+    };
+    let wire = migrating(SchemeId::Xmss, &theirs);
+    let to_sign = &to_sign_now(&wire, &[xmss.account], &known)[&xmss.account];
+    assert_eq!(
+        to_sign.migrates_to,
+        Some((
+            SchemeId::Xmss.verifier(),
+            commitment(SchemeId::Xmss, &theirs).unwrap().to_vec()
+        ))
     );
-    let mine = xmss_from_seed(&[13; 32])
-        .unwrap()
-        .verifying_key()
-        .to_bytes()
-        .to_vec();
+    let mine = next_key(13);
     assert_eq!(
         sign_vector_authorizations(&wire, &[xmss.signer(Some(mine))], &ctx).unwrap_err(),
+        SignError::from(VectorError::RotatesElsewhere(xmss.account))
+    );
+    // No next key made here: not signed either.
+    assert_eq!(
+        sign_vector_authorizations(&wire, &[xmss.signer(None)], &ctx).unwrap_err(),
         SignError::from(VectorError::RotatesElsewhere(xmss.account))
     );
     let signed =
@@ -313,24 +316,19 @@ fn an_xmss_key_moves_only_to_the_key_this_device_made_at_its_first_leaf() {
     let after = decode_v1_transaction(&signed.wire).unwrap();
     assert_eq!(authority_slots_in(&after, &ctx)[0].verified, Some(true));
 
-    // The key it made, at a leaf past its first: not signed.
-    let mut wrap = xmss.wrap(None);
-    wrap.next_key = Some(xmss_next_key(&theirs, 3).unwrap());
-    let wire = wrapped(
-        &[wrap],
-        vec![transfer(
-            crate::wallets::vector::system_pda(&xmss.account),
-            pk(5),
-            1,
-        )],
-    );
+    // To an Ed25519 key: the review says it replaces the key, and it signs.
+    let ed = Holder::ed25519();
+    let wire = migrating(SchemeId::Ed25519, &ed.key);
     assert_eq!(
-        sign_vector_authorizations(&wire, &[xmss.signer(Some(theirs))], &ctx).unwrap_err(),
-        SignError::from(VectorError::RotatesElsewhere(xmss.account))
+        sign_vector_authorizations(&wire, &[xmss.signer(None)], &ctx)
+            .unwrap()
+            .signed,
+        1
     );
-    // Its own key with no leaf before the one named: no leaf signs that.
-    let mut wrap = xmss.wrap(None);
-    wrap.next_key = Some(xmss_next_key(&xmss.key, 0).unwrap());
+
+    // An update of leaf 0: no leaf comes before it to sign with.
+    let mut wrap = xmss.wrap();
+    wrap.update = Some(0u32.to_le_bytes().to_vec());
     let wire = wrapped(
         &[wrap],
         vec![transfer(
@@ -349,7 +347,7 @@ fn an_xmss_key_moves_only_to_the_key_this_device_made_at_its_first_leaf() {
 fn a_key_of_another_scheme_than_the_verify_does_not_sign() {
     let plain = Holder::ed25519();
     let wire = wrapped(
-        &[plain.wrap(None)],
+        &[plain.wrap()],
         vec![transfer(
             crate::wallets::vector::system_pda(&plain.account),
             pk(5),
@@ -372,7 +370,7 @@ fn a_key_of_another_scheme_than_the_verify_does_not_sign() {
 fn an_account_the_chain_says_was_moved_is_not_signed_for() {
     let plain = Holder::ed25519();
     let wire = wrapped(
-        &[plain.wrap(None)],
+        &[plain.wrap()],
         vec![transfer(
             crate::wallets::vector::system_pda(&plain.account),
             pk(5),
@@ -430,7 +428,7 @@ fn what_the_chain_takes_no_signature_for_is_refused_for_every_scheme() {
     for holder in [Holder::ed25519(), Holder::of(SchemeId::Xmss, [14; 32])] {
         let scheme = holder.signer(None).signer.scheme();
         let wire = wrapped(
-            &[holder.wrap(None)],
+            &[holder.wrap()],
             vec![transfer(
                 crate::wallets::vector::system_pda(&holder.account),
                 pk(5),

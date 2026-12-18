@@ -10,15 +10,16 @@ use solana_signature::Signature;
 use wallet_core::migrate::NonceHeld;
 use wallet_core::protocol::{AccountState, KeyRotation, MoveProof};
 use wallet_core::relay::{
-    vector_accounts, wrap_close, xmss_keep, xmss_rotate, CannotSign, VectorContext, VectorWrap,
+    vector_accounts, wrap_close, xmss_keep, CannotSign, VectorContext, VectorWrap,
 };
 use wallet_core::stake::StakeAccount;
 use wallet_core::token_plan::Held;
 use wallet_core::vector::{
-    account_state, initialize_at, local_leaf_floor, move_proof, moved, moved_to, must_rotate,
-    rotation as build_rotation, rotation_message, system_pda, unfinished_at, verify, xmss_next_key,
-    LeafMarks, SchemeId, VectorAccount, VectorError, VectorSigner, WalletAccount, WalletKeys,
-    XmssArrival, XmssChain, XmssSeen, HEADER_LEN, HEAD_LEN, PROGRAM_ID,
+    account_state, commitment, initialize_at, local_leaf_floor, move_proof, moved, moved_to,
+    must_rotate, rotation as build_rotation, rotation_message, system_pda, unfinished_at, verify,
+    xmss_signature_leaf, xmss_update, LeafMarks, SchemeId, VectorAccount, VectorError,
+    VectorSigner, WalletAccount, WalletKeys, XmssArrival, XmssChain, XmssSeen, HEADER_LEN,
+    HEAD_LEN, PROGRAM_ID,
 };
 use wallet_core::{
     compile_v1_budget, format_sol, ComputeBudgetSpec, DecodedTx, LandedTx, RouteStep, RpcError,
@@ -276,12 +277,39 @@ pub async fn read_account_state(
         Some(WalletAccount::Unfinished { .. }) => Err(FlowError::refused(
             "Its account is part way created on this cluster. Press Initialize in this wallet's Settings to finish it, then Rotate key.",
         )),
+        Some(WalletAccount::Committed) => Err(FlowError::refused(
+            "Its account is part way moved to this wallet's key on this cluster. Press Initialize in this wallet's Settings to finish the move, then Rotate key.",
+        )),
+        Some(WalletAccount::Rotating { .. }) => Err(FlowError::refused(ROTATING)),
         Some(WalletAccount::Moved { now }) => Err(FlowError::refused(moved(scheme, now))),
         Some(WalletAccount::Unusable(why)) => Err(FlowError::refused(format!(
             "What is at this wallet's address is not an account it can use, and Initialize cannot make it one: {why}"
         ))),
     }
 }
+
+/// Whether the XMSS account of `keys` is part way through a rotation to
+/// `next_key`: the move to it landed, and its `Initialize` has not
+/// ([`WalletAccount::Rotating`]). Sending that rotation again
+/// ([`rotate`]) then finishes it.
+pub async fn rotating_to(
+    rpc: &dyn SolanaRpc,
+    keys: &WalletKeys,
+    next_key: &[u8],
+) -> Result<bool, FlowError> {
+    let read = read_wallet_accounts(rpc, std::slice::from_ref(keys))
+        .await?
+        .into_iter()
+        .next();
+    let Some(WalletAccount::Rotating { to }) = read else {
+        return Ok(false);
+    };
+    Ok(commitment(SchemeId::Xmss, next_key).is_ok_and(|next| next == to))
+}
+
+/// What is said of an XMSS account part way through its rotation, when the
+/// next key that finishes it is not at hand.
+const ROTATING: &str = "Its account is part way through a rotation: its key signed the move to its next key, and the transaction that gives the account that key has not landed. Send the rotation again from the device that signed it, or from the one it was given to, which finishes it.";
 
 /// What the chain says of the XMSS account of an account's number whose
 /// first key is `first_key`, before its wallet is added
@@ -580,7 +608,13 @@ pub async fn initialize_state(
         WalletAccount::Unfinished { len } => InitializeState::Unfinished {
             left: transactions_left(scheme, Some(len)),
         },
+        // The key's first `Initialize` finishes a move to it, as it creates
+        // a new account.
+        WalletAccount::Committed => InitializeState::Unfinished {
+            left: transactions_left(scheme, None),
+        },
         WalletAccount::Ready(_) => InitializeState::Created,
+        WalletAccount::Rotating { .. } => InitializeState::Unusable(ROTATING.to_string()),
         WalletAccount::Moved { now } => InitializeState::Unusable(moved(scheme, now).to_string()),
         WalletAccount::Unusable(error) => InitializeState::Unusable(error.to_string()),
     })
@@ -657,6 +691,7 @@ pub async fn initialize_step(
     let (account, scheme, key) = (keys.account, keys.scheme, keys.key.as_slice());
     let raw = rpc.get_account_heads(&[account], HEAD_LEN).await?;
     let raw = raw.into_iter().next().flatten();
+    let mut committed = false;
     let len = match keys.read_head(raw.as_ref().map(|(raw, len)| (raw, *len))) {
         // A wallet moved here has its account still: one closed since is
         // gone, and no `Initialize` makes it again for this key.
@@ -666,8 +701,15 @@ pub async fn initialize_step(
             ))
         }
         WalletAccount::Absent => None,
+        // A `Migrate` named this key: its first `Initialize` carries it, as
+        // a new account's does, and completes the account the same way.
+        WalletAccount::Committed => {
+            committed = true;
+            None
+        }
         WalletAccount::Unfinished { len } => Some(len),
         WalletAccount::Ready(_) => return Ok(None),
+        WalletAccount::Rotating { .. } => return Err(FlowError::refused(ROTATING)),
         WalletAccount::Moved { now } => return Err(FlowError::refused(moved(scheme, now))),
         WalletAccount::Unusable(error) => return Err(FlowError::refused(error)),
     };
@@ -706,7 +748,7 @@ pub async fn initialize_step(
             .sum::<usize>();
     let so_far = so_far.unwrap_or(SoFar {
         landed: 0,
-        from_nothing: len.is_none(),
+        from_nothing: len.is_none() && !committed,
         at: base,
     });
     let left = plan.len();
@@ -779,11 +821,12 @@ pub async fn landed_past(
     let raw = raw.into_iter().next().flatten();
     Ok(
         match keys.read_head(raw.as_ref().map(|(raw, len)| (raw, *len))) {
-            WalletAccount::Absent => false,
+            WalletAccount::Absent | WalletAccount::Committed => false,
             WalletAccount::Unfinished { len: now } => Some(now) > len,
-            WalletAccount::Ready(_) | WalletAccount::Moved { .. } | WalletAccount::Unusable(_) => {
-                true
-            }
+            WalletAccount::Ready(_)
+            | WalletAccount::Rotating { .. }
+            | WalletAccount::Moved { .. }
+            | WalletAccount::Unusable(_) => true,
         },
     )
 }
@@ -823,10 +866,17 @@ pub async fn initialize(
         .ok_or_else(|| FlowError::refused("this Vector account is already initialized"))
 }
 
-/// The transaction that moves the Vector account made from `key` under
-/// `scheme` to the key `rotation` names, paid by `payer`. The device that
+/// The transaction that moves the Vector account of the XMSS wallet of
+/// `keys` to the key `rotation` names, paid by `payer`. The device that
 /// holds the key signed it at each nonce the account may be at. The one the
-/// account holds now is written in and checked against its key.
+/// account holds now is written in and checked against its key: a
+/// `Verify` at the leaf the signature carries, the `Advance`, and the
+/// account's `Migrate` to the next key ([`build_rotation`]).
+///
+/// The move takes two transactions: the next key's `Initialize` gives the
+/// account that key, and it cannot ride in the first, whose signature would
+/// then cover its payer. Once the first landed, this gives that
+/// `Initialize` instead, so the same rotation sent again finishes it.
 pub async fn rotate(
     rpc: &dyn SolanaRpc,
     payer: Pubkey,
@@ -839,14 +889,54 @@ pub async fn rotate(
             "this rotation is for another account than this wallet's",
         ));
     }
-    let held = read_account(rpc, &account)
-        .await?
-        .ok_or_else(|| FlowError::refused("this account is not initialized on this cluster"))?;
+    if scheme != SchemeId::Xmss {
+        return Err(FlowError::refused(
+            "a key of this scheme never changes, so its account has no next key to move to",
+        ));
+    }
+    let read = rpc.get_accounts(&[account, CLOCK_SYSVAR]).await?;
+    let mut read = read.into_iter();
+    let (raw, clock) = (read.next().flatten(), read.next().flatten());
+    let held = match keys.read(raw.as_ref()) {
+        WalletAccount::Ready(held) => held,
+        WalletAccount::Rotating { to } => {
+            let next =
+                commitment(SchemeId::Xmss, &rotation.next_key).map_err(FlowError::refused)?;
+            if to != next {
+                return Err(FlowError::refused(
+                    "the account is part way through a move to another key than this rotation's, so this rotation cannot land",
+                ));
+            }
+            return finish_rotation(rpc, payer, keys, &rotation.next_key).await;
+        }
+        WalletAccount::Absent => {
+            return Err(FlowError::refused(
+                "this account is not initialized on this cluster",
+            ))
+        }
+        WalletAccount::Unfinished { .. } | WalletAccount::Committed => {
+            return Err(FlowError::refused(
+                "this account is part way created on this cluster: Initialize finishes it",
+            ))
+        }
+        WalletAccount::Moved { now } => return Err(FlowError::refused(moved(scheme, now))),
+        WalletAccount::Unusable(error) => return Err(FlowError::refused(error)),
+    };
     held.check_for_of(scheme, key, keys.origin())
         .map_err(FlowError::refused)?;
     if held.holds(&rotation.next_key) {
         return Err(FlowError::refused(
             "the account already holds this key: the rotation has landed",
+        ));
+    }
+    // The program moves no account in the slot it was created or moved in.
+    let slot = clock
+        .filter(|clock| clock.owner == SYSVAR_OWNER)
+        .and_then(|clock| Some(u64::from_le_bytes(clock.data.get(..8)?.try_into().ok()?)))
+        .ok_or_else(|| FlowError::refused("The node did not say which slot it is at."))?;
+    if held.created >= slot {
+        return Err(FlowError::refused(
+            "the account was created or moved in the slot the cluster is at, and the program refuses to move it again in that slot. Try again in a moment.",
         ));
     }
     let signed = rotation
@@ -858,25 +948,27 @@ pub async fn rotate(
                 "it was signed at nonces this account is not at. The account acted after it was made, or the device that made it missed a transaction. Make the rotation again there, after it signs the transaction this device sends next.",
             )
         })?;
-    // What the `Verify` names: an XMSS key at its first leaf.
-    let named = match scheme {
-        SchemeId::Xmss => xmss_next_key(&rotation.next_key, 0).map_err(FlowError::refused)?,
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
-            return Err(FlowError::refused(
-                "a key of this scheme never changes, so its account has no next key to move to",
-            ))
-        }
-    };
-    let message =
-        rotation_message(scheme, account, &named, &held.nonce).map_err(FlowError::refused)?;
+    // The signature carries its leaf: the `Verify` moves the account to the
+    // one after it.
+    let leaf = xmss_signature_leaf(&signed.signature)
+        .ok_or_else(|| FlowError::refused("its signature is not an XMSS signature"))?;
+    let update = xmss_update(leaf.saturating_add(1));
+    let message = rotation_message(account, &update, &rotation.next_key, &held.nonce)
+        .map_err(FlowError::refused)?;
     let identity = held
         .identity()
         .ok_or_else(|| FlowError::refused("the account was not read whole"))?;
-    verify(scheme, identity, &message, &named, &signed.signature).map_err(FlowError::refused)?;
-    let instructions = build_rotation(scheme, account, &named, &message, &signed.signature)
-        .map_err(FlowError::refused)?;
+    verify(scheme, identity, &message, &update, &signed.signature).map_err(FlowError::refused)?;
+    let instructions = build_rotation(
+        account,
+        &update,
+        &rotation.next_key,
+        &message,
+        &signed.signature,
+    )
+    .map_err(FlowError::refused)?;
     let budget = ComputeBudgetSpec {
-        cu_limit: Some(scheme.advance_cu() + 20_000),
+        cu_limit: Some(scheme.advance_cu() + scheme.migrate_cu()),
         ..ComputeBudgetSpec::default()
     };
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
@@ -885,9 +977,44 @@ pub async fn rotate(
     let note = wallet_core::Phrase::default()
         .t("This moves the Vector account ")
         .a(account)
-        .t(" to its next key, as the device that holds the key signed it. The fee payer pays the fee, and nothing else changes.");
+        .t(" to its next key, as the device that holds the key signed it: transaction 1 of the 2 that rotate it. The second gives the account that key, and anyone may send it: sending this rotation again once this lands sends it. Until it lands nothing can sign for the account. The fee payer pays the fee, and nothing else changes.");
     Ok(Prepared {
         wire: compiled.wire,
+        note,
+    })
+}
+
+/// The transaction that finishes the rotation of the XMSS wallet of `keys`
+/// to `next_key`, once the move landed: the next key's `Initialize`, which
+/// gives it to the account the move left committed to it. It needs only
+/// `payer`. Refused when the account is not part way to that key.
+pub async fn finish_rotation(
+    rpc: &dyn SolanaRpc,
+    payer: Pubkey,
+    keys: &WalletKeys,
+    next_key: &[u8],
+) -> Result<Prepared, FlowError> {
+    let origin = keys
+        .origin()
+        .map(|(scheme, key)| (scheme, key.to_vec()))
+        .unwrap_or_else(|| (keys.scheme, keys.key.clone()));
+    let next = WalletKeys::moved(SchemeId::Xmss, next_key, origin).map_err(FlowError::refused)?;
+    if next.account != keys.account {
+        return Err(FlowError::refused(
+            "this rotation is for another account than this wallet's",
+        ));
+    }
+    let step = initialize_step(rpc, payer, &next, None)
+        .await?
+        .ok_or_else(|| {
+            FlowError::refused("the account already holds this key: the rotation has landed")
+        })?;
+    let note = wallet_core::Phrase::default()
+        .t("This finishes the rotation of the Vector account ")
+        .a(keys.account)
+        .t(": transaction 2 of the 2 that rotate it. It gives the account the next key, which the move that landed named, and from then on only that key signs for it. The fee payer pays the fee.");
+    Ok(Prepared {
+        wire: step.prepared.wire,
         note,
     })
 }
@@ -907,6 +1034,10 @@ pub enum CloseAccount {
     /// every `Initialize` landed. Initialize finishes it, and then it can be
     /// closed.
     Unfinished,
+    /// An XMSS account part way through its rotation: the move to the next
+    /// key landed and that key's `Initialize` has not. Sending the rotation
+    /// again finishes it, and then it can be closed.
+    Rotating,
     /// Something is there that is not this wallet's account and never will
     /// be: an account another program owns, or of another key.
     Other,
@@ -977,6 +1108,12 @@ impl CloseReady {
             CloseAccount::Unfinished => {
                 return Some(format!(
                     "The Vector account {} is still being created: not every Initialize of it has landed. Initialize it in this wallet's settings, which finishes it, and then it can be closed.",
+                    self.account
+                ))
+            }
+            CloseAccount::Rotating => {
+                return Some(format!(
+                    "The Vector account {} is part way through a rotation to its next key. Send the rotation again, which finishes it, and then it can be closed.",
                     self.account
                 ))
             }
@@ -1056,9 +1193,6 @@ pub struct CloseKeys {
     /// The scheme and key the account was created with, when it was moved
     /// to `key` since.
     pub origin: Option<(SchemeId, Vec<u8>)>,
-    /// The next key stored for the wallet: the one an XMSS account with few
-    /// leaves left has to move to.
-    pub next_key: Option<Vec<u8>>,
     /// This device's own count of the XMSS key it signs with: that key, and
     /// the lowest leaf of it the device may still sign with. It raises the
     /// chain's floor while the account holds that key, as the Sign screen's
@@ -1094,7 +1228,6 @@ impl CloseKeys {
         Ok(Self {
             key: settings.key.to_vec(),
             origin: settings.origin.map(|(scheme, key)| (scheme, key.to_vec())),
-            next_key: record.vector_next_pubkey().map(<[u8]>::to_vec),
             own_floor,
         })
     }
@@ -1158,7 +1291,10 @@ async fn read_for_close(
     // account to close.
     let (state, held) = match keys.read(raw.as_ref()) {
         WalletAccount::Absent => (CloseAccount::Missing, None),
-        WalletAccount::Unfinished { .. } => (CloseAccount::Unfinished, None),
+        WalletAccount::Unfinished { .. } | WalletAccount::Committed => {
+            (CloseAccount::Unfinished, None)
+        }
+        WalletAccount::Rotating { .. } => (CloseAccount::Rotating, None),
         WalletAccount::Moved { now } => (CloseAccount::Migrated { was: scheme, now }, None),
         WalletAccount::Unusable(_) => (CloseAccount::Other, None),
         WalletAccount::Ready(held) if held.created >= slot => {
@@ -1247,12 +1383,12 @@ pub async fn close(
             "This account cannot be closed now. Read it again.",
         ));
     };
-    let next_key = close_next_key(scheme, &held, keys)?;
+    let update = verify_update(scheme, &held, keys, false)?;
     let wrap = VectorWrap {
         account,
         scheme,
         nonce: held.nonce,
-        next_key,
+        update,
     };
     let (blockhash, _) = rpc.get_latest_blockhash_with_height().await?;
     let wire =
@@ -1325,11 +1461,12 @@ pub async fn migrate(
                 "This wallet's account is not initialized on this cluster, so there is nothing to move. Initialize it first, or add a wallet of the other key instead.",
             ))
         }
-        WalletAccount::Unfinished { .. } => {
+        WalletAccount::Unfinished { .. } | WalletAccount::Committed => {
             return Err(FlowError::refused(
                 "This wallet's account is part way created on this cluster. Press Initialize in its Settings to finish it, then move it.",
             ))
         }
+        WalletAccount::Rotating { .. } => return Err(FlowError::refused(ROTATING)),
         WalletAccount::Moved { now: moved_to } => {
             return Err(FlowError::refused(moved(now, moved_to)))
         }
@@ -1340,12 +1477,12 @@ pub async fn migrate(
             "The account was created or moved in the slot the cluster is at, and the program refuses to move it again in that slot. Try again in a moment.",
         ));
     }
-    let next_key = close_next_key(now, &held, keys)?;
+    let update = verify_update(now, &held, keys, true)?;
     let wrap = VectorWrap {
         account,
         scheme: now,
         nonce: held.nonce,
-        next_key,
+        update,
     };
     let rent = rpc.get_rent_exemption(scheme.account_len()).await?;
     let holds = raw.as_ref().map_or(0, |raw| raw.lamports);
@@ -1382,48 +1519,43 @@ pub async fn migrate(
     Ok(Prepared { wire, note })
 }
 
-/// What the `Verify` of a close names for the account to hold next, as the
-/// Sign screen's rebuild works it out: an XMSS key that stays, at the leaf
-/// after the lowest one it may sign with, or the next key when few leaves
-/// are left; nothing for the other schemes.
-fn close_next_key(
+/// The update the `Verify` of a close or a move carries, as the Sign
+/// screen's rebuild works it out: for XMSS, the leaf after the lowest one
+/// the key may sign with, which it signs with; nothing for the other
+/// schemes. A key with few leaves left signs only a move to another key
+/// (`moves`): a close is refused until Rotate key moved it.
+fn verify_update(
     scheme: SchemeId,
     held: &VectorAccount,
     keys: &CloseKeys,
+    moves: bool,
 ) -> Result<Option<Vec<u8>>, FlowError> {
-    let current = held
-        .current_key()
-        .map_or_else(|| keys.key.clone(), <[u8]>::to_vec);
-    let stored_next = |missing: &str| {
-        let next = keys
-            .next_key
-            .clone()
-            .ok_or_else(|| FlowError::refused(missing))?;
-        if next == current {
-            return Err(FlowError::refused(
-                "The account already holds the next key stored for this wallet. Install it on the device that keeps the key, then make the key after it.",
-            ));
-        }
-        Ok(next)
-    };
     match scheme {
         SchemeId::Xmss => {
+            let current = held
+                .current_key()
+                .map_or_else(|| keys.key.clone(), <[u8]>::to_vec);
             let own = keys
                 .own_floor
                 .as_ref()
                 .filter(|(key, _)| *key == current)
                 .map_or(0, |(_, floor)| *floor);
             let floor = held.next_leaf().unwrap_or(0).max(own);
-            if must_rotate(floor) {
-                let next = stored_next(
-                    "This XMSS key has few leaves left, so only a move to a new key can be sent. Rotate the key first, then close.",
-                )?;
-                xmss_rotate(&next).map(Some).map_err(FlowError::refused)
-            } else {
-                xmss_keep(&current, floor)
-                    .map(Some)
-                    .map_err(FlowError::refused)
+            if moves {
+                return floor
+                    .checked_add(1)
+                    .filter(|next| *next <= wallet_core::vector::XMSS_LEAVES)
+                    .map(|next| Some(xmss_update(next).to_vec()))
+                    .ok_or_else(|| {
+                        FlowError::refused(wallet_core::vector::VectorError::TreeExhausted)
+                    });
             }
+            if must_rotate(floor) {
+                return Err(FlowError::refused(
+                    "This XMSS key has few leaves left, and those sign only a move to a new key. Press Rotate key and send that first, then close.",
+                ));
+            }
+            xmss_keep(floor).map(Some).map_err(FlowError::refused)
         }
         SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => Ok(None),
     }
@@ -1518,7 +1650,7 @@ mod tests {
         let mut data = vec![0u8; len];
         data[32..64].copy_from_slice(&seed(SchemeId::Mayo2, key));
         data[64..96].copy_from_slice(SchemeId::Mayo2.verifier().as_ref());
-        data[106..108].copy_from_slice(&2928u16.to_le_bytes());
+        crate::testing::vector_lens(&mut data, SchemeId::Mayo2);
         data[HEADER_LEN..HEADER_LEN + key.len()].copy_from_slice(key);
         RawAccount {
             lamports: 1,
@@ -1558,8 +1690,8 @@ mod tests {
             assert_eq!(tx.fee_payer(), Some(payer));
             assert_eq!(tx.signers.len(), 1);
             assert_eq!(tx.instructions.len(), 2);
-            assert_eq!(tx.instructions[0].data.len(), 1 + 2928);
-            assert_eq!(tx.instructions[1].data.len(), 1);
+            assert_eq!(tx.instructions[0].data.len(), 1 + 2 + 2928);
+            assert_eq!(tx.instructions[1].data.len(), 1 + 2);
             assert_eq!(tx.budget.compute_unit_limit, Some(1_400_000));
             let words = first.prepared.note.plain();
             assert!(words.starts_with("Transaction 1 of the 6"), "{words}");
@@ -1588,7 +1720,7 @@ mod tests {
         );
         let tx = decode_v1_transaction(&third.prepared.wire).unwrap();
         assert_eq!(tx.instructions.len(), 2);
-        assert!(tx.instructions.iter().all(|ix| ix.data.len() == 1));
+        assert!(tx.instructions.iter().all(|ix| ix.data.len() == 1 + 2));
         assert_eq!(
             pollster::block_on(initialize_state(&rpc, &wk(scheme, &key))).unwrap(),
             InitializeState::Unfinished { left: 4 }
@@ -1727,7 +1859,7 @@ mod tests {
                 let mut data = vec![0u8; len];
                 data[32..64].copy_from_slice(&wallet_core::vector::seed(scheme, &key));
                 data[64..96].copy_from_slice(scheme.verifier().as_ref());
-                data[106..108].copy_from_slice(&(key.len() as u16).to_le_bytes());
+                crate::testing::vector_lens(&mut data, scheme);
                 data[HEADER_LEN..HEADER_LEN + key.len()].copy_from_slice(&key);
                 RawAccount {
                     lamports: 1,
@@ -2015,7 +2147,6 @@ mod tests {
         let keys = CloseKeys {
             key: closing.key.clone(),
             origin: None,
-            next_key: None,
             own_floor: None,
         };
         let refused = pollster::block_on(close(&rpc, &closing.route, &keys, pk(4))).unwrap_err();
@@ -2047,7 +2178,7 @@ mod tests {
                 account,
                 scheme,
                 nonce: [4; 32],
-                next_key: None,
+                update: None,
             }],
             pk(2),
             solana_hash::Hash::default(),
@@ -2154,6 +2285,7 @@ mod tests {
             data[..32].copy_from_slice(&nonce);
             data[32..64].copy_from_slice(&seed(mayo2, &key));
             data[64..96].copy_from_slice(mayo2.verifier().as_ref());
+            crate::testing::vector_lens(&mut data, mayo2);
             data[96..104].copy_from_slice(&3u64.to_le_bytes());
             data[HEADER_LEN..HEADER_LEN + written.len()].copy_from_slice(written);
             RawAccount {
@@ -2282,6 +2414,7 @@ mod tests {
         data[..32].copy_from_slice(&[4; 32]);
         data[32..64].copy_from_slice(&seed(SchemeId::Ed25519, key));
         data[64..96].copy_from_slice(SchemeId::Ed25519.verifier().as_ref());
+        crate::testing::vector_lens(&mut data, SchemeId::Ed25519);
         data[96..104].copy_from_slice(&created.to_le_bytes());
         data[104] = 254;
         data[105] = 253;
@@ -2572,10 +2705,9 @@ mod move_tests {
     /// it leaves.
     fn moved(created: &[u8], next: &[u8], signature: &[u8]) -> (Vec<u8>, AccountState) {
         let account = address(&PROGRAM_ID, SchemeId::Xmss, created).unwrap();
-        let named = xmss_next_key(next, 0).unwrap();
-        let message = rotation_message(SchemeId::Xmss, account, &named, &[1; 32]).unwrap();
-        let instructions =
-            build_rotation(SchemeId::Xmss, account, &named, &message, signature).unwrap();
+        let update = xmss_update(1);
+        let message = rotation_message(account, &update, next, &[1; 32]).unwrap();
+        let instructions = build_rotation(account, &update, next, &message, signature).unwrap();
         let wire = compile_v1_budget(
             pk(1),
             instructions,

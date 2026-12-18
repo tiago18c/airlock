@@ -63,6 +63,15 @@ impl VectorState {
                 left: transactions_left(scheme, Some(len)),
                 holds: raw.map_or(0, |(raw, _)| raw.lamports),
             },
+            // A `Migrate` named this key: its `Initialize`s finish the
+            // account as they would create it.
+            WalletAccount::Committed => Self::PartWay {
+                left: transactions_left(scheme, None),
+                holds: raw.map_or(0, |(raw, _)| raw.lamports),
+            },
+            // Part way through a rotation, which only the rotation sent
+            // again finishes.
+            WalletAccount::Rotating { .. } => Self::Unusable(VectorError::Unfinished),
             WalletAccount::Ready(account) => Self::Ready {
                 nonce: account.nonce,
                 leaves_left: account.next_leaf().map(leaves_left),
@@ -174,13 +183,12 @@ mod tests {
         data[..32].copy_from_slice(&[5; 32]);
         data[32..64].copy_from_slice(&seed(scheme, &initial_key(scheme, first).unwrap()));
         data[64..96].copy_from_slice(scheme.verifier().as_ref());
+        crate::testing::vector_lens(&mut data, scheme);
         data[96..104].copy_from_slice(&42u64.to_le_bytes());
-        data[106..108].copy_from_slice(&(scheme.initial_key_len() as u16).to_le_bytes());
         data.extend_from_slice(&stored_identity(scheme, key).unwrap());
         if scheme == SchemeId::Xmss {
             // Leaf 10 is the next to sign.
-            let len = data.len();
-            data[len - 4..].copy_from_slice(&10u32.to_le_bytes());
+            data[HEADER_LEN..HEADER_LEN + 4].copy_from_slice(&10u32.to_le_bytes());
         }
         assert_eq!(data.len(), scheme.account_len());
         RawAccount {
@@ -199,7 +207,7 @@ mod tests {
         let mut data = vec![0u8; len];
         data[32..64].copy_from_slice(&seed(scheme, &initial));
         data[64..96].copy_from_slice(scheme.verifier().as_ref());
-        data[106..108].copy_from_slice(&(initial.len() as u16).to_le_bytes());
+        crate::testing::vector_lens(&mut data, scheme);
         data[HEADER_LEN..HEADER_LEN + initial.len()].copy_from_slice(&initial);
         RawAccount {
             lamports: 40_000_000,

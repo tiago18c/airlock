@@ -643,7 +643,7 @@ pub fn vector_transfer(key: &[u8]) -> (Vec<u8>, Pubkey) {
             account,
             scheme: SchemeId::Ed25519,
             nonce: [4; 32],
-            next_key: None,
+            update: None,
         }],
         pk(2),
         Hash::default(),
@@ -661,6 +661,7 @@ pub fn vector_ed25519_account(key: &[u8], holds: &[u8]) -> RawAccount {
     data[..32].copy_from_slice(&[4; 32]);
     data[32..64].copy_from_slice(&seed(SchemeId::Ed25519, key));
     data[64..96].copy_from_slice(SchemeId::Ed25519.verifier().as_ref());
+    crate::testing::vector_lens(&mut data, SchemeId::Ed25519);
     data[96..104].copy_from_slice(&3u64.to_le_bytes());
     data[HEADER_LEN..].copy_from_slice(holds);
     RawAccount {
@@ -670,6 +671,14 @@ pub fn vector_ed25519_account(key: &[u8], holds: &[u8]) -> RawAccount {
         executable: false,
         rent_epoch: 0,
     }
+}
+
+/// Write the lengths a Vector account's header keeps for `scheme`, as the
+/// program does: its first key's (bytes 106..108) and its state's
+/// (108..110).
+pub fn vector_lens(data: &mut [u8], scheme: wallet_core::vector::SchemeId) {
+    data[106..108].copy_from_slice(&(scheme.initial_key_len() as u16).to_le_bytes());
+    data[108..110].copy_from_slice(&scheme.state_len().to_le_bytes());
 }
 
 /// A legacy transfer of 5 lamports from `from`, which pays, to `to`, laid

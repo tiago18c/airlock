@@ -18,7 +18,7 @@ use crate::wallets::programmatic::{
 };
 use crate::wallets::squads::{ProposalCheck, StoredTransaction, SyncExecution};
 use crate::wallets::vector::{
-    advance_valid_until, parse_passthrough, read_advance, split_xmss, INITIALIZE_DISCRIMINATOR,
+    advance_valid_until, parse_passthrough, INITIALIZE_DISCRIMINATOR, MIGRATE_DISCRIMINATOR,
     NEVER_EXPIRES, PASSTHROUGH_DISCRIMINATOR, PROGRAM_ID,
 };
 use codama_dynamic_client::{
@@ -49,26 +49,32 @@ fn is_vector_passthrough(instruction: &Instruction) -> bool {
         && instruction.data.first() == Some(&PASSTHROUGH_DISCRIMINATOR)
 }
 
-/// What the transaction's advance does to the key of each XMSS account it
-/// lists, as each account's `Verify` names it. An XMSS account names itself
-/// at a leaf: the same key at the leaf after the one that signs, which changes
-/// nothing a person needs to see, or another key at leaf 0, which takes over
-/// (the verifier refuses any other).
+/// What the transaction does to the key of each Vector account it runs as:
+/// a `Migrate` that a `Passthrough` runs as the account itself names
+/// another key for it, which takes the account over once its `Initialize`
+/// lands. An XMSS account that moves to its next leaf keeps its key, which
+/// changes nothing a person needs to see.
 fn key_changes(tx: &DecodedTx) -> HashMap<Pubkey, NextKey> {
-    let Ok(advance) = read_advance(&tx.native_instructions()) else {
-        return HashMap::new();
-    };
-    advance
-        .signers
-        .into_iter()
-        .filter_map(|signer| {
-            let next = signer.next_key?;
-            match split_xmss(&next)? {
-                (key, 0) => Some((signer.account, NextKey::Replaces(key.to_vec()))),
-                (_, _) => None,
+    let mut changes = HashMap::new();
+    for instruction in tx.native_instructions() {
+        if !is_vector_passthrough(&instruction) {
+            continue;
+        }
+        let Ok(passthrough) = parse_passthrough(&instruction) else {
+            continue;
+        };
+        for signer in passthrough.signers.iter().filter(|signer| !signer.system) {
+            for inner in &passthrough.instructions {
+                let migrates = inner.program_id == PROGRAM_ID
+                    && inner.data.first() == Some(&MIGRATE_DISCRIMINATOR)
+                    && inner.accounts.first().map(|meta| meta.pubkey) == Some(signer.account);
+                if let (true, Some(named)) = (migrates, inner.data.get(3..)) {
+                    changes.insert(signer.account, NextKey::Replaces(named.to_vec()));
+                }
             }
-        })
-        .collect()
+        }
+    }
+    changes
 }
 
 /// The instructions `instruction` carries in its data, if it is one of the
@@ -505,7 +511,9 @@ fn number_initialize_steps(instructions: &mut [ExplainedIx]) {
                     .accounts
                     .get(3)
                     .and_then(crate::wallets::vector::SchemeId::from_verifier);
-                Some((account, scheme, ix.data.len() > 1))
+                // The discriminator and the state's length (u16), then the
+                // key, which only the first `Initialize` carries.
+                Some((account, scheme, ix.data.len() > 3))
             })
             .flatten()
     };

@@ -501,13 +501,13 @@ fn instructions_inside_instructions_are_opened_and_explained() {
 }
 
 /// A transaction `payer` pays that runs `inner` as the Vector account of
-/// `key`, behind its advance: its `Verify` (unsigned, naming `next_key`),
+/// `key`, behind its advance: its `Verify` (unsigned, carrying `update`),
 /// the `Advance` (valid until `valid_until`), then the `Passthrough`.
 fn vector_wrapped(
     payer: Pubkey,
     scheme: crate::wallets::vector::SchemeId,
     key: &[u8],
-    next_key: &[u8],
+    update: &[u8],
     valid_until: u64,
     inner: &[Instruction],
 ) -> DecodedTx {
@@ -526,7 +526,7 @@ fn vector_wrapped(
                 key,
             )
             .unwrap(),
-            next_key,
+            update,
             signature: &signature,
         }],
     )
@@ -622,7 +622,9 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
     assert_eq!(field(verify, "Vector"), account.to_string());
     // The signature keeps its bytes, for a screen to write as its reader
     // picks. What the IDL hides is kept apart, for Inspect's Detailed: the
-    // discriminator, and the message among the accounts.
+    // digest among the accounts. `Verify` is the verifier's one
+    // instruction, so its data is the signature alone, with no
+    // discriminator.
     let signature = verify
         .fields
         .iter()
@@ -634,14 +636,14 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
         .iter()
         .map(|field| field.label.as_str())
         .collect();
-    assert_eq!(hidden, ["Discriminator"]);
+    assert!(hidden.is_empty(), "{hidden:?}");
     let hidden: Vec<&str> = verify
         .accounts
         .iter()
         .filter(|account| account.hidden)
         .map(|account| account.name.as_str())
         .collect();
-    assert_eq!(hidden, ["message"]);
+    assert_eq!(hidden, ["digest"]);
 
     assert_eq!(explained.instructions[1].program_id, PROGRAM_ID);
     let advance = explained.instructions[1].idl.as_ref().unwrap();
@@ -829,13 +831,14 @@ fn squads_closes_say_what_they_close_and_where_the_rent_goes() {
     );
 }
 
-/// What an advance does to a hash-based key is read from the account's
-/// `Verify`, with nothing else known: an XMSS account that names another
-/// key at leaf 0 moves to it, and one that names its own key at its next
-/// leaf keeps it.
+/// What a transaction does to an account's key is read from a `Migrate`
+/// it runs as the account: one that moves an XMSS account to another key
+/// names that key's commitment, and an advance that only moves it to its
+/// next leaf changes nothing to show.
 #[test]
-fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough() {
-    use crate::wallets::vector::{address, xmss_next_key, SchemeId, NEVER_EXPIRES, PROGRAM_ID};
+fn the_key_a_migrate_hands_an_account_to_is_shown_on_its_passthrough() {
+    use crate::wallets::relay::{wrap_migrate, xmss_keep, VectorWrap};
+    use crate::wallets::vector::{address, commitment, SchemeId, NEVER_EXPIRES, PROGRAM_ID};
 
     let payer = pk(1);
     let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
@@ -856,27 +859,41 @@ fn the_key_an_advance_hands_a_hash_based_account_to_is_shown_on_its_passthrough(
     let next = vec![6u8; scheme.key_len()];
     let account = address(&PROGRAM_ID, scheme, &first).unwrap();
     let wallet = crate::wallets::vector::system_pda(&account);
-    let wrapped = |next_key: &[u8]| {
-        vector_wrapped(
-            payer,
-            scheme,
-            &first,
-            next_key,
-            NEVER_EXPIRES,
-            &[transfer(&wallet, &pk(2), 1_000)],
-        )
+    let wrap = VectorWrap {
+        account,
+        scheme,
+        nonce: [4; 32],
+        update: Some(xmss_keep(3).unwrap()),
     };
-    let rotates = wrapped(&xmss_next_key(&next, 0).unwrap());
-    let keeps = wrapped(&xmss_next_key(&first, 4).unwrap());
+    let wire = wrap_migrate(
+        &wrap,
+        scheme,
+        &next,
+        payer,
+        Hash::new_from_array([2; 32]),
+        10,
+    )
+    .unwrap();
+    let rotates = decode_v1_transaction(&wire).unwrap();
+    let keeps = vector_wrapped(
+        payer,
+        scheme,
+        &first,
+        &xmss_keep(3).unwrap(),
+        NEVER_EXPIRES,
+        &[transfer(&wallet, &pk(2), 1_000)],
+    );
     assert_eq!(
         next_key_of(&explain_transaction(&store, &rotates)),
-        Some(NextKey::Replaces(next.clone())),
+        Some(NextKey::Replaces(
+            commitment(scheme, &next).unwrap().to_vec()
+        )),
         "{scheme:?}"
     );
     assert_eq!(next_key_of(&explain_transaction(&store, &keeps)), None);
     // Expiring never, the sentence and the field say so, and name no
     // slot.
-    let advance = explain_transaction(&store, &rotates).instructions[1]
+    let advance = explain_transaction(&store, &keeps).instructions[1]
         .idl
         .clone()
         .unwrap();
@@ -3185,14 +3202,14 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
         let (key, _) = new_held_key(scheme);
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
         let next_key = match scheme {
-            SchemeId::Xmss => Some(xmss_keep(&key, 0).unwrap()),
+            SchemeId::Xmss => Some(xmss_keep(0).unwrap()),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         let wrap = VectorWrap {
             account,
             scheme,
             nonce: [4; 32],
-            next_key: next_key.clone(),
+            update: next_key.clone(),
         };
         let wire = wrap_close(&wrap, receiver, pk(1), Hash::new_from_array([2; 32]), 10).unwrap();
         let explained = explain_transaction(&store, &decode_v1_transaction(&wire).unwrap());
@@ -3310,7 +3327,7 @@ fn only_a_byte_string_by_its_type_is_shown_by_its_length() {
 #[test]
 fn a_long_byte_string_is_shown_by_its_length_outside_inspect() {
     use crate::keys::signer::{KeypairSigner, WalletSigner};
-    use crate::wallets::vector::{new_held_key, xmss_next_key, SchemeId, PROGRAM_ID};
+    use crate::wallets::vector::{new_held_key, SchemeId, PROGRAM_ID};
 
     let store = IdlStore::open(MemoryStore::new(), MemoryBodies::new()).with_builtins();
     let payment = |key: &[u8], scheme| {
@@ -3340,7 +3357,7 @@ fn a_long_byte_string_is_shown_by_its_length_outside_inspect() {
     assert_eq!(signature.value.split(", ").count(), 2_420);
 
     let (xmss_key, _) = new_held_key(SchemeId::Xmss);
-    let next = xmss_next_key(&xmss_key, 1).unwrap();
+    let next = crate::wallets::relay::xmss_keep(0).unwrap();
     let tx = vector_wrapped(
         pk(1),
         SchemeId::Xmss,

@@ -9,16 +9,22 @@
 //!                        another key in (u64 LE)
 //! 104       bump
 //! 105       system bump  of the account's system PDA
-//! 106..108  key length   of the key it was given (u16 LE); zero in an
-//!                        account made before the program kept it
-//! 108..112  pad
+//! 106..108  key length   of the key it was given (u16 LE)
+//! 108..110  state length of its state, the start of the identity its key
+//!                        changes as it signs (u16 LE): 4 for XMSS, else 0
+//! 110       commitment   not zero while the identity is a Migrate's
+//!                        commitment to the key it takes next
+//! 111       pad
 //! 112..     identity     what its verifier reads (see `scheme`)
 //! ```
 //!
 //! An account can be moved to another key, of its scheme or another, by the
 //! program's `Migrate`: it keeps its address and seed, takes the new
-//! verifier, key and key length, and has its nonce cleared until the new
-//! identity is complete, as a new account's is. A wallet the app moved so
+//! verifier and, in place of its identity, the commitment
+//! `SHA256(verifier || key)` to the new key, and has its nonce cleared.
+//! Nothing acts for it until that key's `Initialize` lands, which anyone may
+//! send, and completes it as a new account's is ([`WalletAccount::Committed`]
+//! for the wallet whose key it names). A wallet the app moved so
 //! keeps the scheme and key it was created with, its *origin*, which name
 //! the account, beside the ones that sign for it now
 //! ([`WalletAccount::read_of`], [`VectorAccount::check_for_of`]). An
@@ -27,8 +33,9 @@
 //! otherwise, by rotating, so for the other schemes another key is a move.
 
 use super::scheme::{
-    initial_key, seed, split_xmss, stored_identity, Origin, SchemeId, BUMP_OFFSET, CREATED_OFFSET,
-    HEADER_LEN, KEY_LEN_OFFSET, VERIFIER_OFFSET,
+    initial_key, seed, split_xmss, stored_identity, Origin, SchemeId, BUMP_OFFSET,
+    COMMITMENT_OFFSET, CREATED_OFFSET, HEADER_LEN, KEY_LEN_OFFSET, STATE_LEN_OFFSET,
+    VERIFIER_OFFSET,
 };
 use super::VectorError;
 use crate::chain::RawAccount;
@@ -114,6 +121,19 @@ pub enum WalletAccount {
     /// `Initialize`s still to come for that length finish it
     /// ([`SchemeId::initialize_transactions`]).
     Unfinished { len: usize },
+    /// The program's `Migrate` named the wallet's key for the account, and
+    /// that key's first `Initialize` has not landed: the account holds the
+    /// commitment to it. Nothing acts for it until the `Initialize`s for no
+    /// account length finish it ([`initialize_at`](super::initialize_at)),
+    /// which anyone may send.
+    Committed,
+    /// An XMSS account part way through its rotation: its key signed a
+    /// `Migrate` to another XMSS key, whose commitment the account holds,
+    /// and that key's `Initialize` has not landed. Whoever has the next key
+    /// finishes it ([`initialize_at`](super::initialize_at) for no account
+    /// length): the device that prepared it, or the one it gave the
+    /// rotation to send. Nothing signs for the account until then.
+    Rotating { to: [u8; 32] },
     /// The program's `Migrate` moved the account to a key the wallet does
     /// not hold, of the scheme `now` (`None`: a verifier this build does not
     /// know), whether or not the move has finished.
@@ -214,12 +234,30 @@ impl WalletAccount {
                 now: SchemeId::from_verifier(&verifier),
             };
         }
+        // A `Migrate` left the commitment to the key it named: this wallet's,
+        // which its `Initialize` gives the account, or another one's.
+        if header[COMMITMENT_OFFSET] != 0 {
+            let held = &account.data[HEADER_LEN..];
+            return if held == seed(scheme, &initial) {
+                Self::Committed
+            } else if let (true, Ok(to)) = (scheme.is_stateful(), <[u8; 32]>::try_from(held)) {
+                Self::Rotating { to }
+            } else {
+                Self::Moved { now: Some(scheme) }
+            };
+        }
         // Another key of the same verifier. An XMSS account takes one when
         // it rotates, so only a key that never changes, or an account not
-        // finished yet, tells a move apart: `Migrate` writes the new key
-        // where the first one was. For a wallet moved here, its key is the
-        // one `Migrate` wrote.
-        let holds_first = account.data[HEADER_LEN..].starts_with(&initial);
+        // finished yet, tells a move apart: the `Initialize` after a
+        // `Migrate` writes the new key where the first one was. For a wallet
+        // moved here, its key is the one written so. An XMSS identity
+        // starts with its leaf, which moves, so its key is read after it.
+        let holds_first = match scheme {
+            SchemeId::Xmss => {
+                split_xmss(&account.data[HEADER_LEN..]).is_some_and(|(held, _)| held == key)
+            }
+            _ => account.data[HEADER_LEN..].starts_with(&initial),
+        };
         let unfinished = header[..32] == [0; 32];
         if !holds_first && (unfinished || !scheme.is_stateful()) {
             return Self::Moved { now: Some(scheme) };
@@ -350,6 +388,19 @@ impl VectorAccount {
         }
         let scheme =
             SchemeId::from_verifier(&verifier).ok_or(VectorError::UnknownVerifier(verifier))?;
+        // A complete account holds no commitment: its key's `Initialize`
+        // replaced it, and wrote the nonce.
+        if header[COMMITMENT_OFFSET] != 0 {
+            return Err(VectorError::Unfinished);
+        }
+        let state_len =
+            u16::from_le_bytes([header[STATE_LEN_OFFSET], header[STATE_LEN_OFFSET + 1]]);
+        if state_len != scheme.state_len() {
+            return Err(VectorError::BadStateLen {
+                scheme: scheme.label(),
+                found: state_len.into(),
+            });
+        }
         let whole = account.data.len() == len;
         if len != scheme.account_len()
             || account.data.len() > len
@@ -361,10 +412,8 @@ impl VectorAccount {
                 found: len,
             });
         }
-        // The program writes the key's length from its first `Initialize`
-        // on; an account made before it did holds zero.
         let key_len = u16::from_le_bytes([header[KEY_LEN_OFFSET], header[KEY_LEN_OFFSET + 1]]);
-        if key_len != 0 && usize::from(key_len) != scheme.initial_key_len() {
+        if usize::from(key_len) != scheme.initial_key_len() {
             return Err(VectorError::BadKeyLen {
                 scheme: scheme.label(),
                 found: key_len.into(),

@@ -49,8 +49,7 @@ fn rotate(desk: &mut Desk, wallet: WalletId) -> Vec<u8> {
         wallet_core::vector::RotationFromRead::Signed(rotation) => rotation,
         other => panic!("{other:?}"),
     };
-    let paid = desk.send_rotation(wallet, &rotation).unwrap();
-    desk.land(&paid);
+    desk.send_rotation(wallet, &rotation).unwrap();
     desk.row_takes_the_move(wallet);
     rotation.next_key
 }
@@ -159,8 +158,7 @@ fn an_account_rotated_twice_elsewhere_comes_in_at_key_two_and_its_rotation_to_ke
         u32::from_be_bytes(rotation.signed[0].signature[..4].try_into().unwrap()),
         XMSS_LEAVES - 1
     );
-    let paid = desk.send_rotation(wallet, &rotation).unwrap();
-    desk.land(&paid);
+    desk.send_rotation(wallet, &rotation).unwrap();
     // Its own signature moved it: the row shows that, and it is fresh.
     assert!(!desk.row_takes_the_move(wallet));
     send(&mut desk, &account, &receiver).unwrap();
@@ -316,9 +314,9 @@ fn reads_that_disagree_sign_nothing() {
     }
     let refused = desk
         .rotate_online_as(account.wallet, None, |chain| {
+            // The identity is the leaf, then the key.
             chain.patch_data(&target, |data| {
-                let end = HEADER_LEN + SchemeId::Xmss.identity_len();
-                data[end - 4..end].copy_from_slice(&3u32.to_le_bytes());
+                data[HEADER_LEN..HEADER_LEN + 4].copy_from_slice(&3u32.to_le_bytes());
             });
         })
         .unwrap_err();
@@ -346,8 +344,7 @@ fn a_floor_among_the_recovery_leaves_is_refused_and_takes_nothing() {
     set_floor(&desk, &account.account, 0);
     let rotation = signed(desk.rotate_online(account.wallet));
     assert_eq!(leaf(&rotation), XMSS_LEAVES - 1);
-    let paid = desk.send_rotation(account.wallet, &rotation).unwrap();
-    desk.land(&paid);
+    desk.send_rotation(account.wallet, &rotation).unwrap();
     desk.row_takes_the_move(account.wallet);
     let receiver = KeypairSigner::new_random().pubkey();
     send(&mut desk, &account, &receiver).unwrap();
@@ -381,8 +378,8 @@ fn set_nonce(desk: &Desk, account: &Pubkey, nonce: [u8; 32]) {
 
 /// What the node says is the lowest leaf left, made up.
 fn set_floor(desk: &Desk, account: &Pubkey, floor: u32) {
+    // The identity is the leaf, then the key.
     desk.chain().patch_data(account, |data| {
-        let end = HEADER_LEN + SchemeId::Xmss.identity_len();
-        data[end - 4..end].copy_from_slice(&floor.to_le_bytes());
+        data[HEADER_LEN..HEADER_LEN + 4].copy_from_slice(&floor.to_le_bytes());
     });
 }

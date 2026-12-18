@@ -11,10 +11,11 @@ use solana_pubkey::Pubkey;
 use std::sync::Mutex;
 use wallet_core::relay::{sign_vector_authorizations, wrap_for_vector, AuthContext, VectorWrap};
 use wallet_core::vector::{
-    account_passthrough, address, advance, advance_message, close, initial_key,
-    initialize as build_initialize, multi_passthrough, new_held_key, stored_identity, system_pda,
-    verifier_check, verify, verify_data, withdraw, xmss_next_key, AdvanceEntry, SchemeId,
-    VectorAccount, VectorError, VectorKey, VectorSigner, WalletAccount, HEADER_LEN, NEVER_EXPIRES,
+    account_passthrough, address, advance, advance_message, close, commitment, initial_key,
+    initialize as build_initialize, initialize_at, migrate as build_migrate, multi_passthrough,
+    new_held_key, rotation, rotation_message, stored_identity, system_pda, verifier_check, verify,
+    verify_data, withdraw, xmss_next_key, xmss_update, AdvanceEntry, SchemeId, VectorAccount,
+    VectorError, VectorKey, VectorSigner, WalletAccount, HEADER_LEN, NEVER_EXPIRES,
     PENDING_MESSAGE, PROGRAM_ID, XMSS_LEAVES,
 };
 use wallet_core::{
@@ -151,14 +152,20 @@ fn compile(chain: &Chain, payer: &KeypairSigner, instructions: Vec<Instruction>)
 }
 
 /// One signer of an advance: its key, the key its account was created with
-/// (which names the account), the leaf it signs with, what its `Verify`
-/// names next, and the nonce it signs over.
+/// (which names the account), the leaf it signs with, the update of its
+/// state its `Verify` carries (an XMSS account's next leaf, nothing for the
+/// other schemes), and the nonce it signs over.
 struct Part<'a> {
     key: &'a Key,
     first: &'a [u8],
     leaf: u32,
-    next_key: Vec<u8>,
+    update: Vec<u8>,
     nonce: [u8; 32],
+}
+
+/// The update of an XMSS `Verify` that signs with leaf `next_leaf - 1`.
+fn next_leaf(next_leaf: u32) -> Vec<u8> {
+    xmss_update(next_leaf).to_vec()
 }
 
 /// What the `Passthrough` of an advance signs as.
@@ -199,13 +206,27 @@ fn instructions_as(
     valid_until: u64,
     runs_as: RunsAs,
 ) -> Vec<Instruction> {
+    instructions_then(parts, signatures, message, inner, &[], valid_until, runs_as)
+}
+
+/// [`instructions_as`], then `after`, outside the `Passthrough`: what the
+/// signature covers too.
+fn instructions_then(
+    parts: &[Part],
+    signatures: &[Vec<u8>],
+    message: &[u8; 32],
+    inner: &[Instruction],
+    after: &[Instruction],
+    valid_until: u64,
+    runs_as: RunsAs,
+) -> Vec<Instruction> {
     let entries: Vec<AdvanceEntry> = parts
         .iter()
         .zip(signatures)
         .map(|(part, signature)| AdvanceEntry {
             scheme: part.key.scheme,
             account: address(&PROGRAM_ID, part.key.scheme, part.first).unwrap(),
-            next_key: &part.next_key,
+            update: &part.update,
             signature,
         })
         .collect();
@@ -225,6 +246,7 @@ fn instructions_as(
         }
     };
     built.push(passthrough);
+    built.extend_from_slice(after);
     built
 }
 
@@ -251,11 +273,32 @@ fn authorized_as(
     valid_until: u64,
     runs_as: RunsAs,
 ) -> (Vec<u8>, [u8; 32]) {
+    authorized_then(chain, payer, parts, inner, &[], valid_until, runs_as)
+}
+
+/// [`authorized_as`], with `after` outside the `Passthrough`.
+fn authorized_then(
+    chain: &Chain,
+    payer: &KeypairSigner,
+    parts: &[Part],
+    inner: &[Instruction],
+    after: &[Instruction],
+    valid_until: u64,
+    runs_as: RunsAs,
+) -> (Vec<u8>, [u8; 32]) {
     let zeros: Vec<Vec<u8>> = parts
         .iter()
         .map(|part| vec![0; part.key.scheme.signature_len()])
         .collect();
-    let pending = instructions_as(parts, &zeros, &PENDING_MESSAGE, inner, valid_until, runs_as);
+    let pending = instructions_then(
+        parts,
+        &zeros,
+        &PENDING_MESSAGE,
+        inner,
+        after,
+        valid_until,
+        runs_as,
+    );
     let nonces: Vec<[u8; 32]> = parts.iter().map(|part| part.nonce).collect();
     let message = advance_message(&pending, &payer.pubkey(), &nonces).unwrap();
     let signatures: Vec<Vec<u8>> = parts
@@ -271,7 +314,7 @@ fn authorized_as(
                     part.key.scheme,
                     held.identity().unwrap(),
                     &message,
-                    &part.next_key,
+                    &part.update,
                     signature,
                 )
                 .unwrap_or_else(|err| panic!("{:?}: {err}", part.key.scheme));
@@ -281,7 +324,15 @@ fn authorized_as(
     let wire = compile(
         chain,
         payer,
-        instructions_as(parts, &signatures, &message, inner, valid_until, runs_as),
+        instructions_then(
+            parts,
+            &signatures,
+            &message,
+            inner,
+            after,
+            valid_until,
+            runs_as,
+        ),
     );
     (wire, message)
 }
@@ -293,7 +344,7 @@ fn keeping<'a>(chain: &Chain, key: &'a Key, account: &Pubkey) -> Part<'a> {
         key,
         first: &key.public,
         leaf: 0,
-        next_key: Vec::new(),
+        update: Vec::new(),
         nonce: read(chain, account).nonce,
     }
 }
@@ -575,7 +626,12 @@ fn verified_on_chain(
     data: &[u8],
 ) -> Result<(), String> {
     let account = KeypairSigner::new_random().pubkey();
+    // The header as the verifier reads it: its own address, and the
+    // scheme's state length.
     let mut bytes = vec![0u8; HEADER_LEN];
+    bytes[64..96].copy_from_slice(scheme.verifier().as_ref());
+    bytes[106..108].copy_from_slice(&(scheme.initial_key_len() as u16).to_le_bytes());
+    bytes[108..110].copy_from_slice(&scheme.state_len().to_le_bytes());
     bytes.extend_from_slice(identity);
     chain.plant(account, PROGRAM_ID, bytes);
     let verify = Instruction {
@@ -610,7 +666,8 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
     chain.fund(&payer.pubkey(), 10 * SOL);
     let message = [0x5a; 32];
     let other = [0x11; 32];
-    let keeps = |signature: &[u8]| verify_data(&[], signature);
+    // A `Verify` of a scheme with no state is its signature alone.
+    let keeps = |signature: &[u8]| signature.to_vec();
     // The scheme, the identity the account holds, the `Verify`'s data, and
     // the error the program answers, if any.
     type Case = (SchemeId, Vec<u8>, Vec<u8>, Option<&'static str>);
@@ -641,10 +698,12 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&forgery),
             Some("MissingRequiredSignature"),
         ),
+        // Bytes before the signature: an Ed25519 account has no state to
+        // update.
         (
             SchemeId::Ed25519,
             ed.public.clone(),
-            verify_data(&new_key(SchemeId::Ed25519).public, &signature),
+            [&new_key(SchemeId::Ed25519).public[..], &signature].concat(),
             Some("InvalidInstructionData"),
         ),
         (
@@ -666,7 +725,7 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&[&signature[..], &[0]].concat()),
             Some("InvalidInstructionData"),
         ),
-        // A flag other than keep (0) or next key (1), and no data at all.
+        // A byte before the signature, and no data at all.
         (
             SchemeId::Ed25519,
             ed.public.clone(),
@@ -726,12 +785,12 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&signature),
             Some("InvalidAccountData"),
         ),
-        // A Falcon-512 account keeps its key: a Verify that names a next
-        // one is refused.
+        // A Falcon-512 account has no state: a Verify with bytes before
+        // its signature is refused.
         (
             SchemeId::Falcon512,
             identity.clone(),
-            verify_data(&identity, &signature),
+            [&identity[..], &signature].concat(),
             Some("InvalidInstructionData"),
         ),
     ]);
@@ -757,8 +816,7 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&hints),
             Some("MissingRequiredSignature"),
         ),
-        // A next key as long as the account's identity would not fit a
-        // transaction: one of another length is refused the same way.
+        // An update, which an account with no state does not take.
         (
             SchemeId::MlDsa44,
             identity.clone(),
@@ -828,11 +886,12 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&signature),
             Some("MissingRequiredSignature"),
         ),
-        // A MAYO-2 account keeps its key: a next key is refused.
+        // A MAYO-2 account has no state: bytes before the signature are
+        // refused.
         (
             SchemeId::Mayo2,
             identity.clone(),
-            verify_data(&mayo.public, &signature),
+            [&mayo.public[..], &signature].concat(),
             Some("InvalidInstructionData"),
         ),
         // The identity short by a word, or the public key alone.
@@ -855,7 +914,7 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
             keeps(&signature),
             Some("InvalidAccountData"),
         ),
-        // A tag that is neither "keeps its key" (0) nor "a next key" (1).
+        // A byte before the signature.
         (
             SchemeId::Mayo2,
             identity.clone(),
@@ -884,80 +943,88 @@ fn the_check_here_and_each_deployed_verifier_answer_the_same() {
     ]);
 
     let xmss = new_key(SchemeId::Xmss);
+    // The identity of an account whose lowest leaf that may sign is `leaf`.
     let at = |leaf| xmss_next_key(&xmss.public, leaf).unwrap();
-    let next = new_key(SchemeId::Xmss);
-    let rotated = |leaf| xmss_next_key(&next.public, leaf).unwrap();
+    // A `Verify` whose update names `next` as the lowest leaf after it.
+    let updates =
+        |next: u32, signature: &[u8]| verify_data(SchemeId::Xmss, &xmss_update(next), signature);
     let last = XMSS_LEAVES - 1;
+    let signature = xmss.sign(5, &message);
     cases.extend([
+        (SchemeId::Xmss, at(5), updates(6, &signature), None),
+        // A leaf below the account's: LeafUsed, the verifier's first error.
         (
             SchemeId::Xmss,
             at(5),
-            verify_data(&at(6), &xmss.sign(5, &message)),
-            None,
+            updates(5, &xmss.sign(4, &message)),
+            Some("Custom(256)"),
+        ),
+        // An update that is not the leaf after the signature's.
+        (
+            SchemeId::Xmss,
+            at(5),
+            updates(7, &signature),
+            Some("InvalidArgument"),
         ),
         (
             SchemeId::Xmss,
             at(5),
-            verify_data(&at(5), &xmss.sign(4, &message)),
-            Some("Custom(0)"),
+            updates(5, &signature),
+            Some("InvalidArgument"),
         ),
+        // No update at all leaves the state as it was.
         (
             SchemeId::Xmss,
             at(5),
-            verify_data(&at(7), &xmss.sign(5, &message)),
+            [&[0u8][..], &signature].concat(),
+            Some("InvalidArgument"),
+        ),
+        // An update longer than the state.
+        (
+            SchemeId::Xmss,
+            at(5),
+            [
+                &[1u8][..],
+                &0u16.to_le_bytes(),
+                &5u16.to_le_bytes(),
+                &[6, 0, 0, 0, 0],
+                &signature,
+            ]
+            .concat(),
             Some("InvalidInstructionData"),
         ),
-        (
-            SchemeId::Xmss,
-            at(5),
-            keeps(&xmss.sign(5, &message)),
-            Some("InvalidInstructionData"),
-        ),
+        // The tree's last leaf signs too: the app keeps it for a move to
+        // another key.
         (
             SchemeId::Xmss,
             at(last),
-            verify_data(&at(last + 1), &xmss.sign(last, &message)),
-            Some("Custom(1)"),
-        ),
-        (
-            SchemeId::Xmss,
-            at(5),
-            verify_data(&at(6), &xmss.sign(5, &other)),
-            Some("MissingRequiredSignature"),
-        ),
-        // A rotation: another key, at its leaf 0, and at any other leaf.
-        (
-            SchemeId::Xmss,
-            at(5),
-            verify_data(&rotated(0), &xmss.sign(5, &message)),
+            updates(last + 1, &xmss.sign(last, &message)),
             None,
         ),
         (
             SchemeId::Xmss,
             at(5),
-            verify_data(&rotated(3), &xmss.sign(5, &message)),
-            Some("InvalidInstructionData"),
+            updates(6, &xmss.sign(5, &other)),
+            Some("MissingRequiredSignature"),
         ),
-        // An identity or a signature a byte short, and a next key too short
-        // to be one.
-        // A `Verify`'s next key is read at the identity's length, so with
-        // an identity a byte short the signature after it is a byte long.
+        // Another key's signature, at the same leaf.
+        (
+            SchemeId::Xmss,
+            at(5),
+            updates(6, &new_key(SchemeId::Xmss).sign(5, &message)),
+            Some("MissingRequiredSignature"),
+        ),
+        // An identity or a signature a byte short.
         (
             SchemeId::Xmss,
             at(5)[..44].to_vec(),
-            verify_data(&at(6), &xmss.sign(5, &message)),
-            Some("InvalidInstructionData"),
+            updates(6, &signature),
+            Some("InvalidAccountData"),
         ),
         (
             SchemeId::Xmss,
             at(5),
-            verify_data(&at(6), &xmss.sign(5, &message)[..1036]),
-            Some("InvalidInstructionData"),
-        ),
-        (
-            SchemeId::Xmss,
-            at(5),
-            verify_data(&at(6)[..44], &xmss.sign(5, &message)),
+            updates(6, &signature[..1036]),
             Some("InvalidInstructionData"),
         ),
     ]);
@@ -1016,7 +1083,7 @@ fn an_account_migrated_to_another_scheme_is_named_so_and_not_signed_for() {
         key: &ed,
         first: &ed.public,
         leaf: 0,
-        next_key: Vec::new(),
+        update: Vec::new(),
         nonce: held.nonce,
     };
     let zeros = vec![vec![0; 64]];
@@ -1032,7 +1099,7 @@ fn an_account_migrated_to_another_scheme_is_named_so_and_not_signed_for() {
         key: &ed,
         first: &ed.public,
         leaf: 0,
-        next_key: Vec::new(),
+        update: Vec::new(),
         nonce: held.nonce,
     };
     let built = instructions(
@@ -1048,24 +1115,22 @@ fn an_account_migrated_to_another_scheme_is_named_so_and_not_signed_for() {
 }
 
 /// Send the program's `Migrate` of `account`, which `key` holds now, to
-/// `to`'s key and verifier: `VectorSigner::migrate` of the client crate,
-/// `Initialize`'s accounts with the account a signer and the new key's
-/// initial key, inside a `Passthrough` signing as the account. An XMSS key
-/// signs with the leaf the chain has next.
+/// `to`'s key and verifier, as the app's `wrap_migrate` does: the
+/// `Migrate`, of the commitment to the new key, inside a `Passthrough`
+/// signing as the account, then the new key's first `Initialize`, which the
+/// signature covers too. An XMSS key signs with the leaf the chain has
+/// next.
 fn migrate(node: &Node, payer: &KeypairSigner, key: &Key, account: &Pubkey, to: &Key) {
     let mut chain = node.chain();
     let slot = read(&chain, account).created + 1;
     chain.warp(slot);
-    let migrate = Instruction {
-        program_id: PROGRAM_ID,
-        accounts: vec![
-            AccountMeta::new(payer.pubkey(), true),
-            AccountMeta::new(*account, true),
-            AccountMeta::new_readonly(solana_system_interface::program::ID, false),
-            AccountMeta::new_readonly(to.scheme.verifier(), false),
-        ],
-        data: [&[7u8][..], &initial_key(to.scheme, &to.public).unwrap()].concat(),
-    };
+    let migrate = build_migrate(account, to.scheme, &to.public).unwrap();
+    let first = initialize_at(&payer.pubkey(), account, to.scheme, &to.public, None, 1)
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .next()
+        .unwrap();
     let part = match key.scheme {
         SchemeId::Xmss => {
             let leaf = read(&chain, account).next_leaf().unwrap();
@@ -1073,7 +1138,7 @@ fn migrate(node: &Node, payer: &KeypairSigner, key: &Key, account: &Pubkey, to: 
                 key,
                 first: &key.public,
                 leaf,
-                next_key: xmss_next_key(&key.public, leaf + 1).unwrap(),
+                update: next_leaf(leaf + 1),
                 nonce: read(&chain, account).nonce,
             }
         }
@@ -1081,11 +1146,12 @@ fn migrate(node: &Node, payer: &KeypairSigner, key: &Key, account: &Pubkey, to: 
             keeping(&chain, key, account)
         }
     };
-    let (wire, _) = authorized_as(
+    let (wire, _) = authorized_then(
         &chain,
         payer,
         &[part],
         &[migrate],
+        &[first],
         NEVER_EXPIRES,
         RunsAs::Account,
     );
@@ -1214,7 +1280,7 @@ fn an_account_moved_on_chain_finished_or_not_is_read_as_moved_and_not_acted_for(
             account,
             scheme: SchemeId::Ed25519,
             nonce: held.nonce,
-            next_key: None,
+            update: None,
         }],
         payer.pubkey(),
         node.chain().latest_blockhash(),
@@ -1493,10 +1559,10 @@ fn an_advance_of_each_scheme_lands_and_moves_the_nonce_to_the_message() {
         let receiver = KeypairSigner::new_random().pubkey();
         let mut chain = node.chain();
         let before = read(&chain, &account);
-        // What the account holds next: the XMSS key at the leaf after the
-        // one that signs.
-        let next_key = match scheme {
-            SchemeId::Xmss => xmss_next_key(&key.public, 1).unwrap(),
+        // What the `Verify` updates: the XMSS account's lowest leaf, to the
+        // one after the leaf that signs.
+        let update = match scheme {
+            SchemeId::Xmss => next_leaf(1),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
                 Vec::new()
             }
@@ -1505,7 +1571,7 @@ fn an_advance_of_each_scheme_lands_and_moves_the_nonce_to_the_message() {
             key: &key,
             first: &key.public,
             leaf: 0,
-            next_key,
+            update,
             nonce: before.nonce,
         };
         let inner = [pay(&account, &receiver, SOL / 4)];
@@ -1642,7 +1708,7 @@ fn an_xmss_account_keeps_its_key_across_advances_at_the_leaf_named_then_rotates(
         key: &key,
         first: &key.public,
         leaf: 0,
-        next_key: xmss_next_key(&key.public, 1).unwrap(),
+        update: next_leaf(1),
         nonce: read(&chain, &account).nonce,
     };
     let (wire, _) = authorized(&chain, &payer, &[part], &inner, NEVER_EXPIRES);
@@ -1651,12 +1717,12 @@ fn an_xmss_account_keeps_its_key_across_advances_at_the_leaf_named_then_rotates(
         .unwrap_or_else(|failure| panic!("{}", logs(&failure)));
     assert_eq!(read(&chain, &account).next_leaf(), Some(1));
 
-    // A leaf below the chain's is refused by the verifier: LeafUsed, 0.
+    // A leaf below the chain's is refused by the verifier: LeafUsed, 0x100.
     let reused = Part {
         key: &key,
         first: &key.public,
         leaf: 0,
-        next_key: xmss_next_key(&key.public, 1).unwrap(),
+        update: next_leaf(1),
         nonce: read(&chain, &account).nonce,
     };
     let zeros = vec![vec![0; SchemeId::Xmss.signature_len()]];
@@ -1674,7 +1740,7 @@ fn an_xmss_account_keeps_its_key_across_advances_at_the_leaf_named_then_rotates(
             SchemeId::Xmss,
             read(&chain, &account).identity().unwrap(),
             &message,
-            &reused.next_key,
+            &reused.update,
             &signature
         ),
         Err(VectorError::LeafUsed)
@@ -1691,14 +1757,14 @@ fn an_xmss_account_keeps_its_key_across_advances_at_the_leaf_named_then_rotates(
         ),
     );
     let failure = logs(&chain.send_wire(&refused).unwrap_err());
-    assert!(custom_error(&failure, 0), "{failure}");
+    assert!(custom_error(&failure, 0x100), "{failure}");
 
     // A leaf may be skipped: leaf 5 signs and names 6.
     let part = Part {
         key: &key,
         first: &key.public,
         leaf: 5,
-        next_key: xmss_next_key(&key.public, 6).unwrap(),
+        update: next_leaf(6),
         nonce: read(&chain, &account).nonce,
     };
     let (wire, _) = authorized(&chain, &payer, &[part], &inner, NEVER_EXPIRES);
@@ -1709,30 +1775,78 @@ fn an_xmss_account_keeps_its_key_across_advances_at_the_leaf_named_then_rotates(
     assert_eq!(held.next_leaf(), Some(6));
     assert!(held.holds(&key.public));
 
-    // Moving to another key: leaf 6 signs, the next key starts at leaf 0.
+    // Moving to another key: leaf 6 signs the account's `Migrate` to the
+    // commitment of the next key, and the next key's `Initialize`, which
+    // anyone may send, gives the account that key, from its leaf 0.
+    // `Migrate` refuses the slot the account was created in (FreshVector).
+    chain.warp(held.created + 1);
     let next = new_key(SchemeId::Xmss);
-    let part = Part {
-        key: &key,
-        first: &key.public,
-        leaf: 6,
-        next_key: xmss_next_key(&next.public, 0).unwrap(),
-        nonce: held.nonce,
-    };
-    let (wire, _) = authorized(&chain, &payer, &[part], &inner, NEVER_EXPIRES);
-    chain
+    let update = next_leaf(7);
+    let message = rotation_message(account, &update, &next.public, &held.nonce).unwrap();
+    let signature = key.sign(6, &message);
+    verify(
+        SchemeId::Xmss,
+        held.identity().unwrap(),
+        &message,
+        &update,
+        &signature,
+    )
+    .unwrap();
+    let wire = compile(
+        &chain,
+        &payer,
+        rotation(account, &update, &next.public, &message, &signature).unwrap(),
+    );
+    let landed = chain
         .send_wire(&wire)
-        .unwrap_or_else(|failure| panic!("{}", logs(&failure)));
+        .unwrap_or_else(|failure| panic!("rotation: {}", logs(&failure)));
+    println!(
+        "XMSS rotation, Verify, Advance and Migrate: {} CU, {} bytes",
+        landed.compute_units, landed.size
+    );
+    // Part way: the account holds the commitment to the next key, and
+    // nothing signs for it.
+    let raw = chain.account(&account).unwrap();
+    assert_eq!(&raw.data[..32], &[0; 32]);
+    assert_eq!(
+        WalletAccount::read(&PROGRAM_ID, Some(&raw), SchemeId::Xmss, &key.public),
+        WalletAccount::Rotating {
+            to: commitment(SchemeId::Xmss, &next.public).unwrap()
+        }
+    );
+    let finish = initialize_at(
+        &payer.pubkey(),
+        &account,
+        SchemeId::Xmss,
+        &next.public,
+        None,
+        1,
+    )
+    .unwrap()
+    .into_iter()
+    .flatten()
+    .collect();
+    let wire = compile(&chain, &payer, finish);
+    let landed = chain
+        .send_wire(&wire)
+        .unwrap_or_else(|failure| panic!("initialize: {}", logs(&failure)));
+    println!(
+        "XMSS rotation, the next key's Initialize: {} CU, {} bytes",
+        landed.compute_units, landed.size
+    );
     let moved = read(&chain, &account);
     assert!(moved.holds(&next.public));
     assert_eq!(moved.next_leaf(), Some(0));
     assert!(moved.created_with(&key.public));
+    assert_ne!(moved.nonce, [0; 32]);
+    assert_ne!(moved.nonce, message);
 
     // The account is still named by its first key; the new key signs.
     let part = Part {
         key: &next,
         first: &key.public,
         leaf: 0,
-        next_key: xmss_next_key(&next.public, 1).unwrap(),
+        update: next_leaf(1),
         nonce: moved.nonce,
     };
     let (wire, _) = authorized(&chain, &payer, &[part], &inner, NEVER_EXPIRES);
@@ -1740,7 +1854,7 @@ fn an_xmss_account_keeps_its_key_across_advances_at_the_leaf_named_then_rotates(
         .send_wire(&wire)
         .unwrap_or_else(|failure| panic!("{}", logs(&failure)));
     assert_eq!(read(&chain, &account).next_leaf(), Some(1));
-    assert_eq!(chain.balance(&receiver), 4 * (SOL / 100));
+    assert_eq!(chain.balance(&receiver), 3 * (SOL / 100));
 }
 
 #[test]
@@ -1754,14 +1868,13 @@ fn an_xmss_account_closes_but_not_in_the_slot_it_was_created() {
     // The account holds its rent; the wallet's SOL is at its address.
     let held = chain.balance(&account);
     let inner = [close(&account, &receiver)];
-    let next_key = |leaf| xmss_next_key(&key.public, leaf).unwrap();
 
     // In the slot it was created: FreshVector, 4.
     let part = Part {
         key: &key,
         first: &key.public,
         leaf: 0,
-        next_key: next_key(1),
+        update: next_leaf(1),
         nonce: read(&chain, &account).nonce,
     };
     let (wire, _) = authorized_as(
@@ -1783,7 +1896,7 @@ fn an_xmss_account_closes_but_not_in_the_slot_it_was_created() {
         key: &key,
         first: &key.public,
         leaf: 1,
-        next_key: next_key(2),
+        update: next_leaf(2),
         nonce: read(&chain, &account).nonce,
     };
     let (wire, _) = authorized_as(
@@ -1824,7 +1937,7 @@ fn two_accounts_of_different_schemes_sign_one_advance() {
             key: &xmss,
             first: &xmss.public,
             leaf: 0,
-            next_key: xmss_next_key(&xmss.public, 1).unwrap(),
+            update: next_leaf(1),
             nonce: read(&chain, &second).nonce,
         },
         keeping(&chain, &falcon, &third),

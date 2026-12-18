@@ -5,17 +5,20 @@
 //! Verify_i  program   the account's verifier
 //!           accounts  [vector_i, message, ...]   read-only; the message is
 //!                                                an address with no account
-//!           data      0 || signature
-//!                     1 || next key || signature  the next key as long as
-//!                                                the identity
+//!           data      signature                  a key that never changes
+//!                     1 || 0 (u16) || len (u16)  XMSS: one update, the
+//!                       || next state || signature  whole state, its next
+//!                                                leaf
 //! Advance   accounts  [vector_1, (its nonce account)?, ..., vector_n, ...,
 //!                      instructions sysvar]
 //!           data      0 || valid_until (u64 LE)
 //! ```
 //!
 //! Every `Verify` names the one message, which every signer signs. What a
-//! `Verify` holds before its signature is in the message; its signature and
-//! any account after the first two are not.
+//! `Verify` holds before its signature, and the length of its data, are in
+//! the message; its signature and the address it names the message by are
+//! not. Where the signature starts depends on the account's `state_len`,
+//! which its scheme fixes ([`vector_interface::split_verify`]).
 
 use super::instructions::MAX_INSTRUCTION_ACCOUNTS;
 use super::scheme::SchemeId;
@@ -23,11 +26,6 @@ use super::{VectorError, ADVANCE_DATA_LEN, ADVANCE_DISCRIMINATOR, PROGRAM_ID};
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 use std::ops::Range;
-
-/// The first byte of a `Verify` that names no next key.
-pub const VERIFY_KEEPS_KEY: u8 = 0;
-/// The first byte of a `Verify` whose next key follows it.
-pub const VERIFY_NEXT_KEY: u8 = 1;
 
 /// A transaction's advance, as its instructions hold it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,17 +59,23 @@ pub struct ReadSigner {
     pub verifier: Pubkey,
     /// The scheme of that verifier, when this build knows it.
     pub scheme: Option<SchemeId>,
-    /// What the account holds next, as its `Verify` names it: a key and a
-    /// leaf for XMSS, `None` for a key that never changes.
-    pub next_key: Option<Vec<u8>>,
+    /// The state the account holds next, as its `Verify`'s update names
+    /// it: the next leaf for XMSS, `None` for a key that never changes.
+    pub update: Option<Vec<u8>>,
     /// Where the signature is in the `Verify`'s data: everything after the
-    /// next key. All zeros until the account has signed.
+    /// update. All zeros until the account has signed.
     pub signature_at: Range<usize>,
     /// The signature, as the `Verify` holds it.
     pub signature: Vec<u8>,
-    /// How many bytes of the `Verify`'s data the message covers: the flag
-    /// and the next key.
-    pub(super) signed_len: usize,
+}
+
+impl ReadSigner {
+    /// For XMSS, the lowest leaf the account may sign with once the advance
+    /// lands: the one after its signature's.
+    pub fn next_leaf(&self) -> Option<u32> {
+        let update: [u8; 4] = self.update.as_deref()?.try_into().ok()?;
+        Some(u32::from_le_bytes(update))
+    }
 }
 
 impl ReadSigner {
@@ -159,32 +163,43 @@ pub fn read_advance(instructions: &[Instruction]) -> Result<ReadAdvance, VectorE
         let verifier = instruction.program_id;
         let scheme = SchemeId::from_verifier(&verifier);
         let data = &instruction.data;
-        let signed_len = match data.first() {
-            Some(&VERIFY_KEEPS_KEY) => 1,
-            Some(&VERIFY_NEXT_KEY) => {
-                1 + scheme
-                    .ok_or(VectorError::UnknownVerifier(verifier))?
-                    .identity_len()
+        // A verifier this build does not know has a state of a length it
+        // cannot tell: its signature is taken as all of the data, and the
+        // message refused for it ([`advance_message`](super::advance_message)).
+        let state_len = scheme.map_or(0, SchemeId::state_len);
+        let (updates, signature) = vector_interface::split_verify(data, state_len).ok_or(
+            VectorError::MalformedVerify("its updates do not fit its state"),
+        )?;
+        let update = match scheme {
+            Some(scheme) if scheme.is_stateful() => {
+                // The app reads only one update over the whole state, which
+                // is what every verifier it knows asks of a `Verify`.
+                let mut all = updates.iter();
+                match (all.next(), all.next()) {
+                    (Some(update), None)
+                        if update.offset == 0 && update.bytes.len() == scheme.update_len() =>
+                    {
+                        Some(update.bytes.to_vec())
+                    }
+                    _ => {
+                        return Err(VectorError::MalformedVerify(
+                            "its update is not one whole state",
+                        ))
+                    }
+                }
             }
-            _ => {
-                return Err(VectorError::MalformedVerify(
-                    "its data starts with neither 0 nor 1",
-                ))
-            }
+            _ => None,
         };
-        if data.len() < signed_len {
-            return Err(VectorError::MalformedVerify("its data ends early"));
-        }
+        let signed_len = data.len() - signature.len();
         signers.push(ReadSigner {
             account: *account,
             nonce_account: *nonce_account,
             verify,
             verifier,
             scheme,
-            next_key: (signed_len > 1).then(|| data[1..signed_len].to_vec()),
+            update,
             signature_at: signed_len..data.len(),
-            signature: data[signed_len..].to_vec(),
-            signed_len,
+            signature: signature.to_vec(),
         });
     }
     Ok(ReadAdvance {

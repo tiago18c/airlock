@@ -13,7 +13,7 @@ use crate::transport::protocol::{AccountState, KeyRotation, MoveProof};
 use crate::wallets::record::{Authority, WalletRecord};
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    new_xmss_authority, rotation_message, tree_key, xmss_next_key, SchemeId, VectorSigner,
+    new_xmss_authority, rotation_message, tree_key, xmss_update, SchemeId, VectorSigner,
     PROGRAM_ID, XMSS_FORCE_ROTATE_USED, XMSS_LEAVES, XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES,
 };
 use sha2::{Digest as _, Sha256};
@@ -176,8 +176,13 @@ impl Device {
     /// The account's nonce once `rotation`'s signature at `nonce` landed.
     fn landed_at(&self, rotation: &KeyRotation, nonce: &[u8; 32]) -> [u8; 32] {
         let account = self.record().vector_account().unwrap();
-        let named = xmss_next_key(&rotation.next_key, 0).unwrap();
-        rotation_message(SchemeId::Xmss, account, &named, nonce).unwrap()
+        let signed = rotation
+            .signed
+            .iter()
+            .find(|signed| signed.nonce == *nonce)
+            .unwrap();
+        let leaf = u32::from_be_bytes(signed.signature[..4].try_into().unwrap());
+        rotation_message(account, &xmss_update(leaf + 1), &rotation.next_key, nonce).unwrap()
     }
 }
 
@@ -776,9 +781,10 @@ fn a_key_found_away_from_the_window_is_taken_without_another_search() {
 
 #[test]
 fn copies_that_rotate_at_one_nonce_never_both_come_in_fresh_on_the_next_key() {
-    // A fresh copy and a restored one sign the move at the same nonce: the
-    // same message, so the account ends at the same digest, holding the
-    // same next key, whichever lands. Only the signature that landed tells
+    // A fresh copy and a restored one sign the move at the same nonce, to
+    // the same next key, each with a leaf of its own: the `Verify` carries
+    // the leaf after it, so their digests differ. Either way the account
+    // ends holding the same next key, and the signature that landed tells
     // whose it was.
     for fresh_lands in [true, false] {
         let mut fresh = Device::fresh_phrase();
@@ -786,9 +792,14 @@ fn copies_that_rotate_at_one_nonce_never_both_come_in_fresh_on_the_next_key() {
         let by_fresh = fresh.signed(&fresh.read([6; 32], 0));
         let by_restored = restored.signed(&restored.read([6; 32], 0));
         assert_eq!(by_fresh.next_key, by_restored.next_key);
-        let after = fresh.landed_at(&by_fresh, &[6; 32]);
-        assert_eq!(after, restored.landed_at(&by_restored, &[6; 32]));
-        let winner = if fresh_lands { &by_fresh } else { &by_restored };
+        let fresh_after = fresh.landed_at(&by_fresh, &[6; 32]);
+        let restored_after = restored.landed_at(&by_restored, &[6; 32]);
+        assert_ne!(fresh_after, restored_after);
+        let (winner, after) = if fresh_lands {
+            (&by_fresh, fresh_after)
+        } else {
+            (&by_restored, restored_after)
+        };
         let (read, proof) = landed(&fresh, winner, after);
 
         let mut outcomes = Vec::new();
@@ -828,13 +839,16 @@ fn copies_that_rotate_at_one_nonce_never_both_come_in_fresh_on_the_next_key() {
     }
 }
 
+/// The account holding the next key is what shows a rotation landed: the
+/// move takes a `Migrate` and then the new key's `Initialize`, and the
+/// nonce the second leaves is no one's to tell in advance.
 #[test]
-fn a_node_naming_the_next_key_at_another_nonce_gets_no_signature_without_a_yes() {
+fn a_node_naming_the_next_key_at_another_nonce_lands_the_rotation() {
     let mut device = Device::restored();
     let first = device.signed(&device.read([4; 32], 0));
     let next = first.next_key.clone();
-    // The node learned `next` from the rotation it was sent, and says the
-    // account holds it, at a nonce that is not the rotation's digest.
+    // The node says the account holds `next`, at a nonce that is not the
+    // rotation's digest, with no proof of which signature moved it.
     let read = AccountState {
         key: next.clone(),
         ..device.read([9; 32], 0)
@@ -850,44 +864,10 @@ fn a_node_naming_the_next_key_at_another_nonce_gets_no_signature_without_a_yes()
         ),
         "{pressed:?}"
     );
-    // The rotation signed here is kept: a read alone never drops it.
-    let kept = device.marks.kept_rotation(&device.account).unwrap();
-    assert_eq!(kept.next_key, next);
-    assert_eq!(kept.signed[0].nonce, [4; 32]);
-    // Pressed again, and again: each time the person is asked first.
-    for _ in 0..2 {
-        let asked = device.press(&read).unwrap();
-        assert!(
-            matches!(&asked, RotationFromRead::Another(attempt) if attempt.now == [9; 32]
-                && attempt.key == next && attempt.earlier == Some([4; 32])),
-            "{asked:?}"
-        );
-    }
-    assert_eq!(device.marks.recovery_used(&device.account, &next), 0);
-    // A key the device never made, named at another nonce: asked too, and
-    // the question says the key is another.
-    let further = Bip39Seed::from_phrase(PHRASE, "").unwrap();
-    let other = tree_key(&further, SchemeId::Xmss, 0, 5).unwrap().0;
-    let asked = device
-        .press(&AccountState {
-            key: other.clone(),
-            ..device.read([10; 32], 0)
-        })
-        .unwrap();
-    assert!(
-        matches!(&asked, RotationFromRead::Another(attempt) if attempt.other_key && attempt.key == other),
-        "{asked:?}"
-    );
+    // Taken as landed, and as restored: no proof showed it was this copy's.
+    assert!(device.marks.kept_rotation(&device.account).is_none());
     assert_eq!(device.key(), next);
-    // Confirmed, it signs at that read, with the last leaf of the key held.
-    let RotationFromRead::Another(shown) = device.press(&read).unwrap() else {
-        panic!("asked");
-    };
-    let RotationFromRead::Signed(rotation) = device.confirm(&read, &shown).unwrap() else {
-        panic!("signed");
-    };
-    assert_eq!(rotation.signed[0].nonce, [9; 32]);
-    assert_eq!(leaf_of(&rotation), XMSS_LEAVES - 1);
+    assert!(device.restored_flag());
 }
 
 #[test]

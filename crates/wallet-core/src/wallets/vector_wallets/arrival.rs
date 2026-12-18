@@ -63,7 +63,13 @@ impl XmssChain {
             Some(WalletAccount::Absent) => Self::Absent,
             Some(WalletAccount::Unfinished { .. }) => Self::Unfinished,
             Some(WalletAccount::Unusable(_)) => Self::Unusable,
-            Some(WalletAccount::Moved { .. }) => Self::Moved,
+            // A `Migrate` named the key, or another one: either way the key
+            // was used, by whoever signed that move.
+            Some(
+                WalletAccount::Moved { .. }
+                | WalletAccount::Committed
+                | WalletAccount::Rotating { .. },
+            ) => Self::Moved,
             Some(WalletAccount::Ready(account)) => match account.current_key() {
                 // A key of the wrong length: no key of the phrase is it.
                 None => Self::Unusable,

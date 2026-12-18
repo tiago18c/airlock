@@ -38,6 +38,7 @@ pub(super) fn account(scheme: SchemeId, key: &[u8]) -> RawAccount {
     data[104] = 254;
     data[105] = 253;
     data[106..108].copy_from_slice(&(initial.len() as u16).to_le_bytes());
+    data[108..110].copy_from_slice(&scheme.state_len().to_le_bytes());
     data[HEADER_LEN..].copy_from_slice(&identity);
     RawAccount {
         lamports: 1,
@@ -52,11 +53,11 @@ pub(super) fn account(scheme: SchemeId, key: &[u8]) -> RawAccount {
 fn every_scheme_has_the_sizes_its_verifier_gives_it() {
     // (scheme, key, initial key, identity, signature, Verify data, account)
     let reference = [
-        (SchemeId::Ed25519, 32, 32, 32, 64, 65, 144),
-        (SchemeId::Falcon512, 897, 1024, 1024, 666, 667, 1136),
-        (SchemeId::MlDsa44, 1312, 1312, 21_856, 2420, 2421, 21_968),
-        (SchemeId::Xmss, 41, 45, 45, 1037, 1083, 157),
-        (SchemeId::Mayo2, 2928, 2928, 122_640, 239, 240, 122_752),
+        (SchemeId::Ed25519, 32, 32, 32, 64, 64, 144),
+        (SchemeId::Falcon512, 897, 1024, 1024, 666, 666, 1136),
+        (SchemeId::MlDsa44, 1312, 1312, 21_856, 2420, 2420, 21_968),
+        (SchemeId::Xmss, 41, 45, 45, 1037, 1046, 157),
+        (SchemeId::Mayo2, 2928, 2928, 122_640, 239, 239, 122_752),
     ];
     assert_eq!(reference.len(), SchemeId::ALL.len());
     for (scheme, key, initial, identity, signature, verify, account) in reference {
@@ -67,8 +68,8 @@ fn every_scheme_has_the_sizes_its_verifier_gives_it() {
         assert_eq!(scheme.verify_len(), verify, "{scheme:?}");
         assert_eq!(scheme.account_len(), account, "{scheme:?}");
         assert_eq!(
-            scheme.next_key_len(),
-            if scheme.is_stateful() { identity } else { 0 }
+            scheme.update_len(),
+            if scheme.is_stateful() { 4 } else { 0 }
         );
     }
     // The signatures of the fork's vectors are as long.
@@ -90,30 +91,37 @@ fn an_address_is_this_builds_under_our_program_and_verifiers() {
     let reference = [
         (
             SchemeId::Ed25519,
-            "3ZXyENeiShx6q9Lfv8rn5hqywKhfV7JdgasmmEpcGXKE",
+            "3HpJoRtkVcChKGnSgdUsaLQ155S5EAw4rYqyZ4shYmaS",
         ),
         (
             SchemeId::MlDsa44,
-            "A4t9uYwjDN39JX5zdP4FTaspdN9Ad5V4v7Hf8Wbt4ZST",
+            "DuD5RN344mBsc65qZZ3nXMyWxWSMieFJ35F8utu867FH",
         ),
         (
             SchemeId::Xmss,
-            "BSADqmnzzk7QNHMGMYcKAfxeYHrykvXghA13Fi9xHYBB",
+            "GVTZgFBs5mrDrXUbsQZ4xH3mWmGTTcCHRJ2rncGWYJC9",
         ),
         (
             SchemeId::Mayo2,
-            "G4XcETT2Mjp3KM9SqC5qrUq7KxMjSDDK7hVWu9vMeMrp",
+            "8BwUQkfunHCkDSS2fvMEaQj8whNvBeUzRWcp1Dpxgfst",
         ),
     ];
-    for (scheme, at) in reference {
-        assert_eq!(
-            address(&PROGRAM_ID, scheme, &key_of(scheme))
-                .unwrap()
-                .to_string(),
-            at,
-            "{scheme:?}"
-        );
-    }
+    let built: Vec<_> = reference
+        .iter()
+        .map(|(scheme, _)| {
+            (
+                *scheme,
+                address(&PROGRAM_ID, *scheme, &key_of(*scheme))
+                    .unwrap()
+                    .to_string(),
+            )
+        })
+        .collect();
+    let reference: Vec<_> = reference
+        .iter()
+        .map(|(scheme, at)| (*scheme, at.to_string()))
+        .collect();
+    assert_eq!(built, reference);
 }
 
 #[test]
@@ -250,8 +258,7 @@ fn an_account_that_is_not_a_complete_vector_account_is_refused_with_the_reason()
     unfinished.data[..32].fill(0);
     unfinished.data.truncate(9_616);
     assert_eq!(parse(&unfinished), VectorError::Unfinished);
-    // A key length no key of its scheme has. Zero is an account made
-    // before the program wrote it.
+    // A key length no key of its scheme has, zero included.
     let mut bad_len = good.clone();
     bad_len.data[106..108].copy_from_slice(&33u16.to_le_bytes());
     assert_eq!(
@@ -263,7 +270,27 @@ fn an_account_that_is_not_a_complete_vector_account_is_refused_with_the_reason()
     );
     let mut old = good.clone();
     old.data[106..108].fill(0);
-    assert!(VectorAccount::parse(&PROGRAM_ID, &old).is_ok());
+    assert_eq!(
+        parse(&old),
+        VectorError::BadKeyLen {
+            scheme: "Ed25519",
+            found: 0
+        }
+    );
+    // A state length other than its scheme's.
+    let mut stateful = good.clone();
+    stateful.data[108..110].copy_from_slice(&4u16.to_le_bytes());
+    assert_eq!(
+        parse(&stateful),
+        VectorError::BadStateLen {
+            scheme: "Ed25519",
+            found: 4
+        }
+    );
+    // One that a `Migrate` left holding a commitment to its next key.
+    let mut committed = good.clone();
+    committed.data[110] = 1;
+    assert_eq!(parse(&committed), VectorError::Unfinished);
     // Every scheme's account holds its initial key's length, which is
     // read, and refused one byte more or less.
     for scheme in SchemeId::ALL {
@@ -306,8 +333,18 @@ fn an_account_that_is_not_a_complete_vector_account_is_refused_with_the_reason()
     let mut unknown = good.clone();
     unknown.data[64..96].copy_from_slice(winternitz.as_ref());
     assert_eq!(parse(&unknown), VectorError::UnknownVerifier(winternitz));
+    // Another scheme's verifier: its state is not the length this
+    // account's header gives, nor is the account as long as one of it.
     let mut xmss = good.clone();
     xmss.data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+    assert_eq!(
+        parse(&xmss),
+        VectorError::BadStateLen {
+            scheme: "XMSS",
+            found: 0
+        }
+    );
+    xmss.data[108..110].copy_from_slice(&SchemeId::Xmss.state_len().to_le_bytes());
     assert_eq!(
         parse(&xmss),
         VectorError::Incomplete {
@@ -346,8 +383,9 @@ fn reference_passthrough() -> (Pubkey, Instruction) {
             meta(pk(3), true, false),
             meta(vector, false, false),
         ],
-        // One signer, as itself; two instructions.
-        data: hex("01010002020300010203020000"),
+        // One signer, as itself; two instructions, each its accounts, the
+        // indices of those that sign, and its data.
+        data: hex("010100020201000300010203020200010000"),
     };
     (vector, instruction)
 }
@@ -400,7 +438,7 @@ fn a_passthrough_reads_the_same_whatever_the_scheme_of_its_account() {
         let key = vec![7; scheme.key_len()];
         let built = passthrough(scheme, &key, &runs).unwrap();
         // It signs as the account's system PDA: flag 1.
-        assert_eq!(built.data, hex("0101010101010005"), "{scheme:?}");
+        assert_eq!(built.data, hex("010101010100010005"), "{scheme:?}");
         assert_eq!(parse_passthrough(&built).unwrap().instructions, runs);
     }
 }
@@ -478,10 +516,10 @@ fn every_key_this_app_makes_signs_what_its_verifier_checks() {
                 let seed: [u8; 32] = secret.try_into().unwrap();
                 let signer = VectorSigner::Xmss(Box::new(xmss_from_seed(&seed).unwrap()));
                 assert_eq!(signer.key(), key);
-                // Leaf 3 signs and the account keeps the key, at leaf 4.
+                // Leaf 3 signs, and the lowest leaf moves to 4.
                 (
                     signer.sign_leaf(3, &message).unwrap(),
-                    xmss_next_key(&key, 4).unwrap(),
+                    xmss_update(4).to_vec(),
                 )
             }
             SchemeId::Mayo2 => {
@@ -499,7 +537,7 @@ fn every_key_this_app_makes_signs_what_its_verifier_checks() {
         );
         if scheme == SchemeId::Xmss {
             // Another leaf after it is not one the verifier takes.
-            let skipped = xmss_next_key(&key, 5).unwrap();
+            let skipped = xmss_update(5);
             assert_eq!(
                 verify(scheme, &identity, &message, &skipped, &signature),
                 Err(VectorError::BadNextKey { scheme: "XMSS" })

@@ -5,7 +5,7 @@
   "program": {
     "kind": "programNode",
     "name": "vectorMayo2",
-    "publicKey": "FcSXVKRrNtx9VNKjUrk8JtFxLQGwqSnTFT74KTiEUAPq",
+    "publicKey": "D6xQFYG6NXYwh5C3J7HfoQrezBbfe867PZivQHgPmGgW",
     "version": "0.1.0",
     "instructions": [
       {
@@ -23,11 +23,11 @@
           },
           {
             "kind": "instructionAccountNode",
-            "name": "message",
+            "name": "digest",
             "isWritable": false,
             "isSigner": false,
             "docs": [
-              "The message, as an address: no account is there"
+              "The digest, as an address: no account is there"
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
@@ -36,24 +36,6 @@
           }
         ],
         "arguments": [
-          {
-            "kind": "instructionArgumentNode",
-            "name": "discriminator",
-            "defaultValueStrategy": "omitted",
-            "type": {
-              "kind": "numberTypeNode",
-              "format": "u8",
-              "endian": "le"
-            },
-            "defaultValue": {
-              "kind": "numberValueNode",
-              "number": 0
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
-            }
-          },
           {
             "kind": "instructionArgumentNode",
             "name": "signature",
@@ -69,13 +51,6 @@
                 "value": 239
               }
             }
-          }
-        ],
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
           }
         ],
         "display": {

@@ -9,9 +9,8 @@
 //! [`SchemeId`]. A key is taken as its holder has it, and for XMSS it is
 //! always the first key, which names the account after it has moved on.
 
-use super::advance::{VERIFY_KEEPS_KEY, VERIFY_NEXT_KEY};
 use super::passthrough::{system_pda, PASSTHROUGH_DISCRIMINATOR};
-use super::scheme::{address, initial_key, SchemeId};
+use super::scheme::{address, commitment, initial_key, SchemeId};
 use super::{VectorError, ADVANCE_DISCRIMINATOR, PROGRAM_ID};
 use crate::ids::SYSTEM_PROGRAM_ID;
 use solana_instruction::{AccountMeta, Instruction};
@@ -19,10 +18,12 @@ use solana_pubkey::Pubkey;
 use solana_sdk_ids::sysvar::instructions::ID as INSTRUCTIONS_SYSVAR;
 use std::collections::HashSet;
 
-/// The first byte, and all but the key, of an `Initialize`'s data.
+/// The first byte of an `Initialize`'s data, which the account's
+/// `state_len` (u16 LE) follows, then the initial key in the first.
 pub const INITIALIZE_DISCRIMINATOR: u8 = 2;
 
-/// The first byte, and all but the new key, of a `Migrate`'s data.
+/// The first byte of a `Migrate`'s data, which the new key's `state_len`
+/// (u16 LE) and its [`commitment`] follow.
 pub const MIGRATE_DISCRIMINATOR: u8 = vector_signer::VectorInstruction::Migrate as u8;
 
 /// Most accounts one instruction of a v1 message can list.
@@ -97,10 +98,14 @@ pub fn initialize_from_of(
 }
 
 /// [`initialize_from_of`], for `account`, which `key` under `scheme` may
-/// not name: one the program's `Migrate` gave that key, which the
-/// `Initialize`s still to come finish as they finish a new account's
-/// ([`migrate`]). Those carry no key, so only an account created (`len`
-/// given) can be one another key named.
+/// not name: one the program's `Migrate` gave that key ([`migrate`]).
+///
+/// `len` is the account's length when it is part way created, or `None`
+/// when the first `Initialize` carries the key: there is no account yet, or
+/// it holds the commitment to `key` a `Migrate` left. The program grows
+/// either the same way from there, so they take the same transactions.
+/// Each `Initialize` after the first carries no key, and continues the
+/// account from where it is.
 pub fn initialize_at(
     payer: &Pubkey,
     account: &Pubkey,
@@ -119,13 +124,14 @@ pub fn initialize_at(
             AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
             AccountMeta::new_readonly(scheme.verifier(), false),
         ],
-        data: vec![INITIALIZE_DISCRIMINATOR],
+        data: [
+            &[INITIALIZE_DISCRIMINATOR][..],
+            &scheme.state_len().to_le_bytes(),
+        ]
+        .concat(),
     };
     let mut first = continued.clone();
     if len.is_none() {
-        if address(&PROGRAM_ID, scheme, key)? != *account {
-            return Err(VectorError::OtherAccount);
-        }
         first.data.extend_from_slice(&initial);
     }
     let mut all = std::iter::once(first).chain(std::iter::repeat(continued));
@@ -136,54 +142,51 @@ pub fn initialize_at(
         .collect())
 }
 
-/// The program's `Migrate`: give `account` the key `key` of `scheme`, in
-/// place of the one it has, paid by `payer`. The address, its seed, its
-/// system PDA and what they hold stay, and the account's nonce is cleared
-/// until the new identity is complete. It grows the identity as one
-/// `Initialize` does; a longer one (ML-DSA-44's, MAYO-2's) is finished by
-/// the `Initialize`s with no key that [`initialize_at`] builds for the
-/// length the account has then.
+/// The program's `Migrate`: name the key `key` of `scheme` for `account`,
+/// in place of the one it has, by its [`commitment`]. The address, its
+/// seed, its system PDA and what they hold stay. From then the account
+/// holds only the commitment and a cleared nonce: nothing acts for it, the
+/// key it had included, until `key`'s `Initialize`s
+/// ([`initialize_at`] with no length) land, which anyone may send.
 ///
 /// It runs only inside a `Passthrough` that signs as the account itself
 /// ([`account_passthrough`]), signed by the key the account holds now:
 /// [`wrap_migrate`](crate::wallets::relay::wrap_migrate) builds the whole
 /// transaction. The new key does not sign, and only its verifier can
-/// refuse it: a key nobody can sign with loses the account.
-pub fn migrate(
-    payer: &Pubkey,
-    account: &Pubkey,
-    scheme: SchemeId,
-    key: &[u8],
-) -> Result<Instruction, VectorError> {
+/// refuse it, at its first `Initialize`: a key nobody can sign with, or
+/// whose bytes are lost, loses the account.
+pub fn migrate(account: &Pubkey, scheme: SchemeId, key: &[u8]) -> Result<Instruction, VectorError> {
     scheme.check_creatable(key)?;
-    let initial = initial_key(scheme, key)?;
     Ok(Instruction {
         program_id: PROGRAM_ID,
         accounts: vec![
-            AccountMeta::new(*payer, true),
             AccountMeta::new(*account, true),
-            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
             AccountMeta::new_readonly(scheme.verifier(), false),
         ],
-        data: [&[MIGRATE_DISCRIMINATOR][..], &initial].concat(),
+        data: [
+            &[MIGRATE_DISCRIMINATOR][..],
+            &scheme.state_len().to_le_bytes(),
+            &commitment(scheme, key)?,
+        ]
+        .concat(),
     })
 }
 
 /// One account of an advance: the scheme of the key that signs for it now,
-/// the account, what it holds next, and its signature.
+/// the account, the update of its state its `Verify` carries, and its
+/// signature.
 ///
-/// `next_key` is empty for a scheme whose key never changes. For XMSS it is
-/// an identity
-/// ([`xmss_next_key`](super::xmss_next_key)): the key the account holds now
-/// with the leaf after the one that signs, or a new key at leaf 0. A
-/// signature not made yet is zeros of its scheme's length.
+/// `update` is empty for a scheme whose key never changes. For XMSS it is
+/// the leaf after the one that signs ([`xmss_update`](super::xmss_update)),
+/// which `Advance` stores as the lowest that may sign next. A signature
+/// not made yet is zeros of its scheme's length.
 #[derive(Clone, Copy, Debug)]
 pub struct AdvanceEntry<'a> {
     pub scheme: SchemeId,
     /// The program's account. Its address names the key it was created
     /// with, which is not the one that signs once `Migrate` moved it.
     pub account: Pubkey,
-    pub next_key: &'a [u8],
+    pub update: &'a [u8],
     pub signature: &'a [u8],
 }
 
@@ -202,7 +205,7 @@ pub fn advance(
 ) -> Result<Vec<Instruction>, VectorError> {
     let accounts = check_signers(signers.iter().map(|entry| entry.account))?;
     for entry in signers {
-        entry.scheme.check_next_key(entry.next_key)?;
+        entry.scheme.check_update(entry.update)?;
         entry.scheme.check_signature(entry.signature)?;
     }
     // Each signer's `Verify`, by its verifier: the account and the message,
@@ -217,7 +220,7 @@ pub fn advance(
                 AccountMeta::new_readonly(*account, false),
                 AccountMeta::new_readonly(message, false),
             ],
-            data: verify_data(entry.next_key, entry.signature),
+            data: verify_data(entry.scheme, entry.update, entry.signature),
         });
     // Then the `Advance`: every account, writable, then the instructions
     // sysvar; its data the last slot it may land in.
@@ -234,56 +237,74 @@ pub fn advance(
     Ok(verifies.chain([advance]).collect())
 }
 
-/// The `Verify` data of one signer: the flag, its next key, its signature.
-/// What [`advance`] lays out, for writing a signature in place.
-pub fn verify_data(next_key: &[u8], signature: &[u8]) -> Vec<u8> {
-    let flag = if next_key.is_empty() {
-        VERIFY_KEEPS_KEY
-    } else {
-        VERIFY_NEXT_KEY
-    };
-    [&[flag][..], next_key, signature].concat()
+/// The `Verify` data of one signer of `scheme`: for one with a state its
+/// one update, `update` over the whole state (the count, the offset and the
+/// length, then the bytes), then the signature; for any other the signature
+/// alone. What [`advance`] lays out, for writing a signature in place.
+pub fn verify_data(scheme: SchemeId, update: &[u8], signature: &[u8]) -> Vec<u8> {
+    if !scheme.is_stateful() {
+        return signature.to_vec();
+    }
+    let len = u16::try_from(update.len()).unwrap_or(u16::MAX);
+    [
+        &[1][..],
+        &0u16.to_le_bytes(),
+        &len.to_le_bytes(),
+        update,
+        signature,
+    ]
+    .concat()
 }
 
-/// A transaction that only moves `account` to
-/// `next_key`: its `Verify` on `message` with `signature`, and the
-/// `Advance`, and nothing else the signature covers. It never expires: only
-/// an XMSS account names a next key, and one whose signature lapsed would
-/// have to sign again with the same leaf.
+/// A transaction that only moves the XMSS `account` to `next_key`, another
+/// XMSS key: the `Verify` of its key at the leaf before `update` on
+/// `message`, with `signature`, the `Advance`, and a `Passthrough` of the
+/// account's `Migrate` to `next_key`, and nothing else the signature
+/// covers. It never expires: one whose signature lapsed would have to sign
+/// again with the same leaf.
+///
+/// `next_key`'s `Initialize` ([`initialize_at`] with no length) finishes
+/// the move, in a transaction of its own: in this one the signature would
+/// cover its payer. Until it lands nothing acts for the account; anyone
+/// may send it.
 pub fn rotation(
-    scheme: SchemeId,
     account: Pubkey,
+    update: &[u8],
     next_key: &[u8],
     message: &[u8; 32],
     signature: &[u8],
 ) -> Result<Vec<Instruction>, VectorError> {
-    advance(
+    let mut instructions = advance(
         message,
         super::NEVER_EXPIRES,
         &[AdvanceEntry {
-            scheme,
+            scheme: SchemeId::Xmss,
             account,
-            next_key,
+            update,
             signature,
         }],
-    )
+    )?;
+    let migrate = migrate(&account, SchemeId::Xmss, next_key)?;
+    instructions.push(account_passthrough(account, &[migrate])?);
+    Ok(instructions)
 }
 
 /// What the key of `account` signs in a [`rotation`] at `nonce`. The
-/// transaction holds nothing but the advance, which names no fee payer, so
-/// this is the same whoever pays and whatever its blockhash and compute
-/// limits: the device that holds the key can make it without a node.
+/// transaction holds nothing but the advance and the move, which name no fee
+/// payer, so this is the same whoever pays and whatever its blockhash and
+/// compute limits: the device that holds the key can make it without a
+/// node.
 pub fn rotation_message(
-    scheme: SchemeId,
     account: Pubkey,
+    update: &[u8],
     next_key: &[u8],
     nonce: &[u8; 32],
 ) -> Result<[u8; 32], VectorError> {
-    // An address the advance does not list, so the fee payer's flags touch
-    // none of its accounts.
+    // An address the transaction does not list, so the fee payer's flags
+    // touch none of its accounts.
     let anyone = Pubkey::new_from_array([0xfe; 32]);
-    let zeros = vec![0; scheme.signature_len()];
-    let instructions = rotation(scheme, account, next_key, &PENDING_MESSAGE, &zeros)?;
+    let zeros = vec![0; SchemeId::Xmss.signature_len()];
+    let instructions = rotation(account, update, next_key, &PENDING_MESSAGE, &zeros)?;
     super::advance_message(&instructions, &anyone, &[*nonce])
 }
 
@@ -395,8 +416,9 @@ fn passthrough_as(
             .map(|account| AccountMeta::new_readonly(*account, false)),
     );
     // Data: the discriminator, the number of accounts and each one's flag,
-    // the number of instructions, and each one's number of accounts, data
-    // length (u16 LE) and data.
+    // the number of instructions, and each one's number of accounts, the
+    // number of its accounts that sign and the index of each, in order, its
+    // data length (u16 LE) and data.
     let mut data = vec![PASSTHROUGH_DISCRIMINATOR, accounts.len() as u8];
     data.extend(std::iter::repeat_n(flag, accounts.len()));
     data.push(instructions.len() as u8);
@@ -407,6 +429,9 @@ fn passthrough_as(
             ..meta.clone()
         }));
         data.push(instruction.accounts.len() as u8);
+        let signing = signer_indices(instruction);
+        data.push(signing.len() as u8);
+        data.extend_from_slice(&signing);
         data.extend_from_slice(&(instruction.data.len() as u16).to_le_bytes());
         data.extend_from_slice(&instruction.data);
     }
@@ -415,6 +440,18 @@ fn passthrough_as(
         accounts: metas,
         data,
     })
+}
+
+/// The index of each account of `instruction` that signs, in order: what a
+/// `Passthrough` names for it, and which the program gives its signature as
+/// it calls, as the account or the system PDA it runs as, or passes on as
+/// the transaction signed it.
+pub(super) fn signer_indices(instruction: &Instruction) -> Vec<u8> {
+    (0..=u8::MAX)
+        .zip(&instruction.accounts)
+        .filter(|(_, meta)| meta.is_signer)
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// Whether one `Passthrough` running as `signers` accounts can carry

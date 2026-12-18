@@ -2,28 +2,29 @@
 //! program would hash something other than what the app can compute.
 //!
 //! ```text
-//! message = SHA256(sysvar[start(0)..start(first Verify)] || sysvar[start(Advance)..])
-//! message = SHA256(message || nonce_i || 0)                  for each signer i
-//!           SHA256(message || nonce_i || 1 || next_key_i)    with a next key
-//! signed  = "vector:" || message
+//! digest = SHA256(the instructions sysvar, but in each Verify the digest's
+//!                 address and the signature)
+//! digest = SHA256(digest || nonce_i)                for each signer i
+//! signed = "vector:" || digest
 //! ```
 //!
-//! The instructions sysvar holds every instruction of the transaction; the
-//! message takes all of them but the `Verify`s, and the sysvar's last two
-//! bytes, the index of the `Advance`. Each signer is then hashed in, in the
-//! order the `Advance` lists them: the nonce it signs over and what its
-//! `Verify` holds before the signature. So to sign, a device needs the
-//! transaction, and every signer's nonce (a nonce account's with its
-//! vector's, [`signed_nonce`](super::signed_nonce), for one that signs over
-//! one); the next keys are in the transaction. The message is also every
-//! signer's next nonce.
+//! The instructions sysvar holds every instruction of the transaction, and
+//! last the index of the running one, the `Advance`. The digest takes all of
+//! it but two parts of each `Verify`, which cannot be in it: the address it
+//! names the digest by, which is the digest, and its signature, which is
+//! made over it. What comes before the signature in the `Verify`, an XMSS
+//! account's update of its state, is covered, and so is the data's length,
+//! so a signature cannot be padded or cut
+//! ([`vector_interface::digest_parts`] says where the parts are, for the
+//! program and here). Each signer is then hashed in, in the order the
+//! `Advance` lists them: the nonce it signs over. So to sign, a device
+//! needs the transaction, and every signer's nonce (a nonce account's with
+//! its vector's, [`signed_nonce`](super::signed_nonce), for one that signs
+//! over one). The digest is also every signer's next nonce.
 //!
-//! The program's client crate computes the message too, from the
-//! instructions before and after the advance and every signer's identity.
-//! A device that only has the transaction has neither split, so the message
-//! is computed here from the transaction as it is, with the sysvar laid out
-//! by the same crate the client uses; a test holds it equal to the
-//! client's, and to the fork's published vectors.
+//! The sysvar is laid out here by the same crate the runtime uses, from the
+//! transaction as it is; a test holds the result to the fork's published
+//! vectors.
 //!
 //! The sysvar flags an account the way the runtime does, and the runtime
 //! clears some writable flags the message sets. Neither this nor the crate
@@ -50,8 +51,9 @@ use std::collections::HashMap;
 /// `instructions` are the transaction's, in order: its `Advance` and the
 /// `Verify` of each account it lists right before it. What the `Verify`s
 /// sign and the message they name do not matter: neither is in the
-/// message. Each account is flagged as the transaction flags it: signer or
-/// writable when any instruction says so, and the fee payer both.
+/// message, though the length of the signature is. Each account is flagged
+/// as the transaction flags it: signer or writable when any instruction
+/// says so, and the fee payer both.
 ///
 /// `nonces` are what each signer signs over, in the order the `Advance`
 /// lists them ([`ReadAdvance::signers`](super::ReadAdvance)): its account's
@@ -65,26 +67,43 @@ pub fn advance_message(
     if nonces.len() != read.signers.len() {
         return Err(VectorError::AdvanceMismatch);
     }
-    let mut message = transaction_hash(instructions, fee_payer, read.verifies().start, read.index)?;
-    for (signer, nonce) in read.signers.iter().zip(nonces) {
-        let data = &instructions[signer.verify].data;
+    // Where each `Verify`'s signature starts: after its scheme's state.
+    let state_lens: Vec<u16> = read
+        .signers
+        .iter()
+        .map(|signer| {
+            signer
+                .scheme
+                .map(super::SchemeId::state_len)
+                .ok_or(VectorError::UnknownVerifier(signer.verifier))
+        })
+        .collect::<Result<_, _>>()?;
+    let mut message = transaction_hash(
+        instructions,
+        fee_payer,
+        read.verifies(),
+        &state_lens,
+        read.index,
+    )?;
+    for nonce in nonces {
         message = Sha256::new()
             .chain_update(message)
             .chain_update(nonce)
-            .chain_update(&data[..signer.signed_len])
             .finalize()
             .into();
     }
     Ok(message)
 }
 
-/// The SHA-256 of the instructions sysvar of `instructions` with the
-/// `Verify`s, `first_verify..advance`, left out, ending with `advance`, the
-/// running instruction's index.
+/// The SHA-256 of the instructions sysvar of `instructions`, ending with
+/// `advance`, the running instruction's index, but the digest's address
+/// and the signature in each of the `Verify`s at `verifies`, whose
+/// accounts' states are `state_lens` bytes long.
 fn transaction_hash(
     instructions: &[Instruction],
     fee_payer: &Pubkey,
-    first_verify: usize,
+    verifies: std::ops::Range<usize>,
+    state_lens: &[u16],
     advance: usize,
 ) -> Result<[u8; 32], VectorError> {
     let mut flags: HashMap<Pubkey, (bool, bool)> = HashMap::new();
@@ -124,26 +143,15 @@ fn transaction_hash(
     let running = u16::try_from(advance).map_err(|_| VectorError::MalformedAdvance)?;
     sysvar[len - 2..].copy_from_slice(&running.to_le_bytes());
 
-    // The sysvar starts with the number of instructions and where each
-    // starts in it (u16 LE each).
-    let start = |index: usize| -> Result<usize, VectorError> {
-        let at = 2 + 2 * index;
-        let offset = sysvar
-            .get(at..at + 2)
-            .ok_or(VectorError::MalformedAdvance)?;
-        Ok(usize::from(u16::from_le_bytes([offset[0], offset[1]])))
-    };
-    let before = sysvar
-        .get(start(0)?..start(first_verify)?)
+    // The parts the program hashes, found by the program's own code.
+    let mut parts: Vec<&[u8]> = vec![&[]; 1 + 3 * verifies.len()];
+    let count = vector_interface::digest_parts(&sysvar, verifies, state_lens, &mut parts)
         .ok_or(VectorError::MalformedAdvance)?;
-    let after = sysvar
-        .get(start(advance)?..)
-        .ok_or(VectorError::MalformedAdvance)?;
-    Ok(Sha256::new()
-        .chain_update(before)
-        .chain_update(after)
-        .finalize()
-        .into())
+    let mut hash = Sha256::new();
+    for part in &parts[..count] {
+        hash.update(part);
+    }
+    Ok(hash.finalize().into())
 }
 
 /// The nonce a signer signs over a nonce account of its vector, in place of

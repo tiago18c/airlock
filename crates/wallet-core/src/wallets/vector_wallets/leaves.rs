@@ -41,7 +41,7 @@ use crate::wallets::relay::{
 };
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    split_xmss, SchemeId, VectorKey, VectorSigner, XmssRetryCache, XMSS_FORCE_ROTATE_USED,
+    commitment, SchemeId, VectorKey, VectorSigner, XmssRetryCache, XMSS_FORCE_ROTATE_USED,
     XMSS_LEAVES, XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES, XMSS_SALT_LEN,
 };
 use serde::{Deserialize, Serialize};
@@ -535,8 +535,27 @@ impl<S: VaultStore> LeafMarks<S> {
             .is_some_and(|moves| moves.contains(&made))
     }
 
+    /// The key `account` moved to by the rotation signed here, when the
+    /// account holds `key` and that is the rotation's next key. The move
+    /// takes two transactions, and the second leaves a nonce no one can
+    /// tell in advance, so the key the account holds is what shows it
+    /// landed. `None` without a key read: [`Self::rotation_landed`] then.
+    pub fn rotation_landed_holding(
+        &self,
+        account: &Pubkey,
+        nonce: &[u8; 32],
+        key: Option<&[u8]>,
+    ) -> Option<Vec<u8>> {
+        let rotation = self.marks.rotations.get(&account.to_string())?;
+        let next = hex::decode(&rotation.next_key).ok()?;
+        if key == Some(next.as_slice()) {
+            return Some(next);
+        }
+        self.rotation_landed(account, nonce)
+    }
+
     /// The key `account` moved to, when `nonce` is the digest of a rotation
-    /// signed here: only that rotation landing leaves it there.
+    /// signed here, as the protocol before `Migrate` rotated keys left it.
     pub fn rotation_landed(&self, account: &Pubkey, nonce: &[u8; 32]) -> Option<Vec<u8>> {
         let rotation = self.marks.rotations.get(&account.to_string())?;
         rotation
@@ -636,6 +655,10 @@ pub enum LeafError {
     },
     #[error("The account of {label} moved to its next key, by the rotation signed here or by another copy of its recovery phrase: every copy signs the same move, and the account ends up the same. This device signs with the new key only once it has seen that the signature that landed was its own, or another copy would sign with the same leaves. {} Nothing was signed.", if *read_here { "This device could not read from the node which signature moved it. Open Wallets: its line there reads that again, and moves this device to the new key." } else { "On the online device, open its Settings on Wallets and press Show account state, then scan what it shows on Review and Sign here: with the state comes which signature moved the account, when that device runs this version of Airlock or a later one." })]
     MoveUnseen { label: String, read_here: bool },
+    /// A transaction names a leaf this device has used, while a rotation
+    /// signed here is waiting: it may be built for the next key.
+    #[error("The transaction has {label} sign with a leaf of its key this device has already used, and a rotation of it signed here has not been seen landing. It may have landed: the account then holds its next key, and no context note can say so. Nothing was signed or recorded. On the online device, open its Settings on Wallets and press Show account state, then scan what it shows on Review and Sign here. If the rotation has not landed, send it again before anything else.")]
+    RotationMayHaveLanded { label: String },
     #[error("{0}")]
     Rotation(String),
 }
@@ -790,7 +813,10 @@ pub fn local_leaf_floor<M: VaultStore>(
 /// above it passes leaves over on someone else's word
 /// ([`LeafError::FloorPastOwnCount`]). As with [`reserve_leaf`], a floor
 /// only a note gave is not taken above this device's own count, and past
-/// [`XMSS_FORCE_ROTATE_USED`] nothing that keeps the key is signed.
+/// [`XMSS_FORCE_ROTATE_USED`] nothing that keeps the key is signed: only a
+/// transaction that `moves` the account to another key, by a `Migrate`,
+/// signs there, and nothing from [`XMSS_RECOVERY_FROM`], which
+/// [`reserve_recovery_leaf`] keeps for a restored copy.
 ///
 /// The salt is chosen here, and the leaf, the message and the salt recorded
 /// with the mark before this returns: the same message at the same leaf
@@ -805,6 +831,7 @@ pub fn reserve_named_leaf<V: VaultStore, M: VaultStore>(
     digest: &[u8; 32],
     chain_floor: Option<u32>,
     floors: FloorsFrom,
+    moves: bool,
 ) -> Result<Reserved, LeafError> {
     let key = signer.key();
     let data = vault.data_mut().map_err(|_| LeafError::Locked)?;
@@ -848,6 +875,16 @@ pub fn reserve_named_leaf<V: VaultStore, M: VaultStore>(
             own
         }
     };
+    // A rotation signed here may have landed: its move, then the next key's
+    // `Initialize`, leave a nonce no note can tie to it, and a transaction
+    // built for the account after it names the next key's leaves, which
+    // read here as used ones of the current key.
+    if leaf < expected
+        && matches!(floors, FloorsFrom::Note)
+        && marks.marks.rotations.contains_key(&account.to_string())
+    {
+        return Err(LeafError::RotationMayHaveLanded { label });
+    }
     if leaf < expected {
         return Err(LeafError::LeafBelowFloor {
             label,
@@ -865,7 +902,7 @@ pub fn reserve_named_leaf<V: VaultStore, M: VaultStore>(
     if leaf >= XMSS_LEAVES {
         return Err(LeafError::Exhausted(label));
     }
-    if leaf >= XMSS_FORCE_ROTATE_USED {
+    if leaf >= XMSS_RECOVERY_FROM || (leaf >= XMSS_FORCE_ROTATE_USED && !moves) {
         return Err(LeafError::MustRotate(label));
     }
     let salt = signer
@@ -1076,23 +1113,29 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
         // too.
         refuse_moved(key, &AuthContext { vector: known })
             .map_err(|err| LeafError::Rotation(err.to_string()))?;
-        refuse_handover(&to_sign.next_key, key, &AuthContext { vector: known })
-            .map_err(|err| LeafError::Rotation(err.to_string()))?;
-        // Only an XMSS `Verify` names the key that signs now, to keep it.
-        let keeps = to_sign.next_key.get(..key.signer.key().len()) == Some(&key.signer.key()[..]);
-        let purpose = if keeps {
-            LeafFor::Other
-        } else {
+        refuse_handover(
+            &to_sign.update,
+            to_sign.migrates_to.as_ref(),
+            key,
+            &AuthContext { vector: known },
+        )
+        .map_err(|err| LeafError::Rotation(err.to_string()))?;
+        // A `Migrate` of the account moves it to another key: the leaf that
+        // signs it may be one kept for that.
+        let moves = to_sign.migrates_to.is_some();
+        let purpose = if moves {
             LeafFor::Rotation
+        } else {
+            LeafFor::Other
         };
         let wallet = record.id;
         let floor = known
             .iter()
             .find(|known| known.account == key.account)
             .map(|known| known.leaf_floor);
-        // An XMSS `Verify` that keeps the key names the leaf it signs with.
+        // An XMSS `Verify` carries the leaf after the one it signs with.
         let named = match key.signer.scheme() {
-            SchemeId::Xmss => xmss_leaf_named(&key.signer.key(), &to_sign.next_key),
+            SchemeId::Xmss => xmss_leaf_named(&to_sign.update),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         if floors == FloorsFrom::Note && key.signer.scheme() == SchemeId::Xmss && named.is_none() {
@@ -1115,29 +1158,30 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
                 digest,
                 floor,
                 floors,
+                moves,
             )?,
             None => reserve(vault, marks, wallet, &key.signer, floor, purpose)?,
         };
-        // A move to the next key is signed here with a salt chosen now, so
-        // that its signature is known, and kept, before it leaves: once the
-        // move lands, that is what shows it was this device's
+        // A move to the next key made here is signed with the salt chosen
+        // now, so that its signature is known, and kept, before it leaves:
+        // once the move lands, that is what shows it was this device's
         // ([`super::moves`]).
-        let reserved = match split_xmss(&to_sign.next_key) {
-            Some((next, 0)) if !keeps && reserved.salt.is_none() => {
-                let (salt, signature) = key
-                    .signer
-                    .accepted_salt_signed(reserved.leaf, digest)
-                    .map_err(|err| LeafError::Rotation(err.to_string()))?;
-                marks
-                    .note_move(&key.account, next, &signature)
-                    .map_err(LeafError::Mark)?;
-                Reserved {
-                    salt: Some(salt),
-                    ..reserved
-                }
-            }
-            _ => reserved,
-        };
+        let next_here = key.next_key.as_deref().filter(|next| {
+            let named = commitment(SchemeId::Xmss, next).ok();
+            to_sign.migrates_to.as_ref().is_some_and(|(verifier, to)| {
+                *verifier == SchemeId::Xmss.verifier()
+                    && named.as_ref().map(|n| &n[..]) == Some(&to[..])
+            })
+        });
+        if let (Some(next), Some(salt)) = (next_here, reserved.salt) {
+            let signature = key
+                .signer
+                .sign_leaf_with_salt(reserved.leaf, digest, &salt)
+                .map_err(|err| LeafError::Rotation(err.to_string()))?;
+            marks
+                .note_move(&key.account, next, &signature)
+                .map_err(LeafError::Mark)?;
+        }
         if let Some(nonce) = nonce {
             marks
                 .note_signed(&key.account, &nonce, digest)
@@ -1183,8 +1227,9 @@ pub enum MoveSeen<'a> {
 }
 
 /// The wallets [`install_landed_rotations`] would refuse to sign for when
-/// shown only `known`'s nonces: made from a recovery phrase, at the digest
-/// of a rotation signed here, and not holding the key it moved to yet. A
+/// shown only `known`'s nonces and keys: made from a recovery phrase,
+/// holding the next key of a rotation signed here, and not holding the key
+/// it moved to yet. A
 /// device that reads the chain takes each move first, with what the node
 /// shows of it ([`super::adopt_account_state_found`]), as Rotate key does.
 pub fn moves_landed_unseen<V: VaultStore, M: VaultStore>(
@@ -1198,7 +1243,11 @@ pub fn moves_landed_unseen<V: VaultStore, M: VaultStore>(
     known
         .iter()
         .filter_map(|context| {
-            let next_key = marks.rotation_landed(&context.account, &context.nonce?)?;
+            let next_key = marks.rotation_landed_holding(
+                &context.account,
+                &context.nonce?,
+                context.key.as_deref(),
+            )?;
             let record = data
                 .wallets
                 .iter()
@@ -1212,9 +1261,10 @@ pub fn moves_landed_unseen<V: VaultStore, M: VaultStore>(
         .collect()
 }
 
-/// Install the next key of each account of `known` whose nonce is the
-/// digest of a rotation signed here: only that rotation's message landing
-/// leaves the account there. Answers the wallets that moved on.
+/// Install the next key of each account of `known` that holds the next key
+/// of a rotation signed here ([`LeafMarks::rotation_landed_holding`]): only
+/// that rotation's move, and the next key's `Initialize` after it, leave
+/// the account so. Answers the wallets that moved on.
 ///
 /// The same message is signed by every copy of a recovery phrase that
 /// rotates at that nonce, so a key made from a phrase comes in as its only
@@ -1238,7 +1288,9 @@ pub fn install_landed_rotations<V: VaultStore, M: VaultStore>(
         let Some(nonce) = context.nonce else {
             continue;
         };
-        let Some(next_key) = marks.rotation_landed(&context.account, &nonce) else {
+        let Some(next_key) =
+            marks.rotation_landed_holding(&context.account, &nonce, context.key.as_deref())
+        else {
             continue;
         };
         let data = vault.data().map_err(|_| LeafError::Locked)?;

@@ -257,7 +257,7 @@ fn a_vector_passthrough_is_written_again_around_its_edit() {
         account,
         scheme: SchemeId::Ed25519,
         nonce: [0; 32],
-        next_key: None,
+        update: None,
     };
     let wire = wrap_for_vector(
         &decode_v1_transaction(&built.wire).unwrap(),

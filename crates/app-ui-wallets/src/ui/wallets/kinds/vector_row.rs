@@ -98,6 +98,10 @@ enum VectorChain {
     /// wallet's account, and why: another owner's, or one whose key or data
     /// length the program would not have written.
     Unusable(String),
+    /// An XMSS account part way through its rotation: the move to its next
+    /// key landed, and the transaction that gives the account that key has
+    /// not. Sending the rotation again finishes it.
+    Rotating,
     Ready {
         nonce: String,
         leaves_left: Option<u32>,
@@ -137,6 +141,12 @@ impl VectorReads {
                     steps: Some(wallet_flows::vector::transactions_left(*scheme, Some(*len))),
                 },
                 Some((_, WalletAccount::Absent)) => VectorChain::Uninitialized { steps: None },
+                // A `Migrate` named the wallet's key: its `Initialize`s
+                // finish the account as they would create it.
+                Some((scheme, WalletAccount::Committed)) => VectorChain::Uninitialized {
+                    steps: Some(wallet_flows::vector::transactions_left(*scheme, None)),
+                },
+                Some((_, WalletAccount::Rotating { .. })) => VectorChain::Rotating,
             },
         }
     }
@@ -168,6 +178,12 @@ impl VectorReads {
     /// for it. False while reading, or when the read failed.
     pub(super) fn moved(&self, address: &Pubkey) -> bool {
         matches!(self.chain(address), VectorChain::Moved { .. })
+    }
+
+    /// The account at `address` is part way through a rotation of its key.
+    /// False while reading, or when the read failed.
+    pub(super) fn rotating(&self, address: &Pubkey) -> bool {
+        matches!(self.chain(address), VectorChain::Rotating)
     }
 
     /// What is at `address` is not an account the wallet can use, and no
@@ -474,6 +490,10 @@ pub(super) fn VectorFacts(
             session.forget_received_rotation(&address);
         }
     }));
+    // A rotation part way, and what finishes it here: the one signed here,
+    // kept, or the one given to this device to send.
+    let finish_kept = rotates_here && session.kept_rotation(&address).is_some();
+    let finish_received = online && !held_here && session.received_rotation(&address).is_some();
     let send_again = move |_| {
         error.set(None);
         let Some(rotation) = session.received_rotation(&address) else {
@@ -673,7 +693,24 @@ pub(super) fn VectorFacts(
             },
             // On a wallet's row its note says so (`NotSetUp::VectorMoved`),
             // and there is no step to take: said once, here in Settings.
-            VectorChain::Moved { .. } | VectorChain::Unusable(_) if !state_only => rsx! {},
+            VectorChain::Moved { .. } | VectorChain::Unusable(_) | VectorChain::Rotating
+                if !state_only => rsx! {},
+            VectorChain::Rotating => rsx! {
+                div { class: "note on-card vector-init",
+                    p {
+                        "Part way through a key rotation: the move to its next key landed, and the transaction that gives the account that key has not. Nothing can sign for it until then. Anyone can send that transaction, and the fee payer pays only its fee."
+                    }
+                    if finish_kept {
+                        button { class: "sm", onclick: move |_| act(RowAction::Resend), "Finish rotation" }
+                    } else if finish_received {
+                        button { class: "sm", onclick: send_again, "Finish rotation" }
+                    } else {
+                        p { class: "muted",
+                            "Press Rotate key on the device that signed the rotation, or Send rotation again on the device it was given to, which finishes it."
+                        }
+                    }
+                }
+            },
             VectorChain::Unusable(why) => rsx! {
                 p { class: "warn",
                     "The account at this wallet's address is not one it can use, and Initialize cannot make it one: {why}"

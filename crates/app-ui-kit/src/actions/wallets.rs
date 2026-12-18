@@ -388,6 +388,18 @@ pub async fn rotate_online(
     let rpc = session
         .rpc()
         .map_err(|err| format!("The node could not be reached, so nothing was signed: {err}"))?;
+    // A rotation signed here whose move landed and whose next key's
+    // Initialize has not: sending it again finishes it, and signs nothing.
+    if let Some(kept) = session.kept_rotation(&keys.account) {
+        if wallet_flows::vector::rotating_to(rpc.as_ref(), &keys, &kept.next_key)
+            .await
+            .unwrap_or(false)
+        {
+            return send_rotation(session, kept)
+                .await
+                .map(|()| RotateOnline::Sent);
+        }
+    }
     let read = read_steady(rpc.as_ref(), &keys, "nothing was signed").await?;
     let proof = read_proof(
         &session,
@@ -553,6 +565,14 @@ pub async fn resend_kept_rotation(session: Session, id: WalletId) -> Result<(), 
     let rpc = session
         .rpc()
         .map_err(|err| format!("The node could not be reached, so nothing was sent: {err}"))?;
+    // Its move landed and the next key's Initialize has not: sending it
+    // again sends that.
+    if wallet_flows::vector::rotating_to(rpc.as_ref(), &keys, &rotation.next_key)
+        .await
+        .unwrap_or(false)
+    {
+        return send_rotation(session, rotation).await;
+    }
     let read = read_steady(rpc.as_ref(), &keys, "nothing was sent").await?;
     kept_rotation_can_land(&rotation, &read)?;
     send_rotation(session, rotation).await
@@ -1467,6 +1487,7 @@ mod close_tests {
         data[..32].copy_from_slice(&[4; 32]);
         data[32..64].copy_from_slice(&seed(SchemeId::Ed25519, key));
         data[64..96].copy_from_slice(SchemeId::Ed25519.verifier().as_ref());
+        wallet_flows::testing::vector_lens(&mut data, SchemeId::Ed25519);
         data[96..104].copy_from_slice(&created.to_le_bytes());
         data[104] = 254;
         data[105] = 253;
@@ -1865,6 +1886,7 @@ mod close_tests {
         data[..32].copy_from_slice(&nonce);
         data[32..64].copy_from_slice(&seed(SchemeId::Xmss, &created));
         data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+        wallet_flows::testing::vector_lens(&mut data, SchemeId::Xmss);
         data[96..104].copy_from_slice(&3u64.to_le_bytes());
         data[104] = 254;
         data[105] = 253;
@@ -2118,7 +2140,6 @@ mod close_tests {
     }
 
     async fn moved_here(screen: &mut Screen, shown: bool) -> MovedHere {
-        use wallet_core::vector::{rotation_message, xmss_next_key};
         use wallet_core::{AddressSignature, LandedTx};
 
         let key = first_xmss_key();
@@ -2147,8 +2168,9 @@ mod close_tests {
         screen.sent_and_landed(sent, &wire);
 
         let next = rotation.next_key.clone();
-        let named = xmss_next_key(&next, 0).unwrap();
-        let nonce = rotation_message(SchemeId::Xmss, account, &named, &[6; 32]).unwrap();
+        // What the next key's Initialize leaves: a nonce no one could tell
+        // in advance.
+        let nonce = [0x66; 32];
         let mut node = FakeRpc::default()
             .with_account(CLOCK, clock(11))
             .with_account(account, moved_xmss_account(&key, &next, nonce));
@@ -2199,7 +2221,7 @@ mod close_tests {
                     account: self.account,
                     scheme: SchemeId::Xmss,
                     nonce: self.nonce,
-                    next_key: Some(xmss_keep(&self.next, 0).unwrap()),
+                    update: Some(xmss_keep(0).unwrap()),
                 }],
                 payer,
                 solana_hash::Hash::new_from_array([3; 32]),
@@ -2336,7 +2358,7 @@ mod close_tests {
     #[tokio::test]
     async fn only_moves_sent_from_here_that_did_not_fail_on_this_cluster_are_asked_for_first() {
         use wallet_core::protocol::AccountState;
-        use wallet_core::vector::{rotation_message, xmss_next_key};
+        use wallet_core::vector::rotation_message;
         let mut screen = Screen::new(|_| xmss_node(true)).await;
         let moved = moved_here(&mut screen, true).await;
         let state = AccountState {
@@ -2366,13 +2388,13 @@ mod close_tests {
             solana_signature::Signature::from([24; 64]),
             solana_signature::Signature::from([25; 64]),
         );
-        let named = xmss_next_key(&first_xmss_key(), 0).unwrap();
+        let named = first_xmss_key();
         let elsewhere_move = {
-            let message =
-                rotation_message(SchemeId::Xmss, moved.account, &named, &[6; 32]).unwrap();
+            let update = wallet_core::vector::xmss_update(1);
+            let message = rotation_message(moved.account, &update, &named, &[6; 32]).unwrap();
             let instructions = wallet_core::vector::rotation(
-                SchemeId::Xmss,
                 moved.account,
+                &update,
                 &named,
                 &message,
                 &vec![7u8; SchemeId::Xmss.signature_len()],

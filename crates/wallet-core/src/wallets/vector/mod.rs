@@ -49,7 +49,7 @@ mod sign;
 mod xmss;
 
 #[cfg(test)]
-mod core_tests;
+pub(crate) mod core_tests;
 #[cfg(test)]
 mod digest_tests;
 #[cfg(test)]
@@ -65,7 +65,6 @@ pub use account::{
 };
 pub use advance::{
     advance_accounts, advance_valid_until, name_message, read_advance, ReadAdvance, ReadSigner,
-    VERIFY_KEEPS_KEY, VERIFY_NEXT_KEY,
 };
 pub use digest::{advance_message, demoted_writable, signed_nonce};
 pub use instructions::{
@@ -89,9 +88,9 @@ pub use phrase::{
     tree_key, PHRASE_SEARCH_AHEAD,
 };
 pub use scheme::{
-    address, address_of_initial_key, initial_key, seed, split_xmss, stored_identity,
-    stored_identity_shared, wallet_address, xmss_next_key, Origin, SchemeId, HEADER_LEN, HEAD_LEN,
-    VECTOR_SEED,
+    address, address_of_initial_key, commitment, initial_key, seed, split_xmss, stored_identity,
+    stored_identity_shared, wallet_address, xmss_next_key, xmss_signature_leaf, xmss_update,
+    Origin, SchemeId, HEADER_LEN, HEAD_LEN, UPDATE_HEADER_LEN, VECTOR_SEED, XMSS_IDENTITY_LEN,
 };
 pub use sign::{signed_message, verifier_check, verify, VectorKey, VectorSigner};
 pub use xmss::{

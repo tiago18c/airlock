@@ -206,7 +206,7 @@ mod tests {
                 account,
                 scheme: SchemeId::Ed25519,
                 nonce: [4; 32],
-                next_key: None,
+                update: None,
             }],
             payer,
             crate::fixtures::blockhash(2),

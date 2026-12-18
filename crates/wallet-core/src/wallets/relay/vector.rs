@@ -18,7 +18,7 @@ use super::*;
 use crate::transport::handoff::SignatureObject;
 use crate::transport::protocol::ContextAuthorization;
 use crate::wallets::vector::{
-    advance_accounts, advance_message, demoted_writable, must_rotate, read_advance, split_xmss,
+    advance_accounts, advance_message, demoted_writable, must_rotate, read_advance,
     stored_identity_shared, verify, xmss_next_key, ReadAdvance, SchemeId, VectorError,
 };
 use solana_instruction::Instruction;
@@ -266,12 +266,12 @@ pub(super) fn slots(tx: &DecodedTx, ctx: &AuthContext) -> Vec<AuthoritySlot> {
         .iter()
         .map(|signer| {
             let signed = signer.signed();
-            let next_key = signer.next_key.as_deref().unwrap_or_default();
+            let update = signer.update.as_deref().unwrap_or_default();
             let verified = match (signed, message, ctx.of(&signer.account), signer.scheme) {
                 (true, Some((_, false)), _, _) => Some(false),
                 (true, Some((message, true)), Some(known), Some(scheme)) => {
                     known.identity().map(|identity| {
-                        verify(scheme, &identity, &message, next_key, &signer.signature).is_ok()
+                        verify(scheme, &identity, &message, update, &signer.signature).is_ok()
                     })
                 }
                 _ => None,
@@ -281,7 +281,7 @@ pub(super) fn slots(tx: &DecodedTx, ctx: &AuthContext) -> Vec<AuthoritySlot> {
                 authority: AuthorityId::Vector(signer.account),
                 address: signer.account,
                 place: Some((signer.signature_at.start, signer.signature_at.len())),
-                next_key_len: next_key.len(),
+                update_len: update.len(),
                 signed,
                 verified,
             }
@@ -314,30 +314,29 @@ pub fn vector_signature_objects(tx: &DecodedTx, ctx: &AuthContext) -> Vec<Signat
         .collect()
 }
 
-/// What `slot`'s account holds next, as its `Verify` names it: empty for a
-/// scheme whose key never changes, and for XMSS a key with the lowest leaf
-/// that may sign after
-/// ([`split_xmss`](crate::wallets::vector::split_xmss)).
-pub(super) fn next_key_of<'a>(tx: &'a DecodedTx, slot: &AuthoritySlot) -> &'a [u8] {
+/// The update of `slot`'s account's state its `Verify` carries: empty for a
+/// scheme whose key never changes, and for XMSS the lowest leaf that may
+/// sign after (u32 LE).
+pub(super) fn update_of<'a>(tx: &'a DecodedTx, slot: &AuthoritySlot) -> &'a [u8] {
     slot.place
         .and_then(|(start, _)| {
             tx.instructions[slot.instruction]
                 .data
-                .get(start - slot.next_key_len..start)
+                .get(start - slot.update_len..start)
         })
         .unwrap_or_default()
 }
 
-/// What each XMSS account of the transaction's advance holds next, with its
-/// scheme, as its `Verify` names it: an XMSS key with its next leaf (45
-/// bytes). The scheme is the `Verify`'s verifier.
-pub fn advance_next_keys(tx: &DecodedTx) -> Vec<(Pubkey, SchemeId, Vec<u8>)> {
+/// The update each XMSS account of the transaction's advance carries in its
+/// `Verify`, with its scheme: the lowest leaf that may sign after (u32 LE).
+/// The scheme is the `Verify`'s verifier.
+pub fn advance_updates(tx: &DecodedTx) -> Vec<(Pubkey, SchemeId, Vec<u8>)> {
     let Ok(read) = read_advance(&tx.native_instructions()) else {
         return Vec::new();
     };
     read.signers
         .into_iter()
-        .filter_map(|signer| Some((signer.account, signer.scheme?, signer.next_key?)))
+        .filter_map(|signer| Some((signer.account, signer.scheme?, signer.update?)))
         .collect()
 }
 
@@ -403,9 +402,8 @@ pub(super) fn after_change(wire: Vec<u8>, ctx: &AuthContext) -> Result<Vec<u8>, 
     Ok(wire)
 }
 
-/// An XMSS account of a transaction's advance that keeps its key, and the
-/// leaf of it the transaction has it sign with: its `Verify` names the same
-/// key at the leaf after.
+/// An XMSS account of a transaction's advance, and the leaf of its key the
+/// transaction has it sign with: its `Verify` carries the leaf after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct XmssLeaf {
     pub account: Pubkey,
@@ -414,9 +412,9 @@ pub struct XmssLeaf {
     pub signed: bool,
 }
 
-/// Every XMSS account of `tx`'s advance that keeps its key, with the leaf it
-/// signs with. One that moves to a new key is not among them: the device
-/// that holds the key picks that leaf.
+/// Every XMSS account of `tx`'s advance, with the leaf it signs with. An
+/// XMSS key never changes in a `Verify`: a move to another key is a
+/// `Migrate`, and the leaf that signs it is named the same way.
 pub fn xmss_leaves(tx: &DecodedTx) -> Vec<XmssLeaf> {
     let Ok(read) = read_advance(&tx.native_instructions()) else {
         return Vec::new();
@@ -424,7 +422,7 @@ pub fn xmss_leaves(tx: &DecodedTx) -> Vec<XmssLeaf> {
     read.signers
         .iter()
         .filter_map(|signer| {
-            let leaf = kept_leaf(signer.scheme, signer.next_key.as_deref())?.1;
+            let leaf = signed_leaf(signer)?;
             Some(XmssLeaf {
                 account: signer.account,
                 leaf,
@@ -434,29 +432,27 @@ pub fn xmss_leaves(tx: &DecodedTx) -> Vec<XmssLeaf> {
         .collect()
 }
 
-/// The key an XMSS `Verify` keeps and the leaf it signs with, from what it
-/// names next: the same key at the leaf after. A move to another key names
-/// leaf 0.
-fn kept_leaf(scheme: Option<SchemeId>, next: Option<&[u8]>) -> Option<(&[u8], u32)> {
-    if scheme != Some(SchemeId::Xmss) {
+/// The leaf an XMSS `Verify` signs with: the one before the leaf its
+/// update names.
+fn signed_leaf(signer: &crate::wallets::vector::ReadSigner) -> Option<u32> {
+    if signer.scheme != Some(SchemeId::Xmss) {
         return None;
     }
-    let (key, next_leaf) = split_xmss(next?)?;
-    Some((key, next_leaf.checked_sub(1)?))
+    signer.next_leaf()?.checked_sub(1)
 }
 
-/// `tx` with the XMSS account `account` signing with leaf `leaf` of the key
-/// it keeps, as the device that holds the key asked
+/// `tx` with the XMSS account `account` signing with leaf `leaf` of its key,
+/// as the device that holds the key asked
 /// ([`LeafError::LeafBelowFloor`](crate::wallets::vector::LeafError)): its
-/// `Verify` names the key at `leaf + 1`, every `Verify` names the message
-/// that makes, from the nonces in `ctx`, and every signature is cleared,
-/// since each was over another message. Nothing else changes.
+/// `Verify` carries `leaf + 1`, every `Verify` names the message that
+/// makes, from the nonces in `ctx`, and every signature is cleared, since
+/// each was over another message. Nothing else changes.
 ///
-/// `ctx` should be what the chain says now: its key for `account` has to be
-/// the one the transaction keeps ([`VectorError::KeyMoved`]), its leaf floor
-/// is the lowest `leaf` may be ([`VectorError::LeafBelowChain`]), and it has
+/// `ctx` should be what the chain says now: its leaf floor for `account` is
+/// the lowest `leaf` may be ([`VectorError::LeafBelowChain`]), and it has
 /// to hold every signer's nonce. The last leaves are kept for a rotation
-/// ([`VectorError::LeafKeptForRotation`]), as a rebuild keeps them.
+/// ([`VectorError::LeafKeptForRotation`]), as a rebuild keeps them, unless
+/// the transaction is that rotation.
 pub fn name_xmss_leaf(
     tx: &DecodedTx,
     ctx: &AuthContext,
@@ -468,12 +464,8 @@ pub fn name_xmss_leaf(
     let signer = read
         .signer(account)
         .ok_or(VectorError::NoLeafNamed(*account))?;
-    let (key, _) = kept_leaf(signer.scheme, signer.next_key.as_deref())
-        .ok_or(VectorError::NoLeafNamed(*account))?;
+    signed_leaf(signer).ok_or(VectorError::NoLeafNamed(*account))?;
     let known = ctx.of(account).ok_or(SignError::NoNonce(*account))?;
-    if known.key.as_deref() != Some(key) {
-        return Err(VectorError::KeyMoved(*account).into());
-    }
     if leaf < known.leaf_floor {
         return Err(VectorError::LeafBelowChain {
             account: *account,
@@ -482,7 +474,7 @@ pub fn name_xmss_leaf(
         }
         .into());
     }
-    if must_rotate(leaf) {
+    if must_rotate(leaf) && !migrates(&instructions, account) {
         return Err(VectorError::LeafKeptForRotation {
             account: *account,
             leaf,
@@ -492,16 +484,55 @@ pub fn name_xmss_leaf(
     // Every signer's nonce, before anything is changed: without them the
     // message cannot be named again.
     nonces_of(&read, ctx)?;
-    let next = super::xmss_keep(key, leaf)?;
+    let next = super::xmss_keep(leaf)?;
     let at = signer.signature_at.start - next.len()..signer.signature_at.start;
     let (wire, _) = rebuild(tx, |message| {
         message
             .instructions
             .get_mut(signer.verify)
             .and_then(|verify| verify.data.get_mut(at))
-            .ok_or_else(|| SignError::Message("the Verify has no room for its next key".into()))?
+            .ok_or_else(|| SignError::Message("the Verify has no room for its next leaf".into()))?
             .copy_from_slice(&next);
         Ok(())
     })?;
     after_change(wire, ctx)
+}
+
+/// The transaction runs a `Migrate` of `account` as the account itself: it
+/// moves the account to another key.
+pub(crate) fn migrates(instructions: &[solana_instruction::Instruction], account: &Pubkey) -> bool {
+    migration_of(instructions, account).is_some()
+}
+
+/// What the transaction's `Migrate` of `account`, run as the account
+/// itself, names: the new key's verifier, and its commitment,
+/// `SHA256(verifier || key)`. `None` when it runs none.
+pub fn migration_of(
+    instructions: &[solana_instruction::Instruction],
+    account: &Pubkey,
+) -> Option<(Pubkey, Vec<u8>)> {
+    use crate::wallets::vector::{
+        parse_passthrough, MIGRATE_DISCRIMINATOR, PASSTHROUGH_DISCRIMINATOR, PROGRAM_ID,
+    };
+    instructions
+        .iter()
+        .filter(|instruction| {
+            instruction.program_id == PROGRAM_ID
+                && instruction.data.first() == Some(&PASSTHROUGH_DISCRIMINATOR)
+        })
+        .filter_map(|instruction| parse_passthrough(instruction).ok())
+        .filter(|passthrough| {
+            passthrough
+                .signers
+                .iter()
+                .any(|signer| signer.account == *account && !signer.system)
+        })
+        .flat_map(|passthrough| passthrough.instructions)
+        .find_map(|inner| {
+            let migrates = inner.program_id == PROGRAM_ID
+                && inner.data.first() == Some(&MIGRATE_DISCRIMINATOR)
+                && inner.accounts.first().map(|meta| meta.pubkey) == Some(*account);
+            let verifier = inner.accounts.get(1)?.pubkey;
+            migrates.then(|| Some((verifier, inner.data.get(3..)?.to_vec())))?
+        })
 }

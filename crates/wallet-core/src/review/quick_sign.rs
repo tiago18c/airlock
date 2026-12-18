@@ -469,7 +469,7 @@ mod tests {
             account,
             scheme: SchemeId::Ed25519,
             nonce: [3; 32],
-            next_key: None,
+            update: None,
         };
         let wire = wrap_for_vector(
             &decode_v1_transaction(&built).unwrap(),
@@ -529,7 +529,7 @@ mod tests {
                 account,
                 scheme: SchemeId::Ed25519,
                 nonce: [3; 32],
-                next_key: None,
+                update: None,
             }],
             payer.pubkey(),
             blockhash(2),

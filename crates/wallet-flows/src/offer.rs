@@ -557,12 +557,26 @@ mod tests {
 
     #[test]
     fn a_lone_vote_through_a_programmatic_signer_or_a_vector_wallet_is_offered_the_checks() {
+        // The deployed program takes a vote through the Vector program the
+        // app used before, not through the one it uses now.
+        let through_vector = CheckFacts {
+            shape: ApprovalShape::Open(in_passthrough(one_vote())),
+            ..lone()
+        };
+        assert_eq!(
+            check_offer(through_vector, DEPLOYED),
+            CheckOffer::CannotAdd(CheckBlock::Authorization)
+        );
+        let knows_vector = ClearSigningAccepts {
+            in_passthrough: true,
+            ..DEPLOYED
+        };
         for open in carried_votes() {
             let facts = CheckFacts {
                 shape: ApprovalShape::Open(open.clone()),
                 ..lone()
             };
-            for accepts in [DEPLOYED, EVERYTHING] {
+            for accepts in [knows_vector, EVERYTHING] {
                 assert_eq!(
                     check_offer(facts.clone(), accepts),
                     CheckOffer::Add { voids: 0 },

@@ -165,9 +165,10 @@ debug = "line-tables-only"
 # solana-ml-dsa 0.2 is not on crates.io (it has 0.1). The ML-DSA-44 verifier
 # program patches it in from this commit, and a dependency's `[patch]` does
 # not reach this workspace, so it is repeated here: the off-chain check runs
-# the code the program links. See docs/vector-fork.md.
+# the code the program links, which reads the prepared key the program's
+# Expand writes. See docs/vector-fork.md.
 [patch.crates-io]
-solana-ml-dsa = { git = "https://github.com/blueshift-gg/solana-ml-dsa", rev = "5a9aec2807e35b76722894cb6c93c11a219c6d3a" }
+solana-ml-dsa = { git = "https://github.com/blueshift-gg/solana-ml-dsa", rev = "ffbadd4c42d4f22def26374c0854a7f72a514dc1" }
 # solana-mayo2 0.0.1 on crates.io lacks `prepare_range_into`, which the MAYO-2
 # verifier program links: its workspace patches it in from this commit
 # (blueshift-gg/solana-mayo2#3), and so does this one, for the same reason.
