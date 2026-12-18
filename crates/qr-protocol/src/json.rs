@@ -115,6 +115,10 @@ enum Signature {
         #[serde(with = "b64")]
         signature: Vec<u8>,
     },
+    TypedTransaction {
+        #[serde(with = "b64")]
+        entry: Vec<u8>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -226,6 +230,7 @@ impl From<&QrObject> for Object {
                     nonce,
                     signature,
                 },
+                Signed::TypedTransaction { entry } => Signature::TypedTransaction { entry },
             }),
             QrObject::Context(context) => Object::ContextNote {
                 message: context.message_sha256,
@@ -318,6 +323,7 @@ impl From<Object> for QrObject {
                     nonce,
                     signature,
                 },
+                Signature::TypedTransaction { entry } => Signed::TypedTransaction { entry },
             }),
             Object::ContextNote {
                 message,
