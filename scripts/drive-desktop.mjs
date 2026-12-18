@@ -4416,7 +4416,22 @@ const TYPED = {
   signerRow: ".signer-row", // a row of Review and Sign's Signatures
   notInitialized: "Not initialized", // what a Vector wallet's Settings say before its account exists
   tooLarge: "This node does not take a transaction as large as this one", // Submit, on a node whose largest transaction is smaller
+  signNav: "Review and Sign", // the navigation's item
+  paste: "Paste here…", // its paste box's placeholder
+  handed: "It can be handed to another device", // Review and Sign's line about the format, on a v2 transaction
+  share: "Share with another device", // its button, and the dialog's title
+  shareTabs: ["Transaction", "Signatures"], // the dialog's tabs that are shot
+  individual: "Individual", // the Signatures tab's one code per signature
+  typedEntry: "ML-DSA-44 signature", // what the code of the key's signature says it carries, in its caption
+  deadRpc: "http://127.0.0.1:9", // a custom network that does not answer: with no DRIVE_RPC nothing leaves this machine
 };
+
+/** typed-signer with no DRIVE_RPC: an unsigned v2 transaction that the
+ * account's ML-DSA-44 key pays and Main signs too, a transfer each, on a
+ * blockhash of 32 ones, as base64. Made by wallet-core from the public test
+ * phrase's ML-DSA-44 key at sub-account 0 (4hJRbYbq…Aep2E) and Main's key
+ * (32 bytes of 1): 3,981 bytes, its ML-DSA-44 entry laid out. */
+const TYPED_V2_WIRE = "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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 /** Where DRIVE_RPC's node has the transaction Submit said landed (`said`,
  * a step's answer that ends with its id): printed. A v2 transaction is
@@ -4681,6 +4696,89 @@ const typedPaysForVector = async ({ name, step, signAndSubmit, tall }) => {
   return { shots, failures };
 };
 
+/** typed-signer with no DRIVE_RPC: a v2 transaction its key pays, pasted on
+ * Review and Sign while the app is on a custom network that does not
+ * answer, so that nothing leaves this machine. Review must say it can be
+ * handed to another device, and Share with another device must offer it as
+ * codes and text (`-share-review`, `-share-transaction`). Signed here by
+ * the key and Main, without a node (`-share-signed`), Share's Signatures
+ * must hand the key's signature over as its ML-DSA-44 entry, a code of its
+ * own (`-share-signatures`). */
+const typedShare = async ({ name, step, tall }) => {
+  await step("share network", `
+    nav(t.settingsNav).click();
+    const select = await until(() => [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === t.customRpc)));
+    if (!select) return 'no cluster select';
+    select.value = t.customRpc;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const url = await until(() => field(t.rpcUrl)?.querySelector('input'));
+    if (!url) return 'no ' + t.rpcUrl + ' field';
+    type(url, t.deadRpc);
+    await w(300);
+    button(t.useRpc)?.click();
+    await w(1500);
+    return 'ok';
+  `);
+  await step("share pasted", `
+    nav(t.signNav).click();
+    const box = await until(() => document.querySelector('textarea[placeholder="' + t.paste + '"]'));
+    if (!box) return 'no paste box on ' + t.signNav;
+    type(box, ${JSON.stringify(TYPED_V2_WIRE)});
+    if (!await until(() => document.body.innerText.includes(t.v2), 30000)) return 'not on Review: ' + (document.querySelector('.error')?.innerText ?? buttons());
+    await w(2500);
+    if (!document.body.innerText.includes(t.handed)) return 'Review does not say: ' + t.handed;
+    return 'ok';
+  `);
+  await tall();
+  await shotPage(join(out, `${name}-share-review.png`));
+  await resize(VIEW);
+  const open = (tab) => step(`share ${tab}`, `
+    const share = [...document.querySelectorAll('button')].find((b) => visible(b) && !b.disabled && !b.closest('.modal') && (b.innerText.trim() === t.share || b.title === t.share));
+    if (!share) return 'no ' + t.share + ': ' + buttons();
+    share.click();
+    const dialog = await until(() => document.querySelector('.modal.share'));
+    if (!dialog) return 'no share dialog';
+    [...dialog.querySelectorAll('.segmented button')].find((b) => visible(b) && b.innerText.trim().startsWith(${JSON.stringify(tab)}))?.click();
+    await w(400);
+    ${tab === "Signatures" ? "button(t.individual, dialog)?.click(); await w(400);" : ""}
+    // The codes are drawn once the payload is made.
+    if (!await until(() => dialog.querySelector('svg, canvas, img'), 20000)) return 'no code in the dialog';
+    await w(1500);
+    const said = dialog.innerText.replace(/\\s+/g, ' ');
+    ${tab === "Signatures" ? "if (!said.includes(t.typedEntry)) return 'no code says it carries an ' + t.typedEntry + ': ' + said.slice(0, 600);" : ""}
+    return 'ok: ' + said.slice(0, 300);
+  `);
+  const close = () => run(`${step.pre} const dialog = document.querySelector('.modal.share'); (button('Close', dialog) ?? document.querySelector('.modal-backdrop'))?.click(); await w(500); return 1;`);
+  await open(TYPED.shareTabs[0]);
+  await shotPage(join(out, `${name}-share-transaction.png`));
+  await close();
+  // Sign and submit: the node does not answer, so it does not land, and
+  // Review keeps what was signed.
+  await step("share signed", `
+    const sign = [...document.querySelectorAll('button')].find((b) => visible(b) && !b.disabled && !b.closest('nav') && /^Sign( transaction)?( \\(\\d+\\))?( and submit)?$/.test(b.innerText.trim()));
+    if (!sign) return 'no Sign: ' + buttons();
+    sign.click();
+    const rows = () => [...document.querySelectorAll(t.signerRow)];
+    const signed = () => rows().length && rows().every((r) => !/not signed|needed from/i.test(r.innerText));
+    if (!await until(() => document.querySelector('.submit-progress') || signed(), 90000)) return 'not signed: ' + (document.querySelector('.error')?.innerText ?? buttons());
+    if (document.querySelector('.submit-progress')) {
+      if (!await until(() => document.body.innerText.includes(t.notLanded) || document.body.innerText.includes(t.landed), 90000)) return 'Submit says nothing: ' + document.querySelector('.submit-progress').innerText.slice(0, 300);
+      button(t.back)?.click();
+      if (!await until(() => !document.querySelector('.submit-progress'))) return 'no way back to Review: ' + buttons();
+    }
+    if (!await until(signed, 30000)) return 'not signed: ' + rows().map((r) => r.innerText.replace(/\\s+/g, ' ')).join(' | ');
+    await w(1500);
+    if (!document.body.innerText.includes(t.signed)) return 'no row says ' + t.signed;
+    return 'ok';
+  `);
+  await tall();
+  await shotPage(join(out, `${name}-share-signed.png`));
+  await resize(VIEW);
+  await open(TYPED.shareTabs[1]);
+  await shotPage(join(out, `${name}-share-signatures.png`));
+  await close();
+};
+
 const typedSignerScreen = async () => {
   const name = "typed-signer";
   const t = JSON.stringify({ ...VECTOR, ...WALLETS, ...REFILL, ...TYPED, settingsOf: undefined });
@@ -4907,7 +5005,8 @@ const typedSignerScreen = async () => {
   await resize(VIEW);
   if (!rpcUrl) {
     console.log(`${name}: a network that takes it not driven (no DRIVE_RPC)`);
-    console.log(`${name}: ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-key-ask, ${name}-key-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-menu, ${name}-remove, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-with-vector-phone`);
+    await typedShare({ name, step, tall });
+    console.log(`${name}: ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-key-ask, ${name}-key-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-menu, ${name}-remove, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-with-vector-phone, ${name}-share-review, ${name}-share-transaction, ${name}-share-signed, ${name}-share-signatures`);
     return;
   }
   // DRIVE_RPC as the cluster, as a person sets it: a custom network, where
