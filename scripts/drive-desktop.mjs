@@ -4674,6 +4674,25 @@ const typedSignerScreen = async () => {
     await w(1500);
     return 'ok: ' + rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();
   `);
+  // Named with `developer-idls`, in an app started with developer settings:
+  // devnet's IDLs explain what this network has none for, the Vector
+  // programs' instructions among them.
+  const developer = !["", "0", "false"].includes((process.env.AIRLOCK_DEVELOPER_SETTINGS ?? "").trim().toLowerCase());
+  if (chosen.includes("developer-idls") && developer) {
+    await step("IDLs from Devnet", `
+      nav(t.settingsNav).click();
+      const card = () => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === 'Developer');
+      if (!await until(card)) return 'no Developer section';
+      const select = field('IDLs from', card())?.querySelector('select');
+      if (!select) return 'no IDLs from select';
+      select.value = 'devnet';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      if (!await until(() => card().innerText.includes('Transactions are explained with the IDLs of Devnet'), 5000)) return 'the section does not say so: ' + card().innerText;
+      nav(t.walletsNav).click();
+      if (!await until(() => rowOf(t.key))) return 'no row';
+      return 'ok';
+    `);
+  }
   const address = (await run(`${pre} return rowOf(t.key).querySelector('.addr-full code')?.innerText.trim();`)) ?? "";
   if (!(await airdrop(address, 2))) {
     console.error(`${name}: no airdrop from ${rpcUrl}`);
