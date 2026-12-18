@@ -1,5 +1,5 @@
 //! QRS1: a small QR transfer protocol for typed objects, the largest being a
-//! full-size Solana v1 transaction with its context note.
+//! full-size Solana v2 transaction with its context note.
 //!
 //! Each QR symbol carries one self-describing frame. The header is wincode,
 //! little-endian:
@@ -22,7 +22,7 @@
 //! matches.
 //!
 //! The payload is one or more typed objects (see [`QrObject`]): a
-//! transaction (Solana v1 wire), a signature with what it signs, a context
+//! transaction (Solana v1 or v2 wire), a signature with what it signs, a context
 //! note for a transaction, a public key, the keys of wallets another device
 //! holds, a key rotation, the state of an account, the keys of an
 //! account at one sub-account, or which signature moved an account to the
@@ -60,6 +60,11 @@ pub use text::parse_payload_text;
 pub const V1_PREFIX: u8 = 0x81;
 /// The largest v1 transaction Solana accepts, in bytes.
 pub const MAX_TRANSACTION_SIZE: usize = 4096;
+/// The first byte of a Solana v2 transaction (SIMD-0759): a v1 message
+/// behind another version byte, with typed signature entries.
+pub const V2_PREFIX: u8 = 0x82;
+/// The largest v2 transaction Solana accepts, in bytes.
+pub const MAX_V2_TRANSACTION_SIZE: usize = 8192;
 /// Bytes in an address.
 pub const PUBKEY_BYTES: usize = 32;
 /// Bytes in a signature.
@@ -74,7 +79,8 @@ pub const MAGIC: &[u8; 4] = b"QRS1";
 pub const VERSION: u8 = 3;
 pub const HEADER_LEN: usize = 25;
 /// The largest payload: room for a full-size transaction, its context note
-/// and anything else sent with it. 43 codes at [`DEFAULT_CHUNK`].
+/// and anything else sent with it. 43 codes at [`DEFAULT_CHUNK`]. A
+/// full-size v2 transaction alone takes 11.
 pub const MAX_PAYLOAD: usize = 32 * 1024;
 /// QR version 40 at ECC-M holds 2331 data bytes.
 pub const MAX_FRAME_BYTES: usize = 2331;

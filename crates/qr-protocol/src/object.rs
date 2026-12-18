@@ -57,6 +57,17 @@ pub enum Signed {
         nonce: [u8; 32],
         signature: Vec<u8>,
     },
+    /// A key of a scheme other than Ed25519 signed a v2 transaction
+    /// (SIMD-0759): `entry` is its signature entry, whole, as the
+    /// transaction holds it: the scheme byte, then the bump, the public key
+    /// and the signature. The signer's address is not stated: the receiver
+    /// derives it from the bump and public key. An Ed25519 signer of a v2
+    /// transaction sends [`Signed::Transaction`], as it does for v1.
+    ///
+    /// A build from before this kind refuses the whole payload that holds
+    /// one, as it does any tag it does not know.
+    #[wincode(tag = 3)]
+    TypedTransaction { entry: Vec<u8> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SchemaWrite, SchemaRead)]
@@ -142,7 +153,12 @@ impl TxContext {
 /// behind a length (u16 LE).
 #[derive(Debug, Clone, PartialEq, Eq, SchemaWrite, SchemaRead)]
 pub enum QrObject {
-    /// Kind 1. A Solana v1 wire (`0x81` …), with every signature it has so far.
+    /// Kind 1. A Solana v1 wire (`0x81` …) of at most
+    /// [`MAX_TRANSACTION_SIZE`] bytes, or a v2 wire (`0x82` …) of at most
+    /// [`MAX_V2_TRANSACTION_SIZE`], with every signature it has so far.
+    ///
+    /// A build from before v2 refuses the whole payload that holds a v2
+    /// wire: the version byte or the length breaks its check.
     #[wincode(tag = 1)]
     Transaction(Vec<u8>),
     #[wincode(tag = 2)]
@@ -291,13 +307,23 @@ impl QrObject {
     fn check(&self) -> Result<(), ProtocolError> {
         match self {
             QrObject::Transaction(wire) => {
-                if wire.first().copied() != Some(V1_PREFIX) || wire.len() > MAX_TRANSACTION_SIZE {
-                    return Err(ProtocolError::BadObject);
-                }
-                Ok(())
+                let limit = match wire.first().copied() {
+                    Some(V1_PREFIX) => MAX_TRANSACTION_SIZE,
+                    Some(V2_PREFIX) => MAX_V2_TRANSACTION_SIZE,
+                    _ => return Err(ProtocolError::BadObject),
+                };
+                at_most(wire.len(), limit)
             }
             QrObject::Signature(Signed::AccountAuthorization { signature, .. }) => {
                 bytes(signature, false)
+            }
+            // A scheme byte and more, and no longer than the transaction it
+            // is an entry of. What the bytes are is the receiver's to read.
+            QrObject::Signature(Signed::TypedTransaction { entry }) => {
+                if entry.len() < 2 {
+                    return Err(ProtocolError::BadObject);
+                }
+                at_most(entry.len(), MAX_V2_TRANSACTION_SIZE)
             }
             QrObject::Signature(_) => Ok(()),
             QrObject::Context(context) => context.check(),
