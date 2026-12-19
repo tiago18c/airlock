@@ -9,6 +9,8 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
 ### Before you update
 
 - **Vector wallets move to new addresses again, on devnet.** Vector and its verifier programs are deployed again on devnet at new addresses, and a Vector wallet made with an earlier version does not carry over: this version shows it but will not sign or send with it. Before you update, move what your Vector wallets hold out of them with the version you have now, then remove them. After the update, add the keys you still want again under Add wallet, which makes a new account at a new address.
