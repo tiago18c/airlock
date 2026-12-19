@@ -580,7 +580,8 @@ fn account_words(state: CloseAccount) -> String {
             "Still being created: Initialize finishes it, and then it can be closed".into()
         }
         CloseAccount::Rotating => {
-            "Part way through a rotation: sending the rotation again finishes it, and then it can be closed".into()
+            "Part way through a rotation: press Finish rotation above, and then it can be closed"
+                .into()
         }
         CloseAccount::Other => "Not this wallet's account, so it cannot be closed".into(),
         CloseAccount::Migrated {

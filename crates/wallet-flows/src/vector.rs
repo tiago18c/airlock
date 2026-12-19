@@ -309,7 +309,7 @@ pub async fn rotating_to(
 
 /// What is said of an XMSS account part way through its rotation, when the
 /// next key that finishes it is not at hand.
-const ROTATING: &str = "Its account is part way through a rotation: its key signed the move to its next key, and the transaction that gives the account that key has not landed. Send the rotation again from the device that signed it, or from the one it was given to, which finishes it.";
+const ROTATING: &str = "Its account is part way through a rotation: its key signed the move to its next key, and the transaction that gives the account that key has not landed. Press Finish rotation in its Settings, on the device that signed it or the one it was given to.";
 
 /// What the chain says of the XMSS account of an account's number whose
 /// first key is `first_key`, before its wallet is added
@@ -1113,7 +1113,7 @@ impl CloseReady {
             }
             CloseAccount::Rotating => {
                 return Some(format!(
-                    "The Vector account {} is part way through a rotation to its next key. Send the rotation again, which finishes it, and then it can be closed.",
+                    "The Vector account {} is part way through a rotation to its next key. Press Finish rotation in its Settings, and then it can be closed.",
                     self.account
                 ))
             }

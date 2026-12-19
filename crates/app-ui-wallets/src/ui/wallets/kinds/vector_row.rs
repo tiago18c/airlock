@@ -494,6 +494,10 @@ pub(super) fn VectorFacts(
     // kept, or the one given to this device to send.
     let finish_kept = rotates_here && session.kept_rotation(&address).is_some();
     let finish_received = online && !held_here && session.received_rotation(&address).is_some();
+    // Part way through a rotation, its move already landed: Finish rotation
+    // is the one step left, so the notes and the button of a rotation still
+    // to send are not shown.
+    let mid_rotation = matches!(chain(), VectorChain::Rotating);
     let send_again = move |_| {
         error.set(None);
         let Some(rotation) = session.received_rotation(&address) else {
@@ -706,7 +710,7 @@ pub(super) fn VectorFacts(
                         button { class: "sm", onclick: send_again, "Finish rotation" }
                     } else {
                         p { class: "muted",
-                            "Press Rotate key on the device that signed the rotation, or Send rotation again on the device it was given to, which finishes it."
+                            "Press Finish rotation on the device that signed the rotation, or on the one it was given to."
                         }
                     }
                 }
@@ -760,7 +764,7 @@ pub(super) fn VectorFacts(
                     span { "makes this wallet's key" }
                 }
             }
-            if restored {
+            if restored && !mid_rotation {
                 p { class: "warn",
                     "Restored from its recovery phrase. It signs nothing until it has moved to its next key: "
                     if !online {
@@ -871,7 +875,8 @@ pub(super) fn VectorFacts(
             p { class: "note",
                 "Keep this key on this device only, and never sign with a copy restored from a backup."
             }
-            if pending.is_some() && online {
+            if mid_rotation {
+            } else if pending.is_some() && online {
                 p { class: "warn", role: "status",
                     "A rotation to the next key was signed here and has not landed. Press Rotate key to send it again: nothing new is signed unless the account's nonce moved."
                 }
@@ -894,6 +899,7 @@ pub(super) fn VectorFacts(
                     }
                 }
             }
+            if !mid_rotation {
             div { class: "btn-row",
                 button { class: "sm",
                     disabled: rotating(),
@@ -905,6 +911,7 @@ pub(super) fn VectorFacts(
                     onclick: rotate,
                     if rotating() { "Reading the account and finding its key…" } else { "Rotate key" }
                 }
+            }
             }
             if let Some(attempt) = another() {
                 div { class: "warn vector-another", role: "alert",

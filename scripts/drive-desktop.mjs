@@ -3742,6 +3742,7 @@ const RESTORED = {
   // Once the rotation's move landed, the button in its Settings that sends
   // the transaction that gives the account its next key.
   finish: "Finish rotation",
+  rotatingRow: "Key rotation part way", // the row's label while the account waits for its next key
   // The question asked before an account's XMSS wallet is added, on every
   // device, the one that made the words included, unless the chain shows
   // another copy, and its answers: restored, and fresh (left out when the
@@ -4049,17 +4050,33 @@ const xmssRestoredScreen = async () => {
   await must("send the rotation", await signAndSubmit());
   await sleep(2000);
 
-  // The move landed: the account holds the commitment to its next key, and
-  // its Settings offer the transaction that gives it that key.
+  // The move landed: the account holds the commitment to its next key, its
+  // row says so, and its Settings offer the transaction that gives it that key.
+  // Its line keeps the note behind its (i), labelled with what it says:
+  // opened for the shot.
+  await must(`the line in ${name}-row-rotating`, await run(`
+    ${nav(VECTOR.walletsNav)}.click();
+    const tip = await until(() => document.querySelector('[aria-label=' + JSON.stringify(${JSON.stringify(RESTORED.rotatingRow)}) + ']'), 30000);
+    if (!tip) return 'no line says ' + ${JSON.stringify(RESTORED.rotatingRow)};
+    tip.scrollIntoView({ block: 'center' });
+    tip.focus();
+    tip.click();
+    await w(800);
+    return 'ok';
+  `));
+  await shotPage(join(out, `${name}-row-rotating.png`));
   await must("settings", await openSettings());
   await shotAt(`${name}-rotating`, RESTORED.finish);
   await must("finish the rotation", await run(`
     const finish = await until(() => button(${JSON.stringify(RESTORED.finish)}, document.querySelector('.wallet-dialog')), 30000);
     if (!finish) return 'no ' + ${JSON.stringify(RESTORED.finish)} + ': ' + buttons();
     finish.click();
-    await w(2000);
+    await until(() => document.querySelector('.ix-card'), 30000);
+    await until(() => !document.body.innerText.includes('Looking for the IDLs'), 30000);
+    await w(1500);
     return 'ok';
   `));
+  await shotPage(join(out, `${name}-finish.png`));
   await must("send the next key's Initialize", await signAndSubmit());
   await sleep(2000);
 
@@ -4106,7 +4123,7 @@ const xmssRestoredScreen = async () => {
   await must("the wallet signs", await signAndSubmit());
   console.log(`${name}: ${label} signed a send that landed, with its next key`);
   await freshAnswer();
-  console.log(`${name}: ${name}-ask, ${name}-uninitialized, ${name}-row, ${name}-settings, ${name}-rotate, ${name}-rotating, ${name}-row-landed, ${name}-landed, ${name}-fresh-row, ${name}-fresh-settings`);
+  console.log(`${name}: ${name}-ask, ${name}-uninitialized, ${name}-row, ${name}-settings, ${name}-rotate, ${name}-row-rotating, ${name}-rotating, ${name}-finish, ${name}-row-landed, ${name}-landed, ${name}-fresh-row, ${name}-fresh-settings`);
 };
 
 if (!signing.length) {

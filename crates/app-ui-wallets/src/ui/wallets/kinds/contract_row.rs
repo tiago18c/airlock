@@ -267,7 +267,7 @@ pub(in crate::ui) enum NotSetUp {
     /// into its account. No step of the wallet's makes it able to act.
     VectorUnusable,
     /// A Vector wallet whose XMSS account is part way through a rotation of
-    /// its key: sending the rotation again, from its Settings, finishes it.
+    /// its key: Finish rotation, in its Settings, finishes it.
     VectorRotating,
     /// A programmatic signer with no nonce account.
     SignerNonce,
