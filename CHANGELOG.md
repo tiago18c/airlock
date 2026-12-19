@@ -9,6 +9,20 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ## [Unreleased]
 
+### Before you update
+
+- **Vector wallets move to new addresses again, on devnet.** Vector and its verifier programs are deployed again on devnet at new addresses, and a Vector wallet made with an earlier version does not carry over: this version shows it but will not sign or send with it. Before you update, move what your Vector wallets hold out of them with the version you have now, then remove them. After the update, add the keys you still want again under Add wallet, which makes a new account at a new address.
+
+### Changed
+
+- **Vector wallets use the new Vector programs on devnet.** Review and Sign shows a Vector transaction with the new programs' instructions: an XMSS wallet's `Verify` names the leaf after the one it signs with, and a move to another key names a hash of the new key, which that key's first Initialize gives the account.
+- **Rotating an XMSS key takes two transactions.** Rotate key sends the move to the next key as before. Once it lands, the wallet's Settings say the rotation is part way and offer **Finish rotation**, which sends a second transaction, paid by the fee payer, that gives the account its next key. The wallet cannot sign until it lands.
+- **An XMSS key with few leaves left asks for Rotate key first.** A send or close from an XMSS wallet whose key is nearly used up is refused, saying to rotate the key and send that first, instead of moving to the next key along the way.
+
+### Removed
+
+- **Squads checks for a vote through a Vector wallet.** The Squads clear signing program on devnet does not yet accept the new Vector program, so Review and Sign no longer offers to add checks to an approval that a Vector wallet signs, and says why. Approvals through a programmatic signer still get them.
+
 ## [0.5.1] - 2026-12-16
 
 ### Added

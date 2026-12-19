@@ -28,7 +28,7 @@ pub(super) fn slots(tx: &DecodedTx) -> Vec<AuthoritySlot> {
                     authority: AuthorityId::Ed25519(authority),
                     address: programmatic_signer_address(&authority),
                     place: None,
-                    next_key_len: 0,
+                    update_len: 0,
                     signed,
                     verified: None,
                 })

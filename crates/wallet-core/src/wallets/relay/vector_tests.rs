@@ -41,7 +41,7 @@ impl Owner {
             account: self.account,
             scheme: SchemeId::Ed25519,
             nonce: NONCE,
-            next_key: None,
+            update: None,
         }
     }
 
@@ -243,13 +243,13 @@ fn two_mldsa44_signatures_do_not_fit_in_a_v1_transaction() {
             account: a_account,
             scheme: SchemeId::MlDsa44,
             nonce: NONCE,
-            next_key: None,
+            update: None,
         },
         VectorWrap {
             account: b_account,
             scheme: SchemeId::MlDsa44,
             nonce: NONCE,
-            next_key: None,
+            update: None,
         },
     ];
     let err = wrap_for_vector(&site, &wraps, pk(1), blockhash(2), 1_000).unwrap_err();
@@ -274,7 +274,7 @@ fn signers_whose_signatures_take_more_than_a_transaction_may_are_refused_by_name
             account: address(&PROGRAM_ID, scheme, &key).unwrap(),
             scheme,
             nonce: NONCE,
-            next_key: None,
+            update: None,
         }
     };
     let site = |wraps: &[VectorWrap], stated: Option<u32>| {
@@ -356,7 +356,7 @@ fn signers_whose_signatures_take_more_than_a_transaction_may_are_refused_by_name
 
 #[test]
 fn a_signature_goes_where_its_verify_says_whatever_the_context() {
-    use crate::wallets::vector::{advance, xmss_next_key, AdvanceEntry};
+    use crate::wallets::vector::{advance, AdvanceEntry};
     let ed = [7u8; 32];
     let falcon = crate::wallets::vector::new_falcon512_authority().0;
     let xmss = crate::wallets::vector::new_xmss_authority().0;
@@ -366,7 +366,7 @@ fn a_signature_goes_where_its_verify_says_whatever_the_context() {
         address(&PROGRAM_ID, SchemeId::Xmss, &xmss).unwrap(),
     ];
     let zeros = |scheme: SchemeId| vec![0u8; scheme.signature_len()];
-    let next = xmss_next_key(&xmss, 3).unwrap();
+    let next = xmss_keep(2).unwrap();
     let (ed_zeros, falcon_zeros, xmss_zeros) = (
         zeros(SchemeId::Ed25519),
         zeros(SchemeId::Falcon512),
@@ -384,7 +384,7 @@ fn a_signature_goes_where_its_verify_says_whatever_the_context() {
                     &ed,
                 )
                 .unwrap(),
-                next_key: &[],
+                update: &[],
                 signature: &ed_zeros,
             },
             AdvanceEntry {
@@ -395,7 +395,7 @@ fn a_signature_goes_where_its_verify_says_whatever_the_context() {
                     &falcon,
                 )
                 .unwrap(),
-                next_key: &[],
+                update: &[],
                 signature: &falcon_zeros,
             },
             AdvanceEntry {
@@ -406,7 +406,7 @@ fn a_signature_goes_where_its_verify_says_whatever_the_context() {
                     &xmss,
                 )
                 .unwrap(),
-                next_key: &next,
+                update: &next,
                 signature: &xmss_zeros,
             },
         ],
@@ -414,31 +414,24 @@ fn a_signature_goes_where_its_verify_says_whatever_the_context() {
     .unwrap();
     let tx = decoded(pk(1), instructions);
 
-    // Each in its own Verify, after the flag and the next key, with nothing
+    // Each in its own Verify, the XMSS one after its update, with nothing
     // known of any account.
     let places: Vec<_> = authority_slots(&tx)
         .iter()
-        .map(|slot| {
-            (
-                slot.address,
-                slot.instruction,
-                slot.place,
-                slot.next_key_len,
-            )
-        })
+        .map(|slot| (slot.address, slot.instruction, slot.place, slot.update_len))
         .collect();
     assert_eq!(
         places,
         vec![
-            (accounts[0], 0, Some((1, 64)), 0),
-            (accounts[1], 1, Some((1, 666)), 0),
-            (accounts[2], 2, Some((46, 1037)), 45),
+            (accounts[0], 0, Some((0, 64)), 0),
+            (accounts[1], 1, Some((0, 666)), 0),
+            (accounts[2], 2, Some((9, 1037)), 4),
         ]
     );
-    // What the XMSS account holds next is read from its Verify, with its
-    // scheme from the verifier.
+    // The XMSS account's update is read from its Verify, with its scheme
+    // from the verifier.
     assert_eq!(
-        advance_next_keys(&tx),
+        advance_updates(&tx),
         vec![(accounts[2], SchemeId::Xmss, next)]
     );
 }
@@ -473,7 +466,7 @@ fn a_signature_made_here_verifies_over_the_message_and_needs_every_nonce() {
 
     // The same signature, checked by hand.
     let message = advance_message(&after.native_instructions(), &pk(1), &[NONCE]).unwrap();
-    let signature = &after.instructions[0].data[1..65];
+    let signature = &after.instructions[0].data[..64];
     let key = owner.key.pubkey().to_bytes();
     verify(SchemeId::Ed25519, &key, &message, &[], signature).unwrap();
     // Signed already, so a second press signs nothing.
@@ -609,14 +602,14 @@ fn adjacent_vector_instructions_share_one_passthrough() {
 #[test]
 fn a_note_moves_the_nonce_and_floor_and_the_scheme_is_the_transactions() {
     use crate::transport::protocol::ContextAuthorization;
-    use crate::wallets::vector::{advance, xmss_next_key, AdvanceEntry};
+    use crate::wallets::vector::{advance, AdvanceEntry};
     let xmss = crate::wallets::vector::new_xmss_authority().0;
     let falcon = crate::wallets::vector::new_falcon512_authority().0;
     let ed = [7u8; 32];
     let read = address(&PROGRAM_ID, SchemeId::Xmss, &xmss).unwrap();
     let new = address(&PROGRAM_ID, SchemeId::Falcon512, &falcon).unwrap();
     let held = address(&PROGRAM_ID, SchemeId::Ed25519, &ed).unwrap();
-    let next = xmss_next_key(&xmss, 1).unwrap();
+    let next = xmss_keep(0).unwrap();
     let zeros = |scheme: SchemeId| vec![0u8; scheme.signature_len()];
     let (xz, fz, ez) = (
         zeros(SchemeId::Xmss),
@@ -637,7 +630,7 @@ fn a_note_moves_the_nonce_and_floor_and_the_scheme_is_the_transactions() {
                         &xmss,
                     )
                     .unwrap(),
-                    next_key: &next,
+                    update: &next,
                     signature: &xz,
                 },
                 AdvanceEntry {
@@ -648,7 +641,7 @@ fn a_note_moves_the_nonce_and_floor_and_the_scheme_is_the_transactions() {
                         &falcon,
                     )
                     .unwrap(),
-                    next_key: &[],
+                    update: &[],
                     signature: &fz,
                 },
                 AdvanceEntry {
@@ -659,7 +652,7 @@ fn a_note_moves_the_nonce_and_floor_and_the_scheme_is_the_transactions() {
                         &ed,
                     )
                     .unwrap(),
-                    next_key: &[],
+                    update: &[],
                     signature: &ez,
                 },
             ],
@@ -750,21 +743,20 @@ fn a_note_carries_every_nonce_and_no_scheme() {
 }
 
 #[test]
-fn an_xmss_wrap_names_the_leaf_after_the_floor_or_a_new_key_at_zero() {
-    use crate::wallets::vector::{split_xmss, XMSS_LEAVES};
-    let key = crate::wallets::vector::new_xmss_authority().0;
-    let named = xmss_keep(&key, 7).unwrap();
-    assert_eq!(split_xmss(&named), Some((key.as_slice(), 8)));
-    assert_eq!(xmss_leaf_named(&key, &named), Some(7));
+fn an_xmss_wrap_names_the_leaf_after_the_floor() {
+    use crate::wallets::vector::XMSS_LEAVES;
+    let named = xmss_keep(7).unwrap();
+    assert_eq!(named, 8u32.to_le_bytes());
+    assert_eq!(xmss_leaf_named(&named), Some(7));
+    // Leaf 0 has none before it, and an update of another length is none.
+    assert_eq!(xmss_leaf_named(&0u32.to_le_bytes()), None);
+    assert_eq!(xmss_leaf_named(&[8, 0, 0]), None);
+    // The last leaf only signs a move to another key.
     assert_eq!(
-        xmss_keep(&key, XMSS_LEAVES - 1).unwrap_err(),
+        xmss_keep(XMSS_LEAVES - 1).unwrap_err(),
         VectorError::TreeExhausted
     );
-    let other = crate::wallets::vector::new_xmss_authority().0;
-    let rotated = xmss_rotate(&other).unwrap();
-    assert_eq!(split_xmss(&rotated), Some((other.as_slice(), 0)));
-    assert_eq!(xmss_leaf_named(&key, &rotated), None);
-    assert_eq!(xmss_leaf_named(&other, &rotated), None);
+    assert!(xmss_keep(XMSS_LEAVES - 2).is_ok());
 }
 
 #[test]
@@ -849,7 +841,7 @@ fn a_submit_signed_after_the_wrap_names_the_new_message() {
 /// may not sign with is refused before anything changes.
 #[test]
 fn an_xmss_account_is_named_at_the_leaf_its_key_device_asked_for() {
-    use crate::wallets::vector::{new_xmss_authority, split_xmss, XMSS_FORCE_ROTATE_USED};
+    use crate::wallets::vector::{new_xmss_authority, XMSS_FORCE_ROTATE_USED};
     let other = Owner::new();
     let key = new_xmss_authority().0;
     let account = address(&PROGRAM_ID, SchemeId::Xmss, &key).unwrap();
@@ -857,7 +849,7 @@ fn an_xmss_account_is_named_at_the_leaf_its_key_device_asked_for() {
         account,
         scheme: SchemeId::Xmss,
         nonce: NONCE,
-        next_key: Some(xmss_keep(&key, 3).unwrap()),
+        update: Some(xmss_keep(3).unwrap()),
     };
     let site = decoded(
         pk(1),
@@ -902,8 +894,8 @@ fn an_xmss_account_is_named_at_the_leaf_its_key_device_asked_for() {
     );
     let read = read_advance(&after.native_instructions()).unwrap();
     assert_eq!(
-        split_xmss(read.signer(&account).unwrap().next_key.as_deref().unwrap()),
-        Some((key.as_slice(), 10))
+        read.signer(&account).unwrap().update.as_deref(),
+        Some(10u32.to_le_bytes().as_slice())
     );
     let made = advance_message(&after.native_instructions(), &pk(1), &[NONCE, NONCE]).unwrap();
     assert_eq!(read.named_message, made);
@@ -940,12 +932,6 @@ fn an_xmss_account_is_named_at_the_leaf_its_key_device_asked_for() {
             account,
             leaf: XMSS_FORCE_ROTATE_USED
         })
-    );
-    // The account moved to another key since.
-    let moved = [other.context(NONCE), context(0, &new_xmss_authority().0)];
-    assert_eq!(
-        name_xmss_leaf(&tx, &AuthContext { vector: &moved }, &account, 9).unwrap_err(),
-        SignError::Vector(VectorError::KeyMoved(account))
     );
     // A co-signer's nonce is needed to name the message.
     let without = [context(3, &key)];

@@ -40,43 +40,41 @@ export const PROGRAMS = [
     sha256: "456e8deeddccabde0d143cf18111fbb17bf00db03074569ade1997f46a25db2c",
   },
   // Our deployment of the Vector program and the verifier programs of the
-  // four schemes the app signs with, deployed on 2026-12-14: Vector from
-  // github.com/tiago18c/vector (branch airlock/multi-repo, 01b3bc8), each
-  // verifier from its own repository beside it (branch airlock/devnet):
-  // vector-ed25519 2f4d7c8, vector-falcon512 fcf4dec, vector-mldsa44
-  // dd1b3d3, vector-xmss 2f3fcf1. Each deployed build is byte for byte a
-  // `cargo build-sbf --arch v3` build of its head. See docs/vector-fork.md.
+  // schemes the app signs with, as deployed at these IDs on devnet:
+  // Vector from github.com/tiago18c/vector (76d2f45), each verifier from
+  // its own repository beside it: vector-ed25519 7c3d017, vector-falcon512
+  // 292f737, vector-mldsa44 96671ca, vector-xmss 25713a9. See
+  // docs/vector-fork.md.
   {
     file: "vector.so",
-    address: "DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib",
-    sha256: "eb6af1abdbe33bfafa1c3e39838d8ae9524eced8af399400115280bcb8ea41e4",
+    address: "CWSpjDVMTpnnxadpt99jxDML7zKN2CNP4fKpBNt4Rbug",
+    sha256: "305683aba911caf3bf964923146fbd2490e69d31ac6e6d2467dc7573155b0e93",
   },
   {
     file: "vector_ed25519.so",
-    address: "HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM",
-    sha256: "fe3e39b1f8bb17d9e81f4ebb7acdd003563a401561f7694bda16ea279a16811c",
+    address: "24NFe1yqfouGJXoA9U5AwwCtDbfh5gpm71JfBVzsnibN",
+    sha256: "8dc00a952c8970d36c564a36f022298cfd40afcb233ba8b0fc455b65df6743cd",
   },
   {
     file: "vector_falcon512.so",
-    address: "BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU",
-    sha256: "444b78a761ccf8c08c630fa56bb1264fbb35c4387cb6b1d4c691a8815a71e875",
+    address: "9XQgDaPMvn4CES2eRPKBggufz9jX5UARYwCoB87dHDzH",
+    sha256: "e399ce2d3699fe42ede8898fc640f780add556fe80ae12be3b3857ad7046cd64",
   },
   {
     file: "vector_mldsa44.so",
-    address: "6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh",
-    sha256: "6d2e720a34978d951a193059717293537a9a371d075f73f62684e7ced2cf7b32",
+    address: "CV6eQx6vqekX8jtnojtiXKWDQJ6iCu5iFLeCpkQTzKG3",
+    sha256: "7c81e1facfd2bcb630e722d65eda360489f976dcc611799134e009ed53aa8eab",
   },
   {
     file: "vector_xmss.so",
-    address: "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp",
-    sha256: "ca5e2389f273a2b5a7c018482ae6386acc4e442473b993970cbd13d64c641189",
+    address: "GhbFsGz7iUPY6zNfYFsJbhvwF2gNns5Un8PNv2KRGwav",
+    sha256: "a01fb7f8dc576eef6cfd1a8110cca0b69123814c2909f5b0e7b29cd1d999d0b4",
   },
   {
-    // The MAYO-2 verifier: github.com/tiago18c/vector-mayo2, branch
-    // airlock/devnet, d8ff37c, deployed on devnet at slot 532845006.
+    // The MAYO-2 verifier: github.com/tiago18c/vector-mayo2, e681258.
     file: "vector_mayo2.so",
-    address: "FcSXVKRrNtx9VNKjUrk8JtFxLQGwqSnTFT74KTiEUAPq",
-    sha256: "b7f5440ee5673427cb39fa02bcf080752dd751cdc8f950515c93bc2ee4ab329f",
+    address: "D6xQFYG6NXYwh5C3J7HfoQrezBbfe867PZivQHgPmGgW",
+    sha256: "66f5fb5933cf672c48a8b397a469f806216605d4ea85434b4284d76f607dbe6e",
   },
   {
     // The Squads clear signing program: github.com/tiago18c/squads-cs-poc,

@@ -365,7 +365,7 @@ mod tests {
                     key.pubkey().as_ref(),
                 )
                 .unwrap(),
-                next_key: &[],
+                update: &[],
                 signature: &signature,
             }],
         )

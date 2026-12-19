@@ -14,10 +14,18 @@ use solana_program_error::ProgramError;
 /// The message these advances sign.
 const MESSAGE: [u8; 32] = [0x5a; 32];
 
-/// A `Verify`'s data that keeps the key.
+/// A `Verify`'s data for a key that never changes: the signature alone.
 fn keeps(signature: &[u8]) -> Vec<u8> {
-    verify_data(&[], signature)
+    verify_data(SchemeId::Ed25519, &[], signature)
 }
+
+/// A `Verify`'s data that puts `update` in front of the signature, as a
+/// key that changes would: for one that never does, bytes too many.
+fn with_update(update: &[u8], signature: &[u8]) -> Vec<u8> {
+    [update, signature].concat()
+}
+
+const BAD_UPDATE: Result<(), ProgramError> = Err(ProgramError::InvalidArgument);
 
 fn check(scheme: SchemeId, identity: &[u8], data: &[u8]) -> Result<(), ProgramError> {
     verifier_check(scheme, identity, &MESSAGE, data)
@@ -46,11 +54,12 @@ fn ed25519_takes_its_keys_signature_and_nothing_else() {
     let (_, someone) = ed25519(2);
     let theirs = someone.sign(&MESSAGE).unwrap();
     assert_eq!(check(SchemeId::Ed25519, &key, &keeps(&theirs)), REFUSED);
-    // The key never changes: a next key is refused, signed or not.
-    let named = verify_data(&ed25519(2).0, &signature);
+    // The key never changes: bytes in front of the signature, another
+    // key's or an update's, are refused.
+    let named = with_update(&ed25519(2).0, &signature);
     assert_eq!(check(SchemeId::Ed25519, &key, &named), BAD_DATA);
-    // A byte more or less is no signature; a flag other than 0 or 1 no
-    // `Verify`; an identity of another length no key.
+    // A byte more or less is no signature; an identity of another length
+    // no key.
     assert_eq!(
         check(SchemeId::Ed25519, &key, &keeps(&signature[..63])),
         BAD_DATA
@@ -63,9 +72,6 @@ fn ed25519_takes_its_keys_signature_and_nothing_else() {
         ),
         BAD_DATA
     );
-    let mut flag = keeps(&signature);
-    flag[0] = 2;
-    assert_eq!(check(SchemeId::Ed25519, &key, &flag), BAD_DATA);
     assert_eq!(
         check(SchemeId::Ed25519, &key[..31], &keeps(&signature)),
         BAD_IDENTITY
@@ -153,12 +159,12 @@ fn falcon512_takes_its_keys_signature_and_nothing_else() {
     );
     // `…_a_signature_of_another_length`.
     let longer = [&keeps(&signature)[..], &[0]].concat();
-    let shorter = &keeps(&signature)[..666];
+    let shorter = &keeps(&signature)[..665];
     assert_eq!(check(SchemeId::Falcon512, &identity, &longer), BAD_DATA);
     assert_eq!(check(SchemeId::Falcon512, &identity, shorter), BAD_DATA);
     // `…_a_next_key`.
     let (next, _) = falcon();
-    let named = verify_data(&next, &signature);
+    let named = with_update(&next, &signature);
     assert_eq!(check(SchemeId::Falcon512, &identity, &named), BAD_DATA);
     // `…_an_account_whose_key_is_not_a_key`: a coefficient out of range.
     let mut not_a_key = identity.clone();
@@ -231,7 +237,7 @@ fn mldsa44_takes_its_keys_signature_and_nothing_else() {
         BAD_DATA
     );
     // The key never changes.
-    let named = verify_data(&identity, &signature);
+    let named = with_update(&[0, 0, 0, 1], &signature);
     assert_eq!(check(SchemeId::MlDsa44, &identity, &named), BAD_DATA);
     // `verify_refuses_an_identity_of_another_length`: anything but a whole
     // prepared key after the public key.
@@ -379,7 +385,7 @@ fn mayo2_takes_its_keys_signature_and_nothing_else() {
     }
     // `a_next_key_is_refused`: the key never changes, and a next key, validly
     // signed, is refused.
-    let named = verify_data(&identity, &fixed);
+    let named = with_update(&identity[..32], &fixed);
     assert_eq!(check(SchemeId::Mayo2, &identity, &named), BAD_DATA);
     // `an_identity_of_another_length_is_refused`: anything but a whole
     // prepared key after the public key.
@@ -454,76 +460,72 @@ fn xmss(seed: u8) -> (Vec<u8>, VectorSigner) {
     (signer.key(), signer)
 }
 
-/// XMSS's `Verify` of a signature with `leaf`, naming `next`, for the
-/// account that holds `key` at `next_leaf`.
+/// XMSS's `Verify` of a signature with `leaf`, carrying the update
+/// `next_leaf`, for the account that holds `key` with `floor` the lowest
+/// leaf that may sign.
 fn xmss_check(
     key: &[u8],
     signer: &VectorSigner,
-    next_leaf: u32,
+    floor: u32,
     leaf: u32,
-    next: &[u8],
+    next_leaf: u32,
 ) -> Result<(), ProgramError> {
     let signature = signer.sign_leaf(leaf, &MESSAGE).unwrap();
     check(
         SchemeId::Xmss,
-        &xmss_next_key(key, next_leaf).unwrap(),
-        &verify_data(next, &signature),
+        &xmss_next_key(key, floor).unwrap(),
+        &verify_data(SchemeId::Xmss, &xmss_update(next_leaf), &signature),
     )
 }
 
-/// `a_leaf_signs_once_and_the_last_leaf_must_rotate`.
+/// `skipped_leaves_may_sign_but_never_a_lower_one`,
+/// `after_the_last_leaf_nothing_signs` and
+/// `verify_refuses_another_key_another_next_or_length`.
 #[test]
 fn xmss_holds_every_leaf_to_its_rules() {
     let (key, signer) = xmss(1);
-    let (other, _) = xmss(2);
-    let at = |leaf| xmss_next_key(&key, leaf).unwrap();
     let leaf_used = Err(vector_xmss::XmssError::LeafUsed.into());
-    let exhausted = Err(vector_xmss::XmssError::TreeExhausted.into());
-    // A leaf below the counter has signed already.
-    assert_eq!(xmss_check(&key, &signer, 5, 4, &at(5)), leaf_used);
-    // Keeping the key moves the counter past the leaf, and nowhere else.
+    // A leaf below the lowest has signed already.
+    assert_eq!(xmss_check(&key, &signer, 5, 4, 5), leaf_used);
+    // The update moves the lowest to the leaf after the signature's, and
+    // nowhere else.
     for next_leaf in [5, 7] {
-        assert_eq!(xmss_check(&key, &signer, 5, 5, &at(next_leaf)), BAD_DATA);
+        assert_eq!(xmss_check(&key, &signer, 5, 5, next_leaf), BAD_UPDATE);
     }
-    assert_eq!(xmss_check(&key, &signer, 5, 5, &at(6)), Ok(()));
+    assert_eq!(xmss_check(&key, &signer, 5, 5, 6), Ok(()));
     // Skipped leaves may sign, never a lower one.
-    assert_eq!(xmss_check(&key, &signer, 5, 9, &at(10)), Ok(()));
-    // After the last leaf the key must be replaced, by another at leaf 0.
+    assert_eq!(xmss_check(&key, &signer, 5, 9, 10), Ok(()));
+    // The last leaf signs, and after it nothing does.
     let last = XMSS_LEAVES - 1;
+    assert_eq!(xmss_check(&key, &signer, last, last, last + 1), Ok(()));
     assert_eq!(
-        xmss_check(&key, &signer, last, last, &at(last + 1)),
-        exhausted
+        xmss_check(&key, &signer, XMSS_LEAVES, last, last + 1),
+        leaf_used
     );
-    let next = |leaf| xmss_next_key(&other, leaf).unwrap();
-    assert_eq!(xmss_check(&key, &signer, last, last, &next(1)), BAD_DATA);
-    assert_eq!(xmss_check(&key, &signer, last, last, &next(0)), Ok(()));
 }
 
-/// `a_verify_without_a_next_key_is_refused`,
-/// `wrong_length_next_key_or_signature_is_invalid_instruction_data`,
-/// `an_account_of_a_key_of_another_length_never_signs`, and a signature of
-/// another key or message.
+/// `verify_refuses_another_key_another_next_or_length`, and a `Verify`
+/// without its update.
 #[test]
-fn xmss_refuses_a_verify_without_its_next_key_or_of_other_lengths() {
+fn xmss_refuses_a_verify_without_its_update_or_of_other_lengths() {
     let (key, signer) = xmss(3);
     let identity = xmss_next_key(&key, 0).unwrap();
-    let next = xmss_next_key(&key, 1).unwrap();
+    let next = xmss_update(1);
     let signature = signer.sign_leaf(0, &MESSAGE).unwrap();
-    assert_eq!(
-        check(SchemeId::Xmss, &identity, &verify_data(&next, &signature)),
-        Ok(())
-    );
+    let valid = verify_data(SchemeId::Xmss, &next, &signature);
+    assert_eq!(check(SchemeId::Xmss, &identity, &valid), Ok(()));
+    // One update, at offset 0 of the 4-byte state, 4 bytes long.
+    assert_eq!(valid[..5], [1, 0, 0, 4, 0]);
     assert_eq!(
         check(SchemeId::Xmss, &identity, &keeps(&signature)),
         BAD_DATA
     );
-    let valid = verify_data(&next, &signature);
-    let key_end = 1 + next.len();
+    let update_end = 5 + next.len();
     for edit in 0..4 {
         let mut invalid = valid.clone();
         match edit {
-            0 => drop(invalid.remove(key_end - 1)),
-            1 => invalid.insert(key_end, 0),
+            0 => drop(invalid.remove(update_end - 1)),
+            1 => invalid.insert(update_end, 0),
             2 => drop(invalid.pop()),
             _ => invalid.push(0),
         }
@@ -535,18 +537,26 @@ fn xmss_refuses_a_verify_without_its_next_key_or_of_other_lengths() {
     }
     for len in [44, 46] {
         let identity = vec![0; len];
-        let data = verify_data(&vec![0; len], &[0; 1037]);
+        let data = verify_data(SchemeId::Xmss, &next, &[0; 1037]);
         assert_eq!(check(SchemeId::Xmss, &identity, &data), BAD_IDENTITY);
     }
     let other = signer.sign_leaf(0, &[1; 32]).unwrap();
     assert_eq!(
-        check(SchemeId::Xmss, &identity, &verify_data(&next, &other)),
+        check(
+            SchemeId::Xmss,
+            &identity,
+            &verify_data(SchemeId::Xmss, &next, &other)
+        ),
         REFUSED
     );
     let (_, someone) = xmss(4);
     let theirs = someone.sign_leaf(0, &MESSAGE).unwrap();
     assert_eq!(
-        check(SchemeId::Xmss, &identity, &verify_data(&next, &theirs)),
+        check(
+            SchemeId::Xmss,
+            &identity,
+            &verify_data(SchemeId::Xmss, &next, &theirs)
+        ),
         REFUSED
     );
 }
@@ -561,7 +571,7 @@ fn what_a_verifier_refuses_reads_as_the_apps_reason() {
             SchemeId::Xmss,
             &identity(4),
             &MESSAGE,
-            &identity(4),
+            &xmss_update(4),
             &signature
         ),
         Err(VectorError::LeafUsed)
@@ -571,11 +581,19 @@ fn what_a_verifier_refuses_reads_as_the_apps_reason() {
             SchemeId::Xmss,
             &identity(0),
             &MESSAGE,
-            &identity(5),
+            &xmss_update(5),
             &signature
         ),
         Err(VectorError::BadNextKey { scheme: "XMSS" })
     );
+    verify(
+        SchemeId::Xmss,
+        &identity(0),
+        &MESSAGE,
+        &xmss_update(4),
+        &signature,
+    )
+    .unwrap();
     let (_, stored, secret) = mldsa(4);
     assert_eq!(
         verify(
@@ -595,7 +613,7 @@ fn what_a_verifier_refuses_reads_as_the_apps_reason() {
         verify(SchemeId::Mayo2, &stored, &[1; 32], &[], &signature),
         Err(VectorError::DoesNotVerify { scheme: "MAYO-2" })
     );
-    // A next key is the app's own refusal, before the verifier's.
+    // An update is the app's own refusal, before the verifier's.
     assert_eq!(
         verify(SchemeId::Mayo2, &stored, &MESSAGE, &key, &signature),
         Err(VectorError::KeepsItsKey { scheme: "MAYO-2" })

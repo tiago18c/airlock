@@ -502,8 +502,9 @@ mod tests {
         let identity = xmss_next_key(key, next_leaf).unwrap();
         let mut data = vec![0u8; SchemeId::Xmss.account_len()];
         data[..32].copy_from_slice(&nonce);
-        data[32..64].copy_from_slice(&seed(SchemeId::Xmss, &identity));
+        data[32..64].copy_from_slice(&seed(SchemeId::Xmss, &xmss_next_key(key, 0).unwrap()));
         data[64..96].copy_from_slice(SchemeId::Xmss.verifier().as_ref());
+        crate::testing::vector_lens(&mut data, SchemeId::Xmss);
         data[96..104].copy_from_slice(&42u64.to_le_bytes());
         data[104] = 254;
         data[105] = 253;
@@ -541,7 +542,7 @@ mod tests {
             account,
             scheme: SchemeId::Xmss,
             nonce,
-            next_key: Some(xmss_keep(&key, 3).unwrap()),
+            update: Some(xmss_keep(3).unwrap()),
         };
         let wire = wrap_for_vector(
             &decode_v1_transaction(&site).unwrap(),

@@ -47,13 +47,13 @@ fn with_accounts(count: usize) -> Instruction {
 fn entry<'a>(
     scheme: SchemeId,
     key: &'a [u8],
-    next_key: &'a [u8],
+    update: &'a [u8],
     signature: &'a [u8],
 ) -> AdvanceEntry<'a> {
     AdvanceEntry {
         scheme,
         account: address(&PROGRAM_ID, scheme, key).unwrap(),
-        next_key,
+        update,
         signature,
     }
 }
@@ -103,15 +103,22 @@ fn an_account_is_initialized_with_its_initial_key_and_its_verifier() {
         let made = initialize(&pk(1), scheme, &key).unwrap().concat();
         assert_eq!(made.len(), scheme.initialize_count(), "{scheme:?}");
         let (first, later) = made.split_first().unwrap();
+        // The discriminator, the length of the account's state, the key.
         assert_eq!(first.data[0], INITIALIZE_DISCRIMINATOR);
+        assert_eq!(first.data[1..3], scheme.state_len().to_le_bytes());
         assert_eq!(
-            first.data[1..],
+            first.data[3..],
             initial_key(scheme, &key).unwrap(),
             "{scheme:?}"
         );
         // The rest continue the account, with no key.
+        let continued = [
+            &[INITIALIZE_DISCRIMINATOR][..],
+            &scheme.state_len().to_le_bytes(),
+        ]
+        .concat();
         for next in later {
-            assert_eq!(next.data, vec![INITIALIZE_DISCRIMINATOR]);
+            assert_eq!(next.data, continued);
         }
         for made in made {
             assert_eq!(made.program_id, PROGRAM_ID);
@@ -153,10 +160,10 @@ fn a_mayo2_account_is_created_by_thirteen_initializes_in_six_transactions() {
     assert_eq!(scheme.initialize_transactions(None), [2, 2, 2, 2, 2, 3]);
     let made = initialize(&pk(1), scheme, &key).unwrap();
     assert_eq!(made.len(), 6);
-    assert_eq!(made[0][0].data.len(), 1 + 2928);
+    assert_eq!(made[0][0].data.len(), 3 + 2928);
     assert!(made.concat()[1..]
         .iter()
-        .all(|ix| ix.data == [INITIALIZE_DISCRIMINATOR]));
+        .all(|ix| ix.data == [INITIALIZE_DISCRIMINATOR, 0, 0]));
     assert_eq!(scheme.initialize_cu(), Some(1_400_000));
 
     // Stopped after its second transaction: four left, none with the key.
@@ -170,7 +177,7 @@ fn a_mayo2_account_is_created_by_thirteen_initializes_in_six_transactions() {
     assert!(left
         .concat()
         .iter()
-        .all(|ix| ix.data == [INITIALIZE_DISCRIMINATOR]));
+        .all(|ix| ix.data == [INITIALIZE_DISCRIMINATOR, 0, 0]));
     // Stopped after its first `Initialize`, in a transaction of someone
     // else's: twelve left, the last three together.
     let after_one = HEADER_LEN + 2928 + 7 * 1024;
@@ -191,7 +198,7 @@ fn an_ml_dsa_account_is_created_by_three_initializes_in_one_transaction() {
     let made = initialize(&pk(1), SchemeId::MlDsa44, &key).unwrap();
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].len(), 3);
-    assert_eq!(made[0][0].data.len(), 1 + 1312);
+    assert_eq!(made[0][0].data.len(), 3 + 1312);
     assert_eq!(SchemeId::MlDsa44.initialize_cu(), Some(1_400_000));
 }
 
@@ -199,7 +206,7 @@ fn an_ml_dsa_account_is_created_by_three_initializes_in_one_transaction() {
 fn an_advance_is_a_verify_per_account_then_the_advance() {
     let ed = ED25519_BASE;
     let xmss = key_of(SchemeId::Xmss);
-    let next = xmss_next_key(&[4u8; 41], 0).unwrap();
+    let next = xmss_update(6);
     let xmss_signature = vec![9; SchemeId::Xmss.signature_len()];
     let message = [0x33; 32];
     let built = advance(
@@ -224,13 +231,24 @@ fn an_advance_is_a_verify_per_account_then_the_advance() {
             AccountMeta::new_readonly(Pubkey::new_from_array(message), false),
         ]
     );
-    assert_eq!(ed_verify.data, verify_data(&[], &[8; 64]));
+    // A key that never changes: the signature alone.
+    assert_eq!(ed_verify.data, [8; 64]);
+    assert_eq!(
+        ed_verify.data,
+        verify_data(SchemeId::Ed25519, &[], &[8; 64])
+    );
     assert_eq!(ed_verify.data.len(), SchemeId::Ed25519.verify_len());
     assert_eq!(xmss_verify.program_id, SchemeId::Xmss.verifier());
-    let mut expected = vec![VERIFY_NEXT_KEY];
+    // One update, at offset 0 of the state, 4 bytes long, then the
+    // signature.
+    let mut expected = vec![1, 0, 0, 4, 0];
     expected.extend(&next);
     expected.extend(&xmss_signature);
     assert_eq!(xmss_verify.data, expected);
+    assert_eq!(
+        xmss_verify.data,
+        verify_data(SchemeId::Xmss, &next, &xmss_signature)
+    );
     assert_eq!(xmss_verify.data.len(), SchemeId::Xmss.verify_len());
 
     assert_eq!(advance_ix.program_id, PROGRAM_ID);
@@ -250,12 +268,14 @@ fn an_advance_is_a_verify_per_account_then_the_advance() {
     // Read back, with the signature in place for writing.
     let read = read_advance(&built).unwrap();
     assert_eq!(read.named_message, message);
-    assert_eq!(read.signers[1].next_key.as_deref(), Some(next.as_slice()));
+    assert_eq!(read.signers[1].update.as_deref(), Some(next.as_slice()));
+    assert_eq!(read.signers[1].next_leaf(), Some(6));
+    assert_eq!(read.signers[0].update, None);
     assert_eq!(
         xmss_verify.data[read.signers[1].signature_at.clone()],
         xmss_signature
     );
-    assert_eq!(read.signers[0].signature_at, 1..65);
+    assert_eq!(read.signers[0].signature_at, 0..64);
 
     let mut named = built.clone();
     name_message(&mut named, &[0x44; 32]).unwrap();
@@ -295,7 +315,7 @@ fn an_advance_lists_each_account_once_and_fits_one_instruction() {
 }
 
 #[test]
-fn a_verify_names_a_next_identity_only_for_a_key_that_moves_on() {
+fn a_verify_carries_an_update_only_for_a_key_that_moves_on() {
     let ed = key_of(SchemeId::Ed25519);
     assert_eq!(
         advance(
@@ -306,7 +326,7 @@ fn a_verify_names_a_next_identity_only_for_a_key_that_moves_on() {
         .unwrap_err(),
         VectorError::KeepsItsKey { scheme: "Ed25519" }
     );
-    // XMSS names a key and a leaf: 45 bytes, not the key's 41.
+    // XMSS names the next leaf: 4 bytes, not a key's 41.
     let xmss = key_of(SchemeId::Xmss);
     let xmss_signature = vec![0; SchemeId::Xmss.signature_len()];
     assert_eq!(
@@ -316,9 +336,9 @@ fn a_verify_names_a_next_identity_only_for_a_key_that_moves_on() {
             &[entry(SchemeId::Xmss, &xmss, &[1; 41], &xmss_signature)]
         )
         .unwrap_err(),
-        VectorError::KeyLength {
+        VectorError::UpdateLength {
             scheme: "XMSS",
-            expected: 45,
+            expected: 4,
             found: 41
         }
     );
@@ -435,18 +455,14 @@ fn a_passthrough_of_several_signers_reads_who_signs_as_what() {
     let inner = vec![transfer(system, pk(2)), transfer(ed_account, pk(3))];
     // The app runs every account as one or the other; the client crate
     // runs each as what an instruction has sign.
-    let mut ed_signer =
-        vector_ed25519::signer(
-            ed.as_slice().try_into().unwrap(),
-            |_| Err("not here".into()),
-        );
-    let mut xmss_signer = vector_xmss::signer(
-        xmss.as_slice().try_into().unwrap(),
-        &vector_xmss::identity(xmss.as_slice().try_into().unwrap(), 1),
-        |_| Err("not here".into()),
-    );
+    let sdk = |scheme, key: &[u8], nonce| {
+        super::core_tests::sdk_account(scheme, key, &pk(9), nonce, 0).approval
+    };
     let prepared = vector_signer::prepare(
-        &[ed_signer.at([1; 32]), xmss_signer.at([2; 32])],
+        &[
+            sdk(SchemeId::Ed25519, &ed, [1; 32]),
+            sdk(SchemeId::Xmss, &xmss, [2; 32]),
+        ],
         &pk(9),
         &inner,
         &vector_signer::Options::default(),

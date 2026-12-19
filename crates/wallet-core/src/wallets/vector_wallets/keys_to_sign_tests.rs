@@ -7,11 +7,11 @@ use super::{keys_to_sign_with, local_leaf_floor, FloorsFrom, LeafError};
 use crate::fixtures::{blockhash, compile, pk, transfer};
 use crate::tx::decode::decode_v1_transaction;
 use crate::wallets::relay::{
-    sign_vector_authorizations, wrap_close, wrap_for_vector, xmss_keep, AuthContext, VectorContext,
-    VectorWrap,
+    sign_vector_authorizations, wrap_close, wrap_for_vector, wrap_migrate, xmss_keep, AuthContext,
+    VectorContext, VectorWrap,
 };
 use crate::wallets::vector::{
-    system_pda, xmss_from_seed, xmss_next_key, SchemeId, VectorKey, XmssRetryCache, XMSS_LEAVES,
+    system_pda, xmss_from_seed, SchemeId, VectorKey, XmssRetryCache, XMSS_LEAVES,
 };
 
 /// The nonce the device's account is at.
@@ -68,7 +68,7 @@ impl Press for Device {
             account: self.account,
             scheme: SchemeId::Xmss,
             nonce: NONCE,
-            next_key: Some(xmss_keep(&current, floor).unwrap()),
+            update: Some(xmss_keep(floor).unwrap()),
         };
         let wire = wrap_for_vector(
             &decode_v1_transaction(&site).unwrap(),
@@ -208,22 +208,14 @@ fn a_floor_from_the_chain_does_not_spend_the_leaves_kept_for_rotating() {
 #[test]
 fn a_hand_over_to_a_key_not_made_here_records_nothing() {
     let mut device = Device::new(0);
-    let site = compile(pk(1), vec![transfer(system_pda(&device.account), pk(5), 1)]).wire;
     let wrap = VectorWrap {
         account: device.account,
         scheme: SchemeId::Xmss,
         nonce: NONCE,
-        // Someone else's key.
-        next_key: Some(xmss_next_key(&[9; 41], 0).unwrap()),
+        update: Some(xmss_keep(0).unwrap()),
     };
-    let wire = wrap_for_vector(
-        &decode_v1_transaction(&site).unwrap(),
-        &[wrap],
-        pk(1),
-        blockhash(2),
-        1_000,
-    )
-    .unwrap();
+    // A `Migrate` of the account to someone else's XMSS key.
+    let wire = wrap_migrate(&wrap, SchemeId::Xmss, &[9; 41], pk(1), blockhash(2), 1_000).unwrap();
     let (_, known) = device.wrapped_transfer();
     let refused = keys_to_sign_with(
         &mut device.vault,
@@ -329,8 +321,7 @@ fn the_same_transaction_signed_again_after_a_restart_spends_no_leaf() {
 
 #[test]
 fn the_last_leaf_cannot_be_named_to_keep_the_key() {
-    let key = device_key();
-    assert!(xmss_keep(&key, XMSS_LEAVES - 1).is_err());
+    assert!(xmss_keep(XMSS_LEAVES - 1).is_err());
 }
 
 /// The close the app builds signs as any wrapped transaction does: one press
@@ -342,7 +333,7 @@ fn a_close_reserves_its_leaf_and_signs_like_any_wrap() {
         account: device.account,
         scheme: SchemeId::Xmss,
         nonce: NONCE,
-        next_key: Some(xmss_keep(&device_key(), 0).unwrap()),
+        update: Some(xmss_keep(0).unwrap()),
     };
     let wire = wrap_close(&wrap, pk(9), pk(1), blockhash(2), 1_000).unwrap();
     let (_, known) = device.wrapped_transfer();

@@ -4,7 +4,7 @@
 use super::*;
 use crate::review::signing::{signing_status_in, LocalKeys};
 use crate::wallets::record::Authority;
-use crate::wallets::relay::{authority_slots, AuthContext};
+use crate::wallets::relay::{authority_slots, xmss_keep, AuthContext};
 use crate::wallets::vector::{
     initial_key, read_advance, seed, stored_identity, xmss_next_key, ReadAdvance, SchemeId,
     AUTHORIZATION_SLOTS, HEADER_LEN, NEVER_EXPIRES, PROGRAM_ID,
@@ -49,6 +49,9 @@ fn account_data(scheme: SchemeId, first: &[u8], current: &[u8], nonce: [u8; 32])
     // The slot it was created in, its bump and its system PDA's.
     data.extend_from_slice(&1u64.to_le_bytes());
     data.extend_from_slice(&[255, 254]);
+    // The length of the key it was created with, and of its state.
+    data.extend_from_slice(&(first.len() as u16).to_le_bytes());
+    data.extend_from_slice(&scheme.state_len().to_le_bytes());
     data.resize(HEADER_LEN, 0);
     data.extend_from_slice(current);
     assert_eq!(data.len(), scheme.account_len());
@@ -122,7 +125,7 @@ fn a_transaction_for_a_vector_wallet_is_wrapped_with_the_account_as_read() {
     assert_eq!(advance.verifies(), advance.index - 1..advance.index);
     let signer = &advance.signers[0];
     assert_eq!(signer.verifier, SchemeId::Ed25519.verifier());
-    assert_eq!(signer.next_key, None);
+    assert_eq!(signer.update, None);
     assert!(!signer.signed());
     // The hot wallet waits for the account's key, which is elsewhere.
     let ctx = AuthContext {
@@ -345,17 +348,17 @@ fn xmss_account(first: &[u8], current: &[u8], next_leaf: u32) -> RawAccount {
     )
 }
 
-/// What the rebuilt transaction's `Verify` names for the XMSS account
-/// `account` to hold next: a key and the lowest leaf that may sign.
-fn next_key_in(wire: &[u8], account: Pubkey) -> Vec<u8> {
+/// The update the rebuilt transaction's `Verify` carries for the XMSS
+/// account `account`: the lowest leaf that may sign next.
+fn update_in(wire: &[u8], account: Pubkey) -> Vec<u8> {
     let advance = advance_of(wire);
     let signer = advance.signer(&account).unwrap();
     assert_eq!(signer.scheme, Some(SchemeId::Xmss));
-    signer.next_key.clone().unwrap()
+    signer.update.clone().unwrap()
 }
 
 #[test]
-fn an_xmss_wallet_rotates_only_when_few_leaves_are_left_and_never_into_the_key_it_holds() {
+fn an_xmss_wallet_signs_at_its_next_leaf_until_few_are_left_then_only_moves() {
     let mut d = desk();
     let (first, next) = (vec![5u8; 41], vec![6u8; 41]);
     let mut wallet = WalletRecord::vector(
@@ -378,41 +381,33 @@ fn an_xmss_wallet_rotates_only_when_few_leaves_are_left_and_never_into_the_key_i
         plan.build(&tx, &read, blockhash(2))
     };
 
-    // A next key is ready, but leaves are left: the `Verify` names the key
-    // the account holds, at the leaf after the one it signs with, which is
-    // the lowest the chain accepts.
+    // Leaves are left: the `Verify` carries the leaf after the one it
+    // signs with, which is the lowest the chain accepts, even with a next
+    // key ready.
     assert_eq!(
-        next_key_in(&build(&first, 10).unwrap().wire, account),
-        xmss_next_key(&first, 11).unwrap()
+        update_in(&build(&first, 10).unwrap().wire, account),
+        xmss_keep(10).unwrap()
     );
+    assert_eq!(xmss_keep(10).unwrap(), 11u32.to_le_bytes());
     // An XMSS signature that lapsed could only be replaced by a second one
     // from the same leaf, so it never expires.
     assert_eq!(
         expiry_of(&build(&first, 10).unwrap().wire),
         Some(NEVER_EXPIRES)
     );
-    // Past the threshold, the account moves to it, at its first leaf.
-    assert_eq!(
-        next_key_in(&build(&first, 250).unwrap().wire, account),
-        xmss_next_key(&next, 0).unwrap()
-    );
-    // The account already holds it: rotating into it again is refused.
-    assert!(matches!(
-        build(&next, 250),
-        Err(AdaptError::Message(text)) if text.contains("already holds the next key")
-    ));
-
-    // With no next key stored, nothing past the threshold can be built.
+    // Past the threshold only a move to another key may spend a leaf, and
+    // that is its own transaction (Rotate key): a site's is refused, with a
+    // next key stored or not.
+    let refused = |result: Result<_, AdaptError>| matches!(result, Err(AdaptError::Message(text)) if text.contains("few XMSS leaves left"));
+    assert!(refused(build(&first, 250)));
     let read = [clock(), (account, xmss_account(&first, &first, 250))];
     let mut wallets = d.wallets.clone();
     *wallets.last_mut().unwrap() = without;
-    let refused = plan_adaptation(&tx, &wallets, None)
-        .unwrap()
-        .unwrap()
-        .build(&tx, &read, blockhash(2));
-    assert!(matches!(
-        refused,
-        Err(AdaptError::Message(text)) if text.contains("few XMSS leaves left")
+    assert!(refused(
+        plan_adaptation(&tx, &wallets, None)
+            .unwrap()
+            .unwrap()
+            .build(&tx, &read, blockhash(2))
     ));
 }
 
@@ -437,15 +432,15 @@ fn a_raised_leaf_floor_names_a_leaf_above_the_chains() {
     let named = |plan: &AdaptPlan| {
         let adapted = plan.build(&tx, &read, blockhash(2)).unwrap();
         let floor = adapted.context[0].leaf_floor;
-        (next_key_in(&adapted.wire, account), floor)
+        (update_in(&adapted.wire, account), floor)
     };
 
     // A floor below the chain's changes nothing.
     plan.raise_leaf_floor(&account, 4);
-    assert_eq!(named(&plan), (xmss_next_key(&first, 11).unwrap(), 10));
+    assert_eq!(named(&plan), (xmss_keep(10).unwrap(), 10));
     // Above it, the key signs with that leaf, and the context says so.
     plan.raise_leaf_floor(&account, 17);
-    assert_eq!(named(&plan), (xmss_next_key(&first, 18).unwrap(), 17));
+    assert_eq!(named(&plan), (xmss_keep(17).unwrap(), 17));
     // It only rises.
     plan.raise_leaf_floor(&account, 12);
     assert_eq!(named(&plan).1, 17);
@@ -460,7 +455,7 @@ fn a_raised_leaf_floor_names_a_leaf_above_the_chains() {
     own.raise_leaf_floor_of_key(&account, &[9u8; 41], 30);
     assert_eq!(named(&own).1, 10);
     own.raise_leaf_floor_of_key(&account, &first, 20);
-    assert_eq!(named(&own), (xmss_next_key(&first, 21).unwrap(), 20));
+    assert_eq!(named(&own), (xmss_keep(20).unwrap(), 20));
 }
 
 /// Only the app's own close runs as a Vector account. A site's transaction
@@ -490,7 +485,7 @@ fn only_the_apps_own_close_signs_as_the_account() {
         account,
         scheme: SchemeId::Ed25519,
         nonce: [6; 32],
-        next_key: None,
+        update: None,
     };
     let wire = wrap_close(&wrap, pk(9), d.payer.pubkey(), blockhash(2), SLOT).unwrap();
     let ours = decode_v1_transaction(&wire).unwrap();

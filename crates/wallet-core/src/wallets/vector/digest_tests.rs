@@ -1,14 +1,15 @@
-//! The message of a transaction, an advance read back from one, and the
+//! The digest of a transaction, an advance read back from one, and the
 //! writes the runtime would demote. Held to the client crate's `prepare`
 //! and to the core repository's published vectors (`fixtures/vectors.json`
-//! at the pinned revision, copied here as `vectors.json`): one advance
-//! signed by every scheme the core's tests sign with, Ed25519 over a nonce
-//! account, with a `Passthrough` and an expiry. The signers of schemes the
-//! app does not sign with (secp256k1 and EIP-191, at verifier addresses of
-//! the tests' own) count in the message and are otherwise passed over. The
-//! fixture's Winternitz signer names a next key, whose length only its
-//! scheme gives, so the app reads the advance without it. Whether a
-//! transaction signed over the message lands is proven in `flow-tests`.
+//! at the pinned revision, copied here as `vectors.json`): two advances,
+//! each the first signer over a nonce account, with a `Passthrough` and an
+//! expiry, that every scheme the core's tests sign with signs one of. The
+//! signers of schemes the app does not have (secp256k1, EIP-191 and
+//! Winternitz, at verifier addresses of the tests' own) have a state length
+//! only their scheme gives, so the app reads an advance without them; the
+//! fixture's digest each signer would sign alone holds the app to the
+//! published bytes all the same. Whether a transaction signed over the
+//! digest lands is proven in `flow-tests`.
 
 use super::*;
 use crate::fixtures::pk;
@@ -22,12 +23,7 @@ use solana_instruction::{AccountMeta, Instruction};
 use solana_sdk_ids::{bpf_loader_upgradeable, sysvar};
 use std::str::FromStr;
 
-/// The Winternitz verifier of the core's tests. The fixture signs with it;
-/// this app does not have the scheme.
-const WINTERNITZ_VERIFIER: Pubkey =
-    Pubkey::from_str_const("9hvXnkBzR3WgFzx5BhVR4NDhKwHRtFR2EK1UjcdJorv");
-
-/// The fork's vectors.
+/// The fork's vectors: one transaction each.
 pub(super) struct Fixture(pub Value);
 
 impl Fixture {
@@ -43,20 +39,84 @@ impl Fixture {
         Pubkey::from_str(value.as_str().unwrap()).unwrap()
     }
 
+    pub fn transactions(&self) -> Vec<Vectors> {
+        self.0
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned()
+            .map(Vectors)
+            .collect()
+    }
+
+    /// Each signer of a scheme this app has, of every transaction, with its
+    /// scheme, the identity its account stores, and the rest of its entry.
+    /// The fixture gives what each account was created with: ML-DSA-44's
+    /// stores its expansion too.
+    pub fn known(&self) -> Vec<(SchemeId, Vec<u8>, Value)> {
+        self.transactions()
+            .iter()
+            .flat_map(|tx| tx.known())
+            .collect()
+    }
+}
+
+/// One transaction of the fork's vectors.
+pub(super) struct Vectors(Value);
+
+/// A key of any verifier, as the fixture describes it, for the client
+/// crate's `prepare`: what it signs is the fixture's, so it never signs.
+struct AnyKey {
+    verifier: Pubkey,
+    identity: Vec<u8>,
+    identity_len: usize,
+    state_len: u16,
+    signature_len: usize,
+}
+
+impl vector_signer::Key for AnyKey {
+    type Update = Vec<u8>;
+
+    fn verifier(&self) -> Pubkey {
+        self.verifier
+    }
+
+    fn identity(&self) -> Vec<u8> {
+        self.identity.clone()
+    }
+
+    fn identity_len(&self) -> usize {
+        self.identity_len
+    }
+
+    fn state_len(&self) -> u16 {
+        self.state_len
+    }
+
+    fn update(&self, update: &Vec<u8>) -> Result<Vec<u8>, vector_signer::SignError> {
+        Ok(update.clone())
+    }
+
+    fn signature_len(&self) -> usize {
+        self.signature_len
+    }
+}
+
+impl Vectors {
     fn instruction(value: &Value) -> Instruction {
         Instruction {
-            program_id: Self::key(&value["programId"]),
+            program_id: Fixture::key(&value["programId"]),
             accounts: value["keys"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|meta| AccountMeta {
-                    pubkey: Self::key(&meta["pubkey"]),
+                    pubkey: Fixture::key(&meta["pubkey"]),
                     is_signer: meta["isSigner"].as_bool().unwrap(),
                     is_writable: meta["isWritable"].as_bool().unwrap(),
                 })
                 .collect(),
-            data: Self::hex(&value["data"]),
+            data: Fixture::hex(&value["data"]),
         }
     }
 
@@ -69,278 +129,345 @@ impl Fixture {
             .map(Self::instruction)
             .collect();
         instructions.push(Self::instruction(&self.0["advance"]));
-        instructions.push(Self::instruction(&self.0["passthrough"]));
+        instructions.push(self.passthrough());
         instructions
+    }
+
+    fn passthrough(&self) -> Instruction {
+        Self::instruction(&self.0["passthrough"])
     }
 
     pub fn signers(&self) -> &[Value] {
         self.0["signers"].as_array().unwrap()
     }
 
-    pub fn message(&self) -> [u8; 32] {
-        Self::hex(&self.0["message"]).try_into().unwrap()
+    pub fn digest(&self) -> [u8; 32] {
+        Fixture::hex(&self.0["digest"]).try_into().unwrap()
     }
 
     pub fn fee_payer(&self) -> Pubkey {
-        Self::key(&self.0["feePayer"])
+        Fixture::key(&self.0["feePayer"])
+    }
+
+    fn valid_until(&self) -> u64 {
+        self.0["validUntil"].as_str().unwrap().parse().unwrap()
     }
 
     /// What each signer signs over, in order.
     pub fn nonces(&self) -> Vec<[u8; 32]> {
         self.signers()
             .iter()
-            .map(|signer| Self::hex(&signer["signedOver"]).try_into().unwrap())
+            .map(|signer| Fixture::hex(&signer["signedOver"]).try_into().unwrap())
             .collect()
     }
 
-    /// The fixture without the signer of `verifier`: its `Verify`, its
-    /// account in the `Advance` and its entry. Its message is no longer the
-    /// one published.
-    fn without(&self, verifier: &Pubkey) -> Self {
+    /// The transaction without the signers of schemes this app does not
+    /// have: their `Verify`s, their accounts in the `Advance` and their
+    /// entries. Its digest is no longer the one published.
+    fn readable(&self) -> Self {
         let mut value = self.0.clone();
-        let signers = value["signers"].as_array_mut().unwrap();
-        let at = signers
+        let unknown: Vec<Value> = self
+            .signers()
             .iter()
-            .position(|signer| Self::key(&signer["verifier"]) == *verifier)
-            .unwrap();
-        let vector = signers.remove(at)["vector"].clone();
-        value["verifies"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|verify| Self::key(&verify["programId"]) != *verifier);
-        value["advance"]["keys"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|meta| meta["pubkey"] != vector);
+            .filter(|signer| SchemeId::from_verifier(&Fixture::key(&signer["verifier"])).is_none())
+            .cloned()
+            .collect();
+        for signer in &unknown {
+            let verifier = Fixture::key(&signer["verifier"]);
+            value["signers"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|kept| kept["vector"] != signer["vector"]);
+            value["verifies"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|verify| Fixture::key(&verify["programId"]) != verifier);
+            value["advance"]["keys"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|meta| meta["pubkey"] != signer["vector"]);
+        }
         Self(value)
     }
 
-    /// The message the client crate's `prepare` makes of the fixture's
+    /// The fixture's signer as the client crate's key, with its update.
+    fn approval(signer: &Value) -> vector_signer::Approval {
+        let verifier = Fixture::key(&signer["verifier"]);
+        let identity = Fixture::hex(&signer["identity"]);
+        let identity_len = match SchemeId::from_verifier(&verifier) {
+            Some(scheme) => scheme.identity_len(),
+            None => identity.len(),
+        };
+        let key = AnyKey {
+            verifier,
+            identity,
+            identity_len,
+            state_len: signer["stateLength"].as_u64().unwrap().try_into().unwrap(),
+            signature_len: Fixture::hex(&signer["signature"]).len(),
+        };
+        vector_signer::Account::new(key).at(
+            Fixture::hex(&signer["nonce"]).try_into().unwrap(),
+            Fixture::hex(&signer["update"]),
+        )
+    }
+
+    /// The digest the client crate's `prepare` makes of the transaction's
     /// signers, any verifier's, with `fee_payer` paying: the published one,
     /// for all of them.
-    fn client_message(&self, fee_payer: &Pubkey) -> [u8; 32] {
-        let mut signers: Vec<vector_signer::VectorSigner> = self
+    fn client_digest(&self, fee_payer: &Pubkey) -> [u8; 32] {
+        let nonce_account = (
+            Fixture::key(&self.0["nonceAccount"]),
+            Fixture::hex(&self.0["nonceAccountNonce"])
+                .try_into()
+                .unwrap(),
+        );
+        let approvals: Vec<_> = self
             .signers()
             .iter()
-            .map(|signer| {
-                vector_signer::VectorSigner::new(
-                    Self::key(&signer["verifier"]),
-                    &Self::hex(&signer["identity"]),
-                    |_| Err("not here".into()),
-                )
-                .with_next_key(&Self::hex(&signer["nextKey"]))
-            })
-            .collect();
-        let nonce_account = (
-            Self::key(&self.0["nonceAccount"]),
-            Self::hex(&self.0["nonceAccountNonce"]).try_into().unwrap(),
-        );
-        let approvals: Vec<_> = signers
-            .iter_mut()
-            .zip(self.signers())
             .enumerate()
-            .map(|(at, (signer, entry))| vector_signer::Approval {
-                nonce: Self::hex(&entry["nonce"]).try_into().unwrap(),
-                // Ed25519, the first, signs over the nonce account.
-                nonce_account: (at == 0).then_some(nonce_account),
-                signer,
+            .map(|(at, signer)| {
+                let mut approval = Self::approval(signer);
+                // The first signs over the nonce account.
+                approval.nonce_account = (at == 0).then_some(nonce_account);
+                approval
             })
             .collect();
-        let inner = parse_passthrough(&Self::instruction(&self.0["passthrough"]))
-            .unwrap()
-            .instructions;
+        let inner = parse_passthrough(&self.passthrough()).unwrap().instructions;
         vector_signer::prepare(
             &approvals,
             fee_payer,
             &inner,
             &vector_signer::Options {
-                valid_until: Some(self.0["validUntil"].as_str().unwrap().parse().unwrap()),
+                valid_until: Some(self.valid_until()),
                 ..vector_signer::Options::default()
             },
         )
         .unwrap()
-        .message
+        .digest
     }
 
-    /// Each signer of a scheme this app has, with its scheme, the identity
-    /// its account stores, and the rest of its entry. The fixture gives what
-    /// each account was created with: ML-DSA-44's stores its expansion too.
-    pub fn known(&self) -> Vec<(SchemeId, Vec<u8>, &Value)> {
+    fn known(&self) -> Vec<(SchemeId, Vec<u8>, Value)> {
         self.signers()
             .iter()
             .filter_map(|signer| {
-                let scheme = SchemeId::from_verifier(&Self::key(&signer["verifier"]))?;
-                let initial = Self::hex(&signer["identity"]);
+                let scheme = SchemeId::from_verifier(&Fixture::key(&signer["verifier"]))?;
+                let initial = Fixture::hex(&signer["identity"]);
                 let identity = match scheme {
                     SchemeId::MlDsa44 | SchemeId::Mayo2 => {
                         stored_identity(scheme, &initial).unwrap()
                     }
                     SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::Xmss => initial,
                 };
-                Some((scheme, identity, signer))
+                Some((scheme, identity, signer.clone()))
             })
             .collect()
     }
 }
 
-/// The schemes the core repository's vectors sign with: every one of this
-/// app's but MAYO-2.
+/// The schemes the core repository's vectors sign with, in their order:
+/// every one of this app's but MAYO-2.
 const IN_THE_VECTORS: [SchemeId; 4] = [
     SchemeId::Ed25519,
-    SchemeId::Falcon512,
     SchemeId::MlDsa44,
+    SchemeId::Falcon512,
     SchemeId::Xmss,
 ];
 
 #[test]
-fn the_message_of_the_forks_vectors_is_the_one_they_publish() {
-    let fixture = Fixture::load();
-    // The client crate makes the published message of every signer.
-    assert_eq!(
-        fixture.client_message(&fixture.fee_payer()),
-        fixture.message()
-    );
-    // This app does not: the Winternitz `Verify` names a next key whose
-    // length only its scheme gives.
-    assert_eq!(
-        advance_message(
-            &fixture.instructions(),
-            &fixture.fee_payer(),
-            &fixture.nonces()
-        ),
-        Err(VectorError::UnknownVerifier(WINTERNITZ_VERIFIER))
-    );
-    // Without it, the app's message is the client crate's, secp256k1 and
-    // EIP-191 counted.
-    let readable = fixture.without(&WINTERNITZ_VERIFIER);
-    let instructions = readable.instructions();
-    let fee_payer = readable.fee_payer();
-    let message = advance_message(&instructions, &fee_payer, &readable.nonces()).unwrap();
-    assert_eq!(message, readable.client_message(&fee_payer));
-    // The fee payer is the withdrawal's receiver, so its flags are in it.
-    let other = advance_message(&instructions, &pk(1), &readable.nonces()).unwrap();
-    assert_eq!(other, readable.client_message(&pk(1)));
-    assert_ne!(other, message);
-    // The Ed25519 signer signs over its nonce account, as the fixture says.
-    assert_eq!(
-        signed_nonce(
-            &Fixture::hex(&fixture.0["nonceAccountNonce"])
-                .try_into()
-                .unwrap(),
-            &Fixture::hex(&fixture.signers()[0]["nonce"])
-                .try_into()
-                .unwrap()
-        ),
-        fixture.nonces()[0]
-    );
+fn the_digest_of_the_forks_vectors_is_the_one_they_publish() {
+    for tx in Fixture::load().transactions() {
+        // The client crate makes the published digest of every signer.
+        assert_eq!(tx.client_digest(&tx.fee_payer()), tx.digest());
+        // This app does not: a signer of a scheme it does not have has a
+        // state whose length only that scheme gives.
+        let unknown = tx
+            .signers()
+            .iter()
+            .map(|signer| Fixture::key(&signer["verifier"]))
+            .find(|verifier| SchemeId::from_verifier(verifier).is_none())
+            .unwrap();
+        assert_eq!(
+            advance_message(&tx.instructions(), &tx.fee_payer(), &tx.nonces()),
+            Err(VectorError::UnknownVerifier(unknown))
+        );
+        // Without them, the app's digest is the client crate's.
+        let readable = tx.readable();
+        let instructions = readable.instructions();
+        let fee_payer = readable.fee_payer();
+        let digest = advance_message(&instructions, &fee_payer, &readable.nonces()).unwrap();
+        assert_eq!(digest, readable.client_digest(&fee_payer));
+        // The fee payer is the withdrawal's receiver, so its flags are in it.
+        let other = advance_message(&instructions, &pk(1), &readable.nonces()).unwrap();
+        assert_eq!(other, readable.client_digest(&pk(1)));
+        assert_ne!(other, digest);
+        // The first signer signs over its nonce account, as the fixture says.
+        assert_eq!(
+            signed_nonce(
+                &Fixture::hex(&tx.0["nonceAccountNonce"]).try_into().unwrap(),
+                &Fixture::hex(&tx.signers()[0]["nonce"]).try_into().unwrap()
+            ),
+            tx.nonces()[0]
+        );
+    }
+}
+
+/// Each signer of a scheme this app has, alone over its own nonce, before
+/// the fixture's `Passthrough` and never expiring: the app's advance makes
+/// the digest the fixture publishes for it.
+#[test]
+fn each_signer_alone_makes_the_digest_the_fork_publishes() {
+    let mut seen = vec![];
+    for tx in Fixture::load().transactions() {
+        for (scheme, _, signer) in tx.known() {
+            let update = Fixture::hex(&signer["update"]);
+            let zeros = vec![0; scheme.signature_len()];
+            let mut ours = advance(
+                &PENDING_MESSAGE,
+                NEVER_EXPIRES,
+                &[AdvanceEntry {
+                    scheme,
+                    account: Fixture::key(&signer["vector"]),
+                    update: &update,
+                    signature: &zeros,
+                }],
+            )
+            .unwrap();
+            ours.push(tx.passthrough());
+            let nonce: [u8; 32] = Fixture::hex(&signer["nonce"]).try_into().unwrap();
+            assert_eq!(
+                advance_message(&ours, &tx.fee_payer(), &[nonce])
+                    .unwrap()
+                    .to_vec(),
+                Fixture::hex(&signer["aloneDigest"]),
+                "{scheme:?}"
+            );
+            seen.push(scheme);
+        }
+    }
+    assert_eq!(seen, IN_THE_VECTORS);
 }
 
 #[test]
 fn the_forks_vectors_read_back_into_their_signers() {
-    let fixture = Fixture::load().without(&WINTERNITZ_VERIFIER);
-    let read = read_advance(&fixture.instructions()).unwrap();
-    assert_eq!(read.index, 6);
-    assert_eq!(read.verifies(), 0..6);
-    assert_eq!(read.valid_until, 1_234_567);
-    assert_eq!(read.named_message, fixture.message());
-    assert_eq!(read.signers.len(), 6);
-    for (signer, published) in read.signers.iter().zip(fixture.signers()) {
-        assert_eq!(signer.account, Fixture::key(&published["vector"]));
-        assert_eq!(signer.verifier, Fixture::key(&published["verifier"]));
-        assert_eq!(signer.scheme, SchemeId::from_verifier(&signer.verifier));
-        assert_eq!(signer.signature, Fixture::hex(&published["signature"]));
-        let next_key = Fixture::hex(&published["nextKey"]);
-        assert_eq!(signer.next_key, (!next_key.is_empty()).then_some(next_key));
-        assert!(signer.signed());
+    let mut known = vec![];
+    for tx in Fixture::load().transactions() {
+        let tx = tx.readable();
+        let count = tx.signers().len();
+        let read = read_advance(&tx.instructions()).unwrap();
+        assert_eq!(read.index, count);
+        assert_eq!(read.verifies(), 0..count);
+        assert_eq!(read.valid_until, 1_234_567);
+        // The `Verify`s name the digest of the whole, every signer's.
+        assert_eq!(read.named_message, tx.digest());
+        assert_eq!(read.signers.len(), count);
+        for (signer, published) in read.signers.iter().zip(tx.signers()) {
+            assert_eq!(signer.account, Fixture::key(&published["vector"]));
+            assert_eq!(signer.verifier, Fixture::key(&published["verifier"]));
+            assert_eq!(signer.scheme, SchemeId::from_verifier(&signer.verifier));
+            assert_eq!(signer.signature, Fixture::hex(&published["signature"]));
+            let update = Fixture::hex(&published["update"]);
+            assert_eq!(signer.update, (!update.is_empty()).then_some(update));
+            assert!(signer.signed());
+        }
+        // The first signs over a nonce account, listed right after it.
+        assert_eq!(
+            read.signers[0].nonce_account,
+            Some(Fixture::key(&tx.0["nonceAccount"]))
+        );
+        assert!(read.signers[1..]
+            .iter()
+            .all(|signer| signer.nonce_account.is_none()));
+        known.extend(read.signers.iter().filter_map(|signer| signer.scheme));
+        assert_eq!(
+            read.accounts(),
+            advance_accounts(&tx.instructions()).unwrap()
+        );
     }
-    // Ed25519 signs over a nonce account, listed right after it.
-    assert_eq!(
-        read.signers[0].nonce_account,
-        Some(Fixture::key(&fixture.0["nonceAccount"]))
-    );
-    assert!(read.signers[1..]
-        .iter()
-        .all(|signer| signer.nonce_account.is_none()));
-    // secp256k1 and EIP-191 are the fork's, not this app's. The core's
-    // vectors have no MAYO-2 signer: its verifier is a repository of its
-    // own, and `verify_tests` and the flow tests check it.
-    let known: Vec<_> = read
-        .signers
-        .iter()
-        .filter_map(|signer| signer.scheme)
-        .collect();
+    // The core's vectors have no MAYO-2 signer: its verifier is a
+    // repository of its own, and `verify_tests` and the flow tests check
+    // it.
     assert_eq!(known, IN_THE_VECTORS.to_vec());
-    assert_eq!(
-        read.accounts(),
-        advance_accounts(&fixture.instructions()).unwrap()
-    );
 }
 
 #[test]
 fn every_signature_of_the_forks_vectors_verifies_by_its_verifiers_code() {
-    let fixture = Fixture::load();
-    let message = fixture.message();
-    let known = fixture.known();
-    assert_eq!(known.len(), IN_THE_VECTORS.len());
-    for (scheme, identity, signer) in known {
-        let next_key = Fixture::hex(&signer["nextKey"]);
-        let signature = Fixture::hex(&signer["signature"]);
-        let initial = Fixture::hex(&signer["identity"]);
-        assert_eq!(
-            address_of_initial_key(&PROGRAM_ID, scheme, &initial).unwrap(),
-            Fixture::key(&signer["vector"]),
-            "{scheme:?}"
-        );
-        assert_eq!(
-            seed(scheme, &initial).to_vec(),
-            Fixture::hex(&signer["seed"])
-        );
-        assert_eq!(
-            system_pda(&Fixture::key(&signer["vector"])),
-            Fixture::key(&signer["systemPda"])
-        );
-        verify(scheme, &identity, &message, &next_key, &signature).unwrap();
+    let mut count = 0;
+    for tx in Fixture::load().transactions() {
+        let digest = tx.digest();
+        for (scheme, identity, signer) in tx.known() {
+            let update = Fixture::hex(&signer["update"]);
+            let signature = Fixture::hex(&signer["signature"]);
+            let initial = Fixture::hex(&signer["identity"]);
+            assert_eq!(
+                address_of_initial_key(&PROGRAM_ID, scheme, &initial).unwrap(),
+                Fixture::key(&signer["vector"]),
+                "{scheme:?}"
+            );
+            assert_eq!(
+                seed(scheme, &initial).to_vec(),
+                Fixture::hex(&signer["seed"])
+            );
+            assert_eq!(
+                system_pda(&Fixture::key(&signer["vector"])),
+                Fixture::key(&signer["systemPda"])
+            );
+            assert_eq!(
+                u64::from(scheme.state_len()),
+                signer["stateLength"].as_u64().unwrap()
+            );
+            verify(scheme, &identity, &digest, &update, &signature).unwrap();
 
-        // Over another message, it does not.
-        assert_eq!(
-            verify(scheme, &identity, &[1; 32], &next_key, &signature),
-            Err(VectorError::DoesNotVerify {
-                scheme: scheme.label()
-            }),
-            "{scheme:?}"
-        );
+            // Over another digest, it does not.
+            assert_eq!(
+                verify(scheme, &identity, &[1; 32], &update, &signature),
+                Err(VectorError::DoesNotVerify {
+                    scheme: scheme.label()
+                }),
+                "{scheme:?}"
+            );
+            count += 1;
+        }
     }
+    assert_eq!(count, IN_THE_VECTORS.len());
 }
 
 #[test]
-fn a_hash_based_verifier_holds_the_next_key_to_its_rules() {
-    let fixture = Fixture::load();
-    let message = fixture.message();
-    for (scheme, identity, signer) in fixture.known() {
-        let signature = Fixture::hex(&signer["signature"]);
-        let next_key = Fixture::hex(&signer["nextKey"]);
-        match scheme {
-            SchemeId::Xmss => {
-                // Leaf 5 signed, and the account keeps the key at leaf 6.
-                let (key, floor) = split_xmss(&identity).unwrap();
-                assert_eq!(floor, 0);
-                assert_eq!(next_key, xmss_next_key(key, 6).unwrap());
-                // An account past leaf 5 refuses it.
-                let past = xmss_next_key(key, 6).unwrap();
-                assert_eq!(
-                    verify(scheme, &past, &message, &next_key, &signature),
-                    Err(VectorError::LeafUsed)
-                );
-                let at_five = xmss_next_key(key, 5).unwrap();
-                verify(scheme, &at_five, &message, &next_key, &signature).unwrap();
-            }
-            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
-                assert_eq!(
-                    verify(scheme, &identity, &message, &[1; 41], &signature),
-                    Err(VectorError::KeepsItsKey {
-                        scheme: scheme.label()
-                    })
-                );
+fn a_hash_based_verifier_holds_the_update_to_its_rules() {
+    for tx in Fixture::load().transactions() {
+        let digest = tx.digest();
+        for (scheme, identity, signer) in tx.known() {
+            let signature = Fixture::hex(&signer["signature"]);
+            let update = Fixture::hex(&signer["update"]);
+            match scheme {
+                SchemeId::Xmss => {
+                    // Leaf 5 signed, and the account's lowest leaf moves to 6.
+                    let (key, floor) = split_xmss(&identity).unwrap();
+                    assert_eq!(floor, 0);
+                    assert_eq!(update, xmss_update(6));
+                    // An account past leaf 5 refuses it.
+                    let past = xmss_next_key(key, 6).unwrap();
+                    assert_eq!(
+                        verify(scheme, &past, &digest, &update, &signature),
+                        Err(VectorError::LeafUsed)
+                    );
+                    let at_five = xmss_next_key(key, 5).unwrap();
+                    verify(scheme, &at_five, &digest, &update, &signature).unwrap();
+                    // An update other than the leaf after the signature's.
+                    assert_eq!(
+                        verify(scheme, &identity, &digest, &xmss_update(7), &signature),
+                        Err(VectorError::BadNextKey {
+                            scheme: scheme.label()
+                        })
+                    );
+                }
+                SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
+                    assert_eq!(
+                        verify(scheme, &identity, &digest, &[1; 4], &signature),
+                        Err(VectorError::KeepsItsKey {
+                            scheme: scheme.label()
+                        })
+                    );
+                }
             }
         }
     }
@@ -376,7 +503,7 @@ fn wrapped(key: &[u8], payer: Pubkey) -> Vec<Instruction> {
                     key,
                 )
                 .unwrap(),
-                next_key: &[],
+                update: &[],
                 signature: &[0; 64],
             }],
         )
@@ -518,37 +645,51 @@ fn a_message_is_made_only_for_the_advance_the_transaction_holds() {
 fn a_rotation_message_needs_no_fee_payer() {
     let scheme = SchemeId::Xmss;
     let key = vec![3u8; scheme.key_len()];
-    let next = xmss_next_key(&[4u8; vector_xmss::PUBLIC_KEY_LEN], 0).unwrap();
+    let next = vec![4u8; vector_xmss::PUBLIC_KEY_LEN];
     let nonce = [6u8; 32];
+    let leaf = 254;
+    let update = xmss_update(leaf + 1);
     let zeros = vec![0; scheme.signature_len()];
     let account = address(&PROGRAM_ID, scheme, &key).unwrap();
-    let message = rotation_message(scheme, account, &next, &nonce).unwrap();
-    let instructions = rotation(scheme, account, &next, &PENDING_MESSAGE, &zeros).unwrap();
-    assert_eq!(instructions.len(), 2);
+    let message = rotation_message(account, &update, &next, &nonce).unwrap();
+    let instructions = rotation(account, &update, &next, &PENDING_MESSAGE, &zeros).unwrap();
+    assert_eq!(instructions.len(), 3);
     for payer in [pk(1), pk(2)] {
         assert_eq!(
             advance_message(&instructions, &payer, &[nonce]).unwrap(),
             message
         );
     }
-    // The client crate's, for an advance that runs nothing.
-    let mut signer = vector_xmss::signer(
-        key.as_slice().try_into().unwrap(),
-        next.as_slice().try_into().unwrap(),
-        |_| Err("not here".into()),
-    );
-    let theirs = vector_signer::prepare(
-        &[signer.at(nonce)],
+    // The client crate's, for an advance that runs the account's
+    // `Migrate` and nothing else.
+    let ours =
+        vector_signer::Account::new(vector_xmss::Xmss::new(key.as_slice().try_into().unwrap()));
+    let next_key = vector_xmss::Xmss::new(next.as_slice().try_into().unwrap());
+    let moved = ours.migrate(&pk(1), &next_key);
+    let prepared = vector_signer::prepare(
+        &[ours.at(nonce, vector_xmss::Leaf(leaf))],
         &pk(1),
-        &[],
+        &moved[..1],
         &vector_signer::Options::default(),
     )
-    .unwrap()
-    .message;
-    assert_eq!(message, theirs);
+    .unwrap();
+    assert_eq!(message, prepared.digest);
+    // Its instructions are the client crate's too.
+    let zeros_at_leaf = {
+        // An XMSS signature names its leaf in its first four bytes, big
+        // endian.
+        let mut zeros = zeros.clone();
+        zeros[..4].copy_from_slice(&leaf.to_be_bytes());
+        zeros
+    };
+    let theirs = prepared
+        .finish(std::slice::from_ref(&zeros_at_leaf))
+        .unwrap();
+    let built = rotation(account, &update, &next, &message, &zeros_at_leaf).unwrap();
+    assert_eq!(built, theirs);
     assert_ne!(
         message,
-        rotation_message(scheme, account, &next, &[7; 32]).unwrap()
+        rotation_message(account, &update, &next, &[7; 32]).unwrap()
     );
 }
 

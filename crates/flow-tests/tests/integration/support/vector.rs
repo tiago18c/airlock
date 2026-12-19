@@ -774,27 +774,115 @@ impl Desk {
     }
 
     /// Send `rotation` as the app sends what Rotate key signed online
-    /// (`wallet_flows::vector::rotate`), paid by the desk's hot wallet.
+    /// (`wallet_flows::vector::rotate`), paid by the desk's hot wallet, and
+    /// land it: the move to the next key, then, as the app sends the same
+    /// rotation again, the next key's `Initialize` that finishes it
+    /// ([`Self::finish_rotation`]). Refused as the app refuses the first.
     pub fn send_rotation(
         &mut self,
         wallet: WalletId,
         rotation: &wallet_core::protocol::KeyRotation,
-    ) -> Result<Vec<u8>, String> {
-        let settings = self
-            .wallets
-            .iter()
-            .find(|w| w.id == wallet)
-            .and_then(|w| w.kind.vector_settings())
-            .unwrap();
-        let (scheme, key) = (settings.scheme, settings.key.to_vec());
+    ) -> Result<(), String> {
+        let keys = self.wallet_keys(wallet);
+        self.past_creation(&keys.account);
         let prepared = run(wallet_flows::vector::rotate(
             &self.node,
             self.payer.pubkey(),
-            &wallet_core::vector::WalletKeys::new(scheme, &key).unwrap(),
+            &keys,
             rotation,
         ))
         .map_err(|err| err.to_string())?;
-        Ok(self.sign(&prepared.wire, &[])?.wire)
+        let paid = self.sign(&prepared.wire, &[])?;
+        assert_eq!((paid.authorizations, paid.signatures), (0, 1));
+        self.land_rotation(wallet, rotation, &paid.wire);
+        Ok(())
+    }
+
+    /// Land `wire`, the move of `wallet`'s account to `rotation`'s next key
+    /// as `wallet_flows::vector::rotate` built it, past the slot the
+    /// account was created in, then the next key's `Initialize`
+    /// ([`Self::finish_rotation`]). Answers what the move cost.
+    pub fn land_rotation(
+        &mut self,
+        wallet: WalletId,
+        rotation: &wallet_core::protocol::KeyRotation,
+        wire: &[u8],
+    ) -> Landed {
+        let account = self.wallet_keys(wallet).account;
+        self.past_creation(&account);
+        let landed = self.land(wire);
+        self.finish_rotation(wallet, rotation);
+        landed
+    }
+
+    /// The rotation's move to `rotation`'s next key landed: the account
+    /// holds the commitment to it, and nothing signs for it. Send the same
+    /// rotation again, as the app does, which gives the next key's
+    /// `Initialize`, paid by the desk's hot wallet, and land it.
+    pub fn finish_rotation(
+        &mut self,
+        wallet: WalletId,
+        rotation: &wallet_core::protocol::KeyRotation,
+    ) -> Landed {
+        let keys = self.wallet_keys(wallet);
+        let raw = self.chain().account(&keys.account);
+        assert_eq!(
+            keys.read(raw.as_ref()),
+            wallet_core::vector::WalletAccount::Rotating {
+                to: wallet_core::vector::commitment(SchemeId::Xmss, &rotation.next_key).unwrap()
+            },
+            "the move landed, and not the next key's Initialize"
+        );
+        assert!(run(wallet_flows::vector::rotating_to(
+            &self.node,
+            &keys,
+            &rotation.next_key
+        ))
+        .unwrap());
+        let prepared = run(wallet_flows::vector::rotate(
+            &self.node,
+            self.payer.pubkey(),
+            &keys,
+            rotation,
+        ))
+        .unwrap_or_else(|err| panic!("{err}"));
+        let tx = decode_v1_transaction(&prepared.wire).unwrap();
+        assert_eq!(tx.signers.len(), 1, "only the fee payer signs");
+        let paid = self.sign(&prepared.wire, &[]).unwrap();
+        let landed = self.land(&paid.wire);
+        let held = VectorAccount::parse(&PROGRAM_ID, &self.chain().account(&keys.account).unwrap())
+            .unwrap();
+        assert_eq!(held.current_key(), Some(rotation.next_key.as_slice()));
+        assert_eq!(held.next_leaf(), Some(0));
+        landed
+    }
+
+    /// The scheme and key `wallet`'s record names its account by.
+    pub fn wallet_keys(&self, wallet: WalletId) -> wallet_core::vector::WalletKeys {
+        self.wallets
+            .iter()
+            .find(|w| w.id == wallet)
+            .and_then(|w| w.kind.vector_keys())
+            .unwrap()
+    }
+
+    /// Move the clock past the slot `account` was created or last moved
+    /// in, which the program's `Migrate` refuses (FreshVector).
+    pub fn past_creation(&self, account: &Pubkey) {
+        const CLOCK: Pubkey = Pubkey::from_str_const("SysvarC1ock11111111111111111111111111111111");
+        let mut chain = self.chain();
+        // Nothing to wait for where there is no complete account.
+        let Some(created) = chain
+            .account(account)
+            .and_then(|raw| VectorAccount::parse(&PROGRAM_ID, &raw).ok())
+            .map(|held| held.created)
+        else {
+            return;
+        };
+        let slot = u64::from_le_bytes(chain.data(&CLOCK)[..8].try_into().unwrap());
+        if slot <= created {
+            chain.warp(created + 1);
+        }
     }
 
     /// How many more times `wallet`, restored from its phrase, can sign its
@@ -837,8 +925,8 @@ impl Desk {
     /// are left as they are: signing takes the chain's floor when it is the
     /// highest.
     pub fn set_xmss_leaf(&mut self, account: &Pubkey, leaf: u32) {
-        let key_len = SchemeId::Xmss.key_len();
-        let start = wallet_core::vector::HEADER_LEN + key_len;
+        // The identity is the leaf, then the key.
+        let start = wallet_core::vector::HEADER_LEN;
         self.chain().patch_data(account, |data| {
             data[start..start + 4].copy_from_slice(&leaf.to_le_bytes());
         });

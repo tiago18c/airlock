@@ -5,7 +5,7 @@
   "program": {
     "kind": "programNode",
     "name": "vectorMldsa44",
-    "publicKey": "6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh",
+    "publicKey": "CV6eQx6vqekX8jtnojtiXKWDQJ6iCu5iFLeCpkQTzKG3",
     "version": "0.1.0",
     "instructions": [
       {
@@ -23,11 +23,11 @@
           },
           {
             "kind": "instructionAccountNode",
-            "name": "message",
+            "name": "digest",
             "isWritable": false,
             "isSigner": false,
             "docs": [
-              "The message, as an address: no account is there"
+              "The digest, as an address: no account is there"
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
@@ -36,24 +36,6 @@
           }
         ],
         "arguments": [
-          {
-            "kind": "instructionArgumentNode",
-            "name": "discriminator",
-            "defaultValueStrategy": "omitted",
-            "type": {
-              "kind": "numberTypeNode",
-              "format": "u8",
-              "endian": "le"
-            },
-            "defaultValue": {
-              "kind": "numberValueNode",
-              "number": 0
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
-            }
-          },
           {
             "kind": "instructionArgumentNode",
             "name": "signature",
@@ -71,18 +53,19 @@
             }
           }
         ],
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
-          }
-        ],
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Verify ML-DSA-44 signature",
           "interpolatedIntent": "Verify ML-DSA-44 signature by vector ${accounts.vector}"
         }
+      }
+    ],
+    "errors": [
+      {
+        "kind": "errorNode",
+        "name": "forgeableKey",
+        "code": 256,
+        "message": "Anyone can forge a signature for the key"
       }
     ]
   }

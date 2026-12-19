@@ -20,13 +20,13 @@ fn held_ed25519(key: &KeypairSigner) -> Authority {
 }
 
 /// `signature` is `scheme`'s over `message` for the account of `key`,
-/// which names `next_key` next, as its verifier checks it.
-fn verifies(scheme: SchemeId, key: &[u8], message: &[u8; 32], next_key: &[u8], signature: &[u8]) {
+/// whose `Verify` carries `update`, as its verifier checks it.
+fn verifies(scheme: SchemeId, key: &[u8], message: &[u8; 32], update: &[u8], signature: &[u8]) {
     verify(
         scheme,
         &stored_identity(scheme, key).unwrap(),
         message,
-        next_key,
+        update,
         signature,
     )
     .unwrap();
@@ -128,11 +128,11 @@ fn an_xmss_seed_stream_is_pinned_and_signs_a_leaf() {
     let digest = [15u8; 32];
     let signature = signer.sign_leaf(0, &digest).unwrap();
     assert_eq!(signature.len(), SchemeId::Xmss.signature_len());
-    // It keeps the key, with the leaf after the one that signed.
-    let next = xmss_next_key(&public, 1).unwrap();
+    // The lowest leaf moves to the one after the leaf that signed.
+    let next = xmss_update(1);
     verifies(SchemeId::Xmss, &public, &digest, &next, &signature);
     // Naming the same leaf again, or a later one than the next, is refused.
-    let same = xmss_next_key(&public, 0).unwrap();
+    let same = xmss_update(0);
     assert!(verify(
         SchemeId::Xmss,
         &stored_identity(SchemeId::Xmss, &public).unwrap(),
@@ -210,13 +210,13 @@ fn a_recovery_salt_is_pinned_and_is_the_same_whoever_makes_it() {
         again.sign_leaf_with_salt(leaf, &digest, &salt).unwrap(),
         signature
     );
-    // The last leaf only moves the account to another key, at its first.
-    let other = xmss_from_seed(&[8; 32]).unwrap().verifying_key().to_bytes();
+    // The verifier takes the last leaf's signature; the app spends it only
+    // on a move to another key.
     verifies(
         SchemeId::Xmss,
         &public,
         &digest,
-        &xmss_next_key(&other, 0).unwrap(),
+        &xmss_update(XMSS_LEAVES),
         &signature,
     );
     // Another leaf, digest or key has a salt of its own.

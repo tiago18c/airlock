@@ -5,7 +5,7 @@
   "program": {
     "kind": "programNode",
     "name": "vectorXmss",
-    "publicKey": "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp",
+    "publicKey": "GhbFsGz7iUPY6zNfYFsJbhvwF2gNns5Un8PNv2KRGwav",
     "version": "0.1.0",
     "instructions": [
       {
@@ -18,16 +18,16 @@
             "isWritable": false,
             "isSigner": false,
             "docs": [
-              "The vector account, which stores the key"
+              "The vector account, which stores the identity"
             ]
           },
           {
             "kind": "instructionAccountNode",
-            "name": "message",
+            "name": "digest",
             "isWritable": false,
             "isSigner": false,
             "docs": [
-              "The message, as an address: no account is there"
+              "The digest, as an address: no account is there"
             ],
             "display": {
               "kind": "instructionAccountDisplayNode",
@@ -38,36 +38,38 @@
         "arguments": [
           {
             "kind": "instructionArgumentNode",
-            "name": "discriminator",
-            "defaultValueStrategy": "omitted",
+            "name": "updateCount",
             "type": {
               "kind": "numberTypeNode",
               "format": "u8",
               "endian": "le"
-            },
-            "defaultValue": {
-              "kind": "numberValueNode",
-              "number": 1
-            },
-            "display": {
-              "kind": "structFieldDisplayNode",
-              "skip": "always"
             }
           },
           {
             "kind": "instructionArgumentNode",
-            "name": "nextKey",
+            "name": "offset",
             "type": {
-              "kind": "arrayTypeNode",
-              "item": {
-                "kind": "numberTypeNode",
-                "format": "u8",
-                "endian": "le"
-              },
-              "count": {
-                "kind": "fixedCountNode",
-                "value": 45
-              }
+              "kind": "numberTypeNode",
+              "format": "u16",
+              "endian": "le"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "length",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u16",
+              "endian": "le"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "nextLeaf",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u32",
+              "endian": "le"
             }
           },
           {
@@ -87,13 +89,6 @@
             }
           }
         ],
-        "discriminators": [
-          {
-            "kind": "fieldDiscriminatorNode",
-            "name": "discriminator",
-            "offset": 0
-          }
-        ],
         "display": {
           "kind": "instructionDisplayNode",
           "intent": "Verify XMSS signature",
@@ -105,14 +100,8 @@
       {
         "kind": "errorNode",
         "name": "leafUsed",
-        "code": 0,
+        "code": 256,
         "message": "The signature's leaf has signed before"
-      },
-      {
-        "kind": "errorNode",
-        "name": "treeExhausted",
-        "code": 1,
-        "message": "The tree's last leaf signed, and the key was not replaced"
       }
     ]
   }

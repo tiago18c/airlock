@@ -81,7 +81,7 @@ fn a_transaction_naming_a_programmatic_signer_is_rebuilt_around_its_instructions
             authority: AuthorityId::Ed25519(s.authority.pubkey()),
             address: s.address,
             place: None,
-            next_key_len: 0,
+            update_len: 0,
             signed: false,
             verified: None,
         }]

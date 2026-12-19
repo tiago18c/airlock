@@ -1,7 +1,8 @@
 //! Whose signature moved an XMSS account to its next key.
 //!
-//! The message a move is signed over names the next key and the nonce, and
-//! nothing of who signs it ([`rotation_message`]), so every copy of a
+//! The message a move is signed over names the next key, the leaf that
+//! signs it and the nonce, and nothing of who signs it
+//! ([`rotation_message`]), so every copy of a
 //! recovery phrase that signs a move at one nonce signs the same message,
 //! and the account's nonce after it is the same whichever copy's lands. A
 //! copy that took "the account is at my rotation's digest" or "the account
@@ -34,7 +35,8 @@ use super::leaves::LeafMarks;
 use crate::transport::protocol::{AccountState, MoveProof};
 use crate::tx::decode::decode_v1_transaction;
 use crate::wallets::record::WalletRecord;
-use crate::wallets::vector::{read_advance, split_xmss, SchemeId};
+use crate::wallets::relay::migration_of;
+use crate::wallets::vector::{commitment, read_advance, SchemeId};
 use sha2::{Digest as _, Sha256};
 use solana_pubkey::Pubkey;
 use wallet_vault::store::VaultStore;
@@ -94,17 +96,22 @@ pub fn fresh_after_move<M: VaultStore>(
 }
 
 /// The SHA-256 of the signature with which the landed transaction `wire`
-/// moved the XMSS account `account` to `key`: its `Verify` for the account
-/// names `key` at leaf 0. `None` when it does not, or cannot be read.
+/// moved the XMSS account `account` to `key`: the account's XMSS `Verify`
+/// signs a `Migrate` of it, run as the account, that names `key`. `None`
+/// when it does not, or cannot be read. The `Initialize` that gave the
+/// account `key` after it carries no signature of the account.
 pub fn move_signature_sha256(wire: &[u8], account: &Pubkey, key: &[u8]) -> Option<[u8; 32]> {
     let tx = decode_v1_transaction(wire).ok()?;
-    let read = read_advance(&tx.native_instructions()).ok()?;
+    let instructions = tx.native_instructions();
+    let read = read_advance(&instructions).ok()?;
     let signer = read.signer(account)?;
     if signer.scheme != Some(SchemeId::Xmss) || !signer.signed() {
         return None;
     }
-    let (named, leaf) = split_xmss(signer.next_key.as_deref()?)?;
-    (named == key && leaf == 0).then(|| Sha256::digest(&signer.signature).into())
+    let named = commitment(SchemeId::Xmss, key).ok()?;
+    let (verifier, migrated_to) = migration_of(&instructions, account)?;
+    (verifier == SchemeId::Xmss.verifier() && migrated_to == named)
+        .then(|| Sha256::digest(&signer.signature).into())
 }
 
 /// The proof `wire` gives of the move that left `state`'s account where

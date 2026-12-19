@@ -1,13 +1,16 @@
 //! Moving an XMSS account to its next key from the device that holds the
 //! key, without a node.
 //!
-//! A rotation is an `Advance` and nothing else, so what the key signs does
-//! not depend on who pays or on the blockhash (`rotation_message`). Only the
-//! nonce is missing, and this device has signed everything the account ever
-//! did: its nonce is the one it last signed at, or a digest it signed there.
-//! So the rotation is signed once for each, and the device that sends it
-//! picks the one the account holds. Each signature spends a leaf of the key
-//! that is being retired anyway.
+//! A rotation is an advance and a `Migrate` of the account to the next key,
+//! run as the account, and nothing else, so what the key signs does not
+//! depend on who pays or on the blockhash (`rotation_message`); the next
+//! key's `Initialize`, which anyone may send, follows in a transaction of
+//! its own. Only the nonce is missing, and this device has signed
+//! everything the account ever did: its nonce is the one it last signed at,
+//! or a digest it signed there. So the rotation is signed once for each,
+//! and the device that sends it picks the one the account holds. Each
+//! signature spends a leaf of the key that is being retired anyway, and
+//! names it: the `Verify` carries the leaf after it.
 //!
 //! A wallet restored from its recovery phrase knows none of that: a lost
 //! copy signed for the account, and may have signed with any leaf it was
@@ -36,7 +39,7 @@ use crate::wallets::record::{Authority, WalletRecord};
 use crate::wallets::relay::VectorContext;
 use crate::wallets::vault::Vault;
 use crate::wallets::vector::{
-    rotation_message, xmss_next_key, SchemeId, VectorAccount, VectorSigner, XMSS_LEAVES,
+    rotation_message, xmss_update, SchemeId, VectorAccount, VectorSigner, XMSS_LEAVES,
     XMSS_RECOVERY_FROM, XMSS_RECOVERY_LEAVES,
 };
 use solana_pubkey::Pubkey;
@@ -109,21 +112,10 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
         })
         .ok_or(LeafError::NoWallet)?;
 
-    // The `Verify` names the next key at its first leaf.
-    let named = xmss_next_key(&next_key, 0).map_err(|err| LeafError::Rotation(err.to_string()))?;
-    let digests: Vec<[u8; 32]> = nonces
-        .iter()
-        .map(|nonce| rotation_message(SchemeId::Xmss, account, &named, nonce))
-        .collect::<Result<_, _>>()
-        .map_err(|err| LeafError::Rotation(err.to_string()))?;
-    marks
-        .note_rotation(&account, &next_key, &digests)
-        .map_err(LeafError::Mark)?;
-
     let mut signed = Vec::with_capacity(nonces.len());
-    for (nonce, digest) in nonces.iter().zip(&digests) {
-        // Signed here before: show it again. A second signature over the
-        // same digest would only spend another leaf.
+    for nonce in &nonces {
+        // Signed here before: show it again. A second signature at the same
+        // nonce would only spend another leaf.
         if let Some(signature) = marks.rotation_signature(&account, &next_key, nonce) {
             signed.push(RotationSignature {
                 nonce: *nonce,
@@ -131,16 +123,28 @@ pub fn sign_rotation<V: VaultStore, M: VaultStore>(
             });
             continue;
         }
-        let signature = if restored {
-            // A leaf no copy that kept its key signs with, and the salt
-            // the same phrase makes again for this digest.
-            let reserved = reserve_recovery_leaf(vault, marks, wallet, &key)?;
-            signer
-                .recovery_salt(&seed, reserved.leaf, digest)
-                .and_then(|salt| signer.sign_leaf_with_salt(reserved.leaf, digest, &salt))
+        // The leaf first: the `Verify` carries the one after it, which the
+        // digest covers. A restored wallet takes a leaf no copy that kept
+        // its key signs with.
+        let reserved = if restored {
+            reserve_recovery_leaf(vault, marks, wallet, &key)?
         } else {
-            let reserved = reserve_leaf(vault, marks, wallet, &key, None, LeafFor::Rotation)?;
-            signer.sign_leaf(reserved.leaf, digest)
+            reserve_leaf(vault, marks, wallet, &key, None, LeafFor::Rotation)?
+        };
+        let digest = rotation_message(account, &xmss_update(reserved.leaf + 1), &next_key, nonce)
+            .map_err(|err| LeafError::Rotation(err.to_string()))?;
+        // What says later that the rotation landed, recorded before it is
+        // signed.
+        marks
+            .note_rotation(&account, &next_key, &[digest])
+            .map_err(LeafError::Mark)?;
+        let signature = if restored {
+            // The salt the same phrase makes again for this digest.
+            signer
+                .recovery_salt(&seed, reserved.leaf, &digest)
+                .and_then(|salt| signer.sign_leaf_with_salt(reserved.leaf, &digest, &salt))
+        } else {
+            signer.sign_leaf(reserved.leaf, &digest)
         }
         .map_err(|err| LeafError::Rotation(err.to_string()))?;
         // What shows, once a move lands, that it was this signature.

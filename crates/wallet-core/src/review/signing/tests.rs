@@ -271,7 +271,7 @@ fn a_vector_authority_row_names_the_key_then_the_account() {
             account,
             scheme: SchemeId::Ed25519,
             nonce: [3; 32],
-            next_key: None,
+            update: None,
         }],
         payer.pubkey(),
         blockhash(2),

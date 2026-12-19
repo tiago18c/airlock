@@ -97,8 +97,13 @@ pub fn ContractWalletRow(
         .zip(reads)
         .and_then(|(account, reads)| reads.steps_left(&account))
         .filter(|_| is_vector);
-    let not_set_up =
-        NotSetUp::of(uninitialized, moved, unusable, wants_nonce).map(|not| not.part_way(steps));
+    let rotating = is_vector
+        && vector_account
+            .zip(reads)
+            .is_some_and(|(account, reads)| reads.rotating(&account));
+    let not_set_up = NotSetUp::of(uninitialized, moved, unusable, wants_nonce)
+        .map(|not| not.part_way(steps))
+        .or(rotating.then_some(NotSetUp::VectorRotating));
     let cannot_send = not_set_up.map(NotSetUp::cannot_send);
     let lamports = lamports.filter(|_| not_set_up.is_none());
     let send_title = "Send SOL or a token from this wallet. Sign rebuilds the transfer around it.";
@@ -261,6 +266,9 @@ pub(in crate::ui) enum NotSetUp {
     /// A Vector wallet whose address holds something no `Initialize` makes
     /// into its account. No step of the wallet's makes it able to act.
     VectorUnusable,
+    /// A Vector wallet whose XMSS account is part way through a rotation of
+    /// its key: Finish rotation, in its Settings, finishes it.
+    VectorRotating,
     /// A programmatic signer with no nonce account.
     SignerNonce,
 }
@@ -305,6 +313,7 @@ impl NotSetUp {
             Self::VectorPartly { .. } => "Part way created",
             Self::VectorMoved => "Moved to another key",
             Self::VectorUnusable => "Account cannot be used",
+            Self::VectorRotating => "Key rotation part way",
             Self::SignerNonce => "No nonce account yet",
         }
     }
@@ -313,7 +322,10 @@ impl NotSetUp {
     #[cfg(test)]
     fn has_step(self) -> bool {
         match self {
-            Self::VectorAccount | Self::VectorPartly { .. } | Self::SignerNonce => true,
+            Self::VectorAccount
+            | Self::VectorPartly { .. }
+            | Self::VectorRotating
+            | Self::SignerNonce => true,
             Self::VectorMoved | Self::VectorUnusable => false,
         }
     }
@@ -333,6 +345,9 @@ impl NotSetUp {
             }
             Self::VectorUnusable => {
                 "The account at its address is not one this wallet can use, and Initialize cannot make it one. This wallet can no longer act for it on this cluster.".into()
+            }
+            Self::VectorRotating => {
+                "Its key rotation is part way: the move to its next key landed, and the transaction that gives the account that key has not. It cannot send until then. Finish it in this wallet's settings.".into()
             }
             Self::SignerNonce => {
                 "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings.".into()
@@ -354,6 +369,9 @@ impl NotSetUp {
             }
             Self::VectorUnusable => {
                 "This Vector wallet cannot send: the account at its address is not one it can use."
+            }
+            Self::VectorRotating => {
+                "This Vector wallet cannot send until its key rotation is finished. Finish it in this wallet's settings."
             }
             Self::SignerNonce => {
                 "This signer cannot send until it has a nonce account. Create it in this wallet's settings."

@@ -434,16 +434,19 @@ impl ClearSigningAccepts {
     /// The program at [`SQUADS_CLEAR_SIGNING_PROGRAM_ID`] on devnet, the
     /// build deployed on 2026-12-12 (squads-cs-poc 48fb039, which targets the
     /// signer program at [`crate::ED25519_SIGNER_PROGRAM_ID`] and the Vector
-    /// program at [`crate::wallets::vector::PROGRAM_ID`]): a vote inside a
-    /// programmatic signer's `Execute` or a Vector `Passthrough`, by CPI, and
-    /// nothing else of this list. The flow tests in `squads_checks.rs` run
-    /// each shape against that build.
+    /// program the app used before 2026-12-16): a vote inside a programmatic
+    /// signer's `Execute`, by CPI, and nothing else of this list. It takes a
+    /// vote inside a Vector `Passthrough` only from that old program, and
+    /// refuses one from the program at [`crate::wallets::vector::PROGRAM_ID`]
+    /// as an unsupported driver (6050), so `in_passthrough` waits for a build
+    /// that knows it. The flow tests in `squads_checks.rs` run each shape
+    /// against that build.
     pub const DEPLOYED: Self = Self {
         execute: false,
         several_votes: false,
         durable_nonce: false,
         in_submit: true,
-        in_passthrough: true,
+        in_passthrough: false,
     };
 
     /// All of it, for tests of what is built once a program takes it.
@@ -996,20 +999,24 @@ mod tests {
             votes: 1,
             ..ShapeFacts::default()
         };
-        // A lone vote, at the top, in an `Execute`, or in a `Passthrough`.
+        // A lone vote, at the top or in an `Execute`; not yet in a
+        // `Passthrough` of the Vector program the app uses.
         for taken in [
             lone,
             ShapeFacts {
                 in_submit: true,
                 ..lone
             },
-            ShapeFacts {
-                in_passthrough: true,
-                ..lone
-            },
         ] {
             assert_eq!(ClearSigningAccepts::DEPLOYED.refuses(taken), None);
         }
+        assert_eq!(
+            ClearSigningAccepts::DEPLOYED.refuses(ShapeFacts {
+                in_passthrough: true,
+                ..lone
+            }),
+            Some(ShapeRefused::InPassthrough)
+        );
         for carried in [
             ShapeFacts::default(),
             ShapeFacts {

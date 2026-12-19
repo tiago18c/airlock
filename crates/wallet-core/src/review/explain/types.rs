@@ -286,12 +286,13 @@ pub struct RunsAs {
     pub next_key: Option<NextKey>,
 }
 
-/// The key an XMSS account signs with after the transaction, as
-/// its `Verify` names it. An XMSS account that keeps its key, at its next
-/// leaf, has none.
+/// What a Vector account signs with after the transaction, as a `Migrate`
+/// it runs as the account names it. An account that keeps its key, an XMSS
+/// one at its next leaf too, has none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NextKey {
-    /// A new key takes over the account: 41 bytes, as its holder has it.
+    /// Another key takes over the account: what the `Migrate` names of it,
+    /// `SHA256(verifier || key)`, 32 bytes.
     Replaces(Vec<u8>),
 }
 

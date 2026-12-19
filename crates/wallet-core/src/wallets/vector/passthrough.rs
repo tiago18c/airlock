@@ -7,14 +7,16 @@
 //!            signers u8
 //!            for each signer what it signs as: 0 the account, 1 its system PDA
 //!            count u8
-//!            for each instruction: accounts u8, length u16 LE, data
+//!            for each instruction: accounts u8, signers u8, the index of
+//!            each of its accounts that signs (u8, increasing), length u16
+//!            LE, data
 //! ```
 //!
 //! Nothing in it depends on a signer's scheme, so it reads the same with or
 //! without knowing the accounts. A hash-based key's next key is in its
 //! `Verify`, not here.
 
-use super::instructions::{check_inner, MAX_PASSTHROUGH_SIGNERS};
+use super::instructions::{check_inner, signer_indices, MAX_PASSTHROUGH_SIGNERS};
 use super::{VectorError, PROGRAM_ID};
 use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
@@ -95,11 +97,19 @@ pub fn parse_passthrough(instruction: &Instruction) -> Result<Passthrough, Vecto
             )),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let signing: Vec<Pubkey> = signers.iter().map(PassthroughSigner::address).collect();
 
     let mut instructions = Vec::new();
     for _ in 0..data.take(1)?[0] {
         let count = usize::from(data.take(1)?[0]);
+        let signs = usize::from(data.take(1)?[0]);
+        let indices = data.take(signs)?;
+        // The program takes each index once, in increasing order, and only
+        // an account's: so the data has one reading.
+        if indices.windows(2).any(|pair| pair[0] >= pair[1])
+            || indices.iter().any(|&index| usize::from(index) >= count)
+        {
+            return Err(malformed("its signers are not accounts in order"));
+        }
         let len = data.take(2)?;
         let len = usize::from(u16::from_le_bytes([len[0], len[1]]));
         let body = data.take(len)?;
@@ -112,12 +122,14 @@ pub fn parse_passthrough(instruction: &Instruction) -> Result<Passthrough, Vecto
         accounts = rest;
         instructions.push(Instruction {
             program_id: program.pubkey,
-            accounts: metas
-                .iter()
-                .map(|meta| AccountMeta {
+            accounts: (0..=u8::MAX)
+                .zip(metas)
+                .map(|(index, meta)| AccountMeta {
                     pubkey: meta.pubkey,
-                    // The program signs as each signer wherever it appears.
-                    is_signer: meta.is_signer || signing.contains(&meta.pubkey),
+                    // An account signs where the data names it: the program
+                    // signs as a signer it runs as, and passes on any other
+                    // account's signature on the transaction.
+                    is_signer: indices.contains(&index),
                     is_writable: meta.is_writable,
                 })
                 .collect(),
@@ -172,6 +184,9 @@ pub fn rewrite_passthrough(
     data.push(instructions.len() as u8);
     for instruction in instructions {
         data.push(instruction.accounts.len() as u8);
+        let signing = signer_indices(instruction);
+        data.push(signing.len() as u8);
+        data.extend_from_slice(&signing);
         data.extend_from_slice(&(instruction.data.len() as u16).to_le_bytes());
         data.extend_from_slice(&instruction.data);
     }

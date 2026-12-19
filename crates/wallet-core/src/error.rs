@@ -173,6 +173,8 @@ pub enum VectorError {
     },
     #[error("This {scheme} account says its key is {found} bytes, which is not the length of a {scheme} key.")]
     BadKeyLen { scheme: &'static str, found: usize },
+    #[error("This {scheme} account says its state is {found} bytes, which is not the length of a {scheme} account's state.")]
+    BadStateLen { scheme: &'static str, found: usize },
     /// The program's `Migrate` moved the account to a key this wallet does
     /// not hold: of another scheme, or (`was` and `now` the same) another
     /// key of its own, which an Ed25519, Falcon-512, ML-DSA-44 or MAYO-2 account
@@ -187,13 +189,13 @@ pub enum VectorError {
     },
     #[error("This Vector account was made for another key than this wallet's.")]
     OtherAccount,
-    #[error("A {scheme} account keeps its key, so its Verify names no next one.")]
+    #[error("A {scheme} account keeps its key, so its Verify carries no update.")]
     KeepsItsKey { scheme: &'static str },
-    #[error("A {scheme} account names what it holds next in every Verify.")]
+    #[error("A {scheme} account names its next leaf in every Verify.")]
     NeedsNextKey { scheme: &'static str },
     #[error("This XMSS signature is made with a leaf the account has already used, so it cannot land. Build the transaction again on the online device: it names the account's next leaf.")]
     LeafUsed,
-    #[error("This XMSS signature is made with the last leaf of its key, and the account keeps that key. The last leaf only signs a move to a new key: use Rotate key on the device that holds it.")]
+    #[error("This XMSS signature is made with the last leaf of its key, and the transaction does not move the account to a new key. The last leaf only signs that move: use Rotate key on the device that holds it.")]
     TreeExhausted,
     #[error("{0} does not sign this transaction with a leaf of the XMSS key it keeps. Only such a signer can be built for another leaf: a transaction that moves an account to a new key leaves the leaf to the device that holds the key.")]
     NoLeafNamed(Pubkey),
@@ -205,9 +207,13 @@ pub enum VectorError {
     },
     #[error("Leaf {leaf} is among the last leaves of the key of {account}, which are kept for moving it to its next key, so nothing else is built for it. Use Rotate key on the device that holds the key, and send that first.")]
     LeafKeptForRotation { account: Pubkey, leaf: u32 },
-    #[error("{0} no longer holds the key this transaction has sign for it: it moved to another key since the transaction was built. Build the transaction again from its wallet.")]
-    KeyMoved(Pubkey),
-    #[error("The next key this {scheme} Verify names is not one its verifier takes after this signature.")]
+    #[error("A {scheme} Verify carries {expected} bytes of state to write, not {found}.")]
+    UpdateLength {
+        scheme: &'static str,
+        expected: usize,
+        found: usize,
+    },
+    #[error("The next leaf this {scheme} Verify names is not the one after its signature's, which its verifier takes.")]
     BadNextKey { scheme: &'static str },
     #[error("What this {scheme} account holds is not a key its verifier can read.")]
     BadIdentity { scheme: &'static str },

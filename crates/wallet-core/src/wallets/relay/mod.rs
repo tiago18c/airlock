@@ -44,9 +44,9 @@ mod vector_tests;
 
 pub use submit::*;
 pub use vector::{
-    advance_next_keys, authorizations_for_note, name_xmss_leaf, notes_for, overlay_note,
-    vector_accounts, vector_signature_objects, xmss_leaves, AuthContext, CannotSign, VectorContext,
-    XmssLeaf,
+    advance_updates, authorizations_for_note, migration_of, name_xmss_leaf, notes_for,
+    overlay_note, vector_accounts, vector_signature_objects, xmss_leaves, AuthContext, CannotSign,
+    VectorContext, XmssLeaf,
 };
 pub(crate) use vector_sign::refuse_moved;
 pub use vector_sign::{
@@ -54,7 +54,7 @@ pub use vector_sign::{
     sign_vector_authorizations_in, to_sign_now, xmss_leaf_named, ToSign,
 };
 pub use vector_wrap::{
-    wrap_close, wrap_for_vector, wrap_migrate, xmss_keep, xmss_rotate, VectorWrap, PASSTHROUGH_CU,
+    wrap_close, wrap_for_vector, wrap_migrate, xmss_keep, VectorWrap, PASSTHROUGH_CU,
 };
 
 /// Who signs an authorization, as far as the transaction says.
@@ -94,10 +94,10 @@ pub struct AuthoritySlot {
     /// A Vector account's: where its signature is in its `Verify`'s data,
     /// as start and length. `None` for an `Execute`'s authority.
     pub place: Option<(usize, usize)>,
-    /// A Vector account's: bytes of what its `Verify` names for it to hold
-    /// next, which sits in the data just before its signature. XMSS (45)
-    /// has one; zero for every other scheme.
-    pub next_key_len: usize,
+    /// A Vector account's: bytes of the update of its state its `Verify`
+    /// carries, which sits in the data just before its signature. XMSS's
+    /// next leaf (4); zero for every other scheme.
+    pub update_len: usize,
     /// Something is in the signature's place.
     pub signed: bool,
     /// Whether the signature verifies, when it was checked. A Vector

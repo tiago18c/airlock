@@ -336,64 +336,64 @@ idlSha256 = "13cbda7213599f3312e1b7ffd1c7f176f36ebd74dba9feabe6e9a6874dc1d5d2"
 reviewed = "2026-11-09"
 
 [[builds]]
-# vector (core). Vector split from its verifiers: it checks no signature, and its Initialize asks the verifier to expand the key. Deployed in place on 2026-12-14; the deployed bytes are this commit's `cargo build-sbf --arch v3` build. Every instruction the IDL lists (discriminators 0 to 7, Migrate the last) is the program's, with its accounts in its order. The file is, byte for byte, the IDL the program publishes since 2026-12-15, when it was written again with other display nodes: sentences, labels and what is hidden changed, no instruction, account or argument. The program was not redeployed.
-programId = "DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib"
+# vector (core). Vector's devnet deployment, upgraded in place at slot 534459086 to 76d2f45. The header keeps the account's state length (`stateLen`) and a commitment flag; Initialize carries the state length; Migrate stores the SHA-256 of the verifier and the new key (a commitment), which the new key's first Initialize checks and replaces with the key. The digest is the whole instructions sysvar but each Verify's digest address and signature (its state updates are covered), then each signer's nonce; the Advance takes only its expiry, and each Passthrough instruction lists the indices of the accounts that sign. Every instruction the IDL lists (discriminators 0 to 7, Migrate the last) is the program's, with its accounts in its order. The file is, byte for byte, the IDL the program publishes, and the repository's idl.json at that commit.
+programId = "CWSpjDVMTpnnxadpt99jxDML7zKN2CNP4fKpBNt4Rbug"
 network = "devnet"
-programHash = "bef441f08a94044cf6756ed7f71976a41e0e55455747231088affadc19a32100"
+programHash = "9e1f3c5143dcea7ed21527816821579b10b742ffb72816c022320b1160975f1f"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
-idlSha256 = "e4f4ffc3449c849c5b364ef64fb5ef54132d04f87332264790d60f782dbae0d0"
-source = { repo = "https://github.com/tiago18c/vector", commit = "01b3bc812a6c7eb6981893fdf170a048140949e3" }
-reviewed = "2026-12-15"
+idlSha256 = "99c403fb43be3e2a2ab8ae07ee7004dd19ef37a8f8a81090134d450c376ab3cf"
+source = { repo = "https://github.com/tiago18c/vector", commit = "76d2f458d37fed8582882a10600760b9d1629ecf" }
+reviewed = "2026-12-18"
 
 [[builds]]
-# vectorEd25519 (core). Vector's Ed25519 verifier. Deployed in place on 2026-12-14; the deployed bytes are this commit's `cargo build-sbf --arch v3` build. Verify takes the vector account and the message, and 65 bytes of data. Expand, which Vector's Initialize calls with the vector account alone, gives nothing for this scheme and is not in the IDL. The file is, byte for byte, the IDL the program publishes since 2026-12-15, when it was written again with other display nodes: sentences, labels and what is hidden changed, no instruction, account or argument. The program was not redeployed.
-programId = "HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM"
+# vectorEd25519 (core). Vector's Ed25519 verifier, upgraded in place at slot 534459118 to 7c3d017. Verify takes the vector account and the digest, and its data is the signature alone, with no discriminator; the IDL's Verify has none either. Expand, which Vector's Initialize calls with the vector account alone, gives nothing for this scheme and is not in the IDL. The file is, byte for byte, the IDL the program publishes, and the repository's idl.json at that commit. Verify's data is 64 bytes.
+programId = "24NFe1yqfouGJXoA9U5AwwCtDbfh5gpm71JfBVzsnibN"
 network = "devnet"
-programHash = "18bba19ba6342dcb8985c6ee52595e92271d8f69f111ad3fa0a4ad09a06d3ad3"
+programHash = "7c5e7e11493eef1f2de3b8141d0732e1cbc68c9470d0023633feced8cc9b86ae"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
-idlSha256 = "94dee42ff29e1556ff979599455721efe33385ef1c0d53f6daf7ef0a21147887"
-source = { repo = "https://github.com/tiago18c/vector-ed25519", commit = "2f4d7c81a902008c68625f3797e07bcd88fd7a8f" }
-reviewed = "2026-12-15"
+idlSha256 = "80818fbca2754cddc7f740e89aab5e5bf11fc3f116909b6e55749fe0ee77dc48"
+source = { repo = "https://github.com/tiago18c/vector-ed25519", commit = "7c3d017cd32e4759ef92bea347a8f77f4244b86c" }
+reviewed = "2026-12-18"
 
 [[builds]]
-# vectorFalcon512 (core). Vector's Falcon-512 verifier. Deployed in place on 2026-12-14; the deployed bytes are this commit's `cargo build-sbf --arch v3` build. Verify takes the vector account and the message, and 667 bytes of data. Expand, which Vector's Initialize calls with the vector account alone, gives nothing for this scheme and is not in the IDL. The file is, byte for byte, the IDL the program publishes since 2026-12-15, when it was written again with other display nodes: sentences, labels and what is hidden changed, no instruction, account or argument. The program was not redeployed.
-programId = "BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU"
+# vectorFalcon512 (core). Vector's Falcon-512 verifier, upgraded in place at slot 534459270 to 292f737. Verify takes the vector account and the digest, and its data is the signature alone, with no discriminator; the IDL's Verify has none either. Expand, which Vector's Initialize calls with the vector account alone, gives nothing for this scheme and is not in the IDL. The file is, byte for byte, the IDL the program publishes, and the repository's idl.json at that commit. Verify's data is 666 bytes.
+programId = "9XQgDaPMvn4CES2eRPKBggufz9jX5UARYwCoB87dHDzH"
 network = "devnet"
-programHash = "1073d10ee3f23bad38a4085640c670b438ba15b2f382ce53f17e87d880096fe4"
+programHash = "0735b75d729b17eff9eafa4cddf8c7d0578304a24cb6d856ed7104015f0c95de"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
-idlSha256 = "bf79a5d4f7138e982a47900b6dd730231efa652bae0dd4ebf9f110b84d8f26b8"
-source = { repo = "https://github.com/tiago18c/vector-falcon512", commit = "fcf4dec00bf54bb2959f95533cdca57b57fe1e25" }
-reviewed = "2026-12-15"
+idlSha256 = "8de475e9c4e8af877871cfa7a5fde2b5929838b26aa2082f78c14d51ab66fc0a"
+source = { repo = "https://github.com/tiago18c/vector-falcon512", commit = "292f737d8a9035be97a28ea2ec07d875cdde1666" }
+reviewed = "2026-12-18"
 
 [[builds]]
-# vectorMldsa44 (core). Vector's ML-DSA-44 verifier. Deployed in place on 2026-12-14; the deployed bytes are this commit's `cargo build-sbf --arch v3` build. It has no Prepare or Close any more. Verify takes the vector account and the message, and 2,421 bytes of data. Expand, which Vector's Initialize calls with the vector account alone, returns the next part of the prepared key, which Initialize writes into the account. The IDL lists Verify alone. The file is, byte for byte, the IDL the program publishes since 2026-12-15, when it was written again with other display nodes: sentences, labels and what is hidden changed, no instruction, account or argument. The program was not redeployed.
-programId = "6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh"
+# vectorMldsa44 (core). Vector's ML-DSA-44 verifier, upgraded in place at slot 534459231 to 96671ca. Verify takes the vector account and the digest, and its data is the signature alone, with no discriminator; the IDL's Verify has none either. Its first Initialize refuses a key a signature could be forged for (ForgeableKey, custom error 0x100). Expand, which Vector's Initialize calls with the vector account alone, returns the next part of the prepared key, which Initialize writes into the account. The IDL lists Verify alone. The file is, byte for byte, the IDL the program publishes, and the repository's idl.json at that commit. Verify's data is 2,420 bytes.
+programId = "CV6eQx6vqekX8jtnojtiXKWDQJ6iCu5iFLeCpkQTzKG3"
 network = "devnet"
-programHash = "79e573c6cff52d139e51bf4b35ba3b949fc7211c76420aa988ae403290fa0e50"
+programHash = "1b2bb71f56bca84e1fc7eca252d9592b5343cad52cbec870619d76b6ec20fcb7"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
-idlSha256 = "b8c40d0d8c55af44916c46fda61cb640fab2bc232210f7453163fa106625bd85"
-source = { repo = "https://github.com/tiago18c/vector-mldsa44", commit = "dd1b3d39eaf16ada09f0a081e9eea73b844a2e4d" }
-reviewed = "2026-12-15"
+idlSha256 = "222fc933a89c05cd47caa59d109cbc78fb70923561ae10e03c5a3dfad7e0e191"
+source = { repo = "https://github.com/tiago18c/vector-mldsa44", commit = "96671cadd05422d34cab928c88db152fe1c0c603" }
+reviewed = "2026-12-18"
 
 [[builds]]
-# vectorXmss (core). Vector's XMSS verifier. Deployed in place on 2026-12-14; the deployed bytes are this commit's `cargo build-sbf --arch v3` build. Verify takes the vector account and the message, and 1,083 bytes of data (the next key and leaf, then the signature). Expand, which Vector's Initialize calls with the vector account alone, gives nothing for this scheme and is not in the IDL. The file is, byte for byte, the IDL the program publishes since 2026-12-15, when it was written again with other display nodes: sentences, labels and what is hidden changed, no instruction, account or argument. The program was not redeployed.
-programId = "8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp"
+# vectorXmss (core). Vector's XMSS verifier, upgraded in place at slot 534459192 to 25713a9. The account stores the lowest leaf that may sign (its 4-byte state, u32 LE) and then the key (41). Verify's data, 1,046 bytes with no discriminator, is one state update (count 1, offset 0, length 4, the next leaf) and the signature, and the IDL reads it so. The verifier refuses a signature at a leaf below the lowest (LeafUsed, custom error 0x100) and an update that is not the leaf after the signature's. The key never changes through Verify: moving to another key is the account's own Migrate. Expand gives nothing for this scheme and is not in the IDL. The file is, byte for byte, the IDL the program publishes, and the repository's idl.json at that commit.
+programId = "GhbFsGz7iUPY6zNfYFsJbhvwF2gNns5Un8PNv2KRGwav"
 network = "devnet"
-programHash = "2589b64b40c170a133d766a14673cc472b95111b79ebabc0e4c9b8f6e990c074"
+programHash = "b09f63f687a550e7f708567a017b1543b7cdf7b8ddb0216cb929d2a1da6ea930"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
-idlSha256 = "65d074ab60b3cee11338bfb970055cef70361568af2e422a2a4c3668a4a2facb"
-source = { repo = "https://github.com/tiago18c/vector-xmss", commit = "2f3fcf1c50a551b7b2a11795b4619411c2f93677" }
-reviewed = "2026-12-15"
+idlSha256 = "0f773670864ec577e0a1bead99dc855d216ad5ba321801842c9cd89dcac3c495"
+source = { repo = "https://github.com/tiago18c/vector-xmss", commit = "25713a9fd4ea0b546abed390de773fb557781717" }
+reviewed = "2026-12-18"
 
 [[builds]]
-# vectorMayo2 (core). Vector's MAYO-2 verifier (NIST round 3 parameters). Deployed on 2026-12-14 at slot 532845006; the deployed bytes are this commit's `cargo build-sbf --arch v3` build. Verify takes the vector account and the message, and 240 bytes of data; a next key is refused. Expand, which Vector's Initialize calls with the vector account alone, returns the next part of the prepared key (up to 1,024 bytes), computed from the key in the account. The IDL lists Verify alone. The file is, byte for byte, the IDL the program publishes since 2026-12-15, when it was written again with other display nodes: sentences, labels and what is hidden changed, no instruction, account or argument. The program was not redeployed.
-programId = "FcSXVKRrNtx9VNKjUrk8JtFxLQGwqSnTFT74KTiEUAPq"
+# vectorMayo2 (core). Vector's MAYO-2 verifier (NIST round 3 parameters), upgraded in place at slot 534459164 to e681258. Verify takes the vector account and the digest, and its data is the signature alone, with no discriminator; the IDL's Verify has none either. Expand, which Vector's Initialize calls with the vector account alone, returns the next part of the prepared key (up to 1,024 bytes), computed from the key in the account. The IDL lists Verify alone. The file is, byte for byte, the IDL the program publishes, and the repository's idl.json at that commit. Verify's data is 239 bytes.
+programId = "D6xQFYG6NXYwh5C3J7HfoQrezBbfe867PZivQHgPmGgW"
 network = "devnet"
-programHash = "ecc7945ee695ecd74a6b35f4c5cb745d3a80c980270646aea605102732aa7650"
+programHash = "1c1667a19a621676d7379f5ba73ac833cc5800ff0489719be26d43a182121509"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
-idlSha256 = "4bd6dd0924be168794d96322ec7a1897eaab1fa3e9e702f291e2e69b477e0894"
-source = { repo = "https://github.com/tiago18c/vector-mayo2", commit = "d8ff37c2c5eb120bd2b5d9133a9bdce94469c412" }
-reviewed = "2026-12-15"
+idlSha256 = "ce2b6c5b700fa35a2813f7255f4c798f30ade9a2b37e20c117159a48fa80838f"
+source = { repo = "https://github.com/tiago18c/vector-mayo2", commit = "e681258b2ddf0e93d4084ea1c54d6cccd911dd41" }
+reviewed = "2026-12-18"
 
 [[builds]]
 # whirlpool (pack). Every instruction the IDL lists is in this binary by name.

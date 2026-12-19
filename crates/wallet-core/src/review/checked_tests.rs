@@ -796,7 +796,7 @@ fn the_shape_says_what_checks_would_join() {
                 &key,
             )
             .unwrap(),
-            next_key: &[],
+            update: &[],
             signature: &signature,
         }],
     )
@@ -1005,7 +1005,7 @@ fn a_vector_members_checks_go_inside_its_passthrough() {
                 account,
                 scheme: SchemeId::Ed25519,
                 nonce: [0; 32],
-                next_key: None,
+                update: None,
             }],
             hot,
             Hash::new_from_array([9; 32]),
@@ -1040,13 +1040,15 @@ fn a_vector_members_checks_go_inside_its_passthrough() {
     let check = ProposalCheck::from_data(&runs[1].data).unwrap();
     assert_eq!((check.form, check.member), (CheckForm::Cpi, member));
     assert_eq!(runs[2].data, vote(member).data);
-    assert!(checked_instructions(&plain, &stored(), &[], ClearSigningAccepts::DEPLOYED).is_ok());
-    let top_only = ClearSigningAccepts {
-        in_passthrough: false,
+    let knows_vector = ClearSigningAccepts {
+        in_passthrough: true,
         ..ClearSigningAccepts::DEPLOYED
     };
+    assert!(checked_instructions(&plain, &stored(), &[], knows_vector).is_ok());
+    // The deployed program takes it only through the Vector program the
+    // app used before.
     assert_eq!(
-        checked_instructions(&plain, &stored(), &[], top_only),
+        checked_instructions(&plain, &stored(), &[], ClearSigningAccepts::DEPLOYED),
         Err(ShapeRefused::InPassthrough)
     );
 }

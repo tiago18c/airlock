@@ -382,12 +382,13 @@ const jupiterSwap = () => {
  * account, not signed yet, which the payer relays: it expires after slot
  * 540,000,000. */
 const vectorAdvance = () => {
-  const vector = b58decode("DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib");
-  const verifier = b58decode("HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM");
+  const vector = b58decode("CWSpjDVMTpnnxadpt99jxDML7zKN2CNP4fKpBNt4Rbug");
+  const verifier = b58decode("24NFe1yqfouGJXoA9U5AwwCtDbfh5gpm71JfBVzsnibN");
   const instructionsSysvar = b58decode("Sysvar1nstructions1111111111111111111111111");
   const account = Buffer.alloc(32, 41);
   const message = Buffer.alloc(32, 42); // the address the key signs
-  const verify = Buffer.alloc(1 + 64); // no next key, then the signature
+  const verify = Buffer.alloc(64); // the signature alone
+  // Advance and valid_until.
   const advance = Buffer.alloc(1 + 8);
   advance.writeUInt8(0, 0); // Advance
   advance.writeBigUInt64LE(540_000_000n, 1); // valid_until
@@ -400,14 +401,15 @@ const vectorAdvance = () => {
 /** The `Verify` and `Advance` of `vectorAdvance`, then a `Passthrough` that
  * runs a SOL transfer as the account's system PDA, the wallet's address. */
 const vectorPassthrough = () => {
-  const vector = b58decode("DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib");
-  const verifier = b58decode("HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM");
+  const vector = b58decode("CWSpjDVMTpnnxadpt99jxDML7zKN2CNP4fKpBNt4Rbug");
+  const verifier = b58decode("24NFe1yqfouGJXoA9U5AwwCtDbfh5gpm71JfBVzsnibN");
   const instructionsSysvar = b58decode("Sysvar1nstructions1111111111111111111111111");
   const account = Buffer.alloc(32, 41);
   // The system PDA of `account`: seeds [account] under the program.
-  const wallet = b58decode("G56Qci11KSJwRvJHo89C4uvmJNqj3eZ8wQfqX6mD2zWM");
+  const wallet = b58decode("5LbG9Km1fNzoVCDziBnwZXZp9sV9Gsi51aysuCX1Qy5b");
   const message = Buffer.alloc(32, 42); // the address the key signs
-  const verify = Buffer.alloc(1 + 64); // no next key, then the signature
+  const verify = Buffer.alloc(64); // the signature alone
+  // Advance and valid_until.
   const advance = Buffer.alloc(1 + 8);
   advance.writeUInt8(0, 0); // Advance
   advance.writeBigUInt64LE(540_000_000n, 1); // valid_until
@@ -415,8 +417,8 @@ const vectorPassthrough = () => {
   const length = Buffer.alloc(2);
   length.writeUInt16LE(inner.length);
   // Passthrough, one signer that signs as its system PDA, one instruction
-  // with two accounts.
-  const passthrough = Buffer.concat([Buffer.from([1, 1, 1, 1, 2]), length, inner]);
+  // with two accounts, one of which signs: the first (its index).
+  const passthrough = Buffer.concat([Buffer.from([1, 1, 1, 1, 2, 1, 0]), length, inner]);
   // 1 account, 2 wallet, 3 recipient, 4 message, 5 sysvar, 6 verifier,
   // 7 program, 8 System
   return legacy(
@@ -430,14 +432,15 @@ const vectorPassthrough = () => {
   );
 };
 
-// Vector's verifiers on devnet, with the bytes a `Verify` of each carries
-// after its discriminator: the signature, and for XMSS the next key first.
+// Vector's verifiers on devnet, with the bytes a `Verify` of each carries:
+// the signature, and for XMSS its one state update first (count, offset,
+// length, the next leaf).
 const VERIFIERS = {
-  ed25519: ["HDNyTFV8Z7UKeyDiYbPGtcZu6GcpnXyhVvgDJ3tdvnEM", 64],
-  falcon512: ["BaBGKiGZxNxfSfeRTFHyYWh15m11bqEj4Dj6eRhhFqfU", 666],
-  mldsa44: ["6LoEpAAt7gL7o3QznFTBeCSAhMLWWhUShPsfvy1QjhFh", 2420],
-  xmss: ["8g1iFffdk1rijdWT6dCTbnAdzB3FSc3bzeLAiUKcTrEp", 45 + 1037],
-  mayo2: ["FcSXVKRrNtx9VNKjUrk8JtFxLQGwqSnTFT74KTiEUAPq", 239],
+  ed25519: ["24NFe1yqfouGJXoA9U5AwwCtDbfh5gpm71JfBVzsnibN", 64],
+  falcon512: ["9XQgDaPMvn4CES2eRPKBggufz9jX5UARYwCoB87dHDzH", 666],
+  mldsa44: ["CV6eQx6vqekX8jtnojtiXKWDQJ6iCu5iFLeCpkQTzKG3", 2420],
+  xmss: ["GhbFsGz7iUPY6zNfYFsJbhvwF2gNns5Un8PNv2KRGwav", 5 + 4 + 1037],
+  mayo2: ["D6xQFYG6NXYwh5C3J7HfoQrezBbfe867PZivQHgPmGgW", 239],
 };
 
 /** The `Verify` of `scheme`'s verifier and Vector's `Advance` for one
@@ -449,6 +452,7 @@ const vectorAuthorizes = (scheme, writable, readonly, instruction) => {
   const [verifier, length] = VERIFIERS[scheme];
   const account = Buffer.alloc(32, 41);
   const message = Buffer.alloc(32, 42); // the address the key signs
+  // Advance and valid_until.
   const advance = Buffer.alloc(1 + 8);
   advance.writeBigUInt64LE(scheme === "xmss" ? 0xffff_ffff_ffff_ffffn : 540_000_000n, 1);
   // 0 payer, 1 account, the writable ones | message, sysvar, verifier,
@@ -457,15 +461,16 @@ const vectorAuthorizes = (scheme, writable, readonly, instruction) => {
   const [indexes, data] = instruction({
     payer: 0, account: 1, writable: (i) => 2 + i, readonly: (i) => at + 4 + i,
   });
-  const verify = Buffer.alloc(1 + length);
-  if (scheme === "xmss") verify.writeUInt8(1, 0); // its Verify with a next key
+  const verify = Buffer.alloc(length);
+  // XMSS: one update of its 4-byte state, the leaf after leaf 6.
+  if (scheme === "xmss") verify.set([1, 0, 0, 4, 0, 7, 0, 0, 0]);
   // v1, as the app builds them: an ML-DSA-44 signature alone is 2,420 bytes.
   return v1(
     [
       account, ...writable, message,
       b58decode("Sysvar1nstructions1111111111111111111111111"),
       b58decode(verifier),
-      b58decode("DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib"),
+      b58decode("CWSpjDVMTpnnxadpt99jxDML7zKN2CNP4fKpBNt4Rbug"),
       ...readonly,
     ],
     4 + readonly.length,
@@ -484,10 +489,11 @@ const vectorInitialize = () =>
     [
       Buffer.alloc(32, 41), systemProgram,
       b58decode(VERIFIERS.ed25519[0]),
-      b58decode("DbtwJUKgyCDmYds6k1137Pq28hX9g12LtfCWLkDHAzib"),
+      b58decode("CWSpjDVMTpnnxadpt99jxDML7zKN2CNP4fKpBNt4Rbug"),
     ],
     3,
-    [[4, [0, 1, 2, 3], Buffer.concat([Buffer.from([2]), Buffer.alloc(32, 43)])]],
+    // Initialize, the state length (0 for Ed25519), the key.
+    [[4, [0, 1, 2, 3], Buffer.concat([Buffer.from([2, 0, 0]), Buffer.alloc(32, 43)])]],
   );
 
 /** A Falcon-512 account's `Withdraw` of 1.5 SOL to the recipient. */
@@ -515,11 +521,13 @@ const vectorCloseNonce = () =>
   vectorAuthorizes("mayo2", [Buffer.alloc(32, 44), recipient], [], (at) =>
     [[at.account, at.writable(0), at.writable(1)], Buffer.from([6])]);
 
-/** An Ed25519 account's `Migrate` to a Falcon-512 key of 897 bytes. */
+/** An Ed25519 account's `Migrate` to a Falcon-512 key: its state length
+ * (0) and the SHA-256 of the verifier and the key, which the key's first
+ * `Initialize` gives the account. */
 const vectorMigrate = () =>
-  vectorAuthorizes("ed25519", [], [systemProgram, b58decode(VERIFIERS.falcon512[0])], (at) =>
-    [[at.payer, at.account, at.readonly(0), at.readonly(1)],
-      Buffer.concat([Buffer.from([7]), Buffer.alloc(897, 45)])]);
+  vectorAuthorizes("ed25519", [], [b58decode(VERIFIERS.falcon512[0])], (at) =>
+    [[at.account, at.readonly(0)],
+      Buffer.concat([Buffer.from([7, 0, 0]), Buffer.alloc(32, 45)])]);
 
 /** A Subscriptions `createRecurringDelegation` as devnet executed one: the
  * payer lets an address pull up to 50,000,000 base units a week. */
@@ -3731,6 +3739,10 @@ const RESTORED = {
   // What a restored wallet's key refuses to sign until it has rotated.
   refused: "restored from its recovery phrase",
   moved: "The account moved to its next key", // the note once the row installs it
+  // Once the rotation's move landed, the button in its Settings that sends
+  // the transaction that gives the account its next key.
+  finish: "Finish rotation",
+  rotatingRow: "Key rotation part way", // the row's label while the account waits for its next key
   // The question asked before an account's XMSS wallet is added, on every
   // device, the one that made the words included, unless the chain shows
   // another copy, and its answers: restored, and fresh (left out when the
@@ -4038,6 +4050,36 @@ const xmssRestoredScreen = async () => {
   await must("send the rotation", await signAndSubmit());
   await sleep(2000);
 
+  // The move landed: the account holds the commitment to its next key, its
+  // row says so, and its Settings offer the transaction that gives it that key.
+  // Its line keeps the note behind its (i), labelled with what it says:
+  // opened for the shot.
+  await must(`the line in ${name}-row-rotating`, await run(`
+    ${nav(VECTOR.walletsNav)}.click();
+    const tip = await until(() => document.querySelector('[aria-label=' + JSON.stringify(${JSON.stringify(RESTORED.rotatingRow)}) + ']'), 30000);
+    if (!tip) return 'no line says ' + ${JSON.stringify(RESTORED.rotatingRow)};
+    tip.scrollIntoView({ block: 'center' });
+    tip.focus();
+    tip.click();
+    await w(800);
+    return 'ok';
+  `));
+  await shotPage(join(out, `${name}-row-rotating.png`));
+  await must("settings", await openSettings());
+  await shotAt(`${name}-rotating`, RESTORED.finish);
+  await must("finish the rotation", await run(`
+    const finish = await until(() => button(${JSON.stringify(RESTORED.finish)}, document.querySelector('.wallet-dialog')), 30000);
+    if (!finish) return 'no ' + ${JSON.stringify(RESTORED.finish)} + ': ' + buttons();
+    finish.click();
+    await until(() => document.querySelector('.ix-card'), 30000);
+    await until(() => !document.body.innerText.includes('Looking for the IDLs'), 30000);
+    await w(1500);
+    return 'ok';
+  `));
+  await shotPage(join(out, `${name}-finish.png`));
+  await must("send the next key's Initialize", await signAndSubmit());
+  await sleep(2000);
+
   // Landed: the row installs the next key as the Wallets screen reads it.
   await shotRow(`${name}-row-landed`, RESTORED.note, true);
   await must("settings", await openSettings());
@@ -4081,7 +4123,7 @@ const xmssRestoredScreen = async () => {
   await must("the wallet signs", await signAndSubmit());
   console.log(`${name}: ${label} signed a send that landed, with its next key`);
   await freshAnswer();
-  console.log(`${name}: ${name}-ask, ${name}-uninitialized, ${name}-row, ${name}-settings, ${name}-rotate, ${name}-row-landed, ${name}-landed, ${name}-fresh-row, ${name}-fresh-settings`);
+  console.log(`${name}: ${name}-ask, ${name}-uninitialized, ${name}-row, ${name}-settings, ${name}-rotate, ${name}-row-rotating, ${name}-rotating, ${name}-finish, ${name}-row-landed, ${name}-landed, ${name}-fresh-row, ${name}-fresh-settings`);
 };
 
 if (!signing.length) {

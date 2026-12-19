@@ -10,16 +10,19 @@
 //!   has signed, or signs in the same press.
 //! - A hash-based key signs only as the key the account holds now. After a
 //!   rotation lands, the next key has to be installed first.
-//! - A `Verify` that hands the account to a new key is signed only when
-//!   that key is the one this device made for it. The device that builds the
-//!   transaction chooses the next key, and the device that holds the key does
-//!   not take its word for it. An XMSS `Verify` that keeps the key names the
-//!   leaf after the one it signs with, so the transaction fixes that leaf.
+//! - A transaction that moves an XMSS account to another XMSS key, by a
+//!   `Migrate` it runs as the account, is signed only when that key is the
+//!   one this device made for it. The device that builds the transaction
+//!   chooses the next key, and the device that holds the key does not take
+//!   its word for it. An XMSS `Verify` carries the leaf after the one it
+//!   signs with, so the transaction fixes that leaf.
 
-use super::vector::{message_of, next_key_of, slots, write, AuthContext, VectorContext};
+use super::vector::{
+    message_of, migration_of, slots, update_of, write, AuthContext, VectorContext,
+};
 use super::*;
 use crate::wallets::vector::{
-    moved, read_advance, salt_of_signature, split_xmss, verify, SchemeId, VectorError, VectorKey,
+    commitment, moved, read_advance, salt_of_signature, verify, SchemeId, VectorError, VectorKey,
     XmssRetryCache,
 };
 use std::collections::HashMap;
@@ -101,10 +104,14 @@ fn signing_now(
 pub struct ToSign {
     /// The message every signer of the transaction signs.
     pub digest: [u8; 32],
-    /// What its `Verify` names for the account to hold next: empty for a
-    /// scheme that keeps its key, and for XMSS a key with the lowest leaf
-    /// that may sign after (45 bytes).
-    pub next_key: Vec<u8>,
+    /// The update of its state its `Verify` carries: empty for a scheme
+    /// that keeps its key, and for XMSS the lowest leaf that may sign after
+    /// (u32 LE).
+    pub update: Vec<u8>,
+    /// What a `Migrate` of the account the transaction runs as the account
+    /// names: the new key's verifier and commitment. `None` when it keeps
+    /// its key.
+    pub migrates_to: Option<(Pubkey, Vec<u8>)>,
 }
 
 /// What each account of `held` signs in `wire` now, by the rules of
@@ -118,12 +125,21 @@ pub fn to_sign_now(
     let Ok(tx) = decode_v1_transaction(wire) else {
         return HashMap::new();
     };
+    let instructions = tx.native_instructions();
     signing_now(&tx, held, &AuthContext { vector: known })
         .map(|(now, digest)| {
             now.into_iter()
                 .map(|now| {
-                    let next_key = next_key_of(&tx, &now.slot).to_vec();
-                    (now.slot.address, ToSign { digest, next_key })
+                    let update = update_of(&tx, &now.slot).to_vec();
+                    let migrates_to = migration_of(&instructions, &now.slot.address);
+                    (
+                        now.slot.address,
+                        ToSign {
+                            digest,
+                            update,
+                            migrates_to,
+                        },
+                    )
                 })
                 .collect()
         })
@@ -143,40 +159,49 @@ pub fn digests_to_sign(
         .collect()
 }
 
-/// The leaf an XMSS `Verify` that names `next` has `key` sign with, when it
-/// keeps `key`: the one before the leaf it names. `None` when it names
-/// another key, or no XMSS identity.
-pub fn xmss_leaf_named(key: &[u8], next: &[u8]) -> Option<u32> {
-    let (named, leaf) = split_xmss(next)?;
-    (named == key).then(|| leaf.checked_sub(1)).flatten()
+/// The leaf an XMSS `Verify` that carries `update` has its key sign with:
+/// the one before the leaf it names. `None` when it names no leaf, or leaf
+/// 0, which no leaf comes before.
+pub fn xmss_leaf_named(update: &[u8]) -> Option<u32> {
+    let next: [u8; 4] = update.try_into().ok()?;
+    u32::from_le_bytes(next).checked_sub(1)
 }
 
-/// Refuse to sign for `key`'s account when `next`, what its `Verify` names
-/// for it to hold next, hands it to a key this device did not make, or
-/// when a hash-based key here is not the one the account holds now.
-/// Checked before anything is recorded for a hash-based key, and again when
-/// it signs.
+/// Refuse to sign for `key`'s account when `migrates_to`, what a `Migrate`
+/// of it in the transaction names, hands an XMSS account to an XMSS key
+/// this device did not make, when its `Verify`'s `update` is not one its
+/// verifier can take, or when a hash-based key here is not the one the
+/// account holds now. Checked before anything is recorded for a hash-based
+/// key, and again when it signs.
 ///
-/// An XMSS `Verify` names the key that signs now, with the leaf after the
-/// one it signs with, to keep it, or the next key this device made at leaf
-/// 0.
-pub fn refuse_handover(next: &[u8], key: &VectorKey, ctx: &AuthContext) -> Result<(), VectorError> {
+/// An XMSS `Verify` carries the leaf after the one it signs with. A move to
+/// a key of another scheme is the person's to approve, as any `Migrate`
+/// is: the review says it replaces the key.
+pub fn refuse_handover(
+    update: &[u8],
+    migrates_to: Option<&(Pubkey, Vec<u8>)>,
+    key: &VectorKey,
+    ctx: &AuthContext,
+) -> Result<(), VectorError> {
     let scheme = key.signer.scheme();
     let current = key.signer.key();
     match scheme {
         SchemeId::Xmss => {
-            let (named, leaf) = split_xmss(next).ok_or(VectorError::BadNextKey {
-                scheme: scheme.label(),
-            })?;
-            let keeps = named == current;
-            if keeps && leaf == 0 {
-                // No leaf comes before it: the verifier refuses it.
+            if xmss_leaf_named(update).is_none() {
                 return Err(VectorError::BadNextKey {
                     scheme: scheme.label(),
                 });
             }
-            if !keeps && (key.next_key.as_deref() != Some(named) || leaf != 0) {
-                return Err(VectorError::RotatesElsewhere(key.account));
+            if let Some((verifier, named)) = migrates_to {
+                let ours = key
+                    .next_key
+                    .as_deref()
+                    .and_then(|next| commitment(SchemeId::Xmss, next).ok());
+                if *verifier == SchemeId::Xmss.verifier()
+                    && ours.is_none_or(|ours| ours.as_slice() != named.as_slice())
+                {
+                    return Err(VectorError::RotatesElsewhere(key.account));
+                }
             }
         }
         SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
@@ -262,8 +287,9 @@ pub fn sign_vector_authorizations_in(
         if *scheme != Some(key.signer.scheme()) || len != key.signer.scheme().signature_len() {
             return Err(VectorError::AdvanceMismatch.into());
         }
-        let next = next_key_of(&tx, slot);
-        refuse_handover(next, key, ctx)?;
+        let update = update_of(&tx, slot);
+        let migrates_to = migration_of(&tx.native_instructions(), &slot.address);
+        refuse_handover(update, migrates_to.as_ref(), key, ctx)?;
         let signature = match key.signer.scheme() {
             SchemeId::Xmss => {
                 // What was recorded before signing is what signs, or nothing:
@@ -281,11 +307,11 @@ pub fn sign_vector_authorizations_in(
                     (Some(leaf), None, None) => (leaf, None),
                     (None, _, None) => return Err(VectorError::NotReserved(slot.address).into()),
                 };
-                // An XMSS key that keeps itself signs with the leaf the
-                // transaction names, and no other: the verifier refuses any
-                // other, and a leaf reserved for another is not this one's.
-                let named = xmss_leaf_named(&key.signer.key(), next);
-                if key.signer.scheme() == SchemeId::Xmss && named.is_some_and(|n| n != leaf) {
+                // An XMSS key signs with the leaf the transaction names, and
+                // no other: the verifier refuses any other, and a leaf
+                // reserved for another is not this one's.
+                let named = xmss_leaf_named(update);
+                if named != Some(leaf) {
                     return Err(VectorError::NotReserved(slot.address).into());
                 }
                 let signature = match salt {
@@ -392,7 +418,7 @@ pub fn insert_vector_signature(
                 scheme,
                 &identity,
                 &message,
-                next_key_of(&tx, &slot),
+                update_of(&tx, &slot),
                 signature,
             )?,
             // Another signer's nonce is not known here: the signature is

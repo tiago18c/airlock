@@ -19,11 +19,17 @@
 //! | Ed25519    | 32    | the key                          | the same                                |
 //! | Falcon-512 | 897   | 1,024: the key prepared (its NTT done) | the same                          |
 //! | ML-DSA-44  | 1,312 | the key                          | 21,856: the key, then 20,544 of it expanded |
-//! | XMSS       | 41    | 45: the key at leaf 0            | 45: the key, then the lowest leaf that may sign (u32 LE) |
+//! | XMSS       | 41    | 45: leaf 0, then the key         | 45: the lowest leaf that may sign (u32 LE), then the key |
 //! | MAYO-2     | 2,928 | the key                          | 122,640: the key, then 119,712 of it prepared |
 //!
-//! The address is made from the initial key, so for XMSS from the first key,
-//! at leaf 0, for good.
+//! The address is made from the initial key, so for XMSS from the key at
+//! leaf 0, for good.
+//!
+//! An account's *state* is the start of its identity that its key changes
+//! as it signs, [`SchemeId::state_len`] bytes, which `Initialize` sets and
+//! the verifier checks: XMSS's lowest leaf, 4 bytes; none for the others.
+//! A `Verify` of an account with a state carries updates of it before the
+//! signature ([`SchemeId::verify_len`]), which `Advance` writes over it.
 
 use super::VectorError;
 use serde::{Deserialize, Serialize};
@@ -46,6 +52,12 @@ pub(super) const BUMP_OFFSET: usize = 104;
 /// Where the header keeps the length of the key the account was given (u16
 /// LE): zero in an account made before the program kept it.
 pub(super) const KEY_LEN_OFFSET: usize = vector_interface::KEY_LEN;
+/// Where the header keeps the length of the account's state (u16 LE).
+pub(super) const STATE_LEN_OFFSET: usize = vector_interface::STATE_LEN;
+/// Where the header says whether the identity is a commitment to the key a
+/// `Migrate` named, `SHA256(verifier || key)`, which only that key's
+/// `Initialize` replaces: not zero while it is.
+pub(super) const COMMITMENT_OFFSET: usize = vector_interface::STATE_LEN + 2;
 
 /// Bytes the app reads of a Vector account to know what it is: its header
 /// and [`SchemeId::head_identity_len`] of its identity, for the scheme
@@ -200,7 +212,7 @@ impl SchemeId {
             Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
             Self::Falcon512 => vector_falcon512::IDENTITY_LEN,
             Self::MlDsa44 => vector_mldsa44::PUBLIC_KEY_LEN,
-            Self::Xmss => vector_xmss::IDENTITY_LEN,
+            Self::Xmss => XMSS_IDENTITY_LEN,
             Self::Mayo2 => vector_mayo2::PUBLIC_KEY_LEN,
         }
     }
@@ -212,7 +224,7 @@ impl SchemeId {
             Self::Ed25519 => vector_ed25519::IDENTITY_LEN,
             Self::Falcon512 => vector_falcon512::IDENTITY_LEN,
             Self::MlDsa44 => vector_mldsa44::IDENTITY_LEN,
-            Self::Xmss => vector_xmss::IDENTITY_LEN,
+            Self::Xmss => XMSS_IDENTITY_LEN,
             Self::Mayo2 => vector_mayo2::IDENTITY_LEN,
         }
     }
@@ -228,21 +240,32 @@ impl SchemeId {
         }
     }
 
-    /// Bytes of what a `Verify` names for the account to hold next: its
-    /// whole identity for XMSS (a key and the lowest leaf that may sign
-    /// next), none for the others.
-    pub const fn next_key_len(self) -> usize {
-        if self.is_stateful() {
-            self.identity_len()
-        } else {
-            0
+    /// Bytes of the account's state: the start of its identity that its key
+    /// changes as it signs, which the header keeps and every `Initialize`
+    /// names. XMSS's lowest leaf that may sign, 4; none for the others,
+    /// whose key never changes.
+    pub const fn state_len(self) -> u16 {
+        match self {
+            Self::Xmss => vector_xmss::STATE_LEN,
+            Self::Ed25519 | Self::Falcon512 | Self::MlDsa44 | Self::Mayo2 => 0,
         }
     }
 
-    /// Bytes of a `Verify`'s data: whether a next key follows, the next
-    /// key, then the signature.
+    /// Bytes of the update a `Verify` of this scheme carries, the state the
+    /// account holds after it: XMSS's next leaf, 4; none for the others.
+    pub const fn update_len(self) -> usize {
+        self.state_len() as usize
+    }
+
+    /// Bytes of a `Verify`'s data: for XMSS its one update, the next leaf
+    /// over the whole state (a count, an offset, a length, then the leaf),
+    /// then the signature; for the others the signature alone.
     pub const fn verify_len(self) -> usize {
-        1 + self.next_key_len() + self.signature_len()
+        if self.is_stateful() {
+            UPDATE_HEADER_LEN + self.update_len() + self.signature_len()
+        } else {
+            self.signature_len()
+        }
     }
 
     /// Compute units one signer of this scheme was measured to cost an
@@ -396,9 +419,10 @@ impl SchemeId {
         }
     }
 
-    /// Compute units the program's `Migrate` to a key of this scheme takes
-    /// besides the signature and the `Passthrough` around it, with margin:
-    /// one call of the verifier's `Expand`, as one `Initialize` makes. Up
+    /// Compute units the program's `Migrate` to a key of this scheme and
+    /// the key's first `Initialize`, sent with it, take besides the
+    /// signature and the `Passthrough` around the `Migrate`, with margin:
+    /// what the `Initialize`'s calls of the verifier's `Expand` take. Up
     /// to about 605K for MAYO-2's and 375K for ML-DSA-44's; the others
     /// expand nothing, and the rest is the rent it tops up.
     pub const fn migrate_cu(self) -> u32 {
@@ -505,13 +529,12 @@ impl SchemeId {
         }
     }
 
-    /// `next_key` is what a `Verify` can name for an account of this
-    /// scheme: nothing, or an identity of the scheme. Whether the verifier
-    /// takes it after a given signature (for XMSS the same key at the leaf
-    /// after the one that signs, or another key at leaf 0) is the
-    /// verifier's to check.
-    pub(super) fn check_next_key(self, next_key: &[u8]) -> Result<(), VectorError> {
-        match (self.is_stateful(), next_key.is_empty()) {
+    /// `update` is what a `Verify` can carry for an account of this scheme:
+    /// nothing, or a whole state (XMSS's next leaf). Whether the verifier
+    /// takes it after a given signature (for XMSS the leaf after the one
+    /// that signs) is the verifier's to check.
+    pub(super) fn check_update(self, update: &[u8]) -> Result<(), VectorError> {
+        match (self.is_stateful(), update.is_empty()) {
             (false, true) => Ok(()),
             (false, false) => Err(VectorError::KeepsItsKey {
                 scheme: self.label(),
@@ -519,11 +542,11 @@ impl SchemeId {
             (true, true) => Err(VectorError::NeedsNextKey {
                 scheme: self.label(),
             }),
-            (true, false) if next_key.len() == self.next_key_len() => Ok(()),
-            (true, false) => Err(VectorError::KeyLength {
+            (true, false) if update.len() == self.update_len() => Ok(()),
+            (true, false) => Err(VectorError::UpdateLength {
                 scheme: self.label(),
-                expected: self.next_key_len(),
-                found: next_key.len(),
+                expected: self.update_len(),
+                found: update.len(),
             }),
         }
     }
@@ -543,7 +566,7 @@ impl SchemeId {
 /// What the account of `key` under `scheme` is created with: what
 /// `Initialize` is given, and what its seed and address are made from. The
 /// key itself for Ed25519 and ML-DSA-44, the prepared key for Falcon-512,
-/// and for XMSS the key at leaf 0.
+/// and for XMSS leaf 0 and then the key.
 ///
 /// Falcon-512's fails for bytes that are no key.
 pub fn initial_key(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
@@ -564,8 +587,8 @@ pub fn initial_key(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError>
 /// finished: its [`initial_key`], and what the verifier's `Expand` added to
 /// it. ML-DSA-44's adds the key prepared for verifying, 20,544 bytes, and
 /// MAYO-2's 119,712, which take a moment to compute; no other scheme adds
-/// anything. For XMSS this is the key at leaf 0, which every `Advance`
-/// moves on.
+/// anything. For XMSS this is leaf 0 and the key, whose leaf every
+/// `Advance` moves on.
 pub fn stored_identity(scheme: SchemeId, key: &[u8]) -> Result<Vec<u8>, VectorError> {
     let mut identity = initial_key(scheme, key)?;
     if scheme == SchemeId::Mayo2 {
@@ -632,24 +655,55 @@ pub fn stored_identity_shared(
     Ok(identity)
 }
 
-/// What an XMSS account holds once a `Verify` naming it lands: `key`, and
-/// `next_leaf`, the lowest leaf of it that may sign after. A signature with
-/// leaf `n` that keeps the key names `n + 1`; one that moves to another key
-/// names that key at 0.
+/// Bytes of an XMSS identity: the lowest leaf that may sign (u32 LE), then
+/// the key.
+pub const XMSS_IDENTITY_LEN: usize = 4 + vector_xmss::PUBLIC_KEY_LEN;
+
+/// Bytes before the update in the `Verify` of an account with a state: the
+/// number of updates (u8, always 1 here), then the update's offset in the
+/// state and its length (u16 LE each).
+pub const UPDATE_HEADER_LEN: usize = 1 + 2 + 2;
+
+/// What an XMSS account of `key` holds when `next_leaf` is the lowest leaf
+/// that may sign: `next_leaf (u32 LE) || key`. An account is created at
+/// leaf 0, and a `Verify` whose signature is at leaf `n` moves it to
+/// `n + 1`. Another key is another identity, which only `Migrate` gives.
 pub fn xmss_next_key(key: &[u8], next_leaf: u32) -> Result<Vec<u8>, VectorError> {
     let key: &[u8; vector_xmss::PUBLIC_KEY_LEN] =
         key.try_into().map_err(|_| SchemeId::Xmss.wrong_key(key))?;
     Ok(vector_xmss::identity(key, next_leaf).to_vec())
 }
 
+/// The update an XMSS `Verify` carries when its signature is at leaf
+/// `next_leaf - 1`: the next leaf, the account's whole state.
+pub fn xmss_update(next_leaf: u32) -> [u8; 4] {
+    next_leaf.to_le_bytes()
+}
+
+/// The leaf an XMSS `signature` was made with, which it carries in the
+/// clear. `None` when it is not an XMSS signature's length.
+pub fn xmss_signature_leaf(signature: &[u8]) -> Option<u32> {
+    use solana_xmss::Signature;
+    Signature::ref_from_bytes(signature)
+        .ok()
+        .map(Signature::leaf)
+}
+
 /// An XMSS identity read back into its key and the lowest leaf that may
-/// sign: what an account holds, or what a `Verify` names next.
+/// sign: what an account holds.
 pub fn split_xmss(identity: &[u8]) -> Option<(&[u8], u32)> {
     if identity.len() != SchemeId::Xmss.identity_len() {
         return None;
     }
-    let (key, leaf) = identity.split_last_chunk::<4>()?;
+    let (leaf, key) = identity.split_first_chunk::<4>()?;
     Some((key, u32::from_le_bytes(*leaf)))
+}
+
+/// What a `Migrate` to `key` of `scheme` names, and what the account holds
+/// until that key's `Initialize` lands: `SHA256(verifier || initial key)`,
+/// the [`seed`] an account of that key has.
+pub fn commitment(scheme: SchemeId, key: &[u8]) -> Result<[u8; 32], VectorError> {
+    Ok(seed(scheme, &initial_key(scheme, key)?))
 }
 
 /// What names an account for life: the SHA-256 of its verifier and the

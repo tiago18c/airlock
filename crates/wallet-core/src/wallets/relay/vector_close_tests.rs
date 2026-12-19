@@ -27,8 +27,8 @@ struct Holder {
     key: Vec<u8>,
     secret: Vec<u8>,
     account: Pubkey,
-    /// What its `Verify` names next: an XMSS key at leaf 1 (it signs with
-    /// leaf 0), nothing for the others.
+    /// The update its `Verify` carries: for XMSS leaf 1, as it signs with
+    /// leaf 0; nothing for the others.
     next_key: Option<Vec<u8>>,
 }
 
@@ -37,7 +37,7 @@ impl Holder {
         let (key, secret) = new_held_key(scheme);
         let account = address(&PROGRAM_ID, scheme, &key).unwrap();
         let next_key = match scheme {
-            SchemeId::Xmss => Some(xmss_keep(&key, 0).unwrap()),
+            SchemeId::Xmss => Some(xmss_keep(0).unwrap()),
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         Self {
@@ -54,7 +54,7 @@ impl Holder {
             account: self.account,
             scheme: self.scheme,
             nonce: NONCE,
-            next_key: self.next_key.clone(),
+            update: self.next_key.clone(),
         }
     }
 
@@ -89,31 +89,18 @@ impl Holder {
 /// `vector_signer::prepare` of the account's `Close`, which it runs as the
 /// account.
 fn built_by_vector_signer(holder: &Holder, receiver: &Pubkey, payer: &Pubkey) -> Vec<u8> {
-    let key = holder.key.as_slice();
-    let next = holder.next_key.clone().unwrap_or_default();
-    let mut signer = match holder.scheme {
-        SchemeId::Ed25519 => {
-            vector_ed25519::signer(key.try_into().unwrap(), |_| Err("not here".into()))
-        }
-        SchemeId::Falcon512 => {
-            vector_falcon512::signer(key.try_into().unwrap(), |_| Err("not here".into())).unwrap()
-        }
-        SchemeId::MlDsa44 => {
-            vector_mldsa44::signer(key.try_into().unwrap(), |_| Err("not here".into()))
-        }
-        SchemeId::Mayo2 => {
-            vector_mayo2::signer(key.try_into().unwrap(), |_| Err("not here".into()))
-        }
-        SchemeId::Xmss => vector_xmss::signer(
-            key.try_into().unwrap(),
-            next.as_slice().try_into().unwrap(),
-            |_| Err("not here".into()),
-        ),
-    };
+    let approval = crate::wallets::vector::core_tests::sdk_account(
+        holder.scheme,
+        &holder.key,
+        payer,
+        NONCE,
+        0,
+    )
+    .approval;
     let expiry = valid_until(SLOT, [holder.scheme]);
     let close = vector_signer::create_close_instruction(&holder.account, receiver);
     let prepared = vector_signer::prepare(
-        &[signer.at(NONCE)],
+        &[approval],
         payer,
         &[close],
         &vector_signer::Options {
@@ -122,7 +109,7 @@ fn built_by_vector_signer(holder: &Holder, receiver: &Pubkey, payer: &Pubkey) ->
         },
     )
     .unwrap();
-    let message = prepared.message;
+    let message = prepared.digest;
     let instructions = prepared
         .finish(&[vec![0; holder.scheme.signature_len()]])
         .unwrap();
@@ -170,7 +157,7 @@ fn a_close_is_what_the_client_crate_builds_signing_as_the_account() {
             read.named_message,
             advance_message(&native, &pk(1), &[NONCE]).unwrap()
         );
-        assert_eq!(read.signers[0].next_key, holder.next_key, "{scheme:?}");
+        assert_eq!(read.signers[0].update, holder.next_key, "{scheme:?}");
         // An Ed25519 or Falcon signature expires; a hash-based one never.
         let expected = if scheme.is_stateful() {
             NEVER_EXPIRES
@@ -246,7 +233,7 @@ fn a_close_signed_here_verifies_with_the_accounts_key() {
             scheme,
             &stored_identity(scheme, &holder.key).unwrap(),
             &message,
-            signer.next_key.as_deref().unwrap_or_default(),
+            signer.update.as_deref().unwrap_or_default(),
             &signer.signature,
         )
         .unwrap_or_else(|err| panic!("{scheme:?}: {err}"));
@@ -283,7 +270,7 @@ fn a_close_refuses_a_payer_or_receiver_that_is_the_account() {
     // A hash-based account has to name what it holds next, as for any wrap.
     let xmss = Holder::new(SchemeId::Xmss);
     let mut bare = xmss.wrap();
-    bare.next_key = None;
+    bare.update = None;
     assert!(matches!(
         wrap_close(&bare, pk(9), pk(1), blockhash(2), SLOT).unwrap_err(),
         WrapError::Vector(_)

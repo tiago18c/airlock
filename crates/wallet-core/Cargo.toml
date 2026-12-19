@@ -59,15 +59,16 @@ toml = "1"
 # Vector, from our forks of the repositories upstream splits it into: the
 # core (vector-signer, the client of the program, and vector-interface, the
 # contract with a verifier) and one repository per scheme, whose SDK crate
-# names its verifier's address and lengths. Each is pinned by commit, the
-# commit devnet runs. See docs/vector-fork.md.
-vector-signer = { git = "https://github.com/tiago18c/vector", rev = "01b3bc812a6c7eb6981893fdf170a048140949e3" }
-vector-interface = { git = "https://github.com/tiago18c/vector", rev = "01b3bc812a6c7eb6981893fdf170a048140949e3" }
-vector-ed25519 = { git = "https://github.com/tiago18c/vector-ed25519", rev = "2f4d7c81a902008c68625f3797e07bcd88fd7a8f" }
-vector-falcon512 = { git = "https://github.com/tiago18c/vector-falcon512", rev = "fcf4dec00bf54bb2959f95533cdca57b57fe1e25" }
-vector-mldsa44 = { git = "https://github.com/tiago18c/vector-mldsa44", rev = "dd1b3d39eaf16ada09f0a081e9eea73b844a2e4d" }
-vector-xmss = { git = "https://github.com/tiago18c/vector-xmss", rev = "2f3fcf1c50a551b7b2a11795b4619411c2f93677" }
-vector-mayo2 = { git = "https://github.com/tiago18c/vector-mayo2", rev = "d8ff37c2c5eb120bd2b5d9133a9bdce94469c412" }
+# names its verifier's address and lengths. Each is pinned by commit: the
+# commit devnet runs, plus one that only lets it take the solana-address
+# LiteSVM takes. See docs/vector-fork.md.
+vector-signer = { git = "https://github.com/tiago18c/vector", rev = "425008e740ddf865b1968be13f95a043e1e9db8e" }
+vector-interface = { git = "https://github.com/tiago18c/vector", rev = "425008e740ddf865b1968be13f95a043e1e9db8e" }
+vector-ed25519 = { git = "https://github.com/tiago18c/vector-ed25519", rev = "d9003065df603d3c24d0d81b61c34f30f66e8399" }
+vector-falcon512 = { git = "https://github.com/tiago18c/vector-falcon512", rev = "30be970bde1dc06f15d653eba0ac099a5a1bac14" }
+vector-mldsa44 = { git = "https://github.com/tiago18c/vector-mldsa44", rev = "4287dd95a60d237c8c87ad590c618a43dbdb9cd0" }
+vector-xmss = { git = "https://github.com/tiago18c/vector-xmss", rev = "b6fc79d27faaf1e6f1c731ee5431d64db5e80d6d" }
+vector-mayo2 = { git = "https://github.com/tiago18c/vector-mayo2", rev = "200bd2b5d889ae57ecedad31a2b61a1fe2525c3b" }
 # What each verifier program links to check a signature, at the version its
 # lockfile resolves: `wallets::vector::verify` puts the program's own few
 # rules around the same code. The program crates themselves cannot be linked

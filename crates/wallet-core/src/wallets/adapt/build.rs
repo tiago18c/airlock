@@ -5,7 +5,7 @@ use crate::wallets::proposals::{
     executor_for, keyless_together, proposal_shapes, usable_voters, ChosenMember, MemberKind,
     ProposalShape,
 };
-use crate::wallets::relay::{xmss_keep, xmss_rotate};
+use crate::wallets::relay::xmss_keep;
 use crate::wallets::squads::{
     SquadState, SquadsProgram, PERMISSION_ALL, PERMISSION_EXECUTE, PERMISSION_VOTE,
 };
@@ -978,39 +978,24 @@ fn vector_wrap<'a>(
         .unwrap_or(0)
         .max(vector.leaf_floor.unwrap_or(0))
         .max(own_floor);
-    let rotates = match vector.scheme {
-        SchemeId::Xmss if must_rotate(leaf_floor) => Some(format!(
+    // Few leaves left: only a move to a new key may spend them, and a move
+    // is its own transaction (Rotate key), sent first.
+    if vector.scheme == SchemeId::Xmss && must_rotate(leaf_floor) {
+        return Err(AdaptError::Message(format!(
             "{} has few XMSS leaves left, so only a move to a new key can be sent. Use Rotate key on its row, on the device that holds its key, and send that first.",
             vector.label
-        )),
-        SchemeId::Xmss | SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
-    };
-    // What the account's `Verify` names for it to hold next, as the verifier
-    // reads it. An XMSS key that stays names itself at the leaf after the
-    // lowest one the chain accepts now, which fixes the leaf it signs with;
-    // one it moves to starts at leaf 0.
+        )));
+    }
+    // The update the account's `Verify` carries, as the verifier reads it:
+    // an XMSS key carries the leaf after the lowest one the chain accepts
+    // now, which fixes the leaf it signs with.
     let wrong_next = |error| AdaptError::VectorAccount {
         wallet: vector.label.clone(),
         error,
     };
-    let next_key = match rotates {
-        None if vector.scheme == SchemeId::Xmss => {
-            Some(xmss_keep(&current_key, leaf_floor).map_err(wrong_next)?)
-        }
-        None => None,
-        Some(missing) => {
-            let next = vector
-                .next_key
-                .clone()
-                .ok_or(AdaptError::Message(missing))?;
-            if next == current_key {
-                return Err(AdaptError::Message(format!(
-                    "{} already holds the next key stored for it. Install it on the device that keeps the key, then scan or make the key after it.",
-                    vector.label
-                )));
-            }
-            Some(xmss_rotate(&next).map_err(wrong_next)?)
-        }
+    let update = match vector.scheme {
+        SchemeId::Xmss => Some(xmss_keep(leaf_floor).map_err(wrong_next)?),
+        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
     };
     let known = VectorContext {
         account: vector.account,
@@ -1025,7 +1010,7 @@ fn vector_wrap<'a>(
             account: vector.account,
             scheme: vector.scheme,
             nonce: account.nonce,
-            next_key,
+            update,
         },
         known,
     ))
