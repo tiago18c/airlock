@@ -6,7 +6,7 @@
     "kind": "programNode",
     "name": "jitoVault",
     "publicKey": "Vau1t6sLNxnzB7ZDsef8TLbPLfyZMYXH8WTNqUdm9g8",
-    "version": "0.0.3",
+    "version": "0.0.5",
     "origin": "shank",
     "accounts": [
       {

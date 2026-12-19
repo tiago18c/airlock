@@ -1226,15 +1226,16 @@ hand."""
 # Jito's vault program, behind vault receipt tokens such as kySOL, ezSOL and
 # fragSOL: people deposit a vault's supported token and receive its receipt
 # token. It publishes no IDL on chain; the file is the Shank IDL in
-# jito-foundation/restaking on the v0.0.5 branch, the release mainnet runs.
+# jito-foundation/restaking at 3ca6718 on master, the build mainnet runs, whose
+# IDL is the v0.0.5 release's.
 [[idls]]
 file = "jito-vault.json"
 programId = "Vau1t6sLNxnzB7ZDsef8TLbPLfyZMYXH8WTNqUdm9g8"
 name = "jitoVault"
 networks = ["mainnet"]
-source = { kind = "repository", url = "https://github.com/jito-foundation/restaking/blob/53ef96a751e2612cb48176b22da9e75d1c908920/idl/jito_vault.json" }
+source = { kind = "repository", url = "https://github.com/jito-foundation/restaking/blob/3ca67182bc6294edf996dc13508555a80bc1fbe1/idl/jito_vault.json" }
 changes = """Converted from Shank to Codama (the file names its origin, so each instruction keeps its \
-one-byte tag). Checked against vault_sdk and vault_program at the same commit: every \
+one-byte tag). Checked against vault_sdk and vault_program at 3ca6718: every \
 tag, account order and argument matches, so no instruction is changed. \
 optionalAccountStrategy is programId on mintTo, enqueueWithdrawal and \
 burnWithdrawalTicket, whose last account, the vault's mint-burn admin, clients either \
@@ -1246,16 +1247,17 @@ nodes added by hand."""
 # Jito's restaking program: it registers operators and node consensus networks
 # (NCNs) and records how they and Jito vaults opt in to one another. It
 # publishes no IDL on chain; the file is the Shank IDL in
-# jito-foundation/restaking, whose restaking source is the same as v0.0.4's,
-# the release both networks run (one executable).
+# jito-foundation/restaking at 3ca6718 on master, the build mainnet runs.
+# Devnet runs an older build, whose restaking source is the same as v0.0.4's
+# and whose instructions read the same.
 [[idls]]
 file = "jito-restaking.json"
 programId = "RestkWeAVL8fRGgzhfeoqFhsqKRchg6aa1XrcH96z4Q"
 name = "jitoRestaking"
 networks = ["mainnet", "devnet"]
-source = { kind = "repository", url = "https://github.com/jito-foundation/restaking/blob/53ef96a751e2612cb48176b22da9e75d1c908920/idl/jito_restaking.json" }
+source = { kind = "repository", url = "https://github.com/jito-foundation/restaking/blob/3ca67182bc6294edf996dc13508555a80bc1fbe1/idl/jito_restaking.json" }
 changes = """Converted from Shank to Codama (the file names its origin, so each instruction keeps its \
-one-byte tag). Checked against restaking_sdk and restaking_program at the same commit: \
+one-byte tag). Checked against restaking_sdk and restaking_program at 3ca6718: \
 every tag, account order and argument matches, so no instruction is changed. \
 optionalAccountStrategy removed, since no instruction has an optional account. Display \
 nodes added by hand."""
@@ -1463,7 +1465,11 @@ networks = ["mainnet"]
 source = { kind = "chain", network = "mainnet", account = "anchor", sha256 = "2d5134d20d97c967b4787b4d7dc32ace50969e5a88702e69ae1a9e7a7198893a" }
 changes = """Converted from Anchor to Codama. The Config struct, which update_config takes as its \
 argument and which the converter keeps only as the Config account's data, is restored \
-unchanged as a defined type, so update_config can be read. Display nodes added by hand."""
+unchanged as a defined type, so update_config can be read. The program redeployed on \
+2026-12-16 (jito-programs 04e1174) adds initialize_validator_payout_config, \
+initialize_validator_payout_config_with_withdrawer and update_validator_payout_config, the \
+ValidatorPayoutConfig account, two events and error 6016, which the IDL account (0.1.5) \
+lacks; they are added from the repository's IDL at that commit. Display nodes added by hand."""
 
 # Coinflow's credits program (coinflow 0.1.0), behind its card and bank
 # checkouts: Coinflow credits a customer's record, a customer redeems credits
