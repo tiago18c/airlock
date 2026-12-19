@@ -6,7 +6,7 @@
     "kind": "programNode",
     "name": "jitoRestaking",
     "publicKey": "RestkWeAVL8fRGgzhfeoqFhsqKRchg6aa1XrcH96z4Q",
-    "version": "0.0.3",
+    "version": "0.0.5",
     "origin": "shank",
     "accounts": [
       {

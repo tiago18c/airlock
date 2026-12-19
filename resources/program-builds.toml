@@ -86,13 +86,13 @@ idlSha256 = "d5c1084bf697b10241c8b8abb73055b7bf2bfca44e036d8c434abbc38cd9a07a"
 reviewed = "2026-11-13"
 
 [[builds]]
-# jupiter (pack). Closed source; OtterSec holds the on-chain hash and no verified build. Redeployed at slot 479821452 (2026-12-10). Every one of the 21 instructions the IDL lists is in this binary by its Anchor log name, and it logs no other. The IDL its Anchor account publishes is the one the file follows (8dfae21e…), 229 Swap and 26 CandidateSwap variants, so the file is unchanged. 74 instructions of 67 successful mainnet transactions since the redeploy decode with the IDL for setTokenLedger, routeWithTokenLedger, route, routeV2, sharedAccountsRouteV2, sharedAccountsRoute, routeWithAttestation, createIdempotentAssociatedTokenAccount, sharedAccountsRouteWithAttestation and sharedAccountsExactOutRoute. One sharedAccountsRouteV2 ends with 24 bytes after its route plan, which show as undescribed bytes: a list of two (quoted out amount, slippage in bps) pairs, one per hop, the shape of the HopSlippage type the published IDL defines and no instruction names; the binary has a hop_slippage module.
+# jupiter (pack). Closed source; OtterSec holds the on-chain hash and no verified build. Redeployed at slot 482328545 (2026-12-16). Every one of the 21 instructions the IDL lists is in this binary by its Anchor log name, and it logs no other. The IDL its Anchor account publishes is still the one the file follows (8dfae21e…), so the file is unchanged. 123 instructions of 113 successful mainnet transactions since the redeploy (2026-12-19) decode with the IDL, every account named, for routeV2, route, routeWithTokenLedger, setTokenLedger, sharedAccountsRouteV2, createIdempotentAssociatedTokenAccount, sharedAccountsRoute and routeWithAttestation. Three routeV2 end with 34 bytes after their route plan, which show as undescribed bytes: a list of three (quoted out amount, slippage in bps) pairs, one per hop, the HopSlippage type the published IDL defines and no instruction names. No exact-out route, claim, close or token-ledger creation ran in the sample.
 programId = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
 network = "mainnet"
-programHash = "c1a078490b54222a105fd8dd703b24b43ac158f09dc212147e2239da55a31eba"
+programHash = "050cbda0a227d3e3e66db393fdd76244ce628fbe99f7eb0e8c8c9e7534bbe702"
 authority = "CvQZZ23qYDWF2RUpxYJ8y9K4skmuvYEEjH7fK58jtipQ"
 idlSha256 = "13c539a76eb74aabfcfe3b14f58954022605cae62f8843628acf544a298833cc"
-reviewed = "2026-12-16"
+reviewed = "2026-12-19"
 
 [[builds]]
 # loaderV3 (pack). Built into the validator. Every instruction the IDL lists is UpgradeableLoaderInstruction 0 to 7 of solana-loader-v3-interface, with its account order; the account states are UpgradeableLoaderState.
@@ -527,13 +527,13 @@ idlSha256 = "c4cdca95f397e344b6ea6eea867e71a2373e4613e5b4e3425a3992fe44794949"
 reviewed = "2026-12-16"
 
 [[builds]]
-# swapOrchestrator (pack). Closed source; No verify record at OtterSec. Redeployed at slot 481940158 (2026-12-15). The binary logs 15 instruction names, those the file lists. The IDL its Anchor account publishes since this build adds Whirlpools to the dynamic route candidates, with the number of tick arrays it reads, which the file takes; Action, the instructions and every other type are as they were. 46 instructions of 39 successful mainnet transactions since the redeploy (swap, swap2, wrapSol, unwrapSol, swap2WithDestination, swapWithDestination and swap2WithDestinationNative) decode with every named account and no data left over. No dynamic route with a Whirlpools candidate ran in that sample, nor transferToSponsor.
+# swapOrchestrator (pack). Closed source; No verify record at OtterSec. Redeployed at slot 482730691 (2026-12-17). The binary logs 15 instruction names, those the file lists. The IDL its Anchor account publishes is the one the file follows. 54 instructions of 45 successful mainnet transactions since the redeploy (swap, swap2, wrapSol, unwrapSol, swap2WithDestinationNative, swapWithDestination and swap2WithDestination) decode with every named account and no data left over, among them 21 dynamic routes with 12 Whirlpools candidates. No transferToSponsor ran in that sample.
 programId = "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH"
 network = "mainnet"
-programHash = "935ae2ca4943a4282670aa3f129b26d14f803d619743e9fec9c7f0d4e1193faf"
+programHash = "afe83bc18744c3bf86e922f30394f0a4a739417da315d55a33e458880ada13f3"
 authority = "9uo2iJKJkmiYwy5MrkrbGQXbPqwHXqvQaUqxhCkowgsh"
 idlSha256 = "016bfe7d623349cad4ae2e68bc41b4f197092ccfd1c62eafa2b0e73061ac42bf"
-reviewed = "2026-12-16"
+reviewed = "2026-12-19"
 
 [[builds]]
 # perpetuals (pack). Closed source; No verify record at OtterSec. Redeployed at slot 477642367 (2026-12-05). The 58 instructions the IDL lists are in this binary by their Anchor log name; it logs two the IDL lacks, DepositExternalReward as before and RecoverRetiredUsdt, new in this build, which read raw. The IDL in the Anchor account is the one it was. 38 instructions of 28 successful mainnet transactions since the redeploy decode with every account named and the data length the IDL describes, for instantCreateLimitOrder, decreasePositionWithTpsl, closePositionRequest3, refreshAssetsUnderManagement, setTokenLedger, instantDecreasePosition2, swapWithTokenLedger, instantCreateTpsl, instantIncreasePosition, createIncreasePositionMarketRequest, swap2, instantIncreasePositionPreSwap, addLiquidity2, decreasePosition4, increasePositionWithInternalSwap, depositCollateralForBorrows and instantUpdateLimitOrder.
@@ -894,31 +894,33 @@ verified = "2Fwvr3MKhHhqakgjjEWcpWZZabbRCetHjukHi1zfKxjk"
 reviewed = "2026-11-12"
 
 [[builds]]
-# Jito Vault Program (pack). The binary logs the 32 instruction names of vault_program/src/lib.rs on the v0.0.5 branch of jito-foundation/restaking, one per tag the IDL lists, and holds a log line that branch added on 2025-04-16, the day before this deploy. Every sampled instruction (tags 11, 12, 14 and 23 to 28) decodes with the IDL at its exact data length and names all of its accounts.
+# Jito Vault Program (pack). Built from jito-foundation/restaking master at 3ca6718 ("Compile programs for sbpfv3", #283): that commit's CI verified build (run 46545508863) uploaded a jito_vault_program.so of this hash, and the binary is SBPF v3. It logs the 32 instruction names of vault_program/src/lib.rs there, one per tag the IDL lists. Master's idl/jito_vault.json is the v0.0.5 file but for its version, and vault_sdk's instruction enum and the account layouts are unchanged from the v0.0.5 branch; the one change in behaviour is that a burn by the program or vault fee wallet pays no fee. Redeployed at slot 482293795 (2026-12-16). Every sampled instruction since (tags 11, 12, 14 and 24 to 28, from all 257 successful transactions) decodes with the IDL at its exact data length and names all of its accounts.
 programId = "Vau1t6sLNxnzB7ZDsef8TLbPLfyZMYXH8WTNqUdm9g8"
 network = "mainnet"
-programHash = "407c44877d614be1ab40e6b061dad240b908efe0f38ff4c99db794983316edf5"
+programHash = "91de3b95af55a5f220d627180abf498b5179233eaf42f8bb9da32bc0f2952068"
 authority = "5eosrve6LktMZgVNszYzebgmmC7BjLK8NoWyRQtcmGTF"
-idlSha256 = "186516b4a10973af76c2a1d90ca569db74319dfe8a3d9b2db4853ec1c574412b"
-reviewed = "2026-11-12"
+idlSha256 = "b1e1773ff4d4430b8049e3ccc2a495197be9347441e0fca291ce23d2e10fe120"
+source = { repo = "https://github.com/jito-foundation/restaking", commit = "3ca67182bc6294edf996dc13508555a80bc1fbe1" }
+reviewed = "2026-12-19"
 
 [[builds]]
-# Jito Restaking Program (pack). The binary logs the 25 instruction names of restaking_program/src/lib.rs in jito-foundation/restaking, one per tag the IDL lists (the four operator and network opt-ins log as their ticket names), and that source is unchanged from v0.0.4 to the pinned commit. Every sampled instruction (tags 1, 2, 4 to 7, 9, 11, 15, 17, 20, 21 and 23 on mainnet) decodes with the IDL at its exact data length and names all of its accounts.
+# Jito Restaking Program (pack). Built from jito-foundation/restaking master at 3ca6718 ("Compile programs for sbpfv3", #283): that commit's CI verified build (run 46545508863) uploaded a jito_restaking_program.so of this hash, and the binary is SBPF v3. It logs the 25 instruction names of restaking_program/src/lib.rs there, one per tag the IDL lists (the four operator and network opt-ins log as their ticket names). Master's idl/jito_restaking.json is the file at 53ef96a7 but for its version, and restaking_sdk's instructions encode the same. Redeployed at slot 482293793 (2026-12-16). The one instruction executed since (tag 2) decodes with the IDL at its exact data length and names all of its accounts; before the redeploy, tags 1, 2, 4 to 7, 9, 11, 15, 17, 20, 21 and 23 did.
 programId = "RestkWeAVL8fRGgzhfeoqFhsqKRchg6aa1XrcH96z4Q"
 network = "mainnet"
-programHash = "75da0a2fc5aee6cf6645922363c417c0f6bfce4acb5c3624b5eb9392d3f0a29b"
+programHash = "d0500e34eac9f47470b3cd443341751533ceb1474fa4e14e08f34e8adfe43fdf"
 authority = "5eosrve6LktMZgVNszYzebgmmC7BjLK8NoWyRQtcmGTF"
-idlSha256 = "d1ca41a2e83d6908838a694ef62cdf3b11d0bb1af1cb728c2796b878e4956b45"
-reviewed = "2026-11-12"
+idlSha256 = "5ba39dda5ee147c353b3840f3ea423d5103691059402f44a260fb062cfeb8843"
+source = { repo = "https://github.com/jito-foundation/restaking", commit = "3ca67182bc6294edf996dc13508555a80bc1fbe1" }
+reviewed = "2026-12-19"
 
 [[builds]]
-# Jito Restaking Program (pack). The binary logs the 25 instruction names of restaking_program/src/lib.rs in jito-foundation/restaking, one per tag the IDL lists (the four operator and network opt-ins log as their ticket names), and that source is unchanged from v0.0.4 to the pinned commit. Every sampled instruction (tags 1, 2, 4 to 7, 9, 11, 15, 17, 20, 21 and 23 on mainnet; tags 1, 2, 4 to 7, 9, 15 and 20 on devnet, which runs the same executable) decodes with the IDL at its exact data length and names all of its accounts.
+# Jito Restaking Program (pack). Devnet still runs the build deployed at slot 376657865, older than mainnet's (see that entry), whose restaking source is the same as v0.0.4's. Its 25 instructions encode as the file says: tags 1, 2, 4 to 7, 9, 15 and 20 sampled on devnet decode with the IDL at their exact data length and name all of their accounts. Re-pinned to the file at 3ca6718, which differs from the one first reviewed only in its version.
 programId = "RestkWeAVL8fRGgzhfeoqFhsqKRchg6aa1XrcH96z4Q"
 network = "devnet"
 programHash = "75da0a2fc5aee6cf6645922363c417c0f6bfce4acb5c3624b5eb9392d3f0a29b"
 authority = "9eZbWiHsPRsxLSiHxzg2pkXsAuQMwAjQrda7C7e21Fw6"
-idlSha256 = "d1ca41a2e83d6908838a694ef62cdf3b11d0bb1af1cb728c2796b878e4956b45"
-reviewed = "2026-11-12"
+idlSha256 = "5ba39dda5ee147c353b3840f3ea423d5103691059402f44a260fb062cfeb8843"
+reviewed = "2026-12-19"
 
 [[builds]]
 # Metaplex Token Metadata (pack). Frozen since its last deploy at slot 380725176 (2025-11-17). The program logs a name for most instructions; the binary holds all 44 of those logs and all 163 error messages of mpl-token-metadata at 17e99434, including "IX: Close Accounts", which only that branch logs, and the instruction enum the IDL was generated from is unchanged there. Executed transactions of 21 of the file's instructions (16 on mainnet, 5 more on devnet) decode with every account named and every data byte read.
@@ -987,13 +989,14 @@ idlSha256 = "230b15e6a408fde31a08b312fc6b352609b1a7daf733e4142557524f630bc975"
 reviewed = "2026-11-12"
 
 [[builds]]
-# jitoTipDistribution (pack). Deployed at slot 403585576; OtterSec lists no verify record. The binary logs exactly the IDL's 10 instruction names apart from Anchor's IDL instructions and holds both halves of each discriminator; mainnet claims, tip distribution account openings and closings, merkle root uploads, claim record closings and upload authority migrations decode with every account named and no data left over.
+# jitoTipDistribution (pack). Deployed at slot 482298596 (2026-12-16); OtterSec lists no verify record, but the executable is, hash for hash, the mainnet build jito-programs' CI verified build (solana-verify, base image 4.3.0) made of 04e1174 (#173). The binary logs the IDL's 10 instruction names plus InitializeValidatorPayoutConfig, InitializeValidatorPayoutConfigWithWithdrawer and UpdateValidatorPayoutConfig, which the published IDL (still 0.1.5) lacks and the file adds from the repository's IDL at that commit, and holds both halves of each discriminator; the 10 earlier instructions are unchanged. Mainnet claims, tip distribution account openings and closings, merkle root uploads, claim record closings and upload authority migrations decode with every account named and no data left over; no validator payout config exists yet, so the three new instructions have not run.
 programId = "4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7"
 network = "mainnet"
-programHash = "adeb955a5239519e769e971dc36dccc485bc111f4e00542fb4c8c6e362b550ec"
+programHash = "72c8840051a567eebfcdbfcf1f2a5188696ca195ab6f4b653df99ca864aed35c"
 authority = "4ivLcnNLhe4cKdpV9b4jyEmxgbYWFgktHcTyyBvYavsD"
-idlSha256 = "785f216ff8088afb9d0b6fa7d9e115cc5032a9043990a353d38a19df74ea1b01"
-reviewed = "2026-11-12"
+idlSha256 = "725f2a73a96412f00b3f25eb18271bbaef0839770efaf7a97b572f38ba2bfb8f"
+source = { repo = "https://github.com/jito-foundation/jito-programs", commit = "04e117495bcb8922542786809d3cb06359f24035" }
+reviewed = "2026-12-19"
 
 [[builds]]
 # coinflow (pack). Deployed at slot 452043128; OtterSec lists no verify record. The binary logs the IDL's 15 instruction names plus MintCreditsPrefunded and MintCreditsPrefundedRestrictedsol, which the IDL lacks and which read raw; mainnet redeem_credits, get_sol, cleanup_sol_ix, cleanup_ix and burn_credits decode with every account named and no data left over.

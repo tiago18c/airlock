@@ -402,6 +402,83 @@
             "offset": 0
           }
         ]
+      },
+      {
+        "kind": "accountNode",
+        "name": "validatorPayoutConfig",
+        "data": {
+          "kind": "structTypeNode",
+          "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "discriminator",
+              "defaultValueStrategy": "omitted",
+              "type": {
+                "kind": "fixedSizeTypeNode",
+                "size": 8,
+                "type": {
+                  "kind": "bytesTypeNode"
+                }
+              },
+              "defaultValue": {
+                "kind": "bytesValueNode",
+                "data": "07b2e310118ff216",
+                "encoding": "base16"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "validatorVoteAccount",
+              "docs": [
+                "The vote account this config applies to."
+              ],
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "merkleRootUploadAuthority",
+              "docs": [
+                "Copied into [TipDistributionAccount::merkle_root_upload_authority]."
+              ],
+              "type": {
+                "kind": "publicKeyTypeNode"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "validatorCommissionBps",
+              "docs": [
+                "Copied into [TipDistributionAccount::validator_commission_bps]."
+              ],
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u16",
+                "endian": "le"
+              }
+            },
+            {
+              "kind": "structFieldTypeNode",
+              "name": "bump",
+              "docs": [
+                "The bump used to generate this account"
+              ],
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              }
+            }
+          ]
+        },
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ]
       }
     ],
     "instructions": [
@@ -1224,6 +1301,243 @@
       },
       {
         "kind": "instructionNode",
+        "name": "initializeValidatorPayoutConfig",
+        "docs": [
+          "Initialize a [ValidatorPayoutConfig] for the validator that owns `source_tip_distribution_account`."
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "config",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "validatorPayoutConfig",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Validator Payout Config"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "sourceTipDistributionAccount",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Source Tip Distribution Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "payer",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Rent Payer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "0233fff2a79d1b1b",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Record a validator's payout terms",
+          "interpolatedIntent": "${accounts.payer} creates validator payout config ${accounts.validatorPayoutConfig} with the commission and merkle root upload authority of tip distribution account ${accounts.sourceTipDistributionAccount}, from this epoch or the last, and pays its rent"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "initializeValidatorPayoutConfigWithWithdrawer",
+        "docs": [
+          "Initialize a [`ValidatorPayoutConfig`] with caller-supplied values. Only the vote",
+          "account's authorized withdrawer may invoke this"
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "config",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "validatorPayoutConfig",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Validator Payout Config"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "validatorVoteAccount",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Validator Vote Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authorizedWithdrawer",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Must be the vote account's authorized withdrawer."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Authorized Withdrawer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "12cb2844976e2098",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "merkleRootUploadAuthority",
+            "type": {
+              "kind": "publicKeyTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Merkle Root Upload Authority"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "validatorCommissionBps",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u16",
+              "endian": "le",
+              "display": {
+                "kind": "amountNumberDisplayNode",
+                "decimals": {
+                  "kind": "numberValueNode",
+                  "number": 2
+                },
+                "unit": {
+                  "kind": "stringValueNode",
+                  "string": "%"
+                }
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Validator Commission"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Set a validator's payout terms",
+          "interpolatedIntent": "${accounts.authorizedWithdrawer}, as authorized withdrawer of validator vote account ${accounts.validatorVoteAccount}, creates validator payout config ${accounts.validatorPayoutConfig} with ${data.validatorCommissionBps} commission and ${data.merkleRootUploadAuthority} as merkle root upload authority, and pays its rent"
+        }
+      },
+      {
+        "kind": "instructionNode",
         "name": "migrateTdaMerkleRootUploadAuthority",
         "accounts": [
           {
@@ -1468,6 +1782,133 @@
           "kind": "instructionDisplayNode",
           "intent": "Change an upload authority override",
           "interpolatedIntent": "${accounts.authority} lets ${data.authority} take over uploading merkle roots for every tip distribution account still set to ${data.originalAuthority} that has no root yet"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "updateValidatorPayoutConfig",
+        "docs": [
+          "Update an existing [`ValidatorPayoutConfig`]. Only the vote account's authorized",
+          "withdrawer may invoke this"
+        ],
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "config",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "validatorPayoutConfig",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Validator Payout Config"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "validatorVoteAccount",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Validator Vote Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authorizedWithdrawer",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Must be the vote account's authorized withdrawer."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Authorized Withdrawer"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 8,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "defaultValue": {
+              "kind": "bytesValueNode",
+              "data": "a6d9e9db7faa7c77",
+              "encoding": "base16"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "merkleRootUploadAuthority",
+            "type": {
+              "kind": "publicKeyTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Merkle Root Upload Authority"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "validatorCommissionBps",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u16",
+              "endian": "le",
+              "display": {
+                "kind": "amountNumberDisplayNode",
+                "decimals": {
+                  "kind": "numberValueNode",
+                  "number": 2
+                },
+                "unit": {
+                  "kind": "stringValueNode",
+                  "string": "%"
+                }
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Validator Commission"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Change a validator's payout terms",
+          "interpolatedIntent": "${accounts.authorizedWithdrawer}, as authorized withdrawer of validator vote account ${accounts.validatorVoteAccount}, sets validator payout config ${accounts.validatorPayoutConfig} to ${data.validatorCommissionBps} commission with ${data.merkleRootUploadAuthority} as merkle root upload authority"
         }
       },
       {
@@ -2353,6 +2794,150 @@
             }
           }
         ]
+      },
+      {
+        "kind": "eventNode",
+        "name": "validatorPayoutConfigInitializedEvent",
+        "data": {
+          "kind": "hiddenPrefixTypeNode",
+          "type": {
+            "kind": "structTypeNode",
+            "fields": [
+              {
+                "kind": "structFieldTypeNode",
+                "name": "validatorPayoutConfig",
+                "type": {
+                  "kind": "publicKeyTypeNode"
+                }
+              },
+              {
+                "kind": "structFieldTypeNode",
+                "name": "validatorVoteAccount",
+                "type": {
+                  "kind": "publicKeyTypeNode"
+                }
+              }
+            ]
+          },
+          "prefix": [
+            {
+              "kind": "constantValueNode",
+              "type": {
+                "kind": "fixedSizeTypeNode",
+                "size": 8,
+                "type": {
+                  "kind": "bytesTypeNode"
+                }
+              },
+              "value": {
+                "kind": "bytesValueNode",
+                "data": "f9241abe1e3f0972",
+                "encoding": "base16"
+              }
+            }
+          ]
+        },
+        "discriminators": [
+          {
+            "kind": "constantDiscriminatorNode",
+            "offset": 0,
+            "constant": {
+              "kind": "constantValueNode",
+              "type": {
+                "kind": "fixedSizeTypeNode",
+                "size": 8,
+                "type": {
+                  "kind": "bytesTypeNode"
+                }
+              },
+              "value": {
+                "kind": "bytesValueNode",
+                "data": "f9241abe1e3f0972",
+                "encoding": "base16"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "kind": "eventNode",
+        "name": "validatorPayoutConfigUpdatedEvent",
+        "data": {
+          "kind": "hiddenPrefixTypeNode",
+          "type": {
+            "kind": "structTypeNode",
+            "fields": [
+              {
+                "kind": "structFieldTypeNode",
+                "name": "validatorPayoutConfig",
+                "type": {
+                  "kind": "publicKeyTypeNode"
+                }
+              },
+              {
+                "kind": "structFieldTypeNode",
+                "name": "validatorVoteAccount",
+                "type": {
+                  "kind": "publicKeyTypeNode"
+                }
+              },
+              {
+                "kind": "structFieldTypeNode",
+                "name": "merkleRootUploadAuthority",
+                "type": {
+                  "kind": "publicKeyTypeNode"
+                }
+              },
+              {
+                "kind": "structFieldTypeNode",
+                "name": "validatorCommissionBps",
+                "type": {
+                  "kind": "numberTypeNode",
+                  "format": "u16",
+                  "endian": "le"
+                }
+              }
+            ]
+          },
+          "prefix": [
+            {
+              "kind": "constantValueNode",
+              "type": {
+                "kind": "fixedSizeTypeNode",
+                "size": 8,
+                "type": {
+                  "kind": "bytesTypeNode"
+                }
+              },
+              "value": {
+                "kind": "bytesValueNode",
+                "data": "cd1e6a9d459f05cf",
+                "encoding": "base16"
+              }
+            }
+          ]
+        },
+        "discriminators": [
+          {
+            "kind": "constantDiscriminatorNode",
+            "offset": 0,
+            "constant": {
+              "kind": "constantValueNode",
+              "type": {
+                "kind": "fixedSizeTypeNode",
+                "size": 8,
+                "type": {
+                  "kind": "bytesTypeNode"
+                }
+              },
+              "value": {
+                "kind": "bytesValueNode",
+                "data": "cd1e6a9d459f05cf",
+                "encoding": "base16"
+              }
+            }
+          }
+        ]
       }
     ],
     "errors": [
@@ -2498,6 +3083,15 @@
         "message": "TDA not valid for migration.",
         "docs": [
           "InvalidTdaForMigration: TDA not valid for migration."
+        ]
+      },
+      {
+        "kind": "errorNode",
+        "name": "staleTipDistributionAccountForPayoutConfig",
+        "code": 6016,
+        "message": "The given TipDistributionAccount is too old to seed a ValidatorPayoutConfig; it must be from the current or previous epoch.",
+        "docs": [
+          "StaleTipDistributionAccountForPayoutConfig: The given TipDistributionAccount is too old to seed a ValidatorPayoutConfig; it must be from the current or previous epoch."
         ]
       }
     ]

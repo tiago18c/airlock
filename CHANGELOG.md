@@ -20,6 +20,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Vector wallets use the new Vector programs on devnet.** Review and Sign shows a Vector transaction with the new programs' instructions: an XMSS wallet's `Verify` names the leaf after the one it signs with, and a move to another key names a hash of the new key, which that key's first Initialize gives the account.
 - **Rotating an XMSS key takes two transactions.** Rotate key sends the move to the next key as before. Once it lands, the wallet's Settings say the rotation is part way and offer **Finish rotation**, which sends a second transaction, paid by the fee payer, that gives the account its next key. The wallet cannot sign until it lands.
 - **An XMSS key with few leaves left asks for Rotate key first.** A send or close from an XMSS wallet whose key is nearly used up is refused, saying to rotate the key and send that first, instead of moving to the next key along the way.
+- **Instructions of five programs redeployed on 16 and 17 December read with their new builds.** Jito Tip Distribution's three new instructions, which create and change a validator's payout config (its commission and merkle root upload authority), read as sentences on Review and Sign instead of raw data. Jito Vault, Jito Restaking, Jupiter and DFlow were checked against their new builds and read as before.
 
 ### Removed
 
