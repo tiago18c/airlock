@@ -123,7 +123,6 @@ pub fn PortfolioPanel() -> Element {
         }
         button { class: item_class,
             role: item_role,
-            title: "Pick the address book accounts counted here beside this device's wallets",
             onclick: move |_| watch_open.set(true),
             Icon { glyph: Glyph::Book }
             "Watched addresses"
@@ -207,7 +206,7 @@ pub fn PortfolioPanel() -> Element {
                 if owners.is_empty() {
                     Empty {
                         glyph: Glyph::Pie,
-                        text: "No wallets or watched addresses yet. Add a wallet, or watch an address from the Address Book.",
+                        text: "No wallets yet.",
                     }
                 } else {
                     Summary { portfolio: portfolio.clone(), priced, ago, colors: colors.clone() }
@@ -334,13 +333,11 @@ fn Summary(portfolio: Portfolio, priced: bool, ago: Option<String>, colors: Colo
             Some(middle)
         })
         .collect();
-    let excludes = excludes_note(portfolio.unpriced.len(), portfolio.left_out.len());
     // The total says once how many prices are outdated, as one more fact
     // of where its prices come from, after the alert glyph every outdated
     // row carries. On a phone the rows mark each only with the glyph at the
     // value, so this is also the marks' legend; on a desktop each row has
     // its own "outdated price" pill, the same glyph before its words.
-    let phone = use_phone_layout();
     let stale = stale_note(
         portfolio
             .groups
@@ -349,11 +346,11 @@ fn Summary(portfolio: Portfolio, priced: bool, ago: Option<String>, colors: Colo
             .filter(|line| is_stale(line))
             .count(),
     );
-    let stale_tip = if phone {
-        "The Tokens API says the market data of these tokens has not been updated lately, so their prices and 24h changes may be out of date. The alert mark at a value marks each one."
-    } else {
-        "The Tokens API says the market data of these tokens has not been updated lately, so their prices and 24h changes may be out of date. Each one says \"outdated price\"."
-    };
+    let stale_tip = "Market data for these tokens is stale, so prices and 24h changes may be off.";
+    // Without prices there is no total to show, and the note above says why.
+    if !priced {
+        return rsx! {};
+    }
     let change = portfolio.change_24h_usd;
     let pct = change.map(|change| {
         let before = portfolio.total_usd - change;
@@ -365,93 +362,86 @@ fn Summary(portfolio: Portfolio, priced: bool, ago: Option<String>, colors: Colo
     });
     rsx! {
         div { class: "card pf-summary",
-            if priced {
-                div { class: "pf-total-row",
-                    span { class: "pf-total", "{format_usd(portfolio.total_usd)}" }
-                    if let (Some(change), Some(pct)) = (change, pct) {
+            div { class: "pf-total-row",
+                span { class: "pf-total", "{format_usd(portfolio.total_usd)}" }
+                if let (Some(change), Some(pct)) = (change, pct) {
+                    span {
+                        class: change_class(pct),
+                        "{signed_pct(pct)} ({signed_usd(change)}) in 24h"
+                    }
+                }
+            }
+            if ago.is_some() || stale.is_some() {
+                div { class: "pf-source",
+                    if let Some(ago) = ago {
+                        p { class: "hint", "Prices from the Tokens API · {ago}" }
+                    }
+                    if let Some(stale) = stale {
+                        // The rows' own mark in front, on a desktop and a
+                        // phone, so this line is the legend of the marks
+                        // further down. The words name it; the glyph is
+                        // hidden from assistive tech.
+                        span { class: "pf-stale-note",
+                            title: stale_tip,
+                            span { class: "pf-stale-mark", aria_hidden: "true", Icon { glyph: Glyph::Alert } }
+                            "{stale}"
+                        }
+                    }
+                }
+            }
+            if let Some((inside, origin)) = zoomed {
+                div {
+                    class: "pf-alloc pf-alloc-zoomed",
+                    role: "img",
+                    aria_label: "What {inside.title} is made of",
+                    style: "transform-origin: {origin}% 50%",
+                    for part in inside.parts.iter().cloned() {
                         span {
-                            class: change_class(pct),
-                            "{signed_pct(pct)} ({signed_usd(change)}) in 24h"
+                            key: "{part.title}",
+                            class: "pf-alloc-part {part.color}",
+                            style: "flex-grow: {part.share}; opacity: {part.tone}",
+                            title: "{part.title} {percent(part.share)} of {inside.title}",
                         }
                     }
                 }
-                if ago.is_some() || excludes.is_some() || stale.is_some() {
-                    div { class: "pf-source",
-                        if let Some(ago) = ago {
-                            p { class: "hint", "Prices from the Tokens API · {ago}" }
-                        }
-                        if let Some(excludes) = excludes {
-                            span { class: "pf-excludes", "{excludes}" }
-                        }
-                        if let Some(stale) = stale {
-                            // The rows' own mark in front, on a desktop and a
-                            // phone, so this line is the legend of the marks
-                            // further down. The words name it; the glyph is
-                            // hidden from assistive tech.
-                            span { class: "pf-stale-note",
-                                title: stale_tip,
-                                span { class: "pf-stale-mark", aria_hidden: "true", Icon { glyph: Glyph::Alert } }
-                                "{stale}"
-                            }
-                        }
+                div { class: "chip-row pf-legend",
+                    button { class: "ghost sm pf-zoom-out",
+                        r#type: "button",
+                        title: "Back to every kind of asset",
+                        onclick: move |_| zoom.set(None),
+                        span { class: "pf-zoom-out-mark", aria_hidden: "true", Icon { glyph: Glyph::ChevronRight } }
+                        "All"
                     }
-                }
-                if let Some((inside, origin)) = zoomed {
-                    div {
-                        class: "pf-alloc pf-alloc-zoomed",
-                        role: "img",
-                        aria_label: "What {inside.title} is made of",
-                        style: "transform-origin: {origin}% 50%",
-                        for part in inside.parts.iter().cloned() {
+                    span { class: "pf-legend-item pf-legend-head",
+                        span { class: "pf-swatch {inside.color}", aria_hidden: "true" }
+                        "{inside.title} · {percent(inside.share)} of the total"
+                    }
+                    for part in inside.parts.iter().cloned() {
+                        span { key: "{part.title}", class: "pf-legend-item",
                             span {
-                                key: "{part.title}",
-                                class: "pf-alloc-part {part.color}",
-                                style: "flex-grow: {part.share}; opacity: {part.tone}",
-                                title: "{part.title} {percent(part.share)} of {inside.title}",
+                                class: "pf-swatch {part.color}",
+                                style: "opacity: {part.tone}",
+                                aria_hidden: "true",
                             }
-                        }
-                    }
-                    div { class: "chip-row pf-legend",
-                        button { class: "ghost sm pf-zoom-out",
-                            r#type: "button",
-                            title: "Back to every kind of asset",
-                            onclick: move |_| zoom.set(None),
-                            span { class: "pf-zoom-out-mark", aria_hidden: "true", Icon { glyph: Glyph::ChevronRight } }
-                            "All"
-                        }
-                        span { class: "pf-legend-item pf-legend-head",
-                            span { class: "pf-swatch {inside.color}", aria_hidden: "true" }
-                            "{inside.title} · {percent(inside.share)} of the total"
-                        }
-                        for part in inside.parts.iter().cloned() {
-                            span { key: "{part.title}", class: "pf-legend-item",
-                                span {
-                                    class: "pf-swatch {part.color}",
-                                    style: "opacity: {part.tone}",
-                                    aria_hidden: "true",
-                                }
-                                "{part.title} {percent(part.share)}"
-                            }
-                        }
-                    }
-                } else if !allocation.is_empty() {
-                    div { class: "pf-alloc", role: "group", aria_label: "Allocation",
-                        for (part, middle) in allocation.iter().cloned().zip(middles.iter().copied()) {
-                            AllocationPart { key: "{part.title}", part, bar: true,
-                                on_open: move |key| zoom.set(Some((key, middle))),
-                            }
-                        }
-                    }
-                    div { class: "chip-row pf-legend",
-                        for (part, middle) in allocation.iter().cloned().zip(middles.iter().copied()) {
-                            AllocationPart { key: "{part.title}", part, bar: false,
-                                on_open: move |key| zoom.set(Some((key, middle))),
-                            }
+                            "{part.title} {percent(part.share)}"
                         }
                     }
                 }
-            } else {
-                p { class: "muted", "Amounts only. Values show once prices are known." }
+            } else if !allocation.is_empty() {
+                div { class: "pf-alloc", role: "group", aria_label: "Allocation",
+                    for (part, middle) in allocation.iter().cloned().zip(middles.iter().copied()) {
+                        AllocationPart { key: "{part.title}", part, bar: true,
+                            on_open: move |key| zoom.set(Some((key, middle))),
+                        }
+                    }
+                }
+                div { class: "chip-row pf-legend",
+                    for (part, middle) in allocation.iter().cloned().zip(middles.iter().copied()) {
+                        AllocationPart { key: "{part.title}", part, bar: false,
+                            on_open: move |key| zoom.set(Some((key, middle))),
+                        }
+                    }
+                }
             }
         }
     }
@@ -1318,21 +1308,6 @@ fn is_unknown(line: &Line) -> bool {
     }
 }
 
-/// The note beside where the prices come from, when the total leaves
-/// holdings out: the tokens with no price, and those left out.
-fn excludes_note(unpriced: usize, left_out: usize) -> Option<String> {
-    let tokens = |n: usize| if n == 1 { "token" } else { "tokens" };
-    match (unpriced, left_out) {
-        (0, 0) => None,
-        (n, 0) => Some(format!("Excludes {n} {} with no price", tokens(n))),
-        (0, n) => Some(format!("Excludes {n} {} left out", tokens(n))),
-        (n, m) => Some(format!(
-            "Excludes {n} {} with no price and {m} left out",
-            tokens(n)
-        )),
-    }
-}
-
 /// The format of the logo kept for each line's asset, by asset.
 type Logos = BTreeMap<wallet_core::portfolio::Asset, LogoKind>;
 
@@ -1519,12 +1494,11 @@ fn verified_mark(line: &Line) -> Option<&'static str> {
 fn warning_tip(code: &str, symbol: &str, checked_at: i64, now: i64) -> Option<String> {
     match code {
         "stale_data" => {
-            let mut tip = format!(
-                "The Tokens API says its market data for {symbol} has not been updated lately, so its price and 24h change may be out of date."
-            );
+            let mut tip =
+                format!("Market data for {symbol} is stale; price and 24h change may be off.");
             if checked_at > 0 {
                 tip.push_str(&format!(
-                    " It said so when it checked the token, {}.",
+                    " Checked {}.",
                     ago(now.saturating_sub(checked_at))
                 ));
             }
@@ -1719,24 +1693,7 @@ mod tests {
     }
 
     #[test]
-    fn the_note_counts_what_the_total_leaves_out() {
-        assert_eq!(excludes_note(0, 0), None);
-        assert_eq!(
-            excludes_note(4, 0).as_deref(),
-            Some("Excludes 4 tokens with no price")
-        );
-        assert_eq!(
-            excludes_note(1, 0).as_deref(),
-            Some("Excludes 1 token with no price")
-        );
-        assert_eq!(
-            excludes_note(0, 1).as_deref(),
-            Some("Excludes 1 token left out")
-        );
-        assert_eq!(
-            excludes_note(2, 3).as_deref(),
-            Some("Excludes 2 tokens with no price and 3 left out")
-        );
+    fn the_note_counts_outdated_prices() {
         assert_eq!(stale_note(0), None);
         assert_eq!(stale_note(1).as_deref(), Some("1 price is outdated"));
         assert_eq!(stale_note(3).as_deref(), Some("3 prices are outdated"));
@@ -1821,7 +1778,7 @@ mod tests {
     #[test]
     fn stale_data_says_what_is_stale_and_when() {
         let tip = warning_tip("stale_data", "USDC", 1_000, 1_000 + 7_200).unwrap();
-        assert!(tip.contains("market data for USDC"), "{tip}");
+        assert!(tip.contains("Market data for USDC"), "{tip}");
         assert!(tip.ends_with("2 h ago."), "{tip}");
         assert!(!warning_tip("stale_data", "USDC", 0, 5)
             .unwrap()

@@ -331,7 +331,7 @@ pub fn ProposalsModal(
                             Empty {
                                 glyph: Glyph::Safe,
                                 compact: true,
-                                text: "No proposals yet. The transactions proposed to this multisig are listed here.",
+                                text: "No proposals yet.",
                             }
                         },
                         Some(current) => {

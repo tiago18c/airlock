@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use dioxus::prelude::*;
 use ur_codec::UrDecoder;
-use wallet_core::protocol::{hex_id, Collected, Collector, FrameSeen, MAX_PAYLOAD};
+use wallet_core::protocol::{Collected, Collector};
 
 // TODO: Revisit how objects move between devices. QR is optional, so this
 // pane should also accept a pasted base64 transaction or signature, and the
@@ -33,7 +33,6 @@ pub fn QrScanner(
     let mut ur = use_signal(UrDecoder::default);
     let mut have = use_signal(Vec::<bool>::new);
     let mut payload = use_signal(|| None::<Vec<u8>>);
-    let mut last_frame = use_signal(|| None::<String>);
     let mut insecure_hint = use_signal(|| None::<String>);
     let mut focus = use_signal(|| None::<FocusState>);
 
@@ -73,13 +72,14 @@ pub fn QrScanner(
             // and Linux, and from http://dioxus.index.html on Windows.
             let desktop = href.starts_with("dioxus://") || href.contains("://dioxus.index.html");
             if desktop && !has_media {
-                insecure_hint.set(Some(format!(
-                    "This window has no camera (page {href}, secure context: {secure}). On macOS the camera needs the app's Info.plist, so start Airlock from a bundle made by dx serve or dx bundle, not cargo run, and allow it under Privacy & Security, Camera."
-                )));
+                insecure_hint.set(Some(
+                    "No camera available. On macOS, allow Airlock under Privacy & Security › Camera."
+                        .to_string(),
+                ));
             } else if !secure || !has_media {
-                insecure_hint.set(Some(format!(
-                    "This page is not a secure camera origin ({href}). On this computer open http://127.0.0.1 (same port). On a phone open the HTTPS URL for this host and accept the certificate warning."
-                )));
+                insecure_hint.set(Some(
+                    "The camera needs a secure page: open http://127.0.0.1.".to_string(),
+                ));
             }
         }
     });
@@ -90,7 +90,6 @@ pub fn QrScanner(
         collector.write().reset();
         ur.set(UrDecoder::default());
         have.set(Vec::new());
-        last_frame.set(None);
         scanning.set(true);
         status.set("Starting camera…".into());
         let device_id = if phone { String::new() } else { selected() };
@@ -174,27 +173,14 @@ pub fn QrScanner(
                         match step {
                             // Unrelated codes in view, and a finished
                             // code still in view, change nothing.
-                            Ok(Collected::Unrelated) => {}
-                            Ok(Collected::Repeat { frame }) => {
-                                last_frame.set(Some(frame_line(&frame)));
-                            }
+                            Ok(Collected::Unrelated | Collected::Repeat { .. }) => {}
                             Ok(Collected::Collecting {
-                                frame,
-                                received,
-                                expected,
+                                received, expected, ..
                             }) => {
-                                last_frame.set(Some(frame_line(&frame)));
                                 have.set(collector.read().have());
-                                status.set(format!(
-                                    "Collecting frames… {received}/{expected} · {}",
-                                    hex_id(&frame.transfer_id)
-                                ));
+                                status.set(format!("Reading… {received} of {expected}"));
                             }
-                            Ok(Collected::Complete {
-                                frame,
-                                payload: data,
-                            }) => {
-                                last_frame.set(Some(frame_line(&frame)));
+                            Ok(Collected::Complete { payload: data, .. }) => {
                                 have.set(collector.read().have());
                                 payload.set(Some(data.clone()));
                                 status.set(
@@ -223,14 +209,14 @@ pub fn QrScanner(
                         scanning.set(false);
                         focus.set(None);
                         if payload.read().is_none() {
-                            status.set("Scanner stopped.".into());
+                            status.set(String::new());
                         }
                         break;
                     }
                     Err(e) => {
                         scanning.set(false);
                         error.set(Some(format!("{e}")));
-                        status.set("Scanner stopped.".into());
+                        status.set("Camera stopped.".into());
                         break;
                     }
                 }
@@ -241,7 +227,7 @@ pub fn QrScanner(
         stop_scanner();
         scanning.set(false);
         focus.set(None);
-        status.set("Scanner stopped.".into());
+        status.set(String::new());
     };
     // The other camera: a running scan stops, and starts again on it once
     // the first has let go of its camera.
@@ -298,7 +284,7 @@ pub fn QrScanner(
                         FocusOverlay { state }
                     }
                 }
-                ScanProgress { status, last_frame, error, have }
+                ScanProgress { status, error, have }
             }
         };
     }
@@ -306,18 +292,6 @@ pub fn QrScanner(
     rsx! {
         div { class: "scanner",
             div { class: "panel-copy",
-                h3 { "Camera" }
-                if on_ur.is_some() {
-                    p { class: "lede wordy",
-                        "Point this at the codes your Keystone shows. The scanner waits until it has read enough of them."
-                    }
-                } else {
-                    p { class: "lede wordy",
-                        "Point this at a QRS1 code. The scanner waits until it has every "
-                        code { "x of n" }
-                        " frame, then hands the object to this pane."
-                    }
-                }
                 if let Some(hint) = insecure_hint() {
                     p { class: "error", "{hint}" }
                 }
@@ -347,7 +321,7 @@ pub fn QrScanner(
                     FocusControl { state }
                 }
 
-                ScanProgress { status, last_frame, error, have }
+                ScanProgress { status, error, have }
             }
 
             div { class: "panel-preview",
@@ -365,9 +339,6 @@ pub fn QrScanner(
                         p { "Camera preview appears here while scanning." }
                     }
                 }
-                p { class: "hint wordy",
-                    "Max payload is {MAX_PAYLOAD} bytes. Point the camera at the cycling QR on the other device."
-                }
             }
         }
     }
@@ -377,16 +348,12 @@ pub fn QrScanner(
 #[component]
 fn ScanProgress(
     status: Signal<String>,
-    last_frame: Signal<Option<String>>,
     error: Signal<Option<String>>,
     have: Signal<Vec<bool>>,
 ) -> Element {
     rsx! {
         if !status.read().is_empty() {
             p { class: "muted", "{status}" }
-        }
-        if let Some(frame) = last_frame() {
-            p { class: "muted", "{frame}" }
         }
         if let Some(err) = error() {
             p { class: "error", "{err}" }
@@ -515,11 +482,7 @@ fn FocusControl(state: FocusState) -> Element {
     let at = use_signal(|| state.distance.unwrap_or(middle));
 
     let Some(range) = range else {
-        return rsx! {
-            if state.can_auto() {
-                p { class: "muted wordy", "Autofocus is on." }
-            }
-        };
+        return rsx! {};
     };
     rsx! {
         div { class: "focus-control",
@@ -582,15 +545,6 @@ fn FocusOverlay(state: FocusState) -> Element {
             }
         }
     }
-}
-
-fn frame_line(frame: &FrameSeen) -> String {
-    format!(
-        "Got {}/{} · id {}",
-        frame.index + 1,
-        frame.count,
-        hex_id(&frame.transfer_id)
-    )
 }
 
 #[cfg(test)]

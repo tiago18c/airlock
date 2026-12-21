@@ -163,7 +163,7 @@ pub(in crate::ui) fn ActionModal(action: Action, on_close: EventHandler<()>) -> 
                         let target = on_target()?;
                         let lamports = sol_to_lamports(&typed).map_err(|err| err.to_string())?;
                         if lamports == 0 || lamports >= target.stake.account.lamports {
-                            return Err("Enter less than the account holds. To move all of it, change its authorities instead.".into());
+                            return Err("Enter less than the account holds.".into());
                         }
                         (
                             target.wallet,
@@ -238,13 +238,12 @@ pub(in crate::ui) fn ActionModal(action: Action, on_close: EventHandler<()>) -> 
         Kind::Authorize => format!("Authorities of {subject}"),
     };
     let lede = match kind {
-        Kind::New => "Creates a stake account funded by the wallet, with the wallet as its stake and withdraw authority. The account's address is derived from the wallet's, so there is no new key to keep.",
-        Kind::Delegate => "The whole account is delegated to one validator. It starts earning at the start of the next epoch.",
-        Kind::Deactivate => "The stake keeps earning until this epoch ends. After that everything in the account can be withdrawn or delegated again.",
-        Kind::Withdraw => "Withdrawing everything closes the account. Otherwise the account keeps at least its rent reserve.",
-        Kind::Split => "Moves part of this account into a new stake account with the same authorities, validator and state.",
-        Kind::Merge => "The chosen account is closed and what it holds is added to this one. Both need the same authorities and compatible states.",
-        Kind::Authorize => "Hands one authority to another address. It takes effect at once.",
+        Kind::New => Some("Creates a stake account funded by this wallet."),
+        Kind::Delegate => Some("Starts earning next epoch."),
+        Kind::Deactivate => Some("Keeps earning until the epoch ends, then can be withdrawn."),
+        Kind::Withdraw | Kind::Authorize => None,
+        Kind::Split => Some("Moves part of this account into a new stake account."),
+        Kind::Merge => Some("The chosen account is closed and added to this one."),
     };
 
     rsx! {
@@ -252,7 +251,9 @@ pub(in crate::ui) fn ActionModal(action: Action, on_close: EventHandler<()>) -> 
             div { class: "modal", onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "{title}" }
-                    p { class: "lede", "{lede}" }
+                    if let Some(lede) = lede {
+                        p { class: "lede", "{lede}" }
+                    }
 
                     if kind == Kind::New {
                         WalletPicker {
@@ -280,7 +281,7 @@ pub(in crate::ui) fn ActionModal(action: Action, on_close: EventHandler<()>) -> 
                         }
                     }
                     if kind == Kind::Withdraw {
-                        p { class: "hint", "Up to {format_sol(withdrawable)} can be withdrawn now. Leave the amount blank to take all of it." }
+                        p { class: "hint", "Up to {format_sol(withdrawable)} can be withdrawn now." }
                     }
                     if kind == Kind::Split {
                         p { class: "hint",
@@ -346,7 +347,7 @@ pub(in crate::ui) fn ActionModal(action: Action, on_close: EventHandler<()>) -> 
                     }
                     if kind == Kind::Authorize {
                         p { class: "warn",
-                            "An address that is not a wallet on this device takes this account out of your hands for that role. Nothing here can undo it."
+                            "Takes effect at once. If the address is not one of your wallets, you lose control of this account for that role. This cannot be undone."
                         }
                     }
 

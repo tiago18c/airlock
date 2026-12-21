@@ -18,18 +18,17 @@ pub(in crate::ui) fn StakeRow(
     let locked = account.lockup.in_force(epoch, unix_now());
     let validator = account.delegation.map(|delegation| delegation.voter);
     let state_line = match status.phase {
-        StakePhase::Undelegated => "Not delegated: it earns nothing until it is.".to_string(),
-        StakePhase::Activating => format!(
+        StakePhase::Undelegated | StakePhase::Inactive => None,
+        StakePhase::Activating => Some(format!(
             "{} activating, {} earning. New stake starts earning at the next epoch.",
             format_sol(status.activating),
             format_sol(status.effective)
-        ),
-        StakePhase::Active => format!("{} earning.", format_sol(status.effective)),
-        StakePhase::Deactivating => format!(
+        )),
+        StakePhase::Active => Some(format!("{} earning.", format_sol(status.effective))),
+        StakePhase::Deactivating => Some(format!(
             "{} still earning until the epoch ends, then it can be withdrawn.",
             format_sol(status.effective)
-        ),
-        StakePhase::Inactive => "Deactivated: everything can be withdrawn.".to_string(),
+        )),
     };
     let delegable = matches!(status.phase, StakePhase::Undelegated | StakePhase::Inactive);
     let deactivable = matches!(status.phase, StakePhase::Activating | StakePhase::Active);
@@ -58,7 +57,9 @@ pub(in crate::ui) fn StakeRow(
                 }
                 p { class: "balance", "{format_sol(account.lamports)}" }
             }
-            p { class: "muted", "{state_line}" }
+            if let Some(state_line) = state_line {
+                p { class: "muted", "{state_line}" }
+            }
             if let Some(voter) = validator {
                 p { class: "wallet-fact",
                     span { class: "muted",

@@ -174,11 +174,6 @@ fn SendModal(open: SendOpen) -> Element {
         });
     };
 
-    let title = match &sender {
-        Some(wallet) if !symbol.is_empty() => format!("Send {symbol} from {}", wallet.label),
-        Some(wallet) => format!("Send from {}", wallet.label),
-        None => "Send".to_string(),
-    };
     let sol_balance = owner.and_then(|owner| (session.book)().get(&owner).and_then(|e| e.lamports));
     // A durable nonce made on another network is not used here.
     let network = session.cluster().network_key();
@@ -206,7 +201,7 @@ fn SendModal(open: SendOpen) -> Element {
                 aria_modal: "true",
                 onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
-                    h3 { "{title}" }
+                    h3 { "Send" }
                     WalletPicker {
                         label: "From".to_string(),
                         options: senders.clone(),
@@ -340,15 +335,13 @@ fn landing_line(landing: Landing, symbol: &str) -> Element {
         }
         Landing::Failed(err) => rsx! { p { class: "error", "{err}" } },
         Landing::Read(resolved) => match resolved.destination {
-            Destination::Existing { .. } => rsx! {
-                p { class: "hint", "The recipient has a {symbol} account." }
-            },
+            Destination::Existing { .. } => rsx! {},
             Destination::TokenAccount { .. } => rsx! {
                 p { class: "hint", "This is a {symbol} token account: the tokens go straight into it." }
             },
             Destination::Create { rent, .. } => rsx! {
                 p { class: "note",
-                    "The recipient has no {symbol} account yet. One is created first, for about {format_sol(rent)} of rent."
+                    "Creates the recipient's {symbol} account (about {format_sol(rent)} rent)."
                 }
             },
         },

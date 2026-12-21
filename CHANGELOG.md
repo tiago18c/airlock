@@ -15,6 +15,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Review and Sign, Inspect, Share and Submit say less.** Hints that repeated a button, a step or a heading are gone, the Share tabs lose their explanations, the warnings about accounts and bytes an IDL does not describe are shorter, and the notes after loading a transaction, attaching a context note or moving to a fresh blockhash are one short line.
 - **Address Book, Programs and Build say less.** Dialogs, empty lists and notes that repeated what the screen shows are gone or shorter, a template that cannot be used here gives only its reason, and Build's advanced options read "Use a durable nonce" and "Nonce hash", with "Automatic" in place of the hints for the compute budget and blockhash.
 - **Less explaining text in Settings, the lock screen, notifications, browser requests, the extension popup and the phone's setup.** Settings, the lock screen and unlock prompts, the empty notifications panel, Connections, the extension's card, the request dialogs and the phone's setup and Mode cards say what they are for in a line instead of a paragraph, and their error and status messages are shorter.
+- **Portfolio, History, Proposals, Stake, Send, Migrate wallet, Manage tokens and the QR scanner and codes say less.** Empty lists, dialog ledes and notes that repeated what a chip, a button or the title already showed are gone or shortened, and the codes no longer carry their version, size and transfer id on screen.
 
 ## [0.6.1] - 2026-12-21
 

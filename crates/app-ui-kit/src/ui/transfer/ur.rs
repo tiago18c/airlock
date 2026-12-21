@@ -28,7 +28,6 @@ impl PartialEq for Encoder {
 /// screen.
 #[component]
 pub fn UrCarousel(ur_type: String, message: Vec<u8>) -> Element {
-    let kind = ur_type.clone();
     let encoder = use_memo(use_reactive!(|(ur_type, message)| {
         Encoder(Rc::new(RefCell::new(UrEncoder::new(
             &ur_type, &message, FRAGMENT,
@@ -75,7 +74,6 @@ pub fn UrCarousel(ur_type: String, message: Vec<u8>) -> Element {
                 } else {
                     strong { "One code" }
                 }
-                span { class: "muted", "UR · {kind} · v{image.version}" }
             }
         },
         Err(err) => rsx! { p { class: "error", "{err}" } },

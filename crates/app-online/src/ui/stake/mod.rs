@@ -137,7 +137,7 @@ pub fn StakePanel() -> Element {
                 if wallets.is_empty() {
                     Empty {
                         glyph: Glyph::Growth,
-                        text: "No stake accounts yet. Add a wallet, and the stake accounts it controls are listed here.",
+                        text: "No wallets yet.",
                     }
                 }
 
@@ -151,7 +151,7 @@ pub fn StakePanel() -> Element {
                     if groups.is_empty() && !wallets.is_empty() {
                         Empty {
                             glyph: Glyph::Growth,
-                            text: "No stake accounts yet. New stake creates one, and delegates it to a validator.",
+                            text: "No stake accounts yet.",
                         }
                     }
                     for (wallet, address, stakes) in groups {
