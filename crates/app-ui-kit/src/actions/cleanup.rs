@@ -94,11 +94,7 @@ pub async fn next(session: Session) {
         Ok(true) => {}
         Ok(false) => {
             runs.set(None);
-            notice.set(Some(match landed {
-                1 => "It landed. Nothing you chose is left to close.".into(),
-                2 => "Both steps landed. Nothing you chose is left to close.".into(),
-                _ => format!("All {landed} steps landed. Nothing you chose is left to close."),
-            }));
+            notice.set(Some("Done.".into()));
             session.forms.sign.clear();
             open.set(Some(run.wallet));
         }

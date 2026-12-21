@@ -289,12 +289,7 @@ pub(in crate::ui) fn ProposalRow(
                         Stored::Other => rsx! {
                             p { class: "warn", "This is a batch or a policy payload. This app cannot read those yet." }
                         },
-                        Stored::Missing if entry.proposal.is_none() => rsx! {
-                            p { class: "muted", "Its accounts were closed." }
-                        },
-                        Stored::Missing => rsx! {
-                            p { class: "muted", "The account that held this transaction no longer exists." }
-                        },
+                        Stored::Missing => rsx! {},
                     }
                     {simulate_block}
                     if let Some(standing) = standing.clone() {

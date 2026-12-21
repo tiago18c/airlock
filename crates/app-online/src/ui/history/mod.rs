@@ -130,9 +130,6 @@ pub fn HistoryPanel() -> Element {
                 div { class: "pane-head",
                     div {
                         h2 { "History" }
-                        p { class: "muted",
-                            "The latest transactions of this device's wallets on {cluster.name()}. What has been read is kept, so it is not asked for again."
-                        }
                     }
                     div { class: "btn-row",
                         select {
@@ -167,7 +164,7 @@ pub fn HistoryPanel() -> Element {
                 if wallets.is_empty() {
                     Empty {
                         glyph: Glyph::History,
-                        text: "No transactions yet. Add a wallet, and its transactions are listed here.",
+                        text: "No transactions yet.",
                     }
                 } else if page.is_empty() && !read_once {
                     Empty {
@@ -178,7 +175,7 @@ pub fn HistoryPanel() -> Element {
                 } else if page.is_empty() {
                     Empty {
                         glyph: Glyph::History,
-                        text: "No transactions on {cluster.name()} yet. Your wallets' transactions are listed here.",
+                        text: "No transactions on {cluster.name()} yet.",
                     }
                 } else {
                     HistoryList {
@@ -198,7 +195,7 @@ pub fn HistoryPanel() -> Element {
                             }
                         }
                     } else if every_one_kept {
-                        p { class: "hint", "That is every transaction of these wallets on {cluster.name()}." }
+                        p { class: "hint", "No older transactions." }
                     }
                 }
             }

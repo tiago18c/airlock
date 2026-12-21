@@ -32,7 +32,6 @@ pub(super) fn WatchModal(open: Signal<bool>) -> Element {
         .collect();
     // Watched first, then by name.
     rows.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
-    let watched = rows.iter().filter(|row| row.2).count();
     let mut close = move || {
         query.set(String::new());
         open.set(false);
@@ -47,9 +46,7 @@ pub(super) fn WatchModal(open: Signal<bool>) -> Element {
                 onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Watched addresses" }
-                    p { class: "lede",
-                        "Count an address from the address book in the portfolio, next to the wallets of this device. Nothing here can sign for it."
-                    }
+                    p { class: "lede", "Addresses counted in the portfolio. They cannot sign." }
                     input {
                         r#type: "search",
                         placeholder: "Filter by name or address",
@@ -59,13 +56,12 @@ pub(super) fn WatchModal(open: Signal<bool>) -> Element {
                     if rows.is_empty() {
                         p { class: "hint",
                             if needle.is_empty() {
-                                "The address book has no accounts besides the wallets. Add one there to watch it."
+                                "No other accounts in the address book."
                             } else {
                                 "No account matches."
                             }
                         }
                     } else {
-                        p { class: "hint", "{watched} watched." }
                         ul { class: "book-list pf-watch-list",
                             for (pubkey, _label, on) in rows {
                                 li { class: "book-row", key: "{pubkey}",
@@ -73,6 +69,7 @@ pub(super) fn WatchModal(open: Signal<bool>) -> Element {
                                         label { class: "check",
                                             input {
                                                 r#type: "checkbox",
+                                                aria_label: "Count in portfolio",
                                                 checked: on,
                                                 onchange: move |e| {
                                                     let watch = e.checked();
@@ -89,7 +86,6 @@ pub(super) fn WatchModal(open: Signal<bool>) -> Element {
                                                     }
                                                 },
                                             }
-                                            " Count in portfolio"
                                         }
                                     }
                                 }

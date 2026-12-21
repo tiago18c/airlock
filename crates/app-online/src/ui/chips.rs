@@ -71,8 +71,6 @@ pub fn NetworkChip() -> Element {
                     dd { "{cluster}" }
                     dt { "Node" }
                     dd { code { "{url}" } }
-                    dt { "Status" }
-                    dd { "{reach}" }
                     if let Some((sync, next)) = sync_rows {
                         dt { "Sync" }
                         dd { class: if sync_failed { "net-err" }, "{sync}" }

@@ -113,11 +113,7 @@ pub(super) fn HistoryDetail(entry: HistoryEntry) -> Element {
                         }
                     }
                     if let Some(error) = failed {
-                        p { class: "error",
-                            "It failed: {error}. Its fee was paid, and nothing else it did stayed."
-                        }
-                    } else if entry.outcome == Outcome::Pending {
-                        p { class: "muted", role: "status", "Sent. Waiting for it to land." }
+                        p { class: "error", "{error}. Only the fee was charged." }
                     }
                     dl { class: "history-meta",
                         dt { "Signature" }

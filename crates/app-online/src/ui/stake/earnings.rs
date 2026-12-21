@@ -23,11 +23,7 @@ pub(in crate::ui) fn Earnings(accounts: Vec<Pubkey>, epoch: u64) -> Element {
             div { class: "book-head",
                 div {
                     h3 { "Earnings" }
-                    if asked.is_empty() {
-                        p { class: "muted",
-                            "Rewards are paid into each stake account when an epoch ends. An account that was closed or merged away no longer shows what it earned."
-                        }
-                    } else {
+                    if !asked.is_empty() {
                         p { class: "muted", "{format_sol(total)} earned over the last {asked.len()} epochs." }
                     }
                 }

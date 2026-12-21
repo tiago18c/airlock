@@ -79,7 +79,7 @@ pub fn refresh(session: Session) {
                 snapshot.set(Some(found));
             }
             Err(err) => error.set(Some(format!(
-                "Stake accounts could not be read: {err}. Some RPC providers do not answer getProgramAccounts. A custom RPC URL can be set in Settings."
+                "Could not read stake accounts: {err}. Your node may not support this; try another in Settings."
             ))),
         }
         // A failed read is not repeated until Refresh is pressed.

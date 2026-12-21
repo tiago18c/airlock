@@ -233,7 +233,7 @@ fn MigrateModal(from: Option<WalletId>) -> Element {
                 div { class: "stack",
                     h3 { "Migrate wallet" }
                     p { class: "lede",
-                        "Move what a wallet holds to another address: any of its tokens, stake accounts, the nonce accounts it controls, and its SOL. Use it to rotate a key, or to move from a plain key to a programmatic signer, a Vector account or a multisig."
+                        "Move a wallet's tokens, stake accounts, nonce accounts and SOL to another address."
                     }
                     if let Some(text) = notice() {
                         p { class: "note", role: "status", "{text}" }
@@ -261,16 +261,10 @@ fn MigrateModal(from: Option<WalletId>) -> Element {
                         },
                     }
                     match check() {
-                        Check::Idle => rsx! {
-                            p { class: "hint", "Pick a wallet of this vault, or paste the address it goes to." }
-                        },
+                        Check::Idle => rsx! {},
                         Check::Checking => rsx! { p { class: "hint", role: "status", "Checking the address…" } },
                         Check::Refused(why) => rsx! { p { class: "error", "{why}" } },
-                        Check::Ok(_) => rsx! {
-                            if let Some(wallet) = &dest_wallet {
-                                p { class: "hint", "It goes to {wallet.label}, a wallet of this vault." }
-                            }
-                        },
+                        Check::Ok(_) => rsx! {},
                     }
                     if unused {
                         div { class: "callout warn-callout",
@@ -311,14 +305,8 @@ fn MigrateModal(from: Option<WalletId>) -> Element {
                     if let Some(Err(why)) = &plan {
                         p { class: "error", "{why}" }
                     }
-                    if steps > 0 {
-                        p { class: "hint",
-                            if steps == 1 {
-                                "It takes one transaction."
-                            } else {
-                                "It takes {steps} transactions, signed one after another. Each is built once the one before it has landed."
-                            }
-                        }
+                    if steps > 1 {
+                        p { class: "hint", "{steps} transactions, signed one after another." }
                     }
                     if finished && run.is_none() {
                         Finished {
@@ -508,7 +496,6 @@ fn Review(
                                     input {
                                         r#type: "checkbox",
                                         checked: ticked,
-                                        title: "Include this account",
                                         aria_label: "Include the account {address}",
                                         onchange: move |evt| {
                                             let mut next = base3.clone();
@@ -587,7 +574,6 @@ fn Review(
                                     input {
                                         r#type: "checkbox",
                                         checked: ticked,
-                                        title: "Hand this stake account over",
                                         aria_label: "Hand over the stake account {address}",
                                         onchange: move |evt| {
                                             let mut next = base.clone();
@@ -640,7 +626,6 @@ fn Review(
                                         r#type: "checkbox",
                                         checked: ticked,
                                         disabled: is_blocked,
-                                        title: "Close this nonce account",
                                         aria_label: "Close the nonce account {address}",
                                         onchange: move |evt| {
                                             let mut next = base.clone();
@@ -675,20 +660,17 @@ fn Review(
             hint: "",
             disabled: plan.sweep_estimate == 0,
             on_toggle: sol_toggle,
-            p { class: "migrate-sol",
-                if plan.sweep_estimate == 0 {
-                    "No SOL is left to send."
-                } else if choices.sol {
-                    "About {format_sol(plan.sweep_estimate)} goes to "
-                    span { class: "mono", "{short_pubkey(&to)}" }
-                    " in the last step, worked out exactly when that step is built."
-                } else {
-                    "The SOL stays in the wallet."
+            if plan.sweep_estimate == 0 || choices.sol {
+                p { class: "migrate-sol",
+                    if plan.sweep_estimate == 0 {
+                        "No SOL is left to send."
+                    } else {
+                        "About {format_sol(plan.sweep_estimate)} goes to "
+                        span { class: "mono", "{short_pubkey(&to)}" }
+                        " in the last step."
+                    }
                 }
             }
-        }
-        if !session.is_unlocked() {
-            p { class: "note", "Signing asks for the vault's password." }
         }
     }
 }
