@@ -10,8 +10,10 @@
 //! Like [`super::risk`], these are told apart by program and instruction, from
 //! the bytes the program will read. A proposal the same list of instructions
 //! stores and opens is not blind, since the transaction then holds what is
-//! approved. Only the programs named here are known: another program can keep
-//! what it approves elsewhere too, and reads as whatever its IDL says. A
+//! approved, as long as it could be read there: one that reads lookup tables
+//! is stored in the transaction too, and nothing shows what it runs. Only the
+//! programs named here are known: another program can keep what it approves
+//! elsewhere too, and reads as whatever its IDL says. A
 //! Squads rejection is not among them: it says no to what the proposal holds,
 //! whatever that is, and reads as its IDL says ("rejects proposal ..."). Nor
 //! are opening a draft for votes ("activates proposal ..."), which approves
@@ -32,6 +34,7 @@
 //! holds exactly that. Each is judged on its own, so a transaction can hold
 //! votes that are pinned and votes that are not.
 
+use super::carriers;
 use super::checked::{pinned_places, IxPlace};
 use crate::ids::REALMS_GOVERNANCE_PROGRAM_ID;
 use crate::review::explain::{ExplainedIx, ExplainedTx};
@@ -234,7 +237,9 @@ fn blind_one(
     };
     let (what, proposal, target) = match squads_call(program, &instruction.data)? {
         SquadsCall::Stores => {
-            stored.extend(account(1));
+            if carriers::opened(instruction) {
+                stored.extend(account(1));
+            }
             return None;
         }
         SquadsCall::Opens => {
@@ -672,6 +677,28 @@ mod tests {
                 vote,
             ];
             assert_eq!(whats(elsewhere), [SQUADS_APPROVAL]);
+        }
+    }
+
+    /// Stored here, but reading accounts from a lookup table, which the
+    /// transaction does not hold.
+    #[test]
+    fn what_the_same_list_stores_and_this_app_cannot_read_is_blind() {
+        let me = pk(1);
+        for squad in squads() {
+            let payment = [transfer(squad.vault(0), pk(2), 5)];
+            let tables = [(pk(90), vec![pk(2)])];
+            let store = squad
+                .create_transaction_with_tables(4, 0, &payment, &tables, 0, &me, &me)
+                .unwrap();
+            assert_eq!(
+                whats(vec![
+                    store,
+                    squad.create_proposal(4, &me, &me),
+                    squad.approve(4, &me),
+                ]),
+                [SQUADS_APPROVAL]
+            );
         }
     }
 

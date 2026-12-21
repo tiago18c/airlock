@@ -286,7 +286,7 @@ The nonce holds one value at a time. Two transactions made on it are both valid 
 
 #### What a transaction does not hold
 
-Approving a Squads proposal, running one, and voting on a Realms proposal sign the address of something stored on chain. What it would do is in another account, so nothing in the signed bytes says what it is, and a device with no network cannot go and look (`wallet_core::review::blind`). Anything the same list of instructions stores and opens is not one of these: the transaction then holds what it approves. Only these programs are known. Another program can keep what it approves elsewhere too.
+Approving a Squads proposal, running one, and voting on a Realms proposal sign the address of something stored on chain. What it would do is in another account, so nothing in the signed bytes says what it is, and a device with no network cannot go and look (`wallet_core::review::blind`). Anything the same list of instructions stores and opens is not one of these: the transaction then holds what it approves. That needs what is stored to be read there: a stored transaction that reads accounts from lookup tables does not show what it runs, so its approval is one of these. Only these programs are known. Another program can keep what it approves elsewhere too.
 
 - The request modal and the Sign screen say so, and the modal does not offer Sign for it.
 - Online, the Sign screen asks the node what the proposal holds and shows it under **Proposal contents**, with no line saying where it came from. Sign waits for the answer.
