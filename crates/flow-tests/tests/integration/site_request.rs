@@ -22,7 +22,8 @@ use wallet_core::adapt::{
 };
 use wallet_core::programmatic::create_signer_nonce;
 use wallet_core::squads::{
-    Squad, SquadsMember, SquadsProgram, SquadsSetup, PERMISSION_ALL, PERMISSION_VOTE,
+    Squad, SquadsMember, SquadsProgram, SquadsSetup, SyncExecution, SyncVersion, PERMISSION_ALL,
+    PERMISSION_VOTE,
 };
 use wallet_core::{
     apply_local_signatures, compile_v1, decode_transaction, decode_v1_transaction,
@@ -469,6 +470,38 @@ fn a_request_for_a_vault_that_needs_two_approvals_waits_as_an_approved_proposal(
             .unwrap_or_else(|failure| panic!("{program:?}: {}", logs(&failure)));
         assert_eq!(app.chain.balance(&app.recipient), SOL, "{program:?}");
     }
+}
+
+/// Another app may send a smart account's second version of the instruction.
+/// What review reads out of it is what the program runs: it numbers the
+/// accounts after the members, where the first version counts them too.
+#[test]
+fn a_second_version_execution_runs_what_review_reads_in_it() {
+    let mut app = App::new();
+    let squad = app.add_squad(
+        SquadsProgram::SmartAccount,
+        vec![member(app.hot.pubkey(), PERMISSION_ALL)],
+        1,
+        app.hot_id,
+    );
+    let hot = KeypairSigner::from_seed(&app.hot.seed_bytes()).unwrap();
+    let payment = pay(&squad.vault(0), &app.recipient, SOL);
+    let execute = squad
+        .execute_sync_as(
+            SyncVersion::V2,
+            0,
+            std::slice::from_ref(&payment),
+            &[hot.pubkey()],
+        )
+        .unwrap();
+    assert_eq!(
+        SyncExecution::parse(&execute).unwrap().instructions,
+        vec![payment]
+    );
+    app.chain
+        .send(&[&hot], vec![execute])
+        .unwrap_or_else(|failure| panic!("{}", logs(&failure)));
+    assert_eq!(app.chain.balance(&app.recipient), SOL);
 }
 
 /// The longest chain: the site asks the vault, the vault's member is a

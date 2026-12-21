@@ -18,6 +18,11 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Portfolio, History, Proposals, Stake, Send, Migrate wallet, Manage tokens and the QR scanner and codes say less.** Empty lists, dialog ledes and notes that repeated what a chip, a button or the title already showed are gone or shortened, and the codes no longer carry their version, size and transfer id on screen.
 - **Less text on each kind of wallet.** The rows, forms, Settings and Details of Vector, multisig, programmatic signer and hardware wallets say what a wallet can do once instead of in several places, and drop tooltips that repeated their button.
 
+### Security
+
+- **What an instruction carries has to be shown before Sign is the plain choice.** Some instructions hold other instructions inside them: a Squads transaction stored with lookup tables, through a buffer or in a batch, a smart account's execution at once, a Realms proposal's execution, swaps that pack whole instructions. When Airlock could not open one, it still counted it as explained, since its own row reads as a sentence, and a request that sent a vault's SOL away could offer Sign like any payment. Now it counts as unexplained: Sign turns amber in the request window, and Review and Sign says that what it would run can't be shown.
+- **A smart account's newer execution at once (`executeTransactionSyncV2`) is opened**, so Review and Sign lists what the vault runs, as it does for the first version. One that acts through a policy is still not read, and counts as unexplained.
+
 ## [0.6.1] - 2026-12-21
 
 ### Fixed

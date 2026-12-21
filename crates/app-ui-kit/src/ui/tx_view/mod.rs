@@ -338,6 +338,8 @@ fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Ele
         )
     );
     let inner = ix.inner.clone();
+    // Without an IDL the row says already that nothing reads it.
+    let unopened = ix.idl.is_some() && wallet_core::carries_unopened(&ix);
     // A change to a Squads multisig stored here: its actions, in the words
     // the Proposals modal uses. Inspect shows its fields.
     let change = (!inspect)
@@ -364,6 +366,9 @@ fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Ele
             } else {
                 UnknownInstruction { ix: ix.clone(), inspect }
             }
+        }
+        if unopened {
+            p { class: "warn", "This app can't show what this would run." }
         }
         if let Some(actions) = change {
             ol { class: "change-actions",
