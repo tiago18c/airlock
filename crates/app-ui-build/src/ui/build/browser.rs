@@ -371,6 +371,7 @@ fn DiscardChanges(
             onclick: move |_| on_keep.call(()),
             div { class: "modal",
                 role: "alertdialog",
+                aria_label: "Discard your changes?",
                 onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Discard your changes?" }

@@ -2630,7 +2630,7 @@ div.ix-block.on::before { background: var(--brand); color: var(--on-brand); }
 .reader-origin.asked { border-color: var(--brand-line); background: var(--brand-soft); color: var(--brand-text); }
 .reader-ref { color: var(--text-3); font-family: var(--font-mono); font-size: var(--text-sm); }
 .reader-text { display: grid; gap: var(--space-2); min-width: 0; }
-.reader-text-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.reader-text-bar { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .reader-raw { max-height: none; }
 .template-back { gap: var(--space-1); margin-left: calc(-1 * var(--space-2)); padding: 0 var(--space-2); font-weight: var(--weight-semibold); }
 .template-back .icon { width: 18px; height: 18px; }

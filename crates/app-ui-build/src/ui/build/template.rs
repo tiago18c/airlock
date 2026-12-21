@@ -73,6 +73,7 @@ pub(in crate::ui) fn DiscardBlocks(mut pending: Signal<Option<TemplateSource>>) 
             onclick: move |_| pending.set(None),
             div { class: "modal",
                 role: "dialog",
+                aria_label: "Discard the blocks on Build",
                 onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Discard the blocks on Build?" }

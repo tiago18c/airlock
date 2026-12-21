@@ -434,6 +434,7 @@ fn ReplaceShipped(
             div { class: "modal",
                 role: "alertdialog",
                 aria_modal: "true",
+                aria_label: "Replace a built-in IDL",
                 div { class: "stack",
                     h3 { if one { "Replace a built-in IDL?" } else { "Replace built-in IDLs?" } }
                     p {
