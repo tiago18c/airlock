@@ -103,19 +103,6 @@ pub(in crate::ui) fn init_answer(facts: InitFacts) -> InitAnswer {
     }
 }
 
-/// What initializing spends of a Vector wallet's key, in a sentence. Only the
-/// fee payer signs an initialize, so it spends nothing of the key.
-fn spends(scheme: SchemeId) -> String {
-    match scheme {
-        SchemeId::Xmss => {
-            "The XMSS key signs nothing for it, so it uses none of its leaves.".into()
-        }
-        SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => {
-            format!("The {} key signs nothing for it.", scheme.label())
-        }
-    }
-}
-
 /// The dialog of [`InitAsk`], drawn once the read after the add says to ask.
 /// While it waits nothing is drawn; when it is not to ask, it lets go.
 /// **Not now** (and Escape, and a press outside it) closes it; the action
@@ -227,38 +214,36 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
     let (title, lede, cost, action) = match kind {
         SeedKind::Signer => (
             format!("Create the nonce account of {name}?"),
-            "This programmatic signer needs a nonce account on chain before it can act: the nonce is what stops a signed message from running twice.".to_string(),
-            "Its fee payer pays the account's rent. You review and sign it first.".to_string(),
-            "Create nonce account",
+            "It needs a nonce account on chain before it can act.".to_string(),
+            "Its fee payer pays the rent. You review it first.".to_string(),
+            "Create",
         ),
         SeedKind::Vector { scheme } => {
             let rent = rent().map(rent_note);
             let rent = rent.as_deref().map_or_else(
-                || "It pays the account's rent too, which comes back when the wallet is closed. ".to_string(),
+                || {
+                    "It pays the account's rent too, which comes back when the wallet is closed. "
+                        .to_string()
+                },
                 |rent| format!("{rent} "),
             );
-            let spends = spends(scheme);
             match part_way {
                 Some(left) => (
-                    format!("Go on initializing {name}?"),
+                    format!("Continue initializing {name}?"),
                     format!(
-                        "This Vector wallet's account was begun, here or on another device, and {}. It can receive now, but cannot send until it is finished.",
+                        "Part way set up: {}. It cannot send until finished.",
                         still_to_come(left)
                     ),
-                    format!(
-                        "Initialize goes on from where the chain has it, one transaction after another. Its fee payer pays their fees. {rent}{spends} You review and sign each first."
-                    ),
+                    format!("Its fee payer pays their fees. {rent}You review each first."),
                     "Continue",
                 ),
                 None => (
                     format!("Initialize {name}?"),
-                    "This Vector wallet can receive now, but cannot send until its account is initialized on chain.".to_string(),
+                    "It can receive, but not send, until initialized.".to_string(),
                     match scheme.initialize_transactions(None).len() {
-                        1 => format!(
-                            "Its fee payer pays the fee. {rent}{spends} You review and sign it first."
-                        ),
+                        1 => format!("Its fee payer pays the fee. {rent}You review it first."),
                         of => format!(
-                            "Its account is created by {of} transactions, one after another (more, should two of its steps no longer fit in one). Its fee payer pays their fees. {rent}{spends} You review and sign each first."
+                            "{of} transactions, one after another. Its fee payer pays their fees. {rent}You review each first."
                         ),
                     },
                     "Initialize",

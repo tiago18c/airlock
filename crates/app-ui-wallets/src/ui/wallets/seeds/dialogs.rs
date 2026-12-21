@@ -132,7 +132,7 @@ pub(in crate::ui) fn DefaultModal(
             div { class: "modal", onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Default wallet of {name}" }
-                    p { class: "lede", "The default wallet is the one that acts, and whose address is given, when this is chosen. Choose a key: the wallet its row shows first becomes the default. Which of a key's wallets its row shows first is chosen from that wallet's menu." }
+                    p { class: "lede", "The default wallet acts, and gives its address, when {name} is chosen. Pick a key." }
                     div { class: "seed-default-list", role: "radiogroup", aria_label: "Default wallet",
                         for row in rows {
                             if let Some((kind, wallet)) = row.head() {
@@ -217,7 +217,7 @@ pub(in crate::ui) fn RemoveSeedModal(
             div { class: "modal", onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Remove {label}" }
-                    p { class: "lede", "This removes the account from this device, with what it keeps of its recovery phrase, which cannot be shown again. Nothing on chain changes." }
+                    p { class: "lede", "Removes the account and its recovery phrase from this device. The phrase cannot be shown again. Nothing on chain changes." }
                     p { class: "muted",
                         title: "What names this account's recovery phrase. The same words typed in again show the same.",
                         "Its recovery phrase is marked "
@@ -258,7 +258,7 @@ pub(in crate::ui) fn RemoveSeedModal(
                     }
                     div { class: "btn-row",
                         button { class: "ghost", onclick: move |_| open.set(false), "Cancel" }
-                        button { class: "danger solid", disabled: !confirmed, onclick: remove, "Remove account" }
+                        button { class: "danger solid", disabled: !confirmed, onclick: remove, "Remove" }
                     }
                 }
             }

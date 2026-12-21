@@ -168,7 +168,6 @@ fn KeyLine(
         rsx! {
             button { class,
                 role,
-                title: "Copy the whole public key, in hex: what a Vector wallet's \"A key held elsewhere\" takes",
                 onclick: move |_| {
                     let _ = app_ui_kit::platform::copy_text(&hex_key);
                 },
@@ -208,7 +207,6 @@ fn KeyLine(
                             button { class: "sm",
                                 r#type: "button",
                                 disabled: busy,
-                                title: "Add the Vector wallet of this key: an account on chain that it controls",
                                 onclick: add_vector,
                                 "Add Vector wallet"
                             }
@@ -306,8 +304,6 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
         (true, None) if reading => Some("Reading what the chain has there…".to_string()),
         (true, None) => None,
     };
-    let sub_label = sub_label_of(&(session.wallets)().seeds, seed, index);
-    let name = number_name(&account_label, index, sub_label.as_deref());
     let not_now = move |_| work.ask(None);
     let label = account_label.clone();
     let add = move |_| {
@@ -355,15 +351,11 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
                     }
                 },
                 div { class: "stack",
-                    h3 { id: "vector-ask-title", "{scheme.label()} key added" }
-                    p { class: "lede",
-                        "The {scheme.label()} key of {name} is added. Adding it made nothing on chain."
-                    }
+                    h3 { id: "vector-ask-title", "Add a Vector wallet for the {scheme.label()} key?" }
                     if let Some(public) = public {
                         div { class: "vector-ask-key",
                             div { class: "vector-ask-key-head",
-                                span { class: "chip kind", "{scheme.label()}" }
-                                span { class: "key-hash-label", "SHA-256 of its public key" }
+                                span { class: "key-hash-label", "SHA-256" }
                                 span {
                                     onmounted: move |evt| keep(0, evt.data()),
                                     onfocusin: move |_| at.set(0),
@@ -383,7 +375,7 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
                         }
                     }
                     p {
-                        "The chain cannot check {scheme.label()} signatures by itself yet. A Vector wallet is an account on chain that this key controls: it holds funds, and this key signs for it."
+                        "A Vector wallet is an account on chain that this key controls."
                     }
                     if let Some(chain) = chain {
                         p { class: "muted", role: "status", "{chain}" }

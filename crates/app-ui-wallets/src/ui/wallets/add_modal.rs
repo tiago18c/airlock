@@ -148,13 +148,6 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
                                 "Create new"
                             }
                         }
-                        p { class: "lede wordy",
-                            if creating() {
-                                "Make a new wallet: a seed phrase generated on this device, or a wallet controlled through a key."
-                            } else {
-                                "Bring in a wallet that already exists: by its key, by its address when the key stays on another device, or one controlled through a key."
-                            }
-                        }
                         div { class: "segmented",
                             for (mode_kind, name) in kinds.iter().copied() {
                                 button {

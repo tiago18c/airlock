@@ -411,14 +411,12 @@ pub async fn rotate_online(
     .await?;
     let found = session.find_vector_key(&read).await;
     match session.sign_rotation_from_read(id, read, found, proof, confirmed.as_ref())? {
-        wallet_core::vector::RotationFromRead::Landed { label } => {
-            Ok(RotateOnline::Landed(format!(
-                "The rotation landed: {label} signs with its next key now. Nothing was signed."
-            )))
-        }
-        wallet_core::vector::RotationFromRead::Yours { label } => Ok(RotateOnline::Landed(format!(
-            "The node shows the move to this key was signed here, so {label}'s key is this device's alone: it is no longer held as a restored copy. Nothing was signed."
-        ))),
+        wallet_core::vector::RotationFromRead::Landed { label } => Ok(RotateOnline::Landed(
+            format!("{label} now signs with its next key."),
+        )),
+        wallet_core::vector::RotationFromRead::Yours { label } => Ok(RotateOnline::Landed(
+            format!("{label}'s key is now this device's alone."),
+        )),
         wallet_core::vector::RotationFromRead::TakenRestored { label, why } => Ok(
             RotateOnline::TakenRestored(taken_restored_text(&label, why, ProofFrom::Node)),
         ),
@@ -617,13 +615,7 @@ pub async fn take_landed_move(
     id: WalletId,
     state: wallet_core::protocol::AccountState,
 ) -> Result<String, String> {
-    let taken = take_move(
-        session,
-        id,
-        state,
-        "This device keeps signing nothing with the old key, and reads it again on its next visit",
-    )
-    .await?;
+    let taken = take_move(session, id, state, "Nothing was signed").await?;
     Ok(taken.map_or_else(
         || "The account moved to its next key, and this device now signs with it.".into(),
         |restored| restored.said,

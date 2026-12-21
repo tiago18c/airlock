@@ -39,7 +39,6 @@ pub(in crate::ui) fn WalletRow(
     let phone = app_ui_kit::ui::use_phone_layout();
     let can_send = show_balances && pubkey.is_some();
     let show_on_device = on_device.and(pubkey);
-    let send_title = "Send SOL or a token from this wallet";
     let send = move |_| {
         session.open_send(SendOpen {
             from: Some(id),
@@ -48,7 +47,7 @@ pub(in crate::ui) fn WalletRow(
     };
     let buttons = rsx! {
         if phone && can_send {
-            WalletSend { send_title, on_send: send }
+            WalletSend { on_send: send }
         }
         if let Some(address) = show_on_device {
             button { class: "sm",
@@ -60,7 +59,7 @@ pub(in crate::ui) fn WalletRow(
     };
 
     let remove = move |_| {
-        session.when_unlocked("Unlock the vault to remove a wallet from it.", move || {
+        session.when_unlocked("Unlock to remove this wallet.", move || {
             confirm_open.set(true)
         });
     };
@@ -70,9 +69,9 @@ pub(in crate::ui) fn WalletRow(
                 label: label.clone(),
                 require_label: can_sign,
                 lede: if can_sign {
-                    "This deletes the signer key from this device. The app does not keep a copy, so the key cannot be recovered after removal. Any programmatic signer or multisig that used it loses that setting. Its address stays in the address book as a plain address, which no key here signs for.".to_string()
+                    "Deletes this key from this device. No copy is kept, so it cannot be recovered. Programmatic signers and multisigs that use it lose it. Its address stays in the address book.".to_string()
                 } else {
-                    "This removes the wallet from this device. No key is stored here, so none is lost. Its address stays in the address book.".to_string()
+                    "Removes the wallet from this device. Its address stays in the address book.".to_string()
                 },
                 on_confirm: move |_| session.remove_wallet(id).is_ok(),
             }
@@ -92,7 +91,7 @@ pub(in crate::ui) fn WalletRow(
                 show_balance: can_send,
                 buttons: rsx! {
                     if can_send {
-                        WalletSend { send_title, on_send: send }
+                        WalletSend { on_send: send }
                     }
                     if let Some(address) = show_on_device {
                         button { class: "sm",
@@ -130,14 +129,14 @@ pub(in crate::ui) fn WalletRow(
                             WalletFoot {
                                 balance: rsx! {
                                     if can_send {
-                                        WalletBalance { lamports, send_title, on_send: send }
+                                        WalletBalance { lamports, on_send: send }
                                     }
                                 },
                                 {buttons.clone()}
                             }
                         }
                     } else if can_send {
-                        WalletBalance { lamports, send_title, on_send: send }
+                        WalletBalance { lamports, on_send: send }
                     }
                 }
                 div { class: "wallet-end",

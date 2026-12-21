@@ -56,7 +56,7 @@ pub(in crate::ui) fn ConfirmRemoveModal(
                                     open.set(false);
                                 }
                             },
-                            "Remove wallet"
+                            "Remove"
                         }
                     }
                 }

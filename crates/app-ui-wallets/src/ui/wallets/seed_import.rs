@@ -32,9 +32,9 @@ pub(in crate::ui) fn KeepWordsChoice(state: ModalState) -> Element {
             }
             p { class: "hint",
                 if keep_words() {
-                    "Each wallet keeps its own copy of the words, at the derivation path you choose. No account is made, so no other kind of wallet comes from them. A custom path that is none of these is the exception: its wallet goes into the account of the words."
+                    "Each wallet keeps its own copy of the words, at the path you choose. No account is made."
                 } else {
-                    "An account keeps the words once and makes its keys at m/44'/501'/n'/0' only. To use another derivation path, keep the words with each wallet."
+                    "Keys at m/44'/501'/n'/0' only."
                 }
             }
         }
@@ -99,11 +99,6 @@ pub(in crate::ui) fn SeedImportFields(
                 },
             }
         }
-        if account {
-            p { class: "hint",
-                "The passphrase applies to every wallet of the account."
-            }
-        }
         KeepWordsChoice { state }
         if !account {
             label { "Derivation path"
@@ -150,18 +145,18 @@ pub(in crate::ui) fn SeedImportFields(
         }
         if own_path {
             p { class: "note account-here",
-                "A wallet at a path of your own goes into the account of these words, under Other paths, and the words are kept once, by the account. If the account is not here yet, it is made and named as above."
+                "Goes into the account of these words, under Other paths."
             }
         }
         if let Some((_, name)) = known.as_ref().filter(|_| account) {
             p { class: "note account-here",
-                "These words are already the account {name}. The numbers you tick are added to it."
+                "Already the account {name}."
             }
         }
         if !rows.is_empty() {
             if account {
                 p { class: "hint",
-                    "Tick the numbers to add: each gets its key. Number 0 is the account itself, and the others are its sub-accounts."
+                    "Tick the numbers to add."
                 }
             }
             ul { class: "derive-list",
@@ -218,11 +213,10 @@ pub(in crate::ui) fn SeedImportFields(
                             start,
                             DERIVE_BATCH,
                         ) {
-                            Ok(more) if !more.is_empty() => {
+                            Ok(more) => {
                                 push_seed_rows(state.tail, generation, more);
                                 error.set(None);
                             }
-                            Ok(_) => error.set(Some("This path has no * to continue from.".into())),
                             Err(err) => error.set(Some(err)),
                         }
                     },

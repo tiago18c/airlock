@@ -77,7 +77,6 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
                 button { class,
                     role,
                     aria_haspopup: "dialog",
-                    title: "Add the next sub-account: another set of keys made from the same recovery phrase",
                     disabled: adding_sub,
                     onclick: add_sub,
                     Icon { glyph: Glyph::Plus }
@@ -88,7 +87,6 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
                 button { class,
                     role,
                     aria_haspopup: "dialog",
-                    title: "Choose the wallet that acts when this account is chosen",
                     onclick: move |_| default_open.set(true),
                     Icon { glyph: Glyph::Check }
                     span { "Make default" }
@@ -97,7 +95,7 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
             button { class,
                 role,
                 aria_haspopup: "dialog",
-                title: "Show this account's public keys, for another device to add its wallets under the same account",
+                title: "For another device to add its wallets here",
                 onclick: move |_| export_open.set(true),
                 Icon { glyph: Glyph::Export }
                 span { "Export public keys" }
@@ -105,7 +103,6 @@ pub(in crate::ui) fn AccountEntry(account: AccountView, current: Option<WalletId
             button { class: "{class} danger",
                 role,
                 aria_haspopup: "dialog",
-                title: "Remove this account from this device",
                 onclick: move |_| remove_open.set(true),
                 Icon { glyph: Glyph::Trash }
                 span { "Remove" }
@@ -248,7 +245,6 @@ fn SubAccountItem(
                 button { class,
                     role,
                     aria_haspopup: "dialog",
-                    title: "Choose the wallet that acts when this sub-account is chosen",
                     onclick: move |_| default_open.set(true),
                     Icon { glyph: Glyph::Check }
                     span { "Make default" }
@@ -257,7 +253,7 @@ fn SubAccountItem(
             button { class,
                 role,
                 aria_haspopup: "dialog",
-                title: "Show this sub-account's public keys, for another device to add its wallets under the same sub-account",
+                title: "For another device to add its wallets here",
                 onclick: move |_| export_open.set(true),
                 Icon { glyph: Glyph::Export }
                 span { "Export public keys" }
@@ -323,15 +319,12 @@ fn remove_sub_item(
     removable: Result<(), String>,
     mut open: Signal<bool>,
 ) -> Element {
-    let title = match &removable {
-        Ok(()) => "Remove this empty sub-account from this device".to_string(),
-        Err(why) => why.clone(),
-    };
+    let title = removable.as_ref().err().cloned();
     rsx! {
         button { class: "{class} danger",
             role,
             aria_haspopup: "dialog",
-            title: "{title}",
+            title,
             disabled: removable.is_err(),
             onclick: move |_| open.set(true),
             Icon { glyph: Glyph::Trash }

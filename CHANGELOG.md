@@ -9,6 +9,10 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Wallets and Add wallet say less.** The Add wallet lede, the seed phrase form's notes, the tooltips that repeated their button, and the explanations in the remove, default wallet, Vector wallet and nonce account dialogs are gone or shorter, and Remove buttons say just "Remove".
+
 ## [0.6.1] - 2026-12-21
 
 ### Fixed

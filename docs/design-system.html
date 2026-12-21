@@ -238,7 +238,7 @@
             </div>
             <div class="empty">
               <svg class="icon" viewBox="0 0 24 24"><path d="M19 8V6a1 1 0 0 0-1-1H5.5a2.5 2.5 0 0 0 0 5" /><path d="M3 7.5v9A2.5 2.5 0 0 0 5.5 19H19a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H5.5" /><path d="M16.5 13.5h.01" /></svg>
-              <p>No wallets yet. Add one that exists, by its key or its address, or create a new one.</p>
+              <p>No wallets yet.</p>
             </div>
           </div>
         </div>
@@ -387,20 +387,19 @@
               <h3>Remove Treasury</h3>
               <p class="lede">This deletes the signer key from this device. The app does not keep a copy, so the key cannot be recovered after removal.</p>
               <label>Type Treasury to confirm<input type="text" /></label>
-              <div class="btn-row"><button class="ghost">Cancel</button><button class="danger solid">Remove wallet</button></div>
+              <div class="btn-row"><button class="ghost">Cancel</button><button class="danger solid">Remove</button></div>
             </div>
           </div>
         </div>
         <div class="modal-backdrop ds-static">
           <div class="modal vector-ask" role="dialog" aria-modal="true" aria-labelledby="ds-vector-ask">
             <div class="stack">
-              <h3 id="ds-vector-ask">ML-DSA-44 key added</h3>
-              <p class="lede">The ML-DSA-44 key of Treasury is added. Adding it made nothing on chain.</p>
+              <h3 id="ds-vector-ask">Add a Vector wallet for the ML-DSA-44 key?</h3>
               <div class="vector-ask-key">
-                <div class="vector-ask-key-head"><span class="chip kind">ML-DSA-44</span><span class="key-hash-label">SHA-256 of its public key</span><span><button class="ghost sm icon-btn tip tip-end copy-btn" data-tip="Copy the SHA-256 of its public key" aria-label="Copy the SHA-256 of its public key"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg></button></span></div>
+                <div class="vector-ask-key-head"><span class="key-hash-label">SHA-256</span><span><button class="ghost sm icon-btn tip tip-end copy-btn" data-tip="Copy the SHA-256 of its public key" aria-label="Copy the SHA-256 of its public key"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg></button></span></div>
                 <code class="mono vector-ask-hash"><span>5f1c0a9e7b3d2c84e6a1f0b9d7c35e2a</span><span>81f4c6d0e9b2a7358c1d4f6e0a9b3c72</span></code>
               </div>
-              <p>The chain cannot check ML-DSA-44 signatures by itself yet. A Vector wallet is an account on chain that this key controls: it holds funds, and this key signs for it.</p>
+              <p>A Vector wallet is an account on chain that this key controls.</p>
               <p class="muted" role="status">The chain has nothing at that Vector wallet's address yet.</p>
               <div class="btn-row"><button class="ghost">Not now</button><button class="primary">Add Vector wallet</button></div>
             </div>
