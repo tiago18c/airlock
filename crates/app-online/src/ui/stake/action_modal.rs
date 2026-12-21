@@ -347,7 +347,7 @@ pub(in crate::ui) fn ActionModal(action: Action, on_close: EventHandler<()>) -> 
                     }
                     if kind == Kind::Authorize {
                         p { class: "warn",
-                            "Takes effect at once. If the address is not one of your wallets, you lose control of this account for that role."
+                            "Takes effect at once. If the address is not one of your wallets, you lose control of this account for that role. This cannot be undone."
                         }
                     }
 
