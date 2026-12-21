@@ -297,9 +297,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
         let made = match source() {
             AuthoritySource::NewKey => {
                 if !written() {
-                    error.set(Some(
-                        "Write the recovery phrase down first, then tick that you did.".into(),
-                    ));
+                    error.set(Some("Tick that you wrote the words down.".into()));
                     return;
                 }
                 Some(WalletRecord::vector_from_phrase(
@@ -459,7 +457,7 @@ pub fn VectorForm(creating: bool, on_done: EventHandler<()>) -> Element {
             }
             if cost.transactions > 1 {
                 p { class: "note",
-                    "Its account is created by {cost.transactions} transactions, one after another (more, should two of its steps no longer fit in one), each paid by the fee payer. The rent stays in the account, and comes back when the wallet is closed."
+                    "{super::vector_row::created_in(cost.transactions)} The rent returns when the wallet is closed."
                 }
             }
         }

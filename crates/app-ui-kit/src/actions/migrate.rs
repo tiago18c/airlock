@@ -160,15 +160,7 @@ pub async fn next(session: Session) {
         Ok(Started::Done) => {
             let mut finished = form.finished;
             finished.set(Some((run.from, run.to)));
-            reopen(
-                session,
-                None,
-                match landed {
-                    1 => "It landed. Everything you chose has moved.".into(),
-                    2 => "Both steps landed. Everything you chose has moved.".into(),
-                    _ => format!("All {landed} steps landed. Everything you chose has moved."),
-                },
-            )
+            reopen(session, None, "Everything you chose has moved.".into())
         }
         Err(err) => reopen(
             session,

@@ -40,7 +40,7 @@ pub(in crate::ui) fn KeyExportModal(keys: Vec<WalletKey>, on_close: EventHandler
                 div { class: "stack",
                     h3 { if many { "Export {keys.len()} public keys" } else { "Export public key" } }
                     p { class: "lede wordy",
-                        "No secret leaves this device. On the online device, open Wallets, Add wallet, From another device, and scan this or paste the text. A Vector wallet is initialized from there."
+                        "No secret leaves this device. On the online device, open Wallets, Add wallet, From another device, and scan this or paste the text."
                     }
                     if count > 1 {
                         div { class: "segmented", role: "group", aria_label: "Part",
@@ -53,7 +53,7 @@ pub(in crate::ui) fn KeyExportModal(keys: Vec<WalletKey>, on_close: EventHandler
                                 }
                             }
                         }
-                        p { class: "hint", "The keys do not fit in one transfer. Scan every part." }
+                        p { class: "hint", "Scan every part." }
                     }
                     if let Some(err) = failed {
                         p { class: "error", "{err}" }
@@ -150,7 +150,6 @@ pub(in crate::ui) fn WalletRowMenu(
             },
         );
     };
-    let settings_title = settings_title(&wallet);
     rsx! {
         NotOfferedNote { wallet: wallet.clone() }
         if phone {
@@ -170,7 +169,7 @@ pub(in crate::ui) fn WalletRowMenu(
                 if has_details {
                     button { class: "pane-menu-item narrow-item",
                         role: "menuitem",
-                        title: "Details: its addresses, members and how it is set up",
+                        title: "Details",
                         aria_label: "Details of {label}",
                         aria_haspopup: "dialog",
                         onclick: move |_| details_open.set(true),
@@ -180,7 +179,7 @@ pub(in crate::ui) fn WalletRowMenu(
                 }
                 button { class: "pane-menu-item narrow-item",
                     role: "menuitem",
-                    title: settings_title,
+                    title: "Settings",
                     aria_label: "Settings of {label}",
                     aria_haspopup: "dialog",
                     onclick: move |_| settings_open.set(true),
@@ -214,7 +213,6 @@ pub(in crate::ui) fn WalletRowMenu(
                 }
                 button { class: "pane-menu-item danger",
                     role: "menuitem",
-                    title: "Remove this wallet from this device",
                     onclick: move |_| on_remove.call(()),
                     Icon { glyph: Glyph::Trash }
                     "Remove"
@@ -224,7 +222,7 @@ pub(in crate::ui) fn WalletRowMenu(
         ActionSheet { open: sheet_open, title: label.clone(), label: "Actions of {label}",
             if has_details {
                 button { class: "more-item",
-                    title: "Details: its addresses, members and how it is set up",
+                    title: "Details",
                     aria_label: "Details of {label}",
                     aria_haspopup: "dialog",
                     onclick: move |_| details_open.set(true),
@@ -233,7 +231,7 @@ pub(in crate::ui) fn WalletRowMenu(
                 }
             }
             button { class: "more-item",
-                title: settings_title,
+                title: "Settings",
                 aria_label: "Settings of {label}",
                 aria_haspopup: "dialog",
                 onclick: move |_| settings_open.set(true),
@@ -263,7 +261,6 @@ pub(in crate::ui) fn WalletRowMenu(
                 }
             }
             button { class: "more-item danger",
-                title: "Remove this wallet from this device",
                 onclick: move |_| on_remove.call(()),
                 Icon { glyph: Glyph::Trash }
                 span { "Remove" }
@@ -303,9 +300,6 @@ pub fn ExportKeysModal(on_close: EventHandler<()>) -> Element {
             div { class: "modal", onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Export public keys" }
-                    p { class: "lede wordy",
-                        "Another device adds each key as an offline wallet, a Vector wallet or programmatic signer whose key is kept here, or the same multisig."
-                    }
                     if options.is_empty() {
                         p { class: "note", "No wallet here can be added elsewhere by its key." }
                     }
@@ -581,10 +575,7 @@ pub(in crate::ui) fn SeedKeysExportModal(
             })
             .collect::<Vec<_>>()
     });
-    let lede = match sub {
-        0 => "On the other device, open Wallets, Add wallet, From another device, and scan this or paste the text. It adds these wallets under the same account.",
-        _ => "On the other device, open Wallets, Add wallet, From another device, and scan this or paste the text. It adds these wallets under the same sub-account.",
-    };
+    let lede = "On the other device, open Wallets, Add wallet, From another device, and scan this or paste the text.";
 
     rsx! {
         div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
@@ -984,13 +975,11 @@ fn AccountKeysList(
     let label = import.keys.label.clone();
     let held = read.here.as_ref().is_some_and(|(_, held)| *held);
     let status = match &read.here {
-        Some((here, true)) => format!(
-            "This account is here as {here}, with its recovery phrase: a wallet not here yet is made from it."
-        ),
-        Some((here, false)) => format!(
-            "This account is here as {here}. Its recovery phrase is on another device."
-        ),
-        None => "A new account on this device. Its recovery phrase stays on the other device, where its wallets are added; their public keys are brought here.".to_string(),
+        Some((here, true)) => format!("Already here as {here}."),
+        Some((here, false)) => {
+            format!("Already here as {here}; its recovery phrase is on another device.")
+        }
+        None => "New account. Its recovery phrase stays on the other device.".to_string(),
     };
     rsx! {
         div { class: "stack",
@@ -1048,8 +1037,6 @@ fn AccountKeysList(
             }
             if busy && held {
                 p { class: "muted", "Making its keys from the recovery phrase. This takes a few seconds." }
-            } else if busy {
-                p { class: "muted", "Adding…" }
             }
         }
     }

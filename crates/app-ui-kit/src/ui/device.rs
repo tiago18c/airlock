@@ -19,10 +19,8 @@ pub fn DeviceDialog() -> Element {
     let title = run.title();
     let vendor = run.vendor.label();
     let ended = run.ended();
-    let close_label = if ended {
+    let close_label = if ended || run.stage == DeviceStage::Confirm {
         "Close"
-    } else if run.stage == DeviceStage::Confirm {
-        "Close and stop waiting"
     } else {
         "Cancel"
     };
@@ -138,7 +136,7 @@ fn DeviceSteps(run: DeviceRun) -> Element {
             },
             DeviceStage::Confirm => rsx! {
                 p { class: "hint",
-                    "To stop, reject it on your {vendor}. Closing this does not stop the {vendor} from asking."
+                    "Closing this does not stop the request: reject it on your {vendor}."
                 }
             },
             _ => rsx! {},

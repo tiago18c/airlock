@@ -360,7 +360,10 @@ pub(in crate::ui) fn WalletSettingsDialog(
                                 }
                             }
                             div { class: "setting-row",
-                                span { class: "setting-label", "Durable nonce" }
+                                span { class: "setting-label",
+                                    title: nonce_usable.then_some("Transactions this key signs stay valid however long they take. One at a time: the first to land voids the others."),
+                                    "Durable nonce"
+                                }
                                 div { class: "setting-value",
                                     match durable_nonce.filter(|_| !nonce_missing) {
                                         Some(account) => rsx! {
@@ -383,7 +386,6 @@ pub(in crate::ui) fn WalletSettingsDialog(
                                 span { class: "setting-label", "Nonce account" }
                                 div { class: "setting-value",
                                     button { class: "sm",
-                                        title: "Create the nonce account this signer needs before it can act",
                                         disabled: busy(),
                                         onclick: create_nonce,
                                         if busy() { "Preparing…" } else { "Create nonce account" }
@@ -397,21 +399,14 @@ pub(in crate::ui) fn WalletSettingsDialog(
                     if !is_contract {
                         if let Some(made_on) = nonce_elsewhere.clone() {
                             p { class: "warn",
-                                "Its durable nonce is on {wallet_core::Cluster::network_words(&made_on)}, not on {network_words}, so what this key signs here lives on a recent blockhash. Create nonce account makes one for {network_words}."
+                                "Its durable nonce is on {wallet_core::Cluster::network_words(&made_on)}, not {network_words}. Create a new one for {network_words}."
                             }
                         } else if nonce_missing {
-                            p { class: "warn",
-                                "Its durable nonce account is not on {network_words}: it was made on another network. Create nonce account makes one here."
-                            }
+                            p { class: "warn", "Its durable nonce was made on another network." }
                         }
                     }
                     if let Some(said) = note() {
                         p { class: "note", role: "status", "{said}" }
-                    }
-                    if !is_contract && nonce_usable {
-                        p { class: "hint",
-                            "A transaction this key signs for itself lives on the durable nonce, so it stays valid however long the trip to the other device, or the confirmation on it, takes. One transaction at a time: the first to land voids any other made on the same nonce."
-                        }
                     }
                     if is_squads && members.is_empty() {
                         p { class: "note", "Members were not read from the chain yet, so the member choice is not checked." }
@@ -425,7 +420,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                         div { class: "stack approves-together",
                             WalletChecklist {
                                 label: "Approves together with",
-                                hint: "A ticked wallet votes with the acting member, so a proposal they can finish together is approved and executed in one transaction.",
+                                hint: "Ticked wallets vote with the acting member, so a proposal they can pass is approved and executed in one transaction.",
                                 options: together_options,
                                 selected: with(),
                                 on_change: move |chosen: Vec<WalletId>| with.set(chosen),
@@ -441,30 +436,28 @@ pub(in crate::ui) fn WalletSettingsDialog(
                                     if threshold > 0 {
                                         " This multisig needs {threshold}."
                                     }
-                                    " A proposal that still needs more than one of their votes can be approved by all of them and executed in one transaction."
                                 }
                             }
                             if together.wants_nonce {
-                                AddressSelect {
-                                    label: "Durable nonce for approving together".to_string(),
-                                    options: nonce_options,
-                                    selected: approval_nonce(),
-                                    none_label: "No durable nonce".to_string(),
-                                    on_change: move |picked| approval_nonce.set(picked),
-                                }
-                                p { class: "hint",
-                                    "An offline wallet signs the transaction itself, so a combined approval it votes in uses a durable nonce. Its authority has to be the fee payer or one of the wallets that sign."
-                                    if nonce_accounts.is_empty() {
-                                        " There is no nonce account in the address book. Create one in Build first."
+                                div { title: "An offline wallet signs the transaction itself, so a combined approval it votes in uses a durable nonce. Its authority has to be the fee payer or one of the wallets that sign.",
+                                    AddressSelect {
+                                        label: "Durable nonce for approving together".to_string(),
+                                        options: nonce_options,
+                                        selected: approval_nonce(),
+                                        none_label: "No durable nonce".to_string(),
+                                        on_change: move |picked| approval_nonce.set(picked),
                                     }
+                                }
+                                if nonce_accounts.is_empty() {
+                                    p { class: "hint", "No nonce account in the address book. Create one in Build." }
                                 }
                             }
                             for note in together.notes.iter().copied() {
                                 p { class: "note", key: "{note:?}",
                                     match note {
-                                        TogetherNote::NoSignerNonce => "None of the programmatic signers chosen has a nonce account. One of them needs one before they can approve together.",
-                                        TogetherNote::OfflineWithoutNonce => "No durable nonce is picked, so the offline wallets are left out of combined approvals until one is.",
-                                        TogetherNote::OfflineBesideProgrammatic => "An offline wallet and a programmatic signer cannot vote in the same transaction, so a proposal that needs both gets no combined approval.",
+                                        TogetherNote::NoSignerNonce => "A chosen programmatic signer needs a nonce account to approve together.",
+                                        TogetherNote::OfflineWithoutNonce => "Offline wallets join combined approvals only with a durable nonce.",
+                                        TogetherNote::OfflineBesideProgrammatic => "An offline wallet and a programmatic signer cannot approve in the same transaction.",
                                     }
                                 }
                             }
@@ -492,14 +485,12 @@ pub(in crate::ui) fn WalletSettingsDialog(
                         }
                         button { class: "ghost",
                             r#type: "button",
-                            title: if dirty { "Close without saving these choices" } else { "" },
                             onclick: move |_| on_close.call(()),
                             "Cancel"
                         }
                         button { class: "primary",
                             r#type: "button",
                             disabled: !dirty,
-                            title: if dirty { "Write these choices to the vault" } else { "Nothing has been changed" },
                             onclick: save,
                             "Save"
                         }
@@ -522,8 +513,6 @@ struct CloseOffer {
     move_out: bool,
     /// Close can be pressed.
     close: bool,
-    /// Why Close cannot be pressed, in the flow's words.
-    refusal: Option<String>,
     /// The account is gone after a close from here: Remove wallet.
     remove: bool,
 }
@@ -559,12 +548,10 @@ fn close_offer(read: &VectorClose) -> CloseOffer {
             if !ready.nonces.is_empty() {
                 held.push(counted(ready.nonces.len(), "nonce account"));
             }
-            let refusal = ready.refusal();
             CloseOffer {
                 shown: true,
                 move_out: !held.is_empty(),
-                close: refusal.is_none(),
-                refusal,
+                close: ready.refusal().is_none(),
                 held,
                 remove: false,
             }
@@ -576,25 +563,17 @@ fn close_offer(read: &VectorClose) -> CloseOffer {
 fn account_words(state: CloseAccount) -> String {
     match state {
         CloseAccount::Missing => "Not on this cluster".into(),
-        CloseAccount::Unfinished => {
-            "Still being created: Initialize finishes it, and then it can be closed".into()
-        }
-        CloseAccount::Rotating => {
-            "Part way through a rotation: press Finish rotation above, and then it can be closed"
-                .into()
-        }
-        CloseAccount::Other => "Not this wallet's account, so it cannot be closed".into(),
+        CloseAccount::Unfinished => "Still being created".into(),
+        CloseAccount::Rotating => "Key rotation part way".into(),
+        CloseAccount::Other => "Not this wallet's account".into(),
         CloseAccount::Migrated {
             was,
             now: Some(now),
-        } => format!(
-            "Moved to {} this wallet does not hold, so it cannot close it",
-            now.key_after(was)
-        ),
+        } => format!("Moved to {} this wallet does not hold", now.key_after(was)),
         CloseAccount::Migrated { now: None, .. } => {
-            "Moved to a key of a scheme this build does not know, so it cannot close it".into()
+            "Moved to a key this build does not know".into()
         }
-        CloseAccount::CreatedNow { .. } => "Created just now: it can be closed in a moment".into(),
+        CloseAccount::CreatedNow { .. } => "Just created: closable in a moment".into(),
         CloseAccount::Open { rent } => {
             format!("Can be closed: {} of rent comes back", format_sol(rent))
         }
@@ -727,7 +706,6 @@ fn VectorCloseSection(
             labelled: true,
             busy: reading(),
             busy_text: "Reading…",
-            title: "Read the account and what the wallet's address holds again",
             onclick: refresh,
         }
     };
@@ -745,10 +723,7 @@ fn VectorCloseSection(
                 },
                 Some(Ok(VectorClose::Absent)) => rsx! {},
                 Some(Ok(VectorClose::Closed(signature))) => rsx! {
-                    p { class: "note", role: "status",
-                        "Its account is closed, and the rent went where the close sent it. Nothing can sign as this wallet's address until the account is created again."
-                    }
-                    p { class: "hint", "The wallet can go from this device now." }
+                    p { class: "note", role: "status", "Its account is closed." }
                     div { class: "btn-row",
                         {refresh_button}
                         button { class: "ghost",
@@ -769,7 +744,7 @@ fn VectorCloseSection(
                 },
                 Some(Ok(VectorClose::Ready(ready))) => rsx! {
                     p { class: "hint",
-                        "Closing removes the account and gives its rent back. Move out everything the wallet holds first: once the account is closed, nothing can move it."
+                        "Closing returns the account's rent. Move out what the wallet holds first."
                     }
                     div { class: "settings-grid",
                         div { class: "setting-row",
@@ -790,13 +765,10 @@ fn VectorCloseSection(
                         }
                     }
                     if ready.stakes_unread.is_some() {
-                        p { class: "warn", "The node could not list the wallet's stake accounts, so nothing says it has none. Refresh, or change the node in Settings." }
+                        p { class: "warn", "Could not list stake accounts. Refresh, or change the node." }
                     }
                     if ready.nonces_unread.is_some() {
-                        p { class: "hint", "The node does not list nonce accounts. Any this wallet controls are not shown here." }
-                    }
-                    if let Some(why) = offer.refusal.clone().filter(|_| !offer.move_out) {
-                        p { class: "note", "{why}" }
+                        p { class: "hint", "This node does not list nonce accounts." }
                     }
                     if closing() && offer.close {
                         div { class: "stack vector-close-confirm",
@@ -807,11 +779,11 @@ fn VectorCloseSection(
                                 reset,
                             }
                             p { class: "warn",
-                                "Closing removes the Vector account {ready.account} and sends its rent to the address above. Nothing can sign as this wallet's address until the account is created again, so whatever is sent there in the meantime stays there."
+                                "Closing removes the Vector account {ready.account} and sends its rent to the address above. Anything sent to this wallet before the account is created again is stuck."
                             }
                             if stateful {
                                 p { class: "warn",
-                                    "Created again, the account starts over at its first key. This device's count of the leaves this key has used is what keeps a new account from signing with one again: it stays on this device, even when the wallet is removed."
+                                    "A new account starts at the first key. This device keeps its count of used leaves, even after the wallet is removed, so no leaf signs twice."
                                 }
                             }
                         }
@@ -821,7 +793,6 @@ fn VectorCloseSection(
                         if offer.move_out {
                             button { class: "primary",
                                 r#type: "button",
-                                title: "Open Migrate wallet with this wallet as the source",
                                 onclick: move_out,
                                 "Move everything out"
                             }
@@ -842,7 +813,6 @@ fn VectorCloseSection(
                             button { class: if offer.move_out { "ghost" } else { "danger" },
                                 r#type: "button",
                                 disabled: !offer.close,
-                                title: offer.refusal.clone().unwrap_or_else(|| "Choose where the rent goes, then sign the close".into()),
                                 onclick: move |_| {
                                     error.set(None);
                                     closing.set(true);
@@ -862,9 +832,9 @@ fn VectorCloseSection(
             label: wallet.label.clone(),
             require_label: false,
             lede: if held_here {
-                "This removes the wallet from this device, with the key kept in it, which is deleted. Its account is closed already. This device keeps its count of the leaves the key used.".to_string()
+                "Removes the wallet and its key from this device. The account is already closed; the count of used leaves stays here.".to_string()
             } else {
-                "This removes the wallet from this device. Its account is closed already, and no key is deleted.".to_string()
+                "Removes the wallet from this device. The account is already closed.".to_string()
             },
             on_confirm: move |_| {
                 let removed = session.remove_wallet(id).is_ok();
@@ -1001,7 +971,12 @@ pub(in crate::ui) fn WalletDetailsDialog(
         });
     let authority = kind.as_ref().and_then(WalletKind::signer_authority);
     let signer_nonce = kind.as_ref().and_then(WalletKind::signer_nonce);
-    let kind_name = kind.as_ref().and_then(kind_chip);
+    let kind_name = kind.as_ref().and_then(|kind| match kind {
+        WalletKind::Squads { program, .. } => {
+            Some(super::contract_row::squads_name(program).to_string())
+        }
+        other => kind_chip(other),
+    });
     let squad_members = kind
         .as_ref()
         .map(WalletKind::squad_members)
@@ -1019,12 +994,6 @@ pub(in crate::ui) fn WalletDetailsDialog(
             ..
         }) => outside(*member).then(|| label_of(*member)),
         _ => None,
-    };
-    let together_outside = match &kind {
-        Some(WalletKind::Squads { approves_with, .. }) => {
-            approves_with.iter().any(|other| outside(*other))
-        }
-        _ => false,
     };
     let network_words = wallet_core::Cluster::network_words(&session.cluster().network_key());
     // A phone has no room for a name and a whole address on one line: it
@@ -1083,10 +1052,7 @@ pub(in crate::ui) fn WalletDetailsDialog(
                                                 li { key: "{member}",
                                                     AddressRow { pubkey: member,
                                                         if let Some(may) = permissions.filter(|may| *may != wallet_core::squads::PERMISSION_ALL) {
-                                                            span { class: "chip",
-                                                                title: "What the program lets this member do in the multisig",
-                                                                "may {wallet_core::squads::permission_words(may)}"
-                                                            }
+                                                            span { class: "chip", "may {wallet_core::squads::permission_words(may)}" }
                                                         }
                                                     }
                                                 }
@@ -1182,9 +1148,6 @@ pub(in crate::ui) fn WalletDetailsDialog(
                             "{label} is not a member of this multisig on {network_words}, so it cannot propose or vote for it. Choose a member in Settings."
                         }
                     }
-                    if together_outside {
-                        p { class: "hint", "A wallet marked here is not a member of this multisig on this cluster, so it does not vote." }
-                    }
                     match read_said() {
                         Some(Ok(said)) => rsx! { p { class: "note", role: "status", "{said}" } },
                         Some(Err(why)) => rsx! { p { class: "warn", role: "status", "{why}" } },
@@ -1197,7 +1160,6 @@ pub(in crate::ui) fn WalletDetailsDialog(
                                 labelled: true,
                                 busy: reading(),
                                 busy_text: "Reading…",
-                                title: "Read its members, threshold and settings again from the chain",
                                 onclick: read_again,
                             }
                         }
@@ -1208,27 +1170,13 @@ pub(in crate::ui) fn WalletDetailsDialog(
                         }
                         button {
                             r#type: "button",
-                            title: "Change who pays its fees and how it signs",
                             onclick: move |_| on_settings.call(()),
                             Icon { glyph: Glyph::Gear }
-                            "Change in Settings"
+                            "Settings"
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-/// What a wallet's Settings button says it holds. A hot key's hold only
-/// whether the fees it pays are refilled and whether it is offered.
-pub(in crate::ui) fn settings_title(wallet: &WalletSummary) -> &'static str {
-    match wallet.class {
-        WalletClass::Hot => {
-            "Settings: whether the fees it pays are refilled, and whether it is offered"
-        }
-        WalletClass::Hardware | WalletClass::SmartContract | WalletClass::Offline => {
-            "Settings: who pays its fees, how it signs, and whether it is offered"
         }
     }
 }
@@ -1244,7 +1192,7 @@ pub(in crate::ui) fn WalletDialogButtons(wallet: WalletSummary) -> Element {
     rsx! {
         if has_details {
             button { class: "icon-btn sm wallet-dialog-btn",
-                title: "Details: its addresses, members and how it is set up",
+                title: "Details",
                 aria_label: "Details of {wallet.label}",
                 aria_haspopup: "dialog",
                 onclick: move |_| details_open.set(true),
@@ -1252,7 +1200,7 @@ pub(in crate::ui) fn WalletDialogButtons(wallet: WalletSummary) -> Element {
             }
         }
         button { class: "icon-btn sm wallet-dialog-btn",
-            title: settings_title(&wallet),
+            title: "Settings",
             aria_label: "Settings of {wallet.label}",
             aria_haspopup: "dialog",
             onclick: move |_| settings_open.set(true),
@@ -1321,6 +1269,7 @@ mod tests {
             address: Pubkey::new_from_array([3; 32]),
             lamports: 1_447_680,
         }];
+        let refusal = left.refusal();
         let offer = close_offer(&VectorClose::Ready(left));
         assert!(offer.shown);
         assert!(offer.move_out);
@@ -1329,7 +1278,7 @@ mod tests {
             offer.held,
             vec!["1.5 SOL".to_string(), "1 nonce account".into()]
         );
-        assert!(offer.refusal.unwrap().contains("Move everything out"));
+        assert!(refusal.unwrap().contains("Move everything out"));
         assert!(!offer.remove);
     }
 
@@ -1339,7 +1288,6 @@ mod tests {
         assert!(offer.shown && offer.close);
         assert!(!offer.move_out && !offer.remove);
         assert!(offer.held.is_empty());
-        assert_eq!(offer.refusal, None);
     }
 
     #[test]
@@ -1348,16 +1296,15 @@ mod tests {
         unread.stakes_unread = Some("the node refused".into());
         let offer = close_offer(&VectorClose::Ready(unread));
         assert!(!offer.close && !offer.move_out);
-        assert!(offer.refusal.is_some());
     }
 
     #[test]
     fn an_account_made_just_now_waits_a_slot() {
-        let offer = close_offer(&VectorClose::Ready(ready(CloseAccount::CreatedNow {
-            slot: 10,
-        })));
+        let made = ready(CloseAccount::CreatedNow { slot: 10 });
+        let refusal = made.refusal();
+        let offer = close_offer(&VectorClose::Ready(made));
         assert!(offer.shown && !offer.close);
-        assert!(offer.refusal.unwrap().contains("Try again in a moment"));
+        assert!(refusal.unwrap().contains("Try again in a moment"));
     }
 
     #[test]

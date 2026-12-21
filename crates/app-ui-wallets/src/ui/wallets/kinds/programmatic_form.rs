@@ -237,7 +237,7 @@ pub fn ProgrammaticForm(creating: bool, on_done: EventHandler<()>) -> Element {
         }
         if source() == AuthoritySource::NewKey {
             p { class: "muted",
-                "A new key is made on this device and kept in the vault as a hot wallet. It is the signer's authority."
+                "Kept as a hot wallet."
             }
         }
         if source() == AuthoritySource::Wallet {

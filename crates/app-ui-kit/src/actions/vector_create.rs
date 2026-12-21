@@ -77,7 +77,7 @@ pub fn creation_line(session: &Session) -> Option<String> {
         if step == of {
             " This is the last: once it lands the wallet can sign."
         } else {
-            " The wallet cannot sign until the last has landed."
+            ""
         }
     ))
 }
@@ -124,7 +124,7 @@ pub async fn next(session: Session) -> Result<(), NotNext> {
     };
     if !caught_up(session, &run).await {
         return Err(NotNext::Behind(format!(
-            "Transaction {} of {} landed, but the node does not show it yet: it still has the account as it was, so the same transaction would be offered again. Press Next step again in a moment.",
+            "Transaction {} of {} landed, but the node does not show it yet. Press Next step again in a moment.",
             run.step, run.of
         )));
     }

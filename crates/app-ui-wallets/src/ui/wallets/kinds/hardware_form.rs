@@ -146,11 +146,6 @@ pub fn HardwareForm(seed_vault: bool, on_done: EventHandler<()>) -> Element {
     let numbered = PATH_SCHEMES[scheme()].template.contains('*');
 
     rsx! {
-        if !seed_vault {
-            p { class: "note wordy",
-                "A hardware wallet keeps its key on the device, and signs there once you confirm. This device stores only the address and where the key is on the device."
-            }
-        }
         if offered.len() > 1 {
             div { class: "segmented",
                 for option in offered.iter().copied() {
@@ -343,7 +338,6 @@ fn DeviceKeyRow(
             }
             if !matches!(vendor, HardwareVendor::Keystone | HardwareVendor::SeedVault) {
                 button { class: "sm ghost",
-                    title: "Show this address on the device, to check it is the one on this screen",
                     onclick: move |_| show_address(session, vendor, check_path.clone(), pubkey, None),
                     "Check on device"
                 }

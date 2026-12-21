@@ -312,12 +312,20 @@ pub(in crate::ui) fn still_to_come(left: usize) -> String {
 }
 
 /// What an account part way created, `left` transactions to go, says: how
-/// far it is, and that the same Initialize goes on.
+/// far it is.
 pub(super) fn partly_created(left: usize) -> String {
-    format!(
-        "Part way created on this cluster: {}. It can receive now, and send once they have landed; it keeps what it holds. Initialize goes on from where the chain has it.",
-        still_to_come(left)
-    )
+    format!("Part way created: {}.", still_to_come(left))
+}
+
+/// What a Vector wallet whose account is not created yet can do, said the
+/// same on its row and in its Settings.
+pub(super) const NOT_INITIALIZED: &str =
+    "Not initialized on this cluster. It can receive, but not send, until then.";
+
+/// How many transactions create the account of a scheme that takes several,
+/// and who pays them.
+pub(super) fn created_in(of: usize) -> String {
+    format!("Created in {of} transactions, one after another, each paid by the fee payer.")
 }
 
 /// For a scheme whose account takes several transactions to create, what
@@ -326,7 +334,8 @@ fn creation_note(scheme: SchemeId) -> Option<String> {
     let of = scheme.initialize_transactions(None).len();
     (of > 1).then(|| {
         format!(
-            "Its account is created by {of} transactions, one after another (more, should two of its steps no longer fit in one), each fee paid by the fee payer. If they stop part way, Initialize goes on from where the chain has it."
+            "{} If they stop part way, Initialize continues.",
+            created_in(of)
         )
     })
 }
@@ -338,17 +347,13 @@ pub(in crate::ui) fn rent_note(cost: wallet_flows::vector::CreationRent) -> Stri
     let rent = crate::ui::format_sol(cost.rent);
     let owed = cost.owed();
     if cost.holds == 0 {
-        format!(
-            "Its account's rent, {rent}, is paid by the fee payer and stays in the account: it comes back when the wallet is closed."
-        )
+        format!("The fee payer pays {rent} of rent, returned when the wallet is closed.")
     } else if owed == 0 {
-        format!(
-            "Its account holds its rent, {rent}, already: it comes back when the wallet is closed."
-        )
+        format!("The account already holds its {rent} of rent, returned when the wallet is closed.")
     } else {
         let owed = crate::ui::format_sol(owed);
         format!(
-            "Of its account's rent, {rent}, the account holds part already and the fee payer pays the {owed} left. The rent stays in the account: it comes back when the wallet is closed."
+            "The fee payer pays the remaining {owed} of the {rent} rent, returned when the wallet is closed."
         )
     }
 }
@@ -665,7 +670,7 @@ pub(super) fn VectorFacts(
             // fewer words.
             VectorChain::Uninitialized { .. } if phone => rsx! {
                 div { class: "note on-card vector-init",
-                    p { "Not initialized on this cluster. It can receive now, and send once initialized; it keeps what it holds." }
+                    p { "{NOT_INITIALIZED}" }
                     if let Some(note) = creation_note(scheme) {
                         p { "{note}" }
                     }
@@ -680,9 +685,7 @@ pub(super) fn VectorFacts(
                 }
             },
             VectorChain::Uninitialized { .. } => rsx! {
-                p { class: "note on-card",
-                    "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then."
-                }
+                p { class: "note on-card", "{NOT_INITIALIZED}" }
                 if let Some(note) = creation_note(scheme) {
                     p { class: "note on-card", "{note}" }
                 }
@@ -892,7 +895,6 @@ pub(super) fn VectorFacts(
                 if kept.is_some() {
                     div { class: "btn-row",
                         button { class: "sm",
-                            title: "Show the rotation already signed, for the online device to send. Nothing is signed.",
                             onclick: show_kept,
                             "Show rotation again"
                         }
@@ -903,11 +905,7 @@ pub(super) fn VectorFacts(
             div { class: "btn-row",
                 button { class: "sm",
                     disabled: rotating(),
-                    title: if online {
-                        "Read the account from the node, sign its move to a new XMSS key, and open it on Review and Sign, paid by the fee payer."
-                    } else {
-                        "Sign the move of the account to a new XMSS key, for the online device to send. Each press spends a leaf or two of the current key."
-                    },
+                    title: (!online).then_some("Sign the move of the account to a new XMSS key, for the online device to send. Each press spends a leaf or two of the current key."),
                     onclick: rotate,
                     if rotating() { "Reading the account and finding its key…" } else { "Rotate key" }
                 }
@@ -1003,7 +1001,8 @@ fn rotate_online(
 
 /// Said when the account read after Sign another attempt is not the one
 /// the person confirmed.
-pub(in crate::ui) const CHANGED_SINCE_ASKED: &str = "The node says something other than what you confirmed, so nothing was signed. Here is what it says now.";
+pub(in crate::ui) const CHANGED_SINCE_ASKED: &str =
+    "The account changed since you confirmed, so nothing was signed. Here is its current state.";
 
 /// Where a rotation this device was given to send stands on chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

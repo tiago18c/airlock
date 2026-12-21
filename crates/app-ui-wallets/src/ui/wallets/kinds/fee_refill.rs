@@ -8,7 +8,7 @@
 
 use super::*;
 
-/// "Refill the fees it pays", with the line that says what it does.
+/// "Refill the fees it pays", with what it does as its tooltip.
 /// `checked` is what Save would write.
 #[component]
 pub(in crate::ui) fn FeeRefillTick(checked: Signal<bool>) -> Element {
@@ -16,15 +16,13 @@ pub(in crate::ui) fn FeeRefillTick(checked: Signal<bool>) -> Element {
     rsx! {
         div { class: "stack fee-refill",
             label { class: "check",
+                title: "The wallet that owes the fee sends it back in the same transaction.",
                 input {
                     r#type: "checkbox",
                     checked: checked(),
                     onchange: move |evt| checked.set(evt.checked()),
                 }
                 " Refill the fees it pays"
-            }
-            p { class: "hint",
-                "When this wallet pays the fee of another wallet's transaction, that wallet sends the fee back in the same transaction."
             }
         }
     }

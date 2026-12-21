@@ -1364,9 +1364,9 @@ const walletsScreen = async () => {
       // A note with a step sends to Settings, where it is; one with none
       // (D34) says the wallet can no longer act, and sends nowhere.
       const step = !t.noStep.includes(tip.getAttribute('aria-label'));
-      if (step && send && !/settings\.$/.test(send.title)) wrong.push(name + ': Send says "' + send.title + '"');
-      if (step && !/settings\.$/.test(tip.getAttribute('data-tip') ?? '')) wrong.push(name + ': its note does not send to Settings');
-      if (!step && !/can no longer act/.test(tip.getAttribute('data-tip') ?? '')) wrong.push(name + ': its note does not say it can no longer act');
+      if (step && send && !/Settings first\.$/.test(send.title)) wrong.push(name + ': Send says "' + send.title + '"');
+      if (step && !/Settings\.$/.test(tip.getAttribute('data-tip') ?? '')) wrong.push(name + ': its note does not send to Settings');
+      if (!step && !/no longer act|cannot be used/.test(tip.getAttribute('data-tip') ?? '')) wrong.push(name + ': its note does not say it can no longer act');
       if (button(t.initialize, line.closest('li')) || button(t.createNonce, line.closest('li'))) wrong.push(name + ': a step of its own');
     }
     if (wrong.length) return wrong.join('; ');
