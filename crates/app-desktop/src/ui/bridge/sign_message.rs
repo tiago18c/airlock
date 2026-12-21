@@ -102,6 +102,9 @@ pub(in crate::ui) fn MessageRequest(current: BridgePrompt, on_close: EventHandle
                 class: "primary",
                 disabled: !armed || busy(),
                 onclick: move |_| {
+                    if *busy.peek() {
+                        return;
+                    }
                     error.set(None);
                     if let Some(Ok(ocms)) = wrapped.clone() {
                         busy.set(true);
@@ -307,6 +310,9 @@ pub(in crate::ui) fn SignInRequest(current: BridgePrompt, on_close: EventHandler
                 class: "primary",
                 disabled: !armed || busy(),
                 onclick: move |_| {
+                    if *busy.peek() {
+                        return;
+                    }
                     let (Some(account), Some(text)) = (chosen(), to_sign.clone()) else {
                         return;
                     };

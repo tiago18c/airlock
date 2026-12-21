@@ -278,7 +278,8 @@ pub struct SignForm {
     /// What came of the last press of Submit, while it is on screen.
     pub submission: Signal<Option<Submission>>,
     /// A rebuild for a keyless wallet, or one that adds what a Squads
-    /// proposal holds, is running.
+    /// proposal holds, is running for the transaction on screen. The rebuild
+    /// clears it only while that one is still there.
     pub rebuilding: Signal<bool>,
     /// Why what a proposal holds could not be added to the message with this
     /// checksum. See `actions::sign_screen::add_checks_loaded`.
@@ -562,9 +563,16 @@ impl SignForm {
     /// is coming, which is dropped in turn if something newer overtakes it.
     pub fn begin_replacing(&self) -> u64 {
         let next = self.generation() + 1;
-        let mut generation = self.generation;
+        let (mut generation, mut rebuilding) = (self.generation, self.rebuilding);
         generation.set(next);
+        rebuilding.set(false);
         next
+    }
+
+    /// Whether the transaction on screen is on its way to the node. Until the
+    /// node answers, nothing sends it again or makes another in its place.
+    pub fn is_sending(&self) -> bool {
+        *self.submission.peek() == Some(Submission::Sending)
     }
 
     /// Show `why`, if what it is about is still on screen.

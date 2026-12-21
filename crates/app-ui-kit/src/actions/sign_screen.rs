@@ -1,8 +1,8 @@
 //! What the Sign screen does with the transaction on it: take in what arrives,
 //! simulate, sign and submit.
 
-use crate::actions::sentence;
 use crate::actions::sign::{prepare_request, rebuild_for_wallets, ReceivedMeta, ONTO_NONCE_NOTE};
+use crate::actions::{sentence, spawn_app_task};
 use crate::diagnostics::{next_flow_id, source_name, TxLog};
 use crate::state::forms::{BlockhashExpiry, SignLoad, SimState, SiteSend, Submission, TxSource};
 use crate::state::session::Session;
@@ -34,7 +34,9 @@ mod tests;
 
 /// Rebuild the transaction on Sign for the keyless wallet it asks to sign:
 /// inside a Squads proposal, or behind a signer's authorization. A
-/// transaction loaded in its place meanwhile is left alone.
+/// transaction loaded in its place meanwhile is left alone. Like every
+/// rebuild here, it goes on when the screen is left, so what it made is
+/// there on the way back.
 pub fn rebuild_loaded(session: Session) {
     let form = session.forms.sign;
     let (mut error, mut note, mut wire) = (form.error, form.note, form.wire);
@@ -48,10 +50,13 @@ pub fn rebuild_loaded(session: Session) {
     let generation = form.generation();
     error.set(None);
     rebuilding.set(true);
-    spawn(async move {
+    spawn_app_task(async move {
         let result = rebuild_for_wallets(session, loaded.clone()).await;
+        if !form.still_on_screen(generation) {
+            return;
+        }
         rebuilding.set(false);
-        if !form.still_on_screen(generation) || form.wire.peek().as_ref() != Some(&loaded) {
+        if form.wire.peek().as_ref() != Some(&loaded) {
             return;
         }
         match result {
@@ -92,7 +97,7 @@ pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
     let flow = form.flow.peek().unwrap_or_else(next_flow_id);
     error.set(None);
     rebuilding.set(true);
-    spawn(async move {
+    spawn_app_task(async move {
         let result = async {
             let rpc = session.rpc().map_err(sentence)?;
             let tx = decode_on_sign(&loaded, &tables).map_err(sentence)?;
@@ -101,8 +106,11 @@ pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
                 .map_err(sentence)
         }
         .await;
+        if !form.still_on_screen(generation) {
+            return;
+        }
         rebuilding.set(false);
-        if !form.still_on_screen(generation) || form.wire.peek().as_ref() != Some(&loaded) {
+        if form.wire.peek().as_ref() != Some(&loaded) {
             return;
         }
         match result {
@@ -156,10 +164,13 @@ pub fn add_checks_loaded(session: Session, shown: wallet_core::squads::VaultTran
     let generation = form.generation();
     refused.set(None);
     rebuilding.set(true);
-    spawn(async move {
+    spawn_app_task(async move {
         let result = with_checks(session, &loaded, shown).await;
+        if !form.still_on_screen(generation) {
+            return;
+        }
         rebuilding.set(false);
-        if !form.still_on_screen(generation) || form.wire.peek().as_ref() != Some(&loaded) {
+        if form.wire.peek().as_ref() != Some(&loaded) {
             return;
         }
         match result {
@@ -311,9 +322,12 @@ pub async fn refresh_blockhash(session: Session, wire: &[u8]) -> Result<Refreshe
 
 /// Move the transaction on screen to a fresh blockhash, with nothing else to do:
 /// one this device has nothing left to sign. Every other move happens on the
-/// Sign press.
+/// Sign press. One submitted meanwhile stays on screen as it was sent.
 pub fn refresh_loaded(session: Session, mut busy: Signal<bool>) {
     let form = session.forms.sign;
+    if *busy.peek() || form.is_sending() {
+        return;
+    }
     let mut error = form.error;
     let mut note = form.note;
     let mut stored = form.wire;
@@ -326,7 +340,10 @@ pub fn refresh_loaded(session: Session, mut busy: Signal<bool>) {
     spawn(async move {
         let refreshed = refresh_blockhash(session, &wire).await;
         busy.set(false);
-        if !form.still_on_screen(generation) {
+        if !form.still_on_screen(generation)
+            || form.submission.peek().is_some()
+            || form.wire.peek().as_ref() != Some(&wire)
+        {
             return;
         }
         match refreshed {
@@ -1213,6 +1230,11 @@ fn needs_vault_keys(session: Session) -> bool {
 /// instead, which sends it, or has this app send it, as it asked.
 fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: BlockhashOnSign) {
     let form = session.forms.sign;
+    // A second press before the button is drawn disabled, or one that waited
+    // for the vault behind another.
+    if *busy.peek() || form.is_sending() {
+        return;
+    }
     let mut error = form.error;
     let mut note = form.note;
     let mut stored = form.wire;
@@ -1630,9 +1652,13 @@ pub fn device_lines(
 /// Send what is on screen. The toast follows it from then on, whatever the screen
 /// does. The screen says what became of it ([`Submission`]) and keeps the
 /// transaction until the user moves on: to History, to a clear screen, or
-/// back to it when it did not land.
+/// back to it when it did not land. That is said even when the screen was left
+/// meanwhile. One already on its way is not sent again.
 pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
     let form = session.forms.sign;
+    if *busy.peek() || form.is_sending() {
+        return;
+    }
     let mut error = form.error;
     let mut last = form.last_signature;
     let mut submission = form.submission;
@@ -1661,14 +1687,20 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
     let rpc = session.rpc();
     let submitter = session.submitter();
     let built = form.vector.peek().clone();
-    spawn(async move {
+    // The button goes with the screen, which may have been left.
+    let mut free = move || {
+        if let Ok(mut busy) = busy.try_write() {
+            *busy = false;
+        }
+    };
+    spawn_app_task(async move {
         // A Vector account moved since the transaction was built: a device
         // that signed it with no node could not tell, and it cannot land.
         if let (Ok(rpc), Ok(tx)) = (&rpc, decode_v1_transaction(&wire)) {
             if let Err(moved) =
                 wallet_flows::vector::refuse_moved_signers(rpc.as_ref(), &tx, &built).await
             {
-                busy.set(false);
+                free();
                 if form.still_on_screen(generation) {
                     submission.set(Some(Submission::Refused(moved)));
                 }
@@ -1683,7 +1715,7 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
             }
             Err(err) => Err(SendFailure::Failed(err.to_string())),
         };
-        busy.set(false);
+        free();
         if !form.still_on_screen(generation) {
             return;
         }

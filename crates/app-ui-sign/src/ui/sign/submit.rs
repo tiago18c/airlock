@@ -138,6 +138,9 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
         ));
     }));
     let next_step = move |_| {
+        if *continuing.peek() {
+            return;
+        }
         let Some((_, run)) = run_step else {
             return;
         };
