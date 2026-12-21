@@ -129,7 +129,7 @@ fn InspectBody(pubkey: Pubkey, back: Option<Pubkey>) -> Element {
                 Inspection::Fetching => rsx! { p { class: "muted", "Reading the account from {cluster}…" } },
                 Inspection::LookingForIdl => rsx! { p { class: "muted", "Looking for the IDL of its owner…" } },
                 Inspection::Missing => rsx! {
-                    p { class: "note", "No account is at this address on {cluster}: it holds no lamports and no data." }
+                    p { class: "note", "No account at this address on {cluster}." }
                 },
                 Inspection::Failed(why) => rsx! { p { class: "error", "The account could not be read: {why}" } },
                 Inspection::Read(read, loader) => rsx! {
@@ -257,7 +257,7 @@ fn AccountRead(
                         " with the {program} IDL."
                     }
                 },
-                AccountReading::Raw(why) => rsx! { p { class: "hint", "{why} The bytes are shown as they are." } },
+                AccountReading::Raw(why) => rsx! { p { class: "hint", "{why}" } },
             }
             if !read.data.is_empty() {
                 DataViews { read: read.clone(), view, current, decoded }
@@ -371,8 +371,9 @@ fn LoaderFacts(
                 match program_data {
                     Some(ProgramDataRead::Read(_)) => rsx! {
                         p { class: "hint",
+                            "Check with "
                             code { "solana-verify get-program-hash {pubkey}" }
-                            " prints the same hash. Compare it with the hash of a build you trust."
+                            "."
                         }
                     },
                     Some(ProgramDataRead::Failed(why)) => rsx! {
@@ -391,8 +392,9 @@ fn LoaderFacts(
                     DeployedRows { deployed }
                 }
                 p { class: "hint",
+                    "Check with "
                     code { "solana-verify get-program-hash" }
-                    " prints the same hash for the program this account holds. Compare it with the hash of a build you trust."
+                    "."
                 }
             }
         },
@@ -412,8 +414,9 @@ fn LoaderFacts(
                     }
                 }
                 p { class: "hint",
+                    "Check with "
                     code { "solana-verify get-buffer-hash {pubkey}" }
-                    " prints the same hash. Compare it with the hash of a build you trust."
+                    "."
                 }
             }
         },

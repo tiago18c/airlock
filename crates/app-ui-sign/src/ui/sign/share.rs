@@ -250,15 +250,7 @@ fn SignaturesShare(signatures: Vec<ShownSignature>) -> Element {
                         "None of these signatures was made by a key on this device. The All and Individual tabs share them anyway."
                     }
                 } else {
-                    p { class: "hint",
-                        "The signatures made by keys on this device, in one transfer. Each carries its signer's address, so the device that holds the transaction knows where it goes."
-                    }
                     div { class: "card",
-                        div { class: "chip-row",
-                            for item in local.iter() {
-                                Address { key: "{item.pubkey}", pubkey: item.pubkey }
-                            }
-                        }
                         PayloadShare {
                             objects: local_signed.clone(),
                             short: true,
@@ -269,14 +261,7 @@ fn SignaturesShare(signatures: Vec<ShownSignature>) -> Element {
                 }
             },
             SignaturesTab::All => rsx! {
-                p { class: "hint",
-                    "Every signature the transaction has so far, in one transfer. The device that holds the transaction adds them all at once."
-                }
                 div { class: "card",
-                    div { class: "chip-row",
-                        strong { "All {count} signatures" }
-                        span { class: "chip", "one transfer" }
-                    }
                     PayloadShare {
                         objects: all_signed.clone(),
                         short: true,
@@ -286,9 +271,6 @@ fn SignaturesShare(signatures: Vec<ShownSignature>) -> Element {
                 }
             },
             SignaturesTab::Individual => rsx! {
-                p { class: "hint",
-                    "Each is one signature and its signer's address. The device that holds the transaction adds them one at a time."
-                }
                 for (i, item) in signatures.iter().enumerate() {
                     SignatureCard {
                         key: "{item.pubkey}-{i}",
@@ -318,9 +300,6 @@ fn TransactionShare(tx: std::rc::Rc<DecodedTx>, caption: String) -> Element {
     }
     let tx_b64 = STANDARD.encode(&tx.wire);
     rsx! {
-        p { class: "hint",
-            "The whole transaction, with every signature it has so far. The other device loads it on its Review and Sign screen."
-        }
         label { class: "check",
             input {
                 r#type: "checkbox",
@@ -355,9 +334,7 @@ fn EverythingShare(
     }
     objects.extend(signatures);
     rsx! {
-        p { class: "hint",
-            "The transaction, its context note and every signature it has so far, in one transfer. The other device loads it on its Review and Sign screen and takes each part in turn."
-        }
+        p { class: "hint", "Transaction, context note and every signature, in one transfer." }
         if let Err(err) = &note {
             p { class: "error", "Sent without its context note: {err}" }
         }
@@ -381,8 +358,6 @@ pub(in crate::ui) fn SignatureCard(
                 Address { pubkey }
                 if authorization {
                     span { class: "chip kind", "authorization" }
-                } else {
-                    span { class: "chip", "transaction signature" }
                 }
             }
             PayloadShare { objects, short: true, collapsed: true, caption }
@@ -393,38 +368,18 @@ pub(in crate::ui) fn SignatureCard(
 #[component]
 pub(in crate::ui) fn ContextShare(tx: std::rc::Rc<DecodedTx>) -> Element {
     let session = use_context::<Session>();
-    let form = session.forms.sign;
-    let known = (form.vector)();
-    let authorizations = known.len();
     let built = use_memo(use_reactive!(|(tx)| {
         note_for(session, &tx).map(|context| vec![QrObject::Context(context)])
     }))();
-    let says_stored = (form.stored_behind)().is_some_and(|stored| !stored.is_empty());
-    // It carries no signatures: say what it carries instead.
-    let mut carried =
-        vec!["the checksums of the IDLs this device read the transaction with".to_string()];
-    if authorizations > 0 {
-        carried.push("the nonce of each Vector account it lists".into());
-    }
-    if says_stored {
-        carried.push("what the node says is stored behind its approval".into());
-    }
-    let caption = format!("Carries no signatures: {}.", and_list(&carried));
+    let vector = !(session.forms.sign.vector)().is_empty();
+    let caption = "Context note. No signatures.".to_string();
     rsx! {
         p { class: "hint",
-            if authorizations > 0 {
-                "Checksums of the IDLs this device read the transaction with, and the nonce of each Vector account it lists. The other device needs the note to place and sign those authorizations. A note is never signed."
+            if vector {
+                "IDL checksums and Vector nonces, so the other device reads and signs it the same way."
             } else {
-                "Checksums of the IDLs this device read the transaction with. The other device compares them with its own, after it has loaded the transaction. A note is never signed."
+                "IDL checksums, so the other device reads the transaction the same way."
             }
-        }
-        if says_stored {
-            p { class: "hint",
-                "It also says what the node says is stored behind this transaction's approval, for a device that cannot ask. That device marks it as something it cannot check."
-            }
-        }
-        p { class: "hint",
-            "The Transaction tab sends the note in the same codes. Show it here on its own for a device that already has the transaction."
         }
         match built {
             Ok(objects) => rsx! {

@@ -147,11 +147,11 @@ pub fn SimulationDetails(simulation: Simulation, limit: Option<u32>, inspect: bo
         div { class: "sim-details",
             if let Some(units) = simulation.units_consumed {
                 p {
-                    "Used {group_thousands(&units.to_string())} compute units"
                     if let Some(limit) = limit {
-                        " of the {group_thousands(&limit.to_string())} the transaction allows"
+                        "Used {group_thousands(&units.to_string())} of {group_thousands(&limit.to_string())} compute units."
+                    } else {
+                        "Used {group_thousands(&units.to_string())} compute units."
                     }
-                    "."
                 }
             }
             for (index, instructions) in calls {

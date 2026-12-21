@@ -15,7 +15,6 @@ pub(in crate::ui) fn RebuildBanner(plan: Result<AdaptPlan, String>, online: bool
             return rsx! {
                 div { class: "callout",
                     p { class: "error", role: "alert", "{problem}" }
-                    p { class: "muted", "It cannot be signed as it stands." }
                 }
             }
         }
