@@ -169,23 +169,6 @@ impl TextRead {
     }
 }
 
-/// "Reads as a template: 2 questions, 1 block."
-pub fn reads_as(view: &TemplateView) -> String {
-    let count = |n: usize, one: &str, many: &str| {
-        if n == 1 {
-            format!("1 {one}")
-        } else {
-            format!("{n} {many}")
-        }
-    };
-    let mut parts = vec![count(view.questions.count(), "question", "questions")];
-    if !view.questions.options.is_empty() {
-        parts.push(count(view.questions.options.len(), "option", "options"));
-    }
-    parts.push(count(view.blocks.len(), "block", "blocks"));
-    format!("Reads as a template: {}.", parts.join(", "))
-}
-
 /// The words for a text larger than a template can be.
 pub fn too_large(bytes: usize) -> String {
     format!("This text is {bytes} bytes. A template can be at most {MAX_TEMPLATE_BYTES}.")
@@ -335,7 +318,7 @@ pub fn save_text(
         }
     }
     if !fits {
-        note.push_str(" It cannot be used on this network, so it is listed greyed.");
+        note.push_str(" Not usable on this network.");
     }
     Ok(TextSaved::Saved(SavedText {
         key: format!("yours:{slug}"),

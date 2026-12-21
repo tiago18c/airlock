@@ -28,7 +28,6 @@ pub(in crate::ui) fn InstructionEditor(draft: IxDraft) -> Element {
 
     rsx! {
         div { class: "ix-editor",
-            h3 { "Instruction" }
             div { class: "program-tabs",
                 for program in PINNED_PROGRAMS {
                     button {
@@ -178,7 +177,7 @@ pub(in crate::ui) fn IdlFields(draft: IxDraft) -> Element {
         }
         if pinned.is_none() && records.is_empty() {
             p { class: "hint",
-                "Import an IDL on the Programs pane. This tab builds one instruction from that document."
+                "Import an IDL on the Programs pane first."
             }
         } else {
             if pinned.is_none() {

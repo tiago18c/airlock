@@ -199,11 +199,11 @@ The functions a caller uses:
 
 **Templates**, in Build's head, opens a dialog that is to templates what Programs is to IDLs: the list on the left, the template picked on the right. It is large, and each side scrolls on its own, so its head and its last row of buttons stay in place. On a wide window it opens on the first template that can be used on the network in use. On a phone it is one side at a time, as Programs is: it opens on the list, a row opens the template in its place, and **‹ Templates** goes back.
 
-**The list** has every template: the shipped ones, then yours, by the file each is kept as. Each row shows the name, the summary cut to two lines and a chip, "built-in" or "yours". One that fails `check` on the network in use is greyed and says "Cannot be used on this network". A file of yours that is not a template is listed too, by its file name, and says "Not a template". Rows carry no buttons. The filter over the list reads names and summaries, whatever the case. Under the list stay the notes of what was not read: more than 64 files, or a store that could not be listed.
+**The list** has every template: the shipped ones, then yours, by the file each is kept as. Each row shows the name, the summary cut to two lines and a chip, "built-in" or "yours". One that fails `check` on the network in use is greyed and says why. A file of yours that is not a template is listed too, by its file name, and says "Not a template". Rows carry no buttons. The filter over the list reads names and summaries, whatever the case. Under the list stay the notes of what was not read: more than 64 files, or a store that could not be listed.
 
 **The reader** shows the template picked:
 
-- its name, summary and chip; for one of yours, the file it is kept as ("Kept on this device as `pay-a-friend.toml`."); for one that does not fit this network, "Cannot be used on this network." with every problem `check` gives;
+- its name, summary and chip; for one of yours, the file it is kept as ("Kept on this device as `pay-a-friend.toml`."); for one that does not fit this network, "Not available on this network" with every problem `check` gives;
 - **Edit** (one of yours) and **Edit a copy** (every template), which open [the editor](#the-editor);
 - **Questions · n**: every question in the order the form asks them, those asked always first. Each has its label, "(optional)", its hint, what it holds until answered ("Until answered: the wallet in use") and, when the template fits this network, the widget its fields give it in a few words ("an address", "a percentage", "a choice of uninitialized, initialized or frozen"). Then the options, each with its hint, "on at first" when it is, and the questions asked only with it. The count is the number of questions;
 - **Blocks · n**: every block in file order, numbered as the file numbers them: the program as this app names it, its whole address with Copy (a block on `token-program-of` reads "The token program of the mint “Mint”"), the instruction, and "Only with “Transfer fee”" for one under an option. Then every field the block sets, accounts apart from arguments as Build's own block editor shows them, in the IDL's order, each with where its value comes from: **asked** (the question's label), **fixed** (the literal, an address drawn as the app draws addresses, a program alias with its `$name`, an amount with its unit) or **worked out** (in words, "a new keypair, made when it is opened", "the fee payer", "rent for $funded bytes, from the node", with its `$name`; in an app with no node, a chain fact reads "typed in as the chain has it", since the form asks for it). Nothing the template writes is left out of this tab: it is rule 3 for a template not opened yet;
@@ -230,11 +230,11 @@ The field is a plain text field in a monospace font, with no spell check, no cap
 Above the reading, one status says what the text is, in this order:
 
 1. Larger than 64 KiB: refused, and not read.
-2. Not a template: the reader's words, TOML's or the format's ("block[1].accounts.destination: `$too` names nothing…"). When they point at a line, the line is shown with its number and the character pointed at marked, and **Show line 14 in the text** selects it in the field. A character that hides or turns text is shown by its code, `⟨U+202E⟩`. The reading then shows the last text that read as a template, dimmed, under "As of the last text that read as a template", or nothing if none did. **Save** is off.
+2. Not a template: the reader's words, TOML's or the format's ("block[1].accounts.destination: `$too` names nothing…"). When they point at a line, the line is shown with its number and the character pointed at marked, and **Go to line 14** selects it in the field. A character that hides or turns text is shown by its code, `⟨U+202E⟩`. The reading then shows the last text that read as a template, dimmed, under "Showing the last valid text", or nothing if none did. **Save** is off.
 3. Every problem `check` finds on the network in use, as a warning. They do not stop a save: the template is kept and listed greyed.
 4. The name: a shipped template's name or id is refused ("“Create a token” is a built-in template. Give yours another name."); one of yours with the same slug says saving replaces it, and **Save** becomes **Replace**. The template being edited keeps its own name.
 
-When all is well it says so, with what the template asks and writes: "Reads as a template: 2 questions, 1 block." Reading a text at the size limit takes about a millisecond in a release build, so it is read on every keystroke, with no delay.
+When all is well it says so, with what the template asks and writes, under the headings Questions and Blocks, each with its count. Reading a text at the size limit takes about a millisecond in a release build, so it is read on every keystroke, with no delay.
 
 **Save** keeps the text exactly as it is, comments, order and spacing included, through the same checked write as every other template, then shows the dialog's list with the template picked and a note. One of yours whose name changed is renamed: the new file is written and checked first, then the old one removed; if the old one cannot be removed, the note says it is still kept. A write that fails keeps the editor open with the text as it was, and says why.
 
@@ -244,7 +244,7 @@ A template open on Build is not changed by its file: the form keeps the template
 
 ## The form
 
-With no block on Build and no template open, the templates that can be opened are listed under the instruction rail, under "Or start from a template", with **Browse templates** beside it to open the dialog. A row there opens its template at once; a greyed one says why it cannot be used. Opening a template while Build holds blocks asks before discarding them.
+With no block on Build and no template open, the templates that can be opened are listed under the instruction rail, under "Or start from a template"; **Templates** in the header opens the dialog. A row there opens its template at once; a greyed one says why it cannot be used. Opening a template while Build holds blocks asks before discarding them.
 
 An open template takes the place of the rail and the block editor. Fee payer stays above it and Advanced options under it. The form shows:
 

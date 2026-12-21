@@ -11,11 +11,8 @@ pub(in crate::ui) fn InstructionRail(parent: Option<u64>) -> Element {
     let mut dragging = use_signal(|| None::<usize>);
     let drafts = form.blocks(parent);
     let selected_id = form.selected_in(parent);
-    let new_tip = if parent.is_some() {
-        "Add an instruction inside this one"
-    } else {
-        "Add an instruction"
-    };
+    // The top-level tile's text says all there is to say.
+    let new_tip = parent.map(|_| "Add an instruction inside this one");
 
     rsx! {
         div { class: "ix-rail",
@@ -101,9 +98,9 @@ pub(in crate::ui) fn InstructionRail(parent: Option<u64>) -> Element {
                 }
             }
             button {
-                class: "ix-block ix-block-new tip",
-                aria_label: "{new_tip}",
-                "data-tip": "{new_tip}",
+                class: if new_tip.is_some() { "ix-block ix-block-new tip" } else { "ix-block ix-block-new" },
+                aria_label: new_tip,
+                "data-tip": new_tip,
                 ondragover: move |e| e.prevent_default(),
                 ondrop: move |e| {
                     e.stop_propagation();

@@ -105,9 +105,8 @@ pub(in crate::ui) fn TemplateEditor(on_cancel: EventHandler<()>) -> Element {
             show.set(Some(saved.key));
             editing.set(None);
         }
-        Ok(TextSaved::WouldReplace(existing)) => failed.set(Some(format!(
-            "You already have a template called “{existing}”. Saving replaces it."
-        ))),
+        // The warning above the buttons already says so.
+        Ok(TextSaved::WouldReplace(_)) => failed.set(None),
         Err(why) => failed.set(Some(why)),
     };
     let (current, stale) = match (read.view(), last_read()) {
@@ -155,7 +154,7 @@ pub(in crate::ui) fn TemplateEditor(on_cancel: EventHandler<()>) -> Element {
                     div { class: if stale { "editor-view stale" } else { "editor-view" },
                         if stale {
                             p { class: "editor-stale-note",
-                                "As of the last text that read as a template. The text as it stands does not, so this is not what it would keep."
+                                "Showing the last valid text. The current text is not a valid template."
                             }
                         }
                         ReaderHead {
@@ -180,7 +179,7 @@ pub(in crate::ui) fn TemplateEditor(on_cancel: EventHandler<()>) -> Element {
                     }
                 } else {
                     p { class: "muted editor-nothing",
-                        "Nothing reads yet. What the template asks and writes shows here once its text reads as a template."
+                        "Shown once the text is a valid template."
                     }
                 }
             }
@@ -229,7 +228,7 @@ fn EditorStatus(read: TextRead, opened: u64) -> Element {
         TextRead::Refused(Refusal::NotATemplate { reason, excerpt }) => rsx! {
             div { class: "editor-error",
                 p { class: "error",
-                    "It does not read as a template. "
+                    "Not a valid template. "
                     span { class: "editor-reason", "{reason}" }
                 }
                 if let Some(excerpt) = excerpt {
@@ -245,16 +244,15 @@ fn EditorStatus(read: TextRead, opened: u64) -> Element {
                     button { class: "link-btn",
                         r#type: "button",
                         onclick: move |_| show_line(opened, excerpt.line),
-                        "Show line {excerpt.line} in the text"
+                        "Go to line {excerpt.line}"
                     }
                 }
             }
         },
         TextRead::Reads { view, name } => rsx! {
-            p { class: "editor-reads", "{reads_as(&view)}" }
             if !view.problems.is_empty() {
                 div { class: "warn import-problems",
-                    p { "Cannot be used on this network. It can still be saved: it is listed greyed until it can be used." }
+                    p { "Not usable on this network. You can still save it." }
                     ul {
                         for problem in view.problems.iter() {
                             li { "{problem}" }
@@ -265,7 +263,7 @@ fn EditorStatus(read: TextRead, opened: u64) -> Element {
             match name {
                 NameCheck::Builtin(why) => rsx! { p { class: "error", "{why}" } },
                 NameCheck::Replaces(existing) => rsx! {
-                    p { class: "warn", "You already have a template called “{existing}”. Saving replaces it." }
+                    p { class: "warn", "You already have “{existing}”." }
                 },
                 NameCheck::Free | NameCheck::Own => rsx! {},
             }

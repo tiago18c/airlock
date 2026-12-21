@@ -2630,9 +2630,8 @@ div.ix-block.on::before { background: var(--brand); color: var(--on-brand); }
 .reader-origin.asked { border-color: var(--brand-line); background: var(--brand-soft); color: var(--brand-text); }
 .reader-ref { color: var(--text-3); font-family: var(--font-mono); font-size: var(--text-sm); }
 .reader-text { display: grid; gap: var(--space-2); min-width: 0; }
-.reader-text-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.reader-text-bar { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .reader-raw { max-height: none; }
-.template-cannot { align-self: center; }
 .template-back { gap: var(--space-1); margin-left: calc(-1 * var(--space-2)); padding: 0 var(--space-2); font-weight: var(--weight-semibold); }
 .template-back .icon { width: 18px; height: 18px; }
 .reader-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -2723,7 +2722,6 @@ textarea.editor-input:focus { box-shadow: none; }
   overflow-wrap: anywhere;
 }
 .editor-status p { margin: 0; }
-.editor-reads { color: var(--ok-text); font-weight: var(--weight-medium); }
 .editor-error { display: grid; gap: var(--space-2); justify-items: start; min-width: 0; }
 .editor-reason { white-space: pre-wrap; }
 /* The line a refusal points at, as it is in the text: its number, then the
@@ -2798,7 +2796,6 @@ textarea.editor-input:focus { box-shadow: none; }
   .reader-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .reader-field-from { margin-bottom: var(--space-2); }
   .modal.template-browser .btn-row:last-child { flex-wrap: wrap; }
-  .modal.template-browser .btn-row:last-child > .template-cannot { flex-basis: 100%; }
 }
 
 .import-problems {

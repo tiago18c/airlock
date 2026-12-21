@@ -221,7 +221,7 @@ pub(in crate::ui) fn TemplateBrowser(
                                 }
                             }
                             if shown.is_empty() {
-                                p { class: "muted template-none", "No templates match this filter." }
+                                p { class: "muted template-none", "No matches." }
                             }
                             ul { class: "group-list template-pick-list",
                                 for item in shown {
@@ -296,9 +296,6 @@ pub(in crate::ui) fn TemplateBrowser(
                     p { class: "error", "{err}" }
                 }
                 div { class: "btn-row",
-                    if show_reader && entry.as_ref().is_some_and(|entry| entry.problem.is_some() && !entry.is_broken()) {
-                        span { class: "hint btn-lead template-cannot", "Cannot be used on this network." }
-                    }
                     button { class: "ghost",
                         r#type: "button",
                         onclick: move |_| leave(Leave::Close),
@@ -379,7 +376,7 @@ fn DiscardChanges(
                 div { class: "stack",
                     h3 { "Discard your changes?" }
                     p { class: "lede",
-                        "{title}: the text has changed and is not saved. Leaving loses the changes."
+                        "Unsaved changes to {title} will be lost."
                     }
                     div { class: "btn-row",
                         button { class: "ghost",
@@ -436,7 +433,7 @@ fn TemplatePickRow(
                             span { class: "template-pick-summary", "{summary}" }
                         }
                         if off {
-                            span { class: "template-pick-problem", "Cannot be used on this network" }
+                            span { class: "template-pick-problem", "Not available on this network" }
                         }
                     }
                 }
@@ -476,7 +473,7 @@ pub(in crate::ui) fn ReaderHead(
             }
             if !problems.is_empty() {
                 div { class: "warn import-problems reader-problems",
-                    p { "Cannot be used on this network." }
+                    p { "Not available on this network" }
                     ul {
                         for problem in problems {
                             li { "{problem}" }
@@ -509,7 +506,7 @@ fn BrokenReader(entry: TemplateEntry, on_edit: EventHandler<()>) -> Element {
                 span { class: "chip", "{entry.source.chip()}" }
             }
             p { class: "error", "{not_a_template(entry.problem.as_deref().unwrap_or_default())}" }
-            p { class: "hint", "It is kept, and stays out of the list of templates you can use until it is removed or mended." }
+            p { class: "hint", "Not listed until mended or removed." }
         }
         if text.is_some() {
             div { class: "reader-actions",
@@ -534,13 +531,7 @@ fn BrokenReader(entry: TemplateEntry, on_edit: EventHandler<()>) -> Element {
 /// The reader's tabs and the one open: the questions, the blocks, and the
 /// text.
 #[component]
-pub(in crate::ui) fn TemplateReading(
-    view: TemplateView,
-    mut tab: Signal<ReaderTab>,
-    /// What the Text tab says its text is.
-    #[props(default = "The file as it is kept.")]
-    text_note: &'static str,
-) -> Element {
+pub(in crate::ui) fn TemplateReading(view: TemplateView, mut tab: Signal<ReaderTab>) -> Element {
     let shown = if view.text.is_none() && tab() == ReaderTab::Text {
         ReaderTab::Questions
     } else {
@@ -577,7 +568,7 @@ pub(in crate::ui) fn TemplateReading(
             match shown {
                 ReaderTab::Questions => rsx! { QuestionsTab { questions: view.questions.clone() } },
                 ReaderTab::Blocks => rsx! { BlocksTab { blocks: view.blocks.clone() } },
-                ReaderTab::Text => rsx! { ReaderText { text: view.text.clone().unwrap_or_default(), note: text_note } },
+                ReaderTab::Text => rsx! { ReaderText { text: view.text.clone().unwrap_or_default() } },
             }
         }
     }
@@ -749,14 +740,10 @@ fn FieldRows(title: &'static str, rows: Vec<ReaderField>) -> Element {
 
 /// A template's file, with Copy.
 #[component]
-fn ReaderText(
-    text: String,
-    #[props(default = "The file as it is kept.")] note: &'static str,
-) -> Element {
+fn ReaderText(text: String) -> Element {
     rsx! {
         div { class: "reader-text",
             div { class: "reader-text-bar",
-                span { class: "hint", "{note}" }
                 CopyButton { text: text.clone() }
             }
             pre { class: "idl-raw reader-raw", "{text}" }

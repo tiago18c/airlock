@@ -170,7 +170,7 @@ fn InstructionList(instructions: Vec<IdlIxOutline>) -> Element {
                     }
                 }
                 if shown.is_empty() {
-                    p { class: "muted", "No instructions match this filter." }
+                    p { class: "muted", "No matches." }
                 }
             }
             div { class: "idl-list", style: "--ix-name-w: {name_width}ch",

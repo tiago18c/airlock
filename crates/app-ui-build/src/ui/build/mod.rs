@@ -114,14 +114,6 @@ pub fn BuildPanel() -> Element {
                         div { class: "stack template-start",
                             div { class: "template-start-head",
                                 h3 { "Or start from a template" }
-                                button { class: "link-btn",
-                                    r#type: "button",
-                                    onclick: move |_| {
-                                        desk.clear();
-                                        picker_open.set(true);
-                                    },
-                                    "Browse templates"
-                                }
                             }
                             TemplateList { on_pick: pick }
                         }
