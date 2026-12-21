@@ -1644,7 +1644,7 @@ const VECTOR = {
   creationLine: ".creation-step", // Review and Sign's line: which transaction of a creation is on screen
   menu: "More actions", // a line's three dots, by its accessible name
   remove: "Remove", // a wallet's menu item, which asks first
-  removeWallet: "Remove wallet", // and the button that asks
+  removeWallet: "Remove", // and the button that asks
   removeKey: "Remove key", // a key line's menu item
   keyLine: ".key-line", // a key's line, by its accessible name, the scheme first
   keyAsk: ".modal.vector-ask", // the dialog after a key is added
@@ -2849,7 +2849,7 @@ const SUBS = {
   addTitle: "Add sub-account", // the dialog's heading, then its number
   name: "Payroll",
   remove: "Remove", // last in a sub-account's menu
-  confirm: "Remove sub-account", // the confirmation's button
+  confirm: "Remove", // the confirmation's button
   unnamed: "Sub-account",
 };
 

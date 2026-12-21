@@ -34,7 +34,7 @@ pub(in crate::ui) use seed_new::*;
 
 /// Why a change to a wallet's settings asks for the password: they are kept
 /// in the vault.
-pub(in crate::ui) const CHANGE_WALLET: &str = "Unlock the vault to change this wallet's settings.";
+pub(in crate::ui) const CHANGE_WALLET: &str = "Unlock to change this wallet.";
 
 #[component]
 pub fn WalletsPanel() -> Element {
@@ -123,7 +123,7 @@ pub fn WalletsPanel() -> Element {
                     div { class: "btn-row",
                         button { class: "primary",
                             onclick: move |_| {
-                                session.when_unlocked("Unlock the vault to add a wallet to it.", move || modal_open.set(true));
+                                session.when_unlocked("Unlock to add a wallet.", move || modal_open.set(true));
                             },
                             Icon { glyph: Glyph::Plus }
                             "Add wallet"
@@ -151,7 +151,7 @@ pub fn WalletsPanel() -> Element {
                 if all.is_empty() {
                     Empty {
                         glyph: Glyph::Wallet,
-                        text: "No wallets yet. Add one that exists, by its key or its address, or create a new one.",
+                        text: "No wallets yet.",
                     }
                 }
 
@@ -237,7 +237,7 @@ pub fn WalletsPanel() -> Element {
 #[component]
 pub(in crate::ui) fn WalletBalance(
     lamports: Option<u64>,
-    send_title: &'static str,
+    #[props(default)] send_title: &'static str,
     /// Why the wallet cannot send now, if it cannot: Send is disabled and
     /// its title says why.
     #[props(default)]
@@ -281,10 +281,10 @@ pub(in crate::ui) fn WalletFoot(balance: Element, children: Element) -> Element 
 /// beside the balance elsewhere (see [`WalletBalance`]). On a wallet's line
 /// of an account's card, a phone's width draws it as its icon alone, so the
 /// line's chips, balance and buttons fit one line: its word stays its
-/// accessible name, and its title says what it does.
+/// accessible name; its title says why it is disabled.
 #[component]
 pub(in crate::ui) fn WalletSend(
-    send_title: &'static str,
+    #[props(default)] send_title: &'static str,
     /// As on [`WalletBalance`].
     #[props(default)]
     cannot_send: Option<&'static str>,
@@ -292,7 +292,7 @@ pub(in crate::ui) fn WalletSend(
 ) -> Element {
     rsx! {
         button { class: "sm wallet-send",
-            title: cannot_send.unwrap_or(send_title),
+            title: cannot_send.or((!send_title.is_empty()).then_some(send_title)),
             aria_label: "Send",
             disabled: cannot_send.is_some(),
             onclick: move |_| on_send.call(()),

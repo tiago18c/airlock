@@ -387,10 +387,6 @@ pub(in crate::ui) fn AddMenu(
                     key: "key-{what.label()}",
                     role,
                     disabled: busy,
-                    title: match what {
-                        Addable::Key(_) => "Add this key, made from the account's recovery phrase. It makes nothing on chain.",
-                        Addable::Wallet(_) => "Add the wallet of the Ed25519 key, made from the account's recovery phrase",
-                    },
                     onclick: move |_| pick.call(what),
                     Icon { glyph: Glyph::Plus }
                     span { class: "add-kind-name", "{what.label()}" }
@@ -408,9 +404,7 @@ pub(in crate::ui) fn AddMenu(
                     role,
                     disabled: closed || busy,
                     title: if closed {
-                        "Closed on chain from this device. Its key is not used again: add one at another sub-account."
-                    } else {
-                        "Add this wallet of a key of the account"
+                        "Closed from this device. Add one at another sub-account."
                     },
                     onclick: move |_| pick.call(what),
                     Icon { glyph: Glyph::Plus }

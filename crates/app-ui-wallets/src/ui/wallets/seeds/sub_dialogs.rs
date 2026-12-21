@@ -174,7 +174,7 @@ pub(in crate::ui) fn RemoveSubModal(
                     }
                     div { class: "btn-row",
                         button { class: "ghost", onclick: move |_| open.set(false), "Cancel" }
-                        button { class: "danger solid", onclick: remove, "Remove sub-account" }
+                        button { class: "danger solid", onclick: remove, "Remove" }
                     }
                 }
             }
