@@ -9,6 +9,8 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
 ### Fixed
 
 - **Moving a Vector wallet to another key, and rotating an XMSS key, work again on devnet.** The Vector programs on devnet were upgraded in place on 21 December, and since then the move that Move to another key and Rotate key send failed on chain. Wallets, their addresses and what they hold are unchanged. Review and Sign shows the move with its new payer, the wallet itself, which pays nothing. Creating a MAYO-2 wallet's account still takes six transactions, now with one call fewer.
