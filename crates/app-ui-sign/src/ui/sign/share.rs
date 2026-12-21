@@ -371,10 +371,15 @@ pub(in crate::ui) fn ContextShare(tx: std::rc::Rc<DecodedTx>) -> Element {
     let built = use_memo(use_reactive!(|(tx)| {
         note_for(session, &tx).map(|context| vec![QrObject::Context(context)])
     }))();
+    let vector = !(session.forms.sign.vector)().is_empty();
     let caption = "Context note. No signatures.".to_string();
     rsx! {
         p { class: "hint",
-            "IDL checksums (and Vector nonces) so the other device reads the transaction the same way."
+            if vector {
+                "IDL checksums and Vector nonces, so the other device reads and signs it the same way."
+            } else {
+                "IDL checksums, so the other device reads the transaction the same way."
+            }
         }
         match built {
             Ok(objects) => rsx! {

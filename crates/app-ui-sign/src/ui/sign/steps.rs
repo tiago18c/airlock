@@ -124,6 +124,9 @@ fn StepItem(step: SignStep, number: usize) -> Element {
             span { class: "sign-step-label", "{label(step.kind)}" }
             if let Some(detail) = detail {
                 span { class: "sign-step-detail", "{detail}" }
+            } else if step.state == SignStepState::Done {
+                // The check mark says it to the eye; this says it to a screen reader.
+                span { class: "sr-only", "done" }
             }
         }
     }

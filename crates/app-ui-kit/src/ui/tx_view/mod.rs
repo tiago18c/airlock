@@ -162,7 +162,7 @@ pub fn TxView(
         RiskNotice { explained: explained.clone() }
         if worded_from_chain(&explained.instructions) {
             p { class: "warn", role: "note",
-                "Some instructions are worded by an IDL read from the chain. The program's owner controls it. Review the transaction before signing it."
+                "Instructions marked \"IDL from the chain\" are explained by an IDL that whoever controls the program wrote. Review the transaction before signing it."
             }
         }
         ReadingNote { waiting, gave_up }
