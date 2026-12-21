@@ -405,7 +405,7 @@ fn PricesCard() -> Element {
     rsx! {
         div { class: "card",
             h3 { "Prices" }
-            p { class: "hint wordy", "Only token mints are sent, never an address or an amount." }
+            p { class: "hint wordy", "Prices come from the Tokens API (tokens.xyz). Only token mints are sent, never an address or an amount." }
             label { if saved { "API key (saved)" } else { "API key" }
                 input {
                     r#type: "password",

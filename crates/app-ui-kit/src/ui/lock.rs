@@ -10,7 +10,7 @@ pub const UNLOCK_LINE: &str = "Unlock to sign and change wallets.";
 /// What stays and what waits while the vault is locked, said once on every
 /// pane that says it: the Wallets pane and Portfolio, on a desktop and a
 /// phone alike.
-pub const LOCKED_NOTE: &str = "The vault is locked: you can look, not sign or change wallets.";
+pub const LOCKED_NOTE: &str = "The vault is locked. Unlock to sign or change wallets.";
 
 /// What the lock screen's Skip gives, after [`UNLOCK_LINE`]: Skip cancels
 /// nothing, it opens the app with the vault locked, and then it is as
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(SKIP_LINE, "Skip to browse without unlocking.");
         assert_eq!(
             LOCKED_NOTE,
-            "The vault is locked: you can look, not sign or change wallets."
+            "The vault is locked. Unlock to sign or change wallets."
         );
     }
 }

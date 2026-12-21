@@ -43,15 +43,12 @@ pub(in crate::ui) fn SignRequest(current: BridgePrompt, on_close: EventHandler<(
         "Sign a transaction"
     };
     let label = sign_label(&current, None, prep.on_device);
-    let risky = prep.verdict.is_some_and(|verdict| verdict.risky > 0);
     let sign_title = if prep.cautious_sign {
         CAUTIOUS_SIGN
     } else if prep.can_sign {
         ""
-    } else if risky {
-        "Sign it in Review and Sign."
     } else {
-        "This device cannot add every missing signature. Use Review."
+        "Sign it in Review and Sign."
     };
 
     rsx! {
@@ -415,9 +412,12 @@ fn prepared_body(prep: &PreparedRequest) -> Element {
             // the rewrite as v1 is all that was done to it.
             if let Some(adapted) = prep.adapted.clone() {
                 AdaptedNotice {
+                    // The converted notice says it already, when it counts
+                    // as many.
+                    voided_said: prep.converted.as_ref().is_some_and(|converted| {
+                        converted.voided > 0 && converted.voided >= adapted.voided
+                    }),
                     adapted,
-                    // The converted notice says it already.
-                    voided_said: prep.converted.as_ref().is_some_and(|converted| converted.voided > 0),
                 }
             }
             if let Some(converted) = prep.converted.clone() {
