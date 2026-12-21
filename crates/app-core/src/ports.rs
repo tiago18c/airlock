@@ -95,7 +95,7 @@ impl std::fmt::Display for KeyGuardError {
             Self::Declined => write!(f, "Cancelled."),
             Self::Invalidated => write!(
                 f,
-                "The fingerprints on this phone changed, so fingerprint unlock is off. Unlock with the password, then turn it on again in Settings."
+                "Fingerprint unlock is off: unlock with the password and turn it on again in Settings."
             ),
             Self::Failed(why) => write!(f, "Fingerprint unlock failed: {why}"),
         }

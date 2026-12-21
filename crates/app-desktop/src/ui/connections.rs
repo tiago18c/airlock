@@ -37,9 +37,6 @@ pub fn ConnectionsCard() -> Element {
     rsx! {
         div { class: "card",
             h3 { "Browser connections" }
-            p { class: "hint",
-                "Which sites are connected now, which you authorized, and which you blocked."
-            }
             div { class: "btn-row",
                 button {
                     onclick: move |_| manage.show(),
@@ -93,7 +90,7 @@ pub fn ConnectionsHost() -> Element {
                     match shown {
                         List::Connected => rsx! {
                             if sites.connected.is_empty() {
-                                p { class: "muted", "No site is connected right now." }
+                                p { class: "muted", "No sites connected." }
                             }
                             for site in sites.connected.clone() {
                                 SiteRow {
@@ -107,9 +104,7 @@ pub fn ConnectionsHost() -> Element {
                         },
                         List::Authorized => rsx! {
                             if sites.authorized.is_empty() {
-                                p { class: "muted",
-                                    "No site is remembered. Tick Remember this connection when one asks to connect."
-                                }
+                                p { class: "muted", "No sites authorized." }
                             }
                             for site in sites.authorized.clone() {
                                 SiteRow {
@@ -122,7 +117,7 @@ pub fn ConnectionsHost() -> Element {
                         },
                         List::Blocked => rsx! {
                             if sites.blocked.is_empty() {
-                                p { class: "muted", "No site is blocked." }
+                                p { class: "muted", "No sites blocked." }
                             }
                             for origin in sites.blocked.clone() {
                                 SiteRow {

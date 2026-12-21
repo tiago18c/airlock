@@ -1233,10 +1233,6 @@ p.warn { background: var(--warn-soft); border-color: var(--warn-line); color: va
   overflow-wrap: anywhere;
   word-break: break-all;
 }
-.notice-flow {
-  margin: 0;
-  font-size: var(--text-sm);
-}
 
 /* ---------- Lists ---------- */
 

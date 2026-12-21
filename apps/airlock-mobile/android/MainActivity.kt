@@ -707,7 +707,7 @@ object UsbBridge {
     /// connection's own descriptor is closed at once: the copy keeps the
     /// device open until Rust closes it.
     private fun connect(manager: UsbManager, device: UsbDevice): String {
-        val connection = manager.openDevice(device) ?: return "err:failed:Android could not open it"
+        val connection = manager.openDevice(device) ?: return "err:failed:Android could not open the device."
         return try {
             val fd = ParcelFileDescriptor.fromFd(connection.fileDescriptor).detachFd()
             "ok:$fd"

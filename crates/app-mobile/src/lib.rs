@@ -212,7 +212,7 @@ pub fn ModeCard(mode: Mode) -> Element {
                     "Offline"
                 }
             }
-            p { class: "hint", "Each mode has its own vault. Switching restarts the app." }
+            p { class: "hint", "Switching restarts the app. Each mode has its own vault." }
             if let Some(err) = error() {
                 p { class: "error", "{err}" }
             }
@@ -251,7 +251,7 @@ pub fn AppsCard() -> Element {
                 }
             }
             p { class: "hint",
-                "Other apps, and sites open in Chrome, can ask Airlock to connect and sign through Mobile Wallet Adapter, as the browser extension does on a computer. Each request opens here for you to approve. Off, Airlock is not offered to them as a wallet."
+                "Apps and Chrome sites can ask Airlock to sign (Mobile Wallet Adapter). You approve each request here."
             }
             div { class: "btn-row",
                 button {
@@ -294,7 +294,6 @@ pub fn Setup(on_done: EventHandler<()>) -> Element {
         section { class: "card auth setup",
             div { class: "stack",
                 h2 { "Set up Airlock" }
-                p { class: "lede", "How will you use it on this phone?" }
                 div { class: "segmented",
                     button {
                         class: if online { "tab on" } else { "tab" },
@@ -308,9 +307,7 @@ pub fn Setup(on_done: EventHandler<()>) -> Element {
                     }
                 }
                 if online {
-                    p { class: "hint",
-                        "Balances, history, staking and sending, through the network."
-                    }
+                    p { class: "hint", "Balances, history, staking and sending." }
                     label { class: "check",
                         input {
                             r#type: "checkbox",
@@ -319,16 +316,8 @@ pub fn Setup(on_done: EventHandler<()>) -> Element {
                         }
                         "Let apps on this phone ask Airlock to connect and sign"
                     }
-                    p { class: "hint",
-                        "Other apps, and sites open in Chrome, find Airlock as a wallet (Mobile Wallet Adapter). You approve each request here."
-                    }
                 } else {
-                    p { class: "hint",
-                        "Airlock never asks the network anything. It signs what you scan, and shows the signatures as QR codes for another device to send. Other apps cannot reach it."
-                    }
-                }
-                p { class: "hint",
-                    "Each mode has its own vault. You can change both in Settings."
+                    p { class: "hint", "Never connects. Signs what you scan and shows signatures as QR codes." }
                 }
                 if let Some(err) = error() {
                     p { class: "error", "{err}" }

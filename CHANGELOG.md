@@ -14,6 +14,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Wallets and Add wallet say less.** The Add wallet lede, the seed phrase form's notes, the tooltips that repeated their button, and the explanations in the remove, default wallet, Vector wallet and nonce account dialogs are gone or shorter, and Remove buttons say just "Remove".
 - **Review and Sign, Inspect, Share and Submit say less.** Hints that repeated a button, a step or a heading are gone, the Share tabs lose their explanations, the warnings about accounts and bytes an IDL does not describe are shorter, and the notes after loading a transaction, attaching a context note or moving to a fresh blockhash are one short line.
 - **Address Book, Programs and Build say less.** Dialogs, empty lists and notes that repeated what the screen shows are gone or shorter, a template that cannot be used here gives only its reason, and Build's advanced options read "Use a durable nonce" and "Nonce hash", with "Automatic" in place of the hints for the compute budget and blockhash.
+- **Less explaining text in Settings, the lock screen, notifications, browser requests, the extension popup and the phone's setup.** Settings, the lock screen and unlock prompts, the empty notifications panel, Connections, the extension's card, the request dialogs and the phone's setup and Mode cards say what they are for in a line instead of a paragraph, and their error and status messages are shorter.
 
 ## [0.6.1] - 2026-12-21
 

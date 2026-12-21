@@ -70,7 +70,6 @@ pub fn OfflineMarker(#[props(default)] short: bool) -> Element {
         span {
             class: "status offline-mark",
             role: "note",
-            title: "Offline: this app never connects.",
             aria_label: "Offline: this app never connects.",
             span { class: "status-dot", aria_hidden: "true" }
             span { aria_hidden: "true",
@@ -96,9 +95,9 @@ pub fn SelectedChip(text: &'static str, #[props(default)] title: Option<&'static
     }
 }
 
-/// What a list shows while it has nothing: an icon, a sentence that says it
-/// is empty and then what will be listed or how to add the first, and an
-/// optional action as its children. One arrangement: a dashed box with the
+/// What a list shows while it has nothing: an icon, a sentence that says only
+/// that it is empty (not what will be listed), and the one action as its
+/// children, if any. One arrangement: a dashed box with the
 /// icon at the left, the sentence, and the action at the trailing end.
 /// `compact` only tightens the padding, to a row as tall as one of the list's
 /// entries, for a group among others such as the Wallets pane's. `status`
@@ -165,21 +164,6 @@ pub fn RefreshButton(
     }
 }
 
-/// A question mark that explains the heading it sits beside, on hover, focus
-/// or tap.
-#[component]
-pub fn HelpTip(text: String) -> Element {
-    rsx! {
-        button {
-            r#type: "button",
-            class: "help tip",
-            "aria-label": "{text}",
-            "data-tip": "{text}",
-            "?"
-        }
-    }
-}
-
 /// What a [`NoteTip`] is: a note to read, or a warning to act on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum NoteTone {
@@ -190,8 +174,7 @@ pub enum NoteTone {
 
 /// A note too long for the row it is on, as an icon: an "i" for a note, a
 /// triangle for a warning. The icon is a button named `label`, and `text` is
-/// its description, which its tip shows on hover, on focus and on a tap. The
-/// help question mark's tip, on another icon.
+/// its description, which its tip shows on hover, on focus and on a tap.
 #[component]
 pub fn NoteTip(label: String, text: String, #[props(default)] tone: NoteTone) -> Element {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

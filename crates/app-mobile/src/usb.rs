@@ -53,12 +53,12 @@ fn opened(result: &str) -> Result<i32, LinkError> {
         return fd
             .trim()
             .parse()
-            .map_err(|_| LinkError::Io(format!("Android gave back {fd:?}")));
+            .map_err(|_| LinkError::Io("Android would not open the device.".into()));
     }
     let rest = result.strip_prefix("err:").unwrap_or(result);
     let (code, text) = rest.split_once(':').unwrap_or((rest, ""));
     Err(match code {
-        "denied" => LinkError::Denied("Airlock was not allowed to use it".into()),
+        "denied" => LinkError::Denied("Airlock was not allowed to use the device.".into()),
         "gone" => LinkError::Disconnected,
         _ => LinkError::Io(text.to_string()),
     })
@@ -90,9 +90,7 @@ pub(crate) async fn open(id: &str) -> Result<Box<dyn PacketLink>, LinkError> {
                 break result;
             }
             if std::time::Instant::now() > end {
-                return Err(LinkError::Denied(
-                    "Android's question about the device was not answered".into(),
-                ));
+                return Err(LinkError::Denied("Not allowed in time.".into()));
             }
             tokio::time::sleep(POLL).await;
         };
