@@ -84,6 +84,7 @@ impl Grouping<'_> {
             passphrase,
             path,
             pubkey: _,
+            wrong_key: _,
         } = &wallet.kind
         else {
             return None;

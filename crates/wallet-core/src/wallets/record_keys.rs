@@ -38,6 +38,24 @@ impl WalletRecord {
         }
     }
 
+    /// Note on a wallet that keeps its words whether they make its address:
+    /// see [`WalletKind::Seed`]'s `wrong_key`. Its key is derived, which
+    /// takes a few milliseconds; any other wallet costs nothing.
+    pub(crate) fn check_key(&mut self) {
+        if !matches!(self.kind, WalletKind::Seed { .. }) {
+            return;
+        }
+        let made = self.signer().ok().map(|signer| signer.pubkey());
+        if let WalletKind::Seed {
+            pubkey: Some(pubkey),
+            wrong_key,
+            ..
+        } = &mut self.kind
+        {
+            *wrong_key = made != Some(*pubkey);
+        }
+    }
+
     /// The address this wallet is known by: where its funds are and what a
     /// program sees acting.
     pub fn address(&self) -> Option<Pubkey> {
@@ -102,6 +120,7 @@ impl WalletRecord {
                 passphrase,
                 path: _,
                 pubkey,
+                wrong_key: _,
             } => {
                 *mnemonic = SecretString(String::new());
                 *passphrase = None;

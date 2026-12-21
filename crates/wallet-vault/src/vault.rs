@@ -28,6 +28,11 @@ pub trait Document: Serialize + DeserializeOwned + Default {
     /// `READS <= from < FORMAT`, up to the current one. Called once, by the
     /// unlock that read it, before the vault is saved in the current format.
     fn upgrade(&mut self, _from: u32) {}
+
+    /// Look over a document just read, of any format, before anyone sees it.
+    /// Called by every unlock, where its key is derived. What it changes is
+    /// kept in memory, and saved only with the next change.
+    fn opened(&mut self) {}
 }
 
 /// What is sealed: the document and the number of its shape.
@@ -426,6 +431,7 @@ fn open<D: Document>(json: &[u8]) -> Result<(D, bool), VaultError> {
     if upgraded {
         document.upgrade(found);
     }
+    document.opened();
     Ok((document, upgraded))
 }
 

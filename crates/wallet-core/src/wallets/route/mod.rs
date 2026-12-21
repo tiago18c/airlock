@@ -117,6 +117,8 @@ pub enum RouteError {
     NestedSquads,
     #[error("{0} is set as a fee payer but is not a key. Pick a hot, hardware or offline wallet.")]
     FeePayerNotAKey(String),
+    #[error("{0} cannot sign: the passphrase kept with it does not make its address.")]
+    WrongKey(String),
     #[error("These wallets refer to each other in a loop.")]
     Loop,
     #[error("{0} keeps its authority key in its own record, which only a Vector wallet can.")]
@@ -148,6 +150,9 @@ pub fn signing_route(wallets: &[WalletRecord], id: WalletId) -> Result<SigningRo
             chosen_payer = current.kind.fee_payer();
         }
         match &current.kind {
+            kind if kind.wrong_key() => {
+                return Err(RouteError::WrongKey(current.label.clone()));
+            }
             WalletKind::Keypair { .. } | WalletKind::Seed { .. } => {
                 let pubkey = current.address().ok_or(RouteError::UnknownWallet)?;
                 steps.push(RouteStep::Key {

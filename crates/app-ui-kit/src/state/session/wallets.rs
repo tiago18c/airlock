@@ -864,13 +864,23 @@ impl Session {
         })
     }
 
-    /// The wallet that acts as `pubkey`, when one of this device does.
+    /// The wallet that acts as `pubkey`, when one of this device does. One
+    /// that keeps the wrong key for its address only when no other is there.
     pub fn wallet_at(&self, pubkey: &Pubkey) -> Option<WalletSummary> {
         (self.wallets)()
             .summaries
             .iter()
-            .find(|wallet| wallet.address == Some(*pubkey))
+            .filter(|wallet| wallet.address == Some(*pubkey))
+            .min_by_key(|wallet| wallet.wrong_key)
             .cloned()
+    }
+
+    /// Whether `pubkey` is a wallet here that cannot act for what it would
+    /// receive, so no list offers it as a destination. Its address typed in
+    /// full is still taken.
+    pub fn cannot_receive(&self, pubkey: &Pubkey) -> bool {
+        self.wallet_at(pubkey)
+            .is_some_and(|wallet| wallet.wrong_key)
     }
 
     /// Rename a wallet. Its address in the book takes the same name, so the

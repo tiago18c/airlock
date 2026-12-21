@@ -24,13 +24,13 @@ pub trait Offered {
 
 impl Offered for WalletRecord {
     fn is_offered(&self) -> bool {
-        self.offered
+        self.offered && !self.kind.wrong_key()
     }
 }
 
 impl Offered for WalletSummary {
     fn is_offered(&self) -> bool {
-        self.offered
+        self.offered && !self.wrong_key
     }
 }
 

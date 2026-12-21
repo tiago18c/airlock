@@ -129,6 +129,10 @@ impl wallet_vault::Document for VaultData {
             crate::wallets::seed_adopt::adopt_seeds(self);
         }
     }
+
+    fn opened(&mut self) {
+        self.wallets.iter_mut().for_each(WalletRecord::check_key);
+    }
 }
 
 /// The encrypted store of this device's wallets.
@@ -232,6 +236,72 @@ mod tests {
         wallet_vault::Document::upgrade(&mut data, 3);
         assert!(data.seeds.is_empty());
         assert_eq!(serde_json::to_string(&data).unwrap(), FORMAT_3);
+    }
+
+    /// The document of a vault as Airlock 0.6.1 saved it, with every kind of
+    /// wallet. Its wallets "Spaced" and "Blank" were added with the
+    /// passphrases `"pass "` and `"  "`, whose spaces that version dropped.
+    const SAVED_0_6_1: &str = include_str!("../../tests/fixtures/vault-0.6.1.json");
+
+    #[test]
+    fn a_vault_airlock_0_6_1_saved_opens_with_everything_and_marks_what_cannot_sign() {
+        let saved: serde_json::Value = serde_json::from_str(SAVED_0_6_1).unwrap();
+        let store = std::sync::Arc::new(MemoryStore::new());
+        let mut old: wallet_vault::Vault<_, Written<4>> = wallet_vault::Vault::new(store.clone());
+        old.create("pw").unwrap();
+        old.change(|data| data.0 = saved.clone()).unwrap();
+        let file = wallet_vault::VaultStore::load(&store).unwrap();
+
+        let mut vault: Vault<_> = Vault::new(store.clone());
+        vault.unlock("pw").unwrap();
+        let data = vault.data().unwrap();
+        let wrong: Vec<&str> = data
+            .wallets
+            .iter()
+            .filter(|wallet| wallet.kind.wrong_key())
+            .map(|wallet| wallet.label.as_str())
+            .collect();
+        assert_eq!(wrong, ["Spaced", "Blank"]);
+        // They are shown where they were, and nothing takes them for a key.
+        let spaced = data
+            .wallets
+            .iter()
+            .find(|w| w.label == "Spaced")
+            .unwrap()
+            .clone();
+        let address = spaced.address().unwrap();
+        assert!(!data.local_signer_pubkeys().contains(&address));
+        assert!(crate::signing_route(&data.wallets, spaced.id).is_err());
+        assert!(data.without_secrets().summaries()[2].wrong_key);
+        // Opening it wrote nothing.
+        assert_eq!(wallet_vault::VaultStore::load(&store).unwrap(), file);
+
+        // Added again with the exact passphrase, it signs, beside the old one.
+        let seed = crate::keys::derive::derive_batch(PHRASE, "pass ", "m/44'/501'/0'/0'", 0, 1);
+        let again = crate::NewSigner::from_seed_accounts("Again", PHRASE, "pass ", &seed.unwrap());
+        assert_eq!(again[0].pubkey, address);
+        vault
+            .change(|data| data.add_signers(&again).unwrap())
+            .unwrap();
+        assert!(vault
+            .data()
+            .unwrap()
+            .local_signer_pubkeys()
+            .contains(&address));
+
+        // Saved again, all that was there is there as it was, and the marks.
+        vault.lock();
+        let mut read: wallet_vault::Vault<_, Written<4>> = wallet_vault::Vault::new(store);
+        read.unlock("pw").unwrap();
+        let mut now = read.data().unwrap().0.clone();
+        let wallets = now["wallets"].as_array_mut().unwrap();
+        assert_eq!(wallets.pop().unwrap()["label"], "Again");
+        for wallet in wallets {
+            if let Some(mark) = wallet["kind"].as_object_mut().unwrap().remove("wrong_key") {
+                assert_eq!(mark, true);
+            }
+        }
+        assert_eq!(now, saved);
     }
 
     /// A document of format `N` as a build of that format wrote it.

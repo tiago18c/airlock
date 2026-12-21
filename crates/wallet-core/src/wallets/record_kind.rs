@@ -42,7 +42,18 @@ impl WalletRecord {
 impl WalletKind {
     /// The vault holds a key that signs for this wallet's own address.
     pub fn can_sign(&self) -> bool {
-        matches!(self, Self::Keypair { .. } | Self::Seed { .. })
+        matches!(self, Self::Keypair { .. } | Self::Seed { .. }) && !self.wrong_key()
+    }
+
+    /// The key kept for this wallet is not the one of its address.
+    pub fn wrong_key(&self) -> bool {
+        matches!(
+            self,
+            Self::Seed {
+                wrong_key: true,
+                ..
+            }
+        )
     }
 
     /// Whether this wallet can pay fees for another: it is a key, here, on

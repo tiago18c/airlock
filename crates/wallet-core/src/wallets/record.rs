@@ -86,6 +86,13 @@ pub enum WalletKind {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pubkey: Option<Pubkey>,
+        /// The words and passphrase kept here make another key than
+        /// `pubkey`, so the wallet cannot sign. Airlock 0.6.1 and earlier
+        /// dropped the spaces around a passphrase as it was stored, and
+        /// showed the address made with them. Found at each unlock
+        /// ([`WalletRecord::check_key`]); nothing else of the record changes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wrong_key: bool,
     },
     /// A hardware wallet: the key is on a Ledger, Trezor or Keystone the
     /// user holds, which signs once the user confirms on it. Nothing here
@@ -496,6 +503,8 @@ impl WalletRecord {
         }
     }
 
+    /// `passphrase` is kept exactly as given: a space around it makes other
+    /// keys. Only an empty one is none.
     pub fn from_seed_phrase(
         label: impl Into<String>,
         mnemonic: impl Into<String>,
@@ -503,14 +512,9 @@ impl WalletRecord {
         path: impl Into<String>,
         pubkey: Pubkey,
     ) -> Self {
-        let passphrase = passphrase.and_then(|value| {
-            let trimmed = value.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(SecretString(trimmed))
-            }
-        });
+        let passphrase = passphrase
+            .filter(|value| !value.is_empty())
+            .map(SecretString);
         Self {
             id: WalletId::new(),
             label: label.into(),
@@ -523,6 +527,7 @@ impl WalletRecord {
                 passphrase,
                 path: path.into(),
                 pubkey: Some(pubkey),
+                wrong_key: false,
             },
         }
     }

@@ -40,6 +40,21 @@ fn a_signer_already_here_or_listed_twice_stores_nothing() {
 }
 
 #[test]
+fn a_key_that_does_not_sign_for_its_address_is_not_added() {
+    use crate::keys::derive::{derive_batch, SOLANA_PATH_TEMPLATE};
+    let words = crate::new_phrase(12);
+    let accounts = derive_batch(&words, "pass ", SOLANA_PATH_TEMPLATE, 0, 1).unwrap();
+    // The address of one passphrase over the words with another.
+    let wrong = NewSigner::from_seed_accounts("Cold", &words, "pass", &accounts);
+    let mut data = VaultData::default();
+    let good = hot("A");
+    assert!(data.add_signers(&[good, wrong[0].clone()]).is_err());
+    assert!(data.wallets.is_empty(), "all of them or none");
+    let right = NewSigner::from_seed_accounts("Cold", &words, "pass ", &accounts);
+    data.add_signers(&right).unwrap();
+}
+
+#[test]
 fn an_address_is_one_wallet_whatever_its_kind() {
     let mut data = VaultData::default();
     let a = hot("A");

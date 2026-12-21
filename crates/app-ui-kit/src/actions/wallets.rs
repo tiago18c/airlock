@@ -11,6 +11,7 @@ use wallet_flows::squads::Lookup;
 pub fn member_candidates(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
     wallets
         .iter()
+        .filter(|wallet| !wallet.wrong_key)
         .filter(|wallet| {
             matches!(wallet.class, WalletClass::Hot | WalletClass::Offline)
                 || wallet.contract.as_ref().is_some_and(|kind| {
@@ -1064,6 +1065,7 @@ mod tests {
             class,
             summary: String::new(),
             address: Some(pk(n)),
+            wrong_key: false,
             contract,
             fee_payer: None,
             source: None,

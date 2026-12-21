@@ -65,7 +65,7 @@ pub fn find_id(wallets: &[WalletSummary], value: &str) -> Option<WalletId> {
 pub(in crate::ui) fn hot(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
     wallets
         .iter()
-        .filter(|wallet| wallet.class == WalletClass::Hot)
+        .filter(|wallet| wallet.class == WalletClass::Hot && !wallet.wrong_key)
         .cloned()
         .collect()
 }
@@ -86,6 +86,7 @@ fn keys(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
     wallets
         .iter()
         .filter(|wallet| matches!(wallet.class, WalletClass::Hot | WalletClass::Offline))
+        .filter(|wallet| !wallet.wrong_key)
         .cloned()
         .collect()
 }

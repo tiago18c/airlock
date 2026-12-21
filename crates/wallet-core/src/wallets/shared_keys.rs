@@ -43,6 +43,9 @@ pub fn exportable(wallets: &[WalletSummary]) -> Vec<Exportable> {
 }
 
 fn exportable_one(wallet: &WalletSummary) -> Option<Exportable> {
+    if wallet.wrong_key {
+        return None;
+    }
     let (role, key, becomes) = match (&wallet.class, &wallet.contract) {
         (WalletClass::Hot | WalletClass::Offline | WalletClass::Hardware, _) => (
             KeyRole::Address,
@@ -732,10 +735,9 @@ impl VaultData {
         kind: SeedKind,
         address: Pubkey,
     ) -> Option<WalletId> {
-        let wallet = self
-            .wallets
-            .iter_mut()
-            .find(|wallet| wallet.source.is_none() && wallet.address() == Some(address))?;
+        let wallet = self.wallets.iter_mut().find(|wallet| {
+            wallet.source.is_none() && wallet.address() == Some(address) && !wallet.kind.wrong_key()
+        })?;
         wallet.source = Some(source.clone());
         if wallet.seed_kind() == Some(kind) {
             Some(wallet.id)
@@ -759,8 +761,9 @@ impl VaultData {
                     WalletKind::Keypair { .. }
                         | WalletKind::Seed { .. }
                         | WalletKind::Offline { .. }
-                ) && wallet.address().map(|address| address.to_bytes().to_vec())
-                    == Some(key.to_vec())
+                ) && !wallet.kind.wrong_key()
+                    && wallet.address().map(|address| address.to_bytes().to_vec())
+                        == Some(key.to_vec())
             })
             .map(|wallet| Authority::Wallet { wallet: wallet.id })
             .unwrap_or(Authority::Outside)

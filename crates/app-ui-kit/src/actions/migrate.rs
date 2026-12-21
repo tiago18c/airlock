@@ -34,7 +34,7 @@ pub fn is_wallet(session: &Session, address: Pubkey) -> bool {
     session
         .wallet_summaries()
         .iter()
-        .any(|wallet| wallet.address == Some(address))
+        .any(|wallet| wallet.address == Some(address) && !wallet.wrong_key)
 }
 
 /// What wallet `from` holds, for a move to `to`.

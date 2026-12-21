@@ -4,6 +4,7 @@
 use crate::book::address_book::{AddressBook, AddressKind, Origin, LOCAL_GROUP_ID};
 use crate::book::workspace::Workspace;
 use crate::ids::WalletId;
+use crate::keys::signer::WalletSigner;
 use crate::wallets::hardware::HardwareVendor;
 use crate::wallets::import::NewSigner;
 use crate::wallets::offered::first_offered;
@@ -53,6 +54,9 @@ pub struct WalletSummary {
     /// When it pays the fee of another wallet's transaction, that wallet
     /// sends the fee back in the same transaction (D29).
     pub refill_fees: bool,
+    /// The key kept for it is not the one of its address, so it cannot sign:
+    /// see [`WalletKind::Seed`].
+    pub wrong_key: bool,
 }
 
 /// An account a site can be shown.
@@ -81,6 +85,8 @@ pub enum RosterError {
     Duplicate(Pubkey),
     #[error("{0} is already a wallet on this device.")]
     DuplicateWallet(Pubkey),
+    #[error("The key made here does not sign for {0}, so it was not added.")]
+    WrongKey(Pubkey),
     #[error("Only a Vector wallet keeps its authority key in its own record.")]
     KeyInRecord,
     #[error("Every wallet needs a label.")]
@@ -116,10 +122,12 @@ pub enum RosterError {
 }
 
 impl VaultData {
+    /// Whether a wallet here is at `address`. One that keeps the wrong key
+    /// for it does not count, so that it can be added again beside it.
     fn holds(&self, address: &Pubkey) -> bool {
         self.wallets
             .iter()
-            .any(|wallet| wallet.address() == Some(*address))
+            .any(|wallet| wallet.address() == Some(*address) && !wallet.kind.wrong_key())
     }
 
     /// The wallet that was chosen, while it is still here.
@@ -237,12 +245,14 @@ impl VaultData {
                 device: wallet.kind.hardware_device().map(str::to_string),
                 offered: wallet.offered,
                 refill_fees: wallet.refill_fees,
+                wrong_key: wallet.kind.wrong_key(),
             })
             .collect()
     }
 
-    /// Store several signers. None is stored when one of them is already a
-    /// wallet here, or is listed twice.
+    /// Store several signers, as every wallet with a key of its own is. None
+    /// is stored when one of them is already a wallet here, is listed twice,
+    /// or keeps a key that does not sign for its address.
     pub fn add_signers(&mut self, signers: &[NewSigner]) -> Result<(), RosterError> {
         for (i, signer) in signers.iter().enumerate() {
             let repeated = signers[..i]
@@ -250,6 +260,10 @@ impl VaultData {
                 .any(|other| other.pubkey == signer.pubkey);
             if repeated || self.holds(&signer.pubkey) {
                 return Err(RosterError::Duplicate(signer.pubkey));
+            }
+            let signs = signer.wallet.signer().ok().map(|key| key.pubkey());
+            if signs != Some(signer.pubkey) || signer.wallet.address() != signs {
+                return Err(RosterError::WrongKey(signer.pubkey));
             }
         }
         self.wallets
@@ -463,6 +477,7 @@ pub fn shareable_accounts(
     {
         let contract = wallet.kind.class() == WalletClass::SmartContract;
         let on_device = wallet.kind.hardware_vendor();
+        // `can_sign` is false of a wallet that keeps the wrong key, too.
         if !wallet.kind.can_sign() && !contract && on_device.is_none() {
             continue;
         }
@@ -483,9 +498,14 @@ pub fn shareable_accounts(
         let Some(wallet_id) = row.entry.wallet_id else {
             continue;
         };
-        // An entry left tied to a wallet that is no longer listed names a
-        // key this device does not hold.
-        if vault.is_some_and(|data| !data.wallets.iter().any(|wallet| wallet.id == wallet_id)) {
+        // An entry left tied to a wallet that is no longer listed, or that
+        // keeps the wrong key, names a key this device does not hold.
+        if vault.is_some_and(|data| {
+            !data
+                .wallets
+                .iter()
+                .any(|wallet| wallet.id == wallet_id && !wallet.kind.wrong_key())
+        }) {
             continue;
         }
         if !out.iter().any(|known| known.pubkey == row.entry.pubkey) {
