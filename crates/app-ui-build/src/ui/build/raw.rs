@@ -25,9 +25,6 @@ pub(in crate::ui) fn RawFields(draft: IxDraft) -> Element {
     let read_raw = raw.clone();
 
     rsx! {
-        p { class: "hint",
-            "Accounts are listed in the order the program reads them. Data is hex."
-        }
         AddressPicker {
             label: "Program".to_string(),
             selected: raw.program_id,

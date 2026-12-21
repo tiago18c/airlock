@@ -182,9 +182,7 @@ pub(in crate::ui) fn SaveTemplateDialog() -> Element {
                         p { class: "error", "{reason}" }
                     }
                     if let Some(existing) = replacing() {
-                        p { class: "warn",
-                            "You already have a template called “{existing}”. Saving replaces it."
-                        }
+                        p { class: "warn", "You already have “{existing}”." }
                     }
                     div { class: "btn-row",
                         button { class: "ghost",
@@ -330,7 +328,7 @@ pub(in crate::ui) fn RemoveTemplate() -> Element {
                                 match remove_kept(&session, &slug) {
                                     Ok(()) => {
                                         error.set(None);
-                                        note.set(Some(format!("Removed “{name}”.")));
+                                        note.set(None);
                                     }
                                     Err(err) => {
                                         note.set(None);

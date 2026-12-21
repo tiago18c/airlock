@@ -383,21 +383,11 @@ pub(in crate::ui) fn pin_status(record: &IdlRecord) -> IdlPinStatus {
 /// app can check: one with no network names no button it does not have.
 pub(in crate::ui) fn status_tip(status: IdlPinStatus, online: bool) -> &'static str {
     match status {
-        IdlPinStatus::NotChecked if online => {
-            "Not yet compared with the IDL the program publishes on chain: Check online compares them."
-        }
-        IdlPinStatus::NotChecked => {
-            "Not compared with the IDL the program publishes on chain: this app never connects."
-        }
-        IdlPinStatus::Matches => {
-            "The last online check found this exact file published on chain by the program."
-        }
-        IdlPinStatus::MatchesSource => {
-            "The last online check found the IDL this file was made from published on chain, so the file is current."
-        }
-        IdlPinStatus::Differs => {
-            "The last online check found a different IDL published on chain by the program than this file."
-        }
+        IdlPinStatus::NotChecked if online => "Check online compares it with the IDL on chain.",
+        IdlPinStatus::NotChecked => "This app never connects, so it cannot compare.",
+        IdlPinStatus::Matches => "Last check: identical to the IDL on chain.",
+        IdlPinStatus::MatchesSource => "Last check: the IDL this file was made from is on chain.",
+        IdlPinStatus::Differs => "Last check: the chain publishes a different IDL.",
         IdlPinStatus::NoIdl => "No IDL is stored on this device for this program.",
     }
 }
@@ -406,11 +396,11 @@ pub(in crate::ui) fn status_tip(status: IdlPinStatus, online: bool) -> &'static 
 /// with, the IDL the program publishes on chain, and what was found.
 pub(in crate::ui) fn status_words(status: IdlPinStatus) -> &'static str {
     match status {
-        IdlPinStatus::NotChecked => "not compared with chain",
-        IdlPinStatus::Matches => "same as on chain",
-        IdlPinStatus::MatchesSource => "made from the IDL on chain",
+        IdlPinStatus::NotChecked => "not checked",
+        IdlPinStatus::Matches => "matches chain",
+        IdlPinStatus::MatchesSource => "source matches chain",
         IdlPinStatus::Differs => "differs from chain",
-        IdlPinStatus::NoIdl => "no IDL stored",
+        IdlPinStatus::NoIdl => "no IDL",
     }
 }
 

@@ -248,7 +248,7 @@ pub fn apply_one(
         );
         return;
     }
-    import_one_now(session, bytes, &[], note, error);
+    import_one_now(session, bytes, note, error);
 }
 
 /// Each shipped IDL an import would replace, as "<program> on <network>".
@@ -288,47 +288,25 @@ pub fn confirm_import(
         return;
     };
     if !replace {
-        report(note, error, Ok("Nothing was imported.".into()));
         return;
     }
     match held.files {
-        PendingFiles::One(bytes) => import_one_now(session, &bytes, &held.replaces, note, error),
-        PendingFiles::Bundle(files) => {
-            import_bundle_now(session, &files, &held.replaces, note, error)
-        }
-    }
-}
-
-/// What an import replaced, as a sentence to add to its message.
-fn replaced_sentence(replaces: &[String]) -> String {
-    match replaces {
-        [] => String::new(),
-        [one] => format!(" It replaces the IDL that ships with Airlock for {one}."),
-        [rest @ .., last] => format!(
-            " It replaces the IDLs that ship with Airlock for {} and {last}.",
-            rest.join(", ")
-        ),
+        PendingFiles::One(bytes) => import_one_now(session, &bytes, note, error),
+        PendingFiles::Bundle(files) => import_bundle_now(session, &files, note, error),
     }
 }
 
 fn import_one_now(
     session: &Session,
     bytes: &[u8],
-    replaces: &[String],
     note: Signal<Option<String>>,
     error: Signal<Option<String>>,
 ) {
     match session.import_idl(bytes, None) {
         Ok(record) => {
-            report(
-                note,
-                error,
-                Ok(format!(
-                    "Imported {}.{}",
-                    record.name,
-                    replaced_sentence(replaces)
-                )),
-            );
+            // The program opens: no note says so.
+            put(note, None);
+            put(error, None);
             let mut selected = session.forms.program.selected;
             selected.set(Some(record.program_id));
         }
@@ -359,13 +337,12 @@ pub fn apply_bundle(
         );
         return;
     }
-    import_bundle_now(session, files, &[], note, error);
+    import_bundle_now(session, files, note, error);
 }
 
 fn import_bundle_now(
     session: &Session,
     files: &[(String, Vec<u8>)],
-    replaces: &[String],
     note: Signal<Option<String>>,
     error: Signal<Option<String>>,
 ) {
@@ -375,11 +352,7 @@ fn import_bundle_now(
         .collect();
     match session.import_idl_bundle(&borrowed) {
         Ok(report) => {
-            let mut text = format!(
-                "Imported {} programs.{}",
-                report.imported.len(),
-                replaced_sentence(replaces)
-            );
+            let mut text = format!("Imported {} programs.", report.imported.len());
             if !report.skipped.is_empty() {
                 text.push_str(" Skipped: ");
                 text.push_str(&report.skipped.join("; "));
@@ -513,16 +486,14 @@ impl CheckTally {
 
 pub fn check_sentence(name: &str, check: &IdlCheck) -> String {
     if !check.same && check.source {
-        return format!(
-            "The remote copy is the IDL {name} was made from, so the stored file is current. It was not replaced."
-        );
+        return format!("{name} was made from the IDL on chain.");
     }
     let word = if check.same {
         "matches"
     } else {
         "differs from"
     };
-    format!("{name} {word} the remote copy. The stored file was not replaced.")
+    format!("{name} {word} the IDL on chain.")
 }
 
 pub fn read_bundle(

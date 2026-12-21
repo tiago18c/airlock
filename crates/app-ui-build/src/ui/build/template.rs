@@ -42,9 +42,7 @@ pub(in crate::ui) fn TemplateList(on_pick: EventHandler<TemplateSource>) -> Elem
                             span { class: "template-row-summary", "{summary}" }
                         }
                         if let Some(problem) = &entry.problem {
-                            span { class: "template-row-problem",
-                                "Cannot be used on this network. {problem}"
-                            }
+                            span { class: "template-row-problem", "{problem}" }
                         }
                     }
                 }
@@ -75,7 +73,6 @@ pub(in crate::ui) fn DiscardBlocks(mut pending: Signal<Option<TemplateSource>>) 
             onclick: move |_| pending.set(None),
             div { class: "modal",
                 role: "dialog",
-                aria_label: "Discard the blocks on Build",
                 onclick: move |evt| evt.stop_propagation(),
                 div { class: "stack",
                     h3 { "Discard the blocks on Build?" }
@@ -154,7 +151,7 @@ pub(in crate::ui) fn TemplateForm() -> Element {
             return rsx! {
                 div { class: "ix-editor template-form",
                     TemplateHead { open: open.clone() }
-                    p { class: "error", "This template does not fit the IDLs of this network. {reason}" }
+                    p { class: "error", "Not available on this network. {reason}" }
                 }
             };
         }
@@ -278,13 +275,7 @@ pub(in crate::ui) fn TemplateForm() -> Element {
             if !facts.is_empty() {
                 div { class: "template-facts",
                     h4 { "From the chain" }
-                    p { class: "hint",
-                        if online {
-                            "The node did not answer these. Type them as the chain has them."
-                        } else {
-                            "Without a node these come from you. Type them as the chain has them."
-                        }
-                    }
+                    p { class: "hint", "Type these as they are on chain." }
                     for field in facts { {field} }
                 }
             }
@@ -334,14 +325,14 @@ fn file_since(session: &Session, open: &OpenTemplate) -> Option<&'static str> {
         return None;
     };
     let kept = crate::actions::kept_templates::kept_templates(session);
-    match kept.kept.iter().find(|now| now.slug() == Some(slug.as_str())) {
+    match kept
+        .kept
+        .iter()
+        .find(|now| now.slug() == Some(slug.as_str()))
+    {
         Some(now) if now.text() == Some(&**text) => None,
-        Some(_) => Some(
-            "Its file has changed since this form opened it. The form keeps what it opened: close it and open the template again for the new text.",
-        ),
-        None => Some(
-            "Its file has been renamed or removed since this form opened it. The form keeps what it opened.",
-        ),
+        Some(_) => Some("The template file changed. Close and reopen it to use the new text."),
+        None => Some("The template file was renamed or removed."),
     }
 }
 

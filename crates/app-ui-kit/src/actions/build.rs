@@ -136,34 +136,27 @@ pub fn read_with_idl(session: &Session, raw: &RawDraft) -> Option<IdlDraft> {
 pub fn edit_on_build(session: &Session, tx: &DecodedTx) {
     let opened = open_for_edit(&*session.idls.read(), tx);
     let form = session.forms.build;
-    let (carried, raw) = count_blocks(&opened.instructions);
+    let raw = count_raw(&opened.instructions);
     form.load(opened, session.selected_wallet());
-    let mut note = "Opened from Review and Sign. Compiling makes a new transaction, so it is signed again. A blank blockhash is fetched on compile.".to_string();
+    let mut note =
+        "Opened from Review and Sign. Compiling makes a new transaction to sign again.".to_string();
     if raw > 0 {
         note.push_str(&format!(
-            " {raw} instruction(s) no stored IDL reads are shown as accounts and bytes."
+            " {raw} instruction(s) shown as accounts and bytes: no IDL reads them."
         ));
-    }
-    if carried > 0 {
-        note.push_str(" Open a block that carries others to change what is inside it.");
     }
     let mut compiled_note = form.compiled_note;
     compiled_note.set(Some(note));
     session.goto(Tab::Build);
 }
 
-/// How many blocks carry others, and how many are raw, at any depth.
-fn count_blocks(instructions: &[OpenedIx]) -> (usize, usize) {
-    instructions
-        .iter()
-        .fold((0, 0), |(carried, raw), ix| match ix {
-            OpenedIx::Idl(_) => (carried, raw),
-            OpenedIx::Raw(_) => (carried, raw + 1),
-            OpenedIx::Carried { inner, .. } => {
-                let (c, r) = count_blocks(inner);
-                (carried + 1 + c, raw + r)
-            }
-        })
+/// How many blocks are raw, at any depth.
+fn count_raw(instructions: &[OpenedIx]) -> usize {
+    instructions.iter().fold(0, |raw, ix| match ix {
+        OpenedIx::Idl(_) => raw,
+        OpenedIx::Raw(_) => raw + 1,
+        OpenedIx::Carried { inner, .. } => raw + count_raw(inner),
+    })
 }
 
 /// Hand a compiled transaction to Sign. `template` is the name of the
@@ -303,7 +296,7 @@ pub fn fetch_lifetime(session: Session, mut fetching: Signal<bool>) {
         match fetched {
             Ok(Lifetime::Blockhash(hash)) => {
                 blockhash.set(hash.to_string());
-                compiled_note.set(Some("Fetched blockhash.".to_string()));
+                compiled_note.set(None);
             }
             Ok(Lifetime::Nonce(found)) => {
                 nonce_hash.set(found.hash.to_string());
@@ -313,7 +306,7 @@ pub fn fetch_lifetime(session: Session, mut fetching: Signal<bool>) {
                     ..ChainSnapshot::default()
                 };
                 match session.apply_chain_snapshot(&snap) {
-                    Ok(()) => compiled_note.set(Some("Fetched nonce.".to_string())),
+                    Ok(()) => compiled_note.set(None),
                     Err(err) => error.set(Some(err.to_string())),
                 }
             }

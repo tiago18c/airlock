@@ -146,16 +146,12 @@ fn missing_programs(
         .collect();
     let lead = match works_on.as_slice() {
         [] => String::new(),
-        [one] => format!("It works on {one}. "),
-        [rest @ .., last] => format!("It works on {} and {last}. ", rest.join(", ")),
+        [one] => format!(" Works on {one}."),
+        [rest @ .., last] => format!(" Works on {} and {last}.", rest.join(", ")),
     };
-    let which = if programs.len() == 1 {
-        "which"
-    } else {
-        "which each"
-    };
+    let which = if programs.len() == 1 { "has" } else { "have" };
     Some(format!(
-        "{lead}On {} it needs {needs}, {which} Airlock has no description of there.",
+        "Needs {needs}, which {which} no IDL on {}.{lead}",
         here.words()
     ))
 }

@@ -186,8 +186,6 @@ impl Screen {
     }
 }
 
-const REPLACED: &str = "Imported memo. It replaces the IDL that ships with Airlock for ";
-
 const MEMO: &[u8] = include_bytes!("../../../../../resources/idls/memo.json");
 
 type Picked<T> = Option<Result<T, IdlFilesError>>;
@@ -242,9 +240,7 @@ async fn a_file_is_imported_after_the_click_that_asked_for_it_returns() {
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(screen.idl_records_of_file(), 0, "nothing imported yet");
     screen.replace(note, error);
-    let said = screen.said(note).unwrap();
-    assert!(said.starts_with(REPLACED), "{said}");
-    assert!(said.ends_with(&format!("{}.", waiting[0])), "{said}");
+    assert_eq!(screen.said(note), None, "the program opening says it");
     assert_eq!(screen.pending(), None);
     assert_eq!(screen.said(error), None);
     assert_eq!(screen.selected(), Some(screen.memo_id()));
@@ -255,7 +251,7 @@ async fn a_file_is_imported_after_the_click_that_asked_for_it_returns() {
     screen.act(|| import_one_from(screen.session, note, error, picked));
     drop(answer);
     screen.returned().await;
-    assert!(screen.said(note).unwrap().starts_with(REPLACED));
+    assert_eq!(screen.said(note), None);
     assert_eq!(screen.pending(), None);
     assert!(!screen.dialog_open());
 

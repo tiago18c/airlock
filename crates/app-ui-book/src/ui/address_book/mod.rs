@@ -137,9 +137,6 @@ pub fn AddressBookPanel() -> Element {
                 if phone && fetching() {
                     p { class: "hint pane-refreshing", role: "status", "Refreshing…" }
                 }
-                if !online {
-                    p { class: "hint", "Offline: this app never connects, so it looks up no balances, token accounts or nonce hashes." }
-                }
                 if let Some(err) = error() {
                     p { class: "error", "{err}" }
                 }
@@ -324,7 +321,7 @@ fn AddressBookList() -> Element {
             }
 
             if total == 0 {
-                Empty { glyph: Glyph::Book, text: "No addresses match this filter." }
+                Empty { glyph: Glyph::Book, text: "No matches." }
             }
 
             if total > 0 {

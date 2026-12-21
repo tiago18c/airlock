@@ -32,7 +32,7 @@ pub(in crate::ui) fn AdvancedOptions() -> Element {
                         input {
                             r#type: "text",
                             inputmode: "numeric",
-                            placeholder: if online { "blank: simulated on compile, plus 10%" } else { "omit to use the runtime default" },
+                            placeholder: if online { "Automatic" } else { "Default" },
                             value: "{cu_limit}",
                             oninput: move |e| cu_limit.set(e.value()),
                         }
@@ -41,7 +41,7 @@ pub(in crate::ui) fn AdvancedOptions() -> Element {
                         input {
                             r#type: "text",
                             inputmode: "numeric",
-                            placeholder: "omit to skip SetComputeUnitPrice",
+                            placeholder: "None",
                             value: "{cu_price}",
                             oninput: move |e| cu_price.set(e.value()),
                         }
@@ -50,7 +50,7 @@ pub(in crate::ui) fn AdvancedOptions() -> Element {
                         input {
                             r#type: "text",
                             inputmode: "numeric",
-                            placeholder: if online { "blank: simulated on compile, plus 10%" } else { "omit to use the runtime default" },
+                            placeholder: if online { "Automatic" } else { "Default" },
                             value: "{loaded_accounts}",
                             oninput: move |e| loaded_accounts.set(e.value()),
                         }
@@ -61,7 +61,7 @@ pub(in crate::ui) fn AdvancedOptions() -> Element {
                             checked: use_nonce(),
                             onchange: move |e| use_nonce.set(e.checked()),
                         }
-                        " Advance nonce (ix 0)"
+                        " Use a durable nonce"
                     }
                     if use_nonce() {
                         AddressSelect {
@@ -83,13 +83,7 @@ pub(in crate::ui) fn AdvancedOptions() -> Element {
                             },
                         }
                         if nonce_accounts.is_empty() {
-                            p { class: "hint",
-                                if online {
-                                    "No nonce accounts in the book. Refresh the Address Book, or initialize one as an instruction."
-                                } else {
-                                    "No nonce accounts in the book. Add one to the Address Book, or initialize one as an instruction."
-                                }
-                            }
+                            p { class: "hint", "No nonce accounts in the Address Book." }
                         }
                         AddressPicker {
                             label: "Nonce authority".to_string(),
@@ -97,10 +91,9 @@ pub(in crate::ui) fn AdvancedOptions() -> Element {
                             reset: form.picker_reset,
                             on_change: move |pk| nonce_authority.set(pk),
                         }
-                        label { "Current nonce hash (base58)"
+                        label { "Nonce hash"
                             input {
                                 r#type: "text",
-                                placeholder: "Required when advancing a nonce",
                                 value: "{nonce_hash}",
                                 oninput: move |e| nonce_hash.set(e.value()),
                             }
@@ -108,10 +101,10 @@ pub(in crate::ui) fn AdvancedOptions() -> Element {
                     }
 
                     if online {
-                        label { "Recent blockhash (unused if nonce is set)"
+                        label { "Recent blockhash"
                             input {
                                 r#type: "text",
-                                placeholder: "blank: fetched on compile",
+                                placeholder: "Automatic",
                                 value: "{blockhash}",
                                 oninput: move |e| blockhash.set(e.value()),
                             }
@@ -131,7 +124,7 @@ pub(in crate::ui) fn AdvancedOptions() -> Element {
                         }
                     } else {
                         p { class: "hint",
-                            "Offline: enable Advance nonce and fill the nonce fields. Recent-blockhash compiles are blocked."
+                            "Offline: a durable nonce is required."
                         }
                     }
         }

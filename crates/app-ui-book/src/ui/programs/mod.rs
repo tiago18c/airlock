@@ -136,7 +136,7 @@ pub fn ProgramsPanel() -> Element {
                     p { class: "note", "{text}" }
                 }
                 if !any {
-                    Empty { glyph: Glyph::Code, text: "No programs yet. The programs you add or import are listed here." }
+                    Empty { glyph: Glyph::Code, text: "No programs yet." }
                 }
                 div { class: "book-layout program-layout",
                     if any && !one_pane {
@@ -156,7 +156,7 @@ pub fn ProgramsPanel() -> Element {
                                 }
                             }
                             if shown.is_empty() {
-                                p { class: "muted program-none", "No programs match this filter." }
+                                p { class: "muted program-none", "No matches." }
                             }
                             ul { class: "group-list program-list",
                                 // Back from a program, the list is scrolled
@@ -350,11 +350,8 @@ mod tests {
 
     #[test]
     fn the_check_chip_says_what_was_compared() {
-        assert_eq!(
-            status_words(IdlPinStatus::NotChecked),
-            "not compared with chain"
-        );
-        assert_eq!(status_words(IdlPinStatus::Matches), "same as on chain");
+        assert_eq!(status_words(IdlPinStatus::NotChecked), "not checked");
+        assert_eq!(status_words(IdlPinStatus::Matches), "matches chain");
         assert_eq!(status_words(IdlPinStatus::Differs), "differs from chain");
     }
 
@@ -437,14 +434,13 @@ fn ReplaceShipped(
             div { class: "modal",
                 role: "alertdialog",
                 aria_modal: "true",
-                aria_label: "Replace a built-in IDL",
                 div { class: "stack",
                     h3 { if one { "Replace a built-in IDL?" } else { "Replace built-in IDLs?" } }
                     p {
                         if one {
-                            "This file takes the place of the IDL that ships with Airlock for:"
+                            "This file replaces the built-in IDL for:"
                         } else {
-                            "These files take the place of the IDLs that ship with Airlock for:"
+                            "These files replace the built-in IDLs for:"
                         }
                     }
                     ul {
@@ -453,7 +449,7 @@ fn ReplaceShipped(
                         }
                     }
                     p { class: "warn",
-                        "Review and Sign then puts those programs' instructions in this file's words, and counts them as read with an IDL you chose. Replace only with a file you trust as much as the one that ships. Removing the import in Programs brings the built-in one back."
+                        "Review and Sign will describe these programs using this file. Replace only with a file you trust. Removing the import brings the built-in IDL back."
                     }
                     div { class: "btn-row",
                         button { class: "ghost",

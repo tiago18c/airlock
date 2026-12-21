@@ -33,13 +33,6 @@ pub(in crate::ui) fn AddressModal() -> Element {
                 onclick: move |e| e.stop_propagation(),
                 div { class: "stack",
                     h3 { "{title}" }
-                    p { class: "lede",
-                        if editing.is_some() {
-                            "Update the label and tags. The address itself stays put."
-                        } else {
-                            "Add a labeled contact. Signer wallets are created from the Wallets pane."
-                        }
-                    }
                     label { "Address"
                         input {
                             r#type: "text",
@@ -132,7 +125,7 @@ pub(in crate::ui) fn AddressModal() -> Element {
                                         .as_ref()
                                         .filter(|wallet| wallet.label != label_text);
                                     if renaming.is_some() && !session.is_unlocked() {
-                                        error.set(Some("A wallet's name is kept in the vault. Unlock it on the Wallets screen to rename the wallet.".into()));
+                                        error.set(Some("Unlock the vault to rename this wallet.".into()));
                                         return;
                                     }
                                     let renamed = renaming

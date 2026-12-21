@@ -165,7 +165,7 @@ async fn problems_on_this_network_are_warnings_that_do_not_stop_a_save() {
     let view = read.view().unwrap();
     assert_eq!(view.problems.len(), 1, "{:?}", view.problems);
     assert!(
-        view.problems[0].contains("Airlock has no description of"),
+        view.problems[0].contains("no IDL on"),
         "{:?}",
         view.problems
     );
@@ -176,7 +176,7 @@ async fn problems_on_this_network_are_warnings_that_do_not_stop_a_save() {
     assert_eq!(saved.key, "yours:pay-a-friend");
     assert_eq!(
         saved.note,
-        "Saved “Pay a friend”. It is listed with your templates. It cannot be used on this network, so it is listed greyed."
+        "Saved “Pay a friend”. It is listed with your templates. Not usable on this network."
     );
     let mine = yours(&screen);
     assert_eq!(mine.len(), 1);
@@ -438,10 +438,6 @@ async fn the_starter_reads_saves_and_opens_on_build() {
     let view = read.view().unwrap().clone();
     assert!(view.problems.is_empty(), "{:?}", view.problems);
     assert!(read.can_save());
-    assert_eq!(
-        reads_as(&view),
-        "Reads as a template: 2 questions, 1 block."
-    );
     assert_eq!(view.questions.always[1].until.as_deref(), Some("0.01"));
     assert_eq!(
         view.questions.always[1].takes.as_deref(),

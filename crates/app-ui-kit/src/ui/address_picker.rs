@@ -224,7 +224,7 @@ pub fn AddressPicker(
                         e.prevent_default();
                     },
                     if choices.is_empty() {
-                        p { class: "muted picker-empty", "No matches in the address book." }
+                        p { class: "muted picker-empty", "No matches." }
                     }
                     for (i, choice) in choices_key.clone().into_iter().enumerate() {
                             button {
