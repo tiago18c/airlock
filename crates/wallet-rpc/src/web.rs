@@ -12,7 +12,7 @@ use solana_client_wasm::utils::rpc_config::{
 use solana_client_wasm::utils::rpc_filter::{
     Memcmp, MemcmpEncodedBytes, RpcFilterType, TokenAccountsFilter,
 };
-use solana_client_wasm::WasmClient;
+use solana_client_wasm::{SignatureStatusesValue, WasmClient};
 use solana_hash::Hash;
 use solana_pubkey::Pubkey;
 use solana_signature::Signature;
@@ -176,19 +176,19 @@ impl Backend {
             .get_signature_statuses(signatures)
             .await
             .map_err(rpc_error)?;
-        Ok(answered
-            .into_iter()
-            .map(|status| {
-                status.map(|s| {
-                    signature_status(
-                        s.slot,
-                        s.confirmations,
-                        s.err.as_ref().map(|err| err.to_string()),
-                        s.confirmation_status.as_ref(),
-                    )
-                })
-            })
-            .collect())
+        Ok(statuses(answered))
+    }
+
+    pub async fn search_signature_statuses(
+        &self,
+        signatures: &[Signature],
+    ) -> Result<(u64, Vec<Option<SignatureStatus>>), RpcError> {
+        let (slot, answered) = self
+            .client
+            .get_signature_statuses_with_history(signatures)
+            .await
+            .map_err(rpc_error)?;
+        Ok((slot, statuses(answered)))
     }
 
     pub async fn signatures_for_address(
@@ -302,6 +302,8 @@ impl Backend {
                 epoch: info.epoch,
                 slot_index: info.slot_index,
                 slots_in_epoch: info.slots_in_epoch,
+                slot: info.absolute_slot,
+                block_height: info.block_height,
             })
             .map_err(rpc_error)
     }
@@ -378,4 +380,20 @@ async fn accounts_of(
                 .collect()
         })
         .map_err(rpc_error)
+}
+
+fn statuses(answered: Vec<Option<SignatureStatusesValue>>) -> Vec<Option<SignatureStatus>> {
+    answered
+        .into_iter()
+        .map(|status| {
+            status.map(|s| {
+                signature_status(
+                    s.slot,
+                    s.confirmations,
+                    s.err.as_ref().map(|err| err.to_string()),
+                    s.confirmation_status.as_ref(),
+                )
+            })
+        })
+        .collect()
 }

@@ -5725,6 +5725,7 @@ textarea.short { min-height: 64px; }
 .submit-mark .icon { width: 24px; height: 24px; }
 .submit-mark.ok { background: var(--ok-soft); color: var(--ok-text); }
 .submit-mark.danger { background: var(--danger-soft); color: var(--danger-text); }
+.submit-mark.warn { background: var(--warn-soft); color: var(--warn-text); }
 .submit-stage .btn-row { justify-content: center; }
 .submit-stage .error { justify-self: stretch; text-align: left; overflow-wrap: anywhere; }
 

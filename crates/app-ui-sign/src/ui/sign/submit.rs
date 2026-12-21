@@ -23,6 +23,8 @@ enum Stage {
     FailedOnChain(Signature, String),
     /// It went nowhere, and why.
     DidNotLand(String),
+    /// Nobody can say: signing it again could do the same thing twice.
+    NotKnown,
 }
 
 fn stage(session: &Session, submission: &Submission) -> Stage {
@@ -38,10 +40,7 @@ fn stage(session: &Session, submission: &Submission) -> Stage {
                 "Its blockhash expired before it landed. Move it to a fresh blockhash, sign it again and submit it."
                     .into(),
             ),
-            Some(TxStatus::Unknown) => Stage::DidNotLand(
-                "No answer from the node. If it landed, History shows it. Submitting again is safe."
-                    .into(),
-            ),
+            Some(TxStatus::Unknown) => Stage::NotKnown,
             Some(TxStatus::NotSent) => Stage::DidNotLand("It was not sent.".into()),
         },
     }
@@ -243,6 +242,19 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
                                 }
                                 button { class: "primary",
                                     onclick: move |_| back(format!("It landed, and failed: {why}")),
+                                    "Back to review"
+                                }
+                            }
+                        }
+                    },
+                    Stage::NotKnown => rsx! {
+                        div { class: "submit-stage", role: "alert",
+                            span { class: "submit-mark warn", Icon { glyph: Glyph::Unknown } }
+                            p { class: "submit-title", "It may have landed." }
+                            p { "Check History before you make it again." }
+                            div { class: "btn-row",
+                                button { class: "primary",
+                                    onclick: move |_| submission.set(None),
                                     "Back to review"
                                 }
                             }

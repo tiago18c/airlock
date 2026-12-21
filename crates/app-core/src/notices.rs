@@ -96,17 +96,15 @@ pub enum TxStatus {
 }
 
 impl TxStatus {
-    /// `Sent` is before every terminal status. Terminal statuses do not order
-    /// against each other: once final, a later update is ignored.
+    /// `Sent` is before every terminal status. Of those, what the chain did
+    /// is the last word, and what this app only failed to see is before it:
+    /// such a transaction can still turn up. Those of one rank do not order
+    /// against each other, so a later update is ignored.
     fn rank(&self) -> u8 {
         match self {
             Self::Sent => 0,
-            Self::Confirmed { .. }
-            | Self::Failed { .. }
-            | Self::Rejected { .. }
-            | Self::Expired
-            | Self::Unknown
-            | Self::NotSent => 1,
+            Self::Rejected { .. } | Self::Expired | Self::Unknown | Self::NotSent => 1,
+            Self::Confirmed { .. } | Self::Failed { .. } => 2,
         }
     }
 
@@ -155,7 +153,7 @@ impl TxStatus {
         }
     }
 
-    /// Whether this status is terminal (no further updates apply).
+    /// Whether this status is terminal: nothing follows it any longer.
     pub fn is_final(&self) -> bool {
         self.rank() > 0
     }

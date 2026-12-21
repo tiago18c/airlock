@@ -245,6 +245,13 @@ impl SolanaRpc for Rpc {
         self.backend.signature_statuses(signatures).await
     }
 
+    async fn search_signature_statuses(
+        &self,
+        signatures: &[Signature],
+    ) -> Result<(u64, Vec<Option<SignatureStatus>>), RpcError> {
+        self.backend.search_signature_statuses(signatures).await
+    }
+
     async fn get_signatures_for_address(
         &self,
         address: &Pubkey,

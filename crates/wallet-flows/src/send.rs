@@ -150,13 +150,16 @@ where
     loop {
         let statuses = rpc.get_signature_statuses(&[signature]).await;
         if let Ok(Some(status)) = statuses.map(|mut found| found.pop().flatten()) {
-            if let Some(err) = status.err {
-                return Err(SendFailure::Failed(format!(
-                    "The transaction failed: {err}"
-                )));
-            }
-            if reached(level, status.confirmation) {
-                return Ok(());
+            match status.err {
+                // One that failed on a fork that is dropped can still succeed.
+                Some(_) if status.confirmation == Some(ConfirmationLevel::Processed) => {}
+                Some(err) => {
+                    return Err(SendFailure::Failed(format!(
+                        "The transaction failed: {err}"
+                    )));
+                }
+                None if reached(level, status.confirmation) => return Ok(()),
+                None => {}
             }
         }
         let passed = Duration::from_millis(now_ms().saturating_sub(started));
@@ -175,14 +178,24 @@ where
 
 /// Submit a signed transaction in any format the node takes: legacy, v0 or
 /// v1. Bytes that are not a transaction are refused before they reach the
-/// node.
+/// node. One the node refuses because the chain already has it went out.
 pub async fn submit(rpc: &dyn SolanaRpc, wire: &[u8]) -> Result<Signature, RpcError> {
-    if parse_wire(wire).is_err() {
+    let Ok(view) = parse_wire(wire) else {
         return Err(RpcError::Message(
             "payload is not a Solana transaction".into(),
         ));
+    };
+    match rpc.send_transaction(wire).await {
+        // The words of `TransactionError::AlreadyProcessed`.
+        Err(RpcError::Message(why))
+            if why
+                .to_ascii_lowercase()
+                .contains("transaction has already been processed") =>
+        {
+            view.signature().ok_or(RpcError::Message(why))
+        }
+        answer => answer,
     }
-    rpc.send_transaction(wire).await
 }
 
 #[cfg(test)]
@@ -426,6 +439,13 @@ mod tests {
         let failed = wait(&rpc, ConfirmationLevel::Processed).unwrap_err();
         assert!(matches!(failed, SendFailure::Failed(_)));
         assert!(failed.to_string().contains("boom"));
+        // On a fork that may yet be dropped, it is not the last word.
+        rpc.set_signature_status(
+            signature(1),
+            Some(status(Some("boom"), Some(ConfirmationLevel::Processed))),
+        );
+        let early = wait(&rpc, ConfirmationLevel::Processed).unwrap_err();
+        assert!(matches!(early, SendFailure::Unknown { .. }));
     }
 
     #[test]

@@ -32,9 +32,9 @@ use crate::{
             GetConfirmedSignaturesForAddress2Config, RpcAccountInfoConfig, RpcBlockConfig,
             RpcBlockProductionConfig, RpcContextConfig, RpcEpochConfig, RpcGetVoteAccountsConfig,
             RpcKeyedAccount, RpcLargestAccountsConfig, RpcLeaderScheduleConfig,
-            RpcProgramAccountsConfig, RpcSendTransactionConfig, RpcSignaturesForAddressConfig,
-            RpcSimulateTransactionConfig, RpcSupplyConfig, RpcTokenAccountsFilter,
-            RpcTransactionConfig,
+            RpcProgramAccountsConfig, RpcSendTransactionConfig, RpcSignatureStatusConfig,
+            RpcSignaturesForAddressConfig, RpcSimulateTransactionConfig, RpcSupplyConfig,
+            RpcTokenAccountsFilter, RpcTransactionConfig,
         },
         rpc_filter::TokenAccountsFilter,
         rpc_response::{
@@ -129,6 +129,22 @@ impl WasmClient {
         let response = GetSignatureStatusesResponse::from(self.send(request).await?);
 
         Ok(response.value)
+    }
+
+    /// The same with `searchTransactionHistory`, and the slot the node
+    /// answered at.
+    pub async fn get_signature_statuses_with_history(
+        &self,
+        signatures: &[Signature],
+    ) -> ClientResult<(u64, Vec<Option<SignatureStatusesValue>>)> {
+        let config = RpcSignatureStatusConfig {
+            search_transaction_history: true,
+        };
+        let request =
+            GetSignatureStatusesRequest::new_with_config(signatures.into(), config).into();
+        let response = GetSignatureStatusesResponse::from(self.send(request).await?);
+
+        Ok((response.context.slot, response.value))
     }
 
     pub async fn get_transaction_with_config(

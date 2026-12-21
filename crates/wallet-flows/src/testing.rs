@@ -156,8 +156,16 @@ pub struct FakeRpc {
     pub rewards: Vec<StakeReward>,
     /// Statuses returned by [`SolanaRpc::get_signature_statuses`].
     pub signature_statuses: Mutex<HashMap<Signature, Option<SignatureStatus>>>,
+    /// Statuses only [`SolanaRpc::search_signature_statuses`] returns: of
+    /// transactions a node has kept, but not among its recent ones.
+    pub kept_statuses: Mutex<HashMap<Signature, SignatureStatus>>,
+    /// What a search of the kept statuses ends in, when not an answer.
+    pub search_fails: Mutex<Option<RpcError>>,
     /// Block height returned by [`SolanaRpc::get_block_height`].
     pub block_height: AtomicU64,
+    /// The slot [`SolanaRpc::get_epoch_info`] answers at, when it is past
+    /// `slot`: as when a node ahead of this one answers it.
+    pub tip_slot: AtomicU64,
     /// The newest slot the node has seen. A read that asks for a later one
     /// is answered [`RpcError::Behind`]. Zero answers at the slot asked for.
     pub slot: AtomicU64,
@@ -228,6 +236,24 @@ impl FakeRpc {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(signature, status);
+    }
+
+    /// Leave `signature` to a search of the kept statuses, out of the recent ones.
+    pub fn keep_signature_status(&self, signature: Signature, status: SignatureStatus) {
+        self.set_signature_status(signature, None);
+        self.kept_statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(signature, status);
+    }
+
+    /// Make every search of the kept statuses end in `err`, or with `None`,
+    /// answer again.
+    pub fn set_search_fails(&self, err: Option<RpcError>) {
+        *self
+            .search_fails
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = err;
     }
 
     pub fn set_block_height(&self, height: u64) {
@@ -451,6 +477,31 @@ impl SolanaRpc for FakeRpc {
             .collect())
     }
 
+    async fn search_signature_statuses(
+        &self,
+        signatures: &[Signature],
+    ) -> Result<(u64, Vec<Option<SignatureStatus>>), RpcError> {
+        let recent = self.get_signature_statuses(signatures).await?;
+        let fails = self
+            .search_fails
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(err) = fails {
+            return Err(err);
+        }
+        let kept = self
+            .kept_statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let found = signatures
+            .iter()
+            .zip(recent)
+            .map(|(signature, recent)| recent.or_else(|| kept.get(signature).cloned()))
+            .collect();
+        Ok((self.slot.load(Ordering::SeqCst), found))
+    }
+
     async fn get_signatures_for_address(
         &self,
         address: &Pubkey,
@@ -509,6 +560,11 @@ impl SolanaRpc for FakeRpc {
             epoch: 20,
             slot_index: 108_000,
             slots_in_epoch: 432_000,
+            slot: self
+                .slot
+                .load(Ordering::SeqCst)
+                .max(self.tip_slot.load(Ordering::SeqCst)),
+            block_height: self.block_height.load(Ordering::SeqCst),
         })
     }
 

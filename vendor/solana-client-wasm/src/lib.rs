@@ -112,8 +112,11 @@ pub mod solana_extra_wasm {
 }
 
 pub use {
-    client::WasmClient, error::ClientError, methods::GetAccountInfoResponse,
-    request::ClientRequest, response::ClientResponse,
+    client::WasmClient,
+    error::ClientError,
+    methods::{GetAccountInfoResponse, SignatureStatusesValue},
+    request::ClientRequest,
+    response::ClientResponse,
 };
 
 pub type ClientResult<T> = std::result::Result<T, error::ClientError>;
