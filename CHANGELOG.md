@@ -12,6 +12,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 ### Changed
 
 - **Wallets and Add wallet say less.** The Add wallet lede, the seed phrase form's notes, the tooltips that repeated their button, and the explanations in the remove, default wallet, Vector wallet and nonce account dialogs are gone or shorter, and Remove buttons say just "Remove".
+- **Review and Sign, Inspect, Share and Submit say less.** Hints that repeated a button, a step or a heading are gone, the Share tabs lose their explanations, the warnings about accounts and bytes an IDL does not describe are shorter, and the notes after loading a transaction, attaching a context note or moving to a fresh blockhash are one short line.
 
 ## [0.6.1] - 2026-12-21
 

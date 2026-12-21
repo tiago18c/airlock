@@ -13,7 +13,7 @@ pub fn TxFacts(tx: DecodedTx) -> Element {
     );
     let limit = match tx.budget.compute_unit_limit {
         Some(limit) => format!("{} units", number(limit.into())),
-        None => "not set (zero)".to_string(),
+        None => "not set".to_string(),
     };
     let priority = match tx.budget.priority_fee {
         Some(fee) => format_sol(fee),
@@ -21,7 +21,7 @@ pub fn TxFacts(tx: DecodedTx) -> Element {
     };
     let loaded = match tx.budget.loaded_accounts_data_size_limit {
         Some(bytes) => format!("{} bytes", number(bytes.into())),
-        None => "not set (zero)".to_string(),
+        None => "not set".to_string(),
     };
     let heap = tx
         .budget
@@ -53,7 +53,7 @@ pub fn TxFacts(tx: DecodedTx) -> Element {
             }
         }
         p { class: "muted",
-            if tx.uses_durable_nonce { "Lives on durable nonce " } else { "Lives on blockhash " }
+            if tx.uses_durable_nonce { "Durable nonce " } else { "Blockhash " }
             code { class: "mono", "{tx.lifetime}" }
         }
     }
@@ -179,7 +179,7 @@ pub fn ProgramList(explained_programs: Vec<wallet_core::ProgramLine>) -> Element
                             Some(IdlOrigin::File) => rsx! { span { class: "chip info", "imported" } },
                             Some(IdlOrigin::ProgramMetadata | IdlOrigin::Anchor) => rsx! {
                                 span { class: "chip warn",
-                                    title: "Read from the program's IDL account on the chain, which whoever controls the program writes",
+                                    title: "Written by the program's controller",
                                     "read from the chain"
                                 }
                             },

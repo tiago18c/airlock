@@ -44,7 +44,6 @@ pub(in crate::ui) fn BatchSteps(
             }
             if !only_simulate_and_sign(&steps) {
                 div { class: "sign-substeps",
-                    p { class: "sign-substeps-head", "Transaction {on_screen + 1} of {count}" }
                     SignSteps { steps }
                 }
             }
@@ -76,7 +75,6 @@ fn BatchItemStep(index: usize, state: SignStepState, viewing: bool) -> Element {
             button {
                 class: "sign-step-open",
                 r#type: "button",
-                title: if viewing { "On screen" } else { "Show transaction {number}" },
                 disabled: viewing,
                 onclick: move |_| session.forms.sign.show_batch_item(index),
                 span { class: "sign-step-mark", "aria-hidden": "true",
@@ -158,13 +156,7 @@ fn detail(step: &SignStep) -> Option<String> {
     let collects = step.kind == SignStepKind::CollectAuthorizations;
     let all_signatures = step.kind == SignStepKind::CollectSignatures;
     Some(match step.state {
-        SignStepState::Done => {
-            if step.kind == SignStepKind::Simulate {
-                "succeeds".into()
-            } else {
-                "done".into()
-            }
-        }
+        SignStepState::Done => return None,
         SignStepState::Blocked => "blockhash expired".into(),
         SignStepState::Running => "running".into(),
         SignStepState::Failed => "fails".into(),

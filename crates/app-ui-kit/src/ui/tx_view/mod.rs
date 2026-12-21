@@ -162,7 +162,7 @@ pub fn TxView(
         RiskNotice { explained: explained.clone() }
         if worded_from_chain(&explained.instructions) {
             p { class: "warn", role: "note",
-                "Instructions marked \"IDL from the chain\" were put in words by an IDL read from the chain, which whoever controls the program wrote. Review the transaction before signing it."
+                "Some instructions are worded by an IDL read from the chain. The program's owner controls it. Review the transaction before signing it."
             }
         }
         ReadingNote { waiting, gave_up }
@@ -392,7 +392,7 @@ fn FeeRefillLine(lamports: u64) -> Element {
         p { class: "chip-row ix-refill",
             span { class: "chip kind", "Fee refill" }
             span { class: "muted",
-                "Pays the fee payer back this transaction's fee, {format_sol(lamports)}. Airlock adds it when the fee payer's refill is on."
+                "Pays back the fee ({format_sol(lamports)})."
             }
         }
     }
@@ -568,11 +568,11 @@ fn UnknownInstruction(ix: ExplainedIx, inspect: bool) -> Element {
     rsx! {
         p { class: "warn",
             if passthrough {
-                "This Vector Passthrough is not laid out the way the program reads one. It would fail on chain, and what it carries is not shown."
+                "This Vector Passthrough is malformed. It would fail on chain, and what it carries is not shown."
             } else if known {
                 "The stored IDL for this program does not recognise this instruction."
             } else {
-                "No IDL for this program. This instruction cannot be explained."
+                "No IDL for this program."
             }
         }
         div { class: "chip-row",

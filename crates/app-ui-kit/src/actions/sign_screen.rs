@@ -118,9 +118,9 @@ pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
                 form.set_vector_context(built.context);
                 form.set_exact_blockhash_height(Some(built.last_valid_height));
                 note.set(Some(
-                    Phrase::text("Built again for ")
+                    Phrase::text("Rebuilt for ")
                         .a(wallet_core::vector::system_pda(&account))
-                        .t(format!(" to sign with leaf {leaf} of its key, on a fresh blockhash. Signatures made before were cleared, so every signer signs it again.")),
+                        .t(format!(" with leaf {leaf} on a fresh blockhash. Earlier signatures were cleared.")),
                 ));
             }
             Err(err) => error.set(Some(err)),
@@ -337,16 +337,16 @@ pub fn refresh_loaded(session: Session, mut busy: Signal<bool>) {
             }) => {
                 stored.set(Some(wire));
                 form.set_exact_blockhash_height(Some(last_valid_height));
-                let mut text = Phrase::text(
-                    "Moved to a fresh blockhash. Signatures over the transaction were cleared.",
-                );
+                let mut text = Phrase::text("New blockhash. Signatures cleared.");
                 for (old, new) in replaced {
                     text = text
-                        .t(" ")
+                        .t(" Replaced one-time key ")
                         .a(old)
-                        .t(" was never used on chain, so it was a one-time key: ")
+                        .t(" with ")
                         .a(new)
-                        .t(", made on this device, takes its place and signs with this device's keys, and the transaction still simulates. The account is created at the new address.");
+                        .t(", made on this device. The account is created at ")
+                        .a(new)
+                        .t(".");
                 }
                 note.set(Some(text));
             }
@@ -479,12 +479,7 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                 return;
             }
             if format == TxFormat::V1 {
-                let what = if from == TxSource::Scanned {
-                    "Loaded a transaction from QR."
-                } else {
-                    "Loaded a transaction."
-                };
-                form.load(SignLoad::new(bytes, from).with_note(what));
+                form.load(SignLoad::new(bytes, from));
                 return;
             }
             // Legacy and v0 take the same route as a browser request: signed
@@ -592,10 +587,7 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
             Ok(label) => {
                 import.set(String::new());
                 note.set(Some(
-                    format!(
-                        "Stored the next public key on {label}. Its account moves to it when a rebuild has to rotate."
-                    )
-                    .into(),
+                    format!("Stored the next public key on {label}.").into(),
                 ));
             }
             Err(err) => error.set(Some(sentence(err))),
@@ -634,12 +626,12 @@ fn loaded_note(format: TxFormat, converted: Option<&Converted>) -> String {
         return format!("Loaded a {name} transaction. Only hot keys on this device sign it.");
     };
     let mut text = format!(
-        "Loaded a {name} transaction and rewrote it as v1, with every account listed, so another device can read it. The blockhash and the price per compute unit are the ones it came with. {}",
+        "Rewritten from {name} to v1 so another device can read it. Blockhash and compute price unchanged. {}",
         converted.limit_from.describe(converted.cu_limit)
     );
     for (old, new) in &converted.replaced {
         text.push_str(&format!(
-            " {old} was never used on chain, so it was a one-time key: {new}, made on this device, takes its place and signs with this device's keys."
+            " Replaced one-time key {old} with {new}, made on this device. The account is created at {new}."
         ));
     }
     if converted.voided > 0 {
@@ -704,8 +696,6 @@ pub fn attach_context(session: Session, context: TxContext) {
     };
     // It may say something else of what the user said they had checked.
     checked.set(None);
-    let pins = context.pins.len();
-    let authorizations = context.authorizations.len();
     // A note's authorizations overlay what a rebuild already knew: the
     // nonces and leaf floors come from the note, the scheme from the
     // transaction's own verifier, which must agree with the rebuild and with
@@ -733,17 +723,7 @@ pub fn attach_context(session: Session, context: TxContext) {
     form.set_vector_context(known);
     stored.set(Some(context));
     import.set(String::new());
-    let auth = match authorizations {
-        0 => String::new(),
-        1 => " 1 Vector authorization.".into(),
-        n => format!(" {n} Vector authorizations."),
-    };
-    note.set(Some(
-        format!(
-            "Context note attached. {pins} program pins.{auth} Signing still covers the transaction only."
-        )
-        .into(),
-    ));
+    note.set(Some("Context note attached.".into()));
 }
 
 /// Ask the node what `tx` would do. The answer is dropped if another
@@ -926,11 +906,9 @@ impl HandBack {
             Self::Sending { count } => Some(format!("Sending all {count} for the site.")),
             Self::Refused(why) => Some(why.clone()),
             Self::Returned { count: 1 } => Some("Returned it to the browser.".into()),
-            Self::Returned { count } => Some(format!(
-                "Returned all {count} transactions to the browser."
-            )),
+            Self::Returned { count } => Some(format!("Returned all {count}.")),
             Self::Kept { signed, of, next } => Some(format!(
-                "{signed} of {of} signed. The site gets them back together once every one is, so this is transaction {} now.",
+                "{signed} of {of} signed. Now on transaction {}.",
                 next + 1
             )),
         }
@@ -1435,11 +1413,13 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                     }
                     for (old, new) in replaced {
                         phrase = phrase
-                            .t(" ")
+                            .t(" Replaced one-time key ")
                             .a(old)
-                            .t(" was never used on chain, so it was a one-time key: ")
+                            .t(" with ")
                             .a(new)
-                            .t(", made on this device, takes its place and signs with this device's keys, and the transaction still simulates. The account is created at the new address.");
+                            .t(", made on this device. The account is created at ")
+                            .a(new)
+                            .t(".");
                     }
                 }
                 let finished = done.authorized && !done.transaction_next;

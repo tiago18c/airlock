@@ -15,12 +15,10 @@ pub(in crate::ui) fn RebuildBanner(plan: Result<AdaptPlan, String>, online: bool
             return rsx! {
                 div { class: "callout",
                     p { class: "error", role: "alert", "{problem}" }
-                    p { class: "muted", "It cannot be signed as it stands." }
                 }
             }
         }
     };
-    let fee_payer = plan.fee_payer;
     rsx! {
         div { class: "callout",
             for (i, asked) in plan.asked().into_iter().enumerate() {
@@ -51,10 +49,6 @@ pub(in crate::ui) fn RebuildBanner(plan: Result<AdaptPlan, String>, online: bool
                         }
                     },
                 }
-            }
-            p { class: "muted",
-                Address { pubkey: fee_payer }
-                " pays the fee."
             }
             div { class: "btn-row",
                 // Not a second brand primary beside the action bar's: Sign

@@ -257,7 +257,6 @@ pub fn SignPanel() -> Element {
                             }
                             if let Some(id) = request {
                                 button { class: "ghost",
-                                    title: "Tell the site no, and close the transaction",
                                     onclick: move |_| {
                                         session.bridge_answer(&id, BridgeAnswer::Rejected);
                                         form.clear();
@@ -302,20 +301,11 @@ pub fn SignPanel() -> Element {
                         if !online {
                             KeptRotations {}
                         }
-                        if !phone {
-                            p { class: "hint",
-                                "Build sends its transactions here on its own. So does Review on a browser request."
-                            }
-                        }
                     },
                     Some(Err(err)) => {
                         let problem = sentence(err);
-                        let size = wire.as_ref().map(Vec::len).unwrap_or(0);
                         rsx! {
                             p { class: "error", "{problem}" }
-                            p { class: "muted",
-                                "The payload is {size} bytes and could not be read as a transaction."
-                            }
                         }
                     }
                     Some(Ok(tx)) => rsx! {
@@ -917,19 +907,20 @@ fn SignActions(
     // Nor while it is too large for any node to take.
     let sign_shown = !too_large
         && (status.signable + on_device > 0 || status.waiting_for_authority || needs_rebuild);
-    let submit_waits = (!can_submit).then(|| {
-        submit_waits_for(
-            &status,
-            SubmitHold {
-                online,
-                needs_rebuild,
-                busy: buttons.busy,
-                expired,
-                site_send: site_send.as_ref().map(|(send, _)| *send),
-                site_signs,
-            },
-        )
-    });
+    let submit_waits = (!can_submit)
+        .then(|| {
+            submit_waits_for(
+                &status,
+                SubmitHold {
+                    needs_rebuild,
+                    busy: buttons.busy,
+                    expired,
+                    site_send: site_send.as_ref().map(|(send, _)| *send),
+                    site_signs,
+                },
+            )
+        })
+        .flatten();
 
     rsx! {
         // Pinned to the bottom of the pane, so the next step is in reach
@@ -1093,9 +1084,9 @@ fn SignHintText(hint: SignHint, class: &'static str) -> Element {
         p { class,
             match hint {
                 SignHint::SiteSend(send, origin) => match send {
-                    SiteSend::Watching => rsx! { "Watching for {origin} to send it. Submit waits a few seconds so it is not sent twice." },
-                    SiteSend::Landed => rsx! { "{origin} sent it, and it landed. There is nothing left to submit." },
-                    SiteSend::NotSent => rsx! { "{origin} did not send it. Submit it here." },
+                    SiteSend::Watching => rsx! { "Waiting for {origin} to send it." },
+                    SiteSend::Landed => rsx! { "{origin} sent it, and it landed." },
+                    SiteSend::NotSent => rsx! { "{origin} did not send it." },
                 },
                 SignHint::Expired { site: true } => rsx! {
                     "The site's blockhash has expired. Ask the site to send the transaction again."
@@ -1114,10 +1105,10 @@ fn SignHintText(hint: SignHint, class: &'static str) -> Element {
                     "Sign asks the device that holds the key for its signature: the Seed Vault on this phone, or a hardware wallet, connected and unlocked with the Solana app open."
                 },
                 SignHint::CompleteOffline { shareable: true } => rsx! {
-                    "Fully signed. This app never connects, so share it with an online device to submit it."
+                    "Fully signed. Share it with an online device to submit."
                 },
                 SignHint::CompleteOffline { shareable: false } => rsx! {
-                    "Fully signed. This app never connects, and a transaction in this format cannot be handed to another device, so it cannot be submitted from here."
+                    "Fully signed."
                 },
             }
         }
@@ -1127,7 +1118,6 @@ fn SignHintText(hint: SignHint, class: &'static str) -> Element {
 /// What holds Submit back, besides the signatures.
 #[derive(Clone, Copy)]
 struct SubmitHold {
-    online: bool,
     needs_rebuild: bool,
     busy: bool,
     expired: bool,
@@ -1137,12 +1127,9 @@ struct SubmitHold {
 }
 
 /// Why Submit cannot be pressed, for its tooltip.
-fn submit_waits_for(status: &SigningStatus, hold: SubmitHold) -> String {
-    if !hold.online {
-        return "Submit needs a connection to a node. Share the signed transaction with a device that has one.".into();
-    }
+fn submit_waits_for(status: &SigningStatus, hold: SubmitHold) -> Option<String> {
     if hold.needs_rebuild {
-        return "Waits for the transaction to be rebuilt and signed.".into();
+        return Some("Waits for the transaction to be rebuilt and signed.".into());
     }
     if !status.complete() {
         let elsewhere = status.missing_elsewhere();
@@ -1165,20 +1152,18 @@ fn submit_waits_for(status: &SigningStatus, hold: SubmitHold) -> String {
             1 => waits.push("a signature from the site".to_string()),
             n => waits.push(format!("{n} signatures from the site")),
         }
-        return format!("Waits for {}.", and_list(&waits));
+        return Some(format!("Waits for {}.", and_list(&waits)));
     }
     if hold.busy {
-        return "Waits for the signing under way.".into();
+        return Some("Waits for the signing under way.".into());
     }
     if hold.expired {
-        return "The blockhash has expired, so it cannot be submitted.".into();
+        return Some("The blockhash has expired, so it cannot be submitted.".into());
     }
     match hold.site_send {
-        Some(SiteSend::Watching) => {
-            "Waits a few seconds for the site to send it, so it is not sent twice.".into()
-        }
-        Some(SiteSend::Landed) => "The site sent it, and it landed.".into(),
-        _ => "It cannot be submitted yet.".into(),
+        Some(SiteSend::Watching) => Some("Waits a few seconds so it is not sent twice.".into()),
+        Some(SiteSend::Landed) => None,
+        _ => Some("It cannot be submitted yet.".into()),
     }
 }
 
@@ -1217,16 +1202,14 @@ fn SourceLine(source: TxSource) -> Element {
         TxSource::Build {
             template: Some(name),
         } => rsx! {
-            p { class: "page-source from-template", title: "From the template “{name}” on Build",
-                "From the template “{name}” on Build"
-            }
+            p { class: "page-source from-template", "From the template “{name}” on Build" }
         },
         TxSource::Wallets => rsx! { p { class: "page-source", "From Wallets" } },
         TxSource::Stake => rsx! { p { class: "page-source", "From Stake" } },
         TxSource::Pasted => rsx! { p { class: "page-source", "Pasted" } },
         TxSource::Scanned => rsx! { p { class: "page-source", "Scanned" } },
         TxSource::Browser { origin, .. } => rsx! {
-            p { class: "page-source site", title: "{origin}",
+            p { class: "page-source site",
                 Icon { glyph: Glyph::Globe }
                 span { "Requested by " }
                 span { class: "origin", "{origin}" }

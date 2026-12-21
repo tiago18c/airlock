@@ -38,6 +38,8 @@ pub fn IdlInstruction(idl: IdlExplanation, data: Vec<u8>, inspect: bool) -> Elem
     let unnamed = idl.unnamed_accounts;
     let undescribed = idl.undescribed_bytes.len();
     let undescribed_hex = hex::encode(&idl.undescribed_bytes);
+    let account_word = if unnamed == 1 { "account" } else { "accounts" };
+    let byte_word = if undescribed == 1 { "byte" } else { "bytes" };
     let has_sentence = spans.is_some();
     let from_chain = idl.origin.is_read_from_chain();
     // Without a sentence, the fields and accounts are what says what it does.
@@ -49,20 +51,17 @@ pub fn IdlInstruction(idl: IdlExplanation, data: Vec<u8>, inspect: bool) -> Elem
             // Words its program's controller wrote: the note above the
             // instructions says so once.
             if from_chain {
-                span { class: "chip warn ix-origin",
-                    title: "Put in words by an IDL read from the chain, which whoever controls the program wrote",
-                    "IDL from the chain"
-                }
+                span { class: "chip warn ix-origin", "IDL from the chain" }
             }
         }
         if unnamed > 0 {
             p { class: "warn",
-                "This instruction carries {unnamed} more account(s) than its IDL describes. The program may read a different layout, so the account names shown here may be wrong. Check the addresses in Inspect."
+                "{unnamed} more {account_word} than its IDL describes. The names shown may be wrong. Check Inspect."
             }
         }
         if undescribed > 0 {
             p { class: "warn",
-                "This instruction's data is {undescribed} byte(s) longer than its IDL describes: {undescribed_hex}. If the program reads them, they say something that is not shown here."
+                "{undescribed} extra {byte_word} the IDL does not describe: {undescribed_hex}. They may say something not shown here."
             }
         }
         if let Some(spans) = spans {
