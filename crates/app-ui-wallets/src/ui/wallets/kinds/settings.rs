@@ -779,7 +779,7 @@ fn VectorCloseSection(
                                 reset,
                             }
                             p { class: "warn",
-                                "Closing removes the Vector account {ready.account} and sends its rent to the address above. Anything sent to this wallet before the account is created again is stuck."
+                                "Closing removes the Vector account {ready.account} and sends its rent to the address above. Until the account is created again, anything sent to this wallet stays stuck."
                             }
                             if stateful {
                                 p { class: "warn",

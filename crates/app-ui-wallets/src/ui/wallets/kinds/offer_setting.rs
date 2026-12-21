@@ -15,7 +15,7 @@ pub(in crate::ui) fn OfferSetting(offered: bool, on_change: EventHandler<bool>) 
     rsx! {
         div { class: "stack offer-setting",
             label { class: "check",
-                title: "Off: hidden from the wallet picker and from sites; still listed here.",
+                title: "Off: hidden from the wallet picker and from sites that ask to connect. A site already given it keeps it.",
                 input {
                     r#type: "checkbox",
                     checked: offered,

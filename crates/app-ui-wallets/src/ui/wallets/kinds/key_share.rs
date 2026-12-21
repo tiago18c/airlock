@@ -169,7 +169,6 @@ pub(in crate::ui) fn WalletRowMenu(
                 if has_details {
                     button { class: "pane-menu-item narrow-item",
                         role: "menuitem",
-                        title: "Details",
                         aria_label: "Details of {label}",
                         aria_haspopup: "dialog",
                         onclick: move |_| details_open.set(true),
@@ -179,7 +178,6 @@ pub(in crate::ui) fn WalletRowMenu(
                 }
                 button { class: "pane-menu-item narrow-item",
                     role: "menuitem",
-                    title: "Settings",
                     aria_label: "Settings of {label}",
                     aria_haspopup: "dialog",
                     onclick: move |_| settings_open.set(true),
@@ -222,7 +220,6 @@ pub(in crate::ui) fn WalletRowMenu(
         ActionSheet { open: sheet_open, title: label.clone(), label: "Actions of {label}",
             if has_details {
                 button { class: "more-item",
-                    title: "Details",
                     aria_label: "Details of {label}",
                     aria_haspopup: "dialog",
                     onclick: move |_| details_open.set(true),
@@ -231,7 +228,6 @@ pub(in crate::ui) fn WalletRowMenu(
                 }
             }
             button { class: "more-item",
-                title: "Settings",
                 aria_label: "Settings of {label}",
                 aria_haspopup: "dialog",
                 onclick: move |_| settings_open.set(true),

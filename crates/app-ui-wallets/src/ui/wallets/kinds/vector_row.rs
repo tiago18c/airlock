@@ -320,7 +320,7 @@ pub(super) fn partly_created(left: usize) -> String {
 /// What a Vector wallet whose account is not created yet can do, said the
 /// same on its row and in its Settings.
 pub(super) const NOT_INITIALIZED: &str =
-    "Not initialized on this cluster. It can receive, but not send, until then.";
+    "Not initialized on this cluster. It can receive, and send once initialized.";
 
 /// How many transactions create the account of a scheme that takes several,
 /// and who pays them.
