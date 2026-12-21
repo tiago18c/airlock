@@ -41,40 +41,40 @@ export const PROGRAMS = [
   },
   // Our deployment of the Vector program and the verifier programs of the
   // schemes the app signs with, as deployed at these IDs on devnet:
-  // Vector from github.com/tiago18c/vector (76d2f45), each verifier from
-  // its own repository beside it: vector-ed25519 7c3d017, vector-falcon512
-  // 292f737, vector-mldsa44 96671ca, vector-xmss 25713a9. See
+  // Vector from github.com/tiago18c/vector (86ae90c), each verifier from
+  // its own repository beside it: vector-ed25519 9fc6b7e, vector-falcon512
+  // cabf715, vector-mldsa44 7bf380b, vector-xmss 7e2f785. See
   // docs/vector-fork.md.
   {
     file: "vector.so",
     address: "CWSpjDVMTpnnxadpt99jxDML7zKN2CNP4fKpBNt4Rbug",
-    sha256: "305683aba911caf3bf964923146fbd2490e69d31ac6e6d2467dc7573155b0e93",
+    sha256: "9ada6ed213abc0d755b42dde8a19cfe156d5e5e6928f922412f6da674017d53a",
   },
   {
     file: "vector_ed25519.so",
     address: "24NFe1yqfouGJXoA9U5AwwCtDbfh5gpm71JfBVzsnibN",
-    sha256: "8dc00a952c8970d36c564a36f022298cfd40afcb233ba8b0fc455b65df6743cd",
+    sha256: "3b63a158c1a8b4b5e5fb4fd92ed994c36ae914866eb49789607bf3faaacc1cea",
   },
   {
     file: "vector_falcon512.so",
     address: "9XQgDaPMvn4CES2eRPKBggufz9jX5UARYwCoB87dHDzH",
-    sha256: "e399ce2d3699fe42ede8898fc640f780add556fe80ae12be3b3857ad7046cd64",
+    sha256: "f975fd92cdeeedbce6f6643c68e2930bb9f958ade13ecf8049e6e22a7888f60f",
   },
   {
     file: "vector_mldsa44.so",
     address: "CV6eQx6vqekX8jtnojtiXKWDQJ6iCu5iFLeCpkQTzKG3",
-    sha256: "7c81e1facfd2bcb630e722d65eda360489f976dcc611799134e009ed53aa8eab",
+    sha256: "e6d7a8be988980c3ccdb66e4239fd8f32c51a56a526e78c0703205250bdb0a2e",
   },
   {
     file: "vector_xmss.so",
     address: "GhbFsGz7iUPY6zNfYFsJbhvwF2gNns5Un8PNv2KRGwav",
-    sha256: "a01fb7f8dc576eef6cfd1a8110cca0b69123814c2909f5b0e7b29cd1d999d0b4",
+    sha256: "b0275de271e9d3d3bf8071c6f498afe6eaaf364e1b885ac5eefd96527930bb7f",
   },
   {
-    // The MAYO-2 verifier: github.com/tiago18c/vector-mayo2, e681258.
+    // The MAYO-2 verifier: github.com/tiago18c/vector-mayo2, 78a0da5.
     file: "vector_mayo2.so",
     address: "D6xQFYG6NXYwh5C3J7HfoQrezBbfe867PZivQHgPmGgW",
-    sha256: "66f5fb5933cf672c48a8b397a469f806216605d4ea85434b4284d76f607dbe6e",
+    sha256: "724c82c19f38bfd26b26f08916ec5b8cec45fdd6f301bcce2353f9446ded6846",
   },
   {
     // The Squads clear signing program: github.com/tiago18c/squads-cs-poc,

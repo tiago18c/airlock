@@ -202,8 +202,12 @@ impl<K: vector_signer::Key> vector_signer::Key for Unchecked<K> {
         self.0.update(update)
     }
 
-    fn updates(&self, update: &K::Update) -> Result<Vec<(u16, Vec<u8>)>, vector_signer::SignError> {
-        self.0.updates(update)
+    fn updates(
+        &self,
+        update: &K::Update,
+        bytes: &[u8],
+    ) -> Result<Vec<(u16, Vec<u8>)>, vector_signer::SignError> {
+        self.0.updates(update, bytes)
     }
 
     fn signature_len(&self) -> usize {
@@ -227,7 +231,7 @@ pub(crate) fn sdk_account(
         Sdk {
             address: account.address(),
             system_address: account.system_address(),
-            initialize: account.initialize(payer),
+            initialize: account.initialize(payer).unwrap(),
             approval: account.at(nonce, update),
         }
     })
@@ -237,7 +241,9 @@ pub(crate) fn sdk_account(
 /// builds: the `Migrate`, then `key`'s `Initialize`s at `account`.
 fn sdk_migrate(account: Pubkey, scheme: SchemeId, key: &[u8], payer: &Pubkey) -> Vec<Instruction> {
     with_sdk_key!(scheme, key, 0, |k, _update| {
-        vector_signer::Account::from_address(account, k.clone()).migrate(payer, &k)
+        vector_signer::Account::from_address(account, k.clone())
+            .migrate(payer, &k)
+            .unwrap()
     })
 }
 
@@ -283,7 +289,7 @@ fn the_initializes_are_the_sdks_in_count_and_bytes() {
         .iter()
         .map(|scheme| scheme.initialize_count())
         .collect();
-    assert_eq!(counts, [1, 1, 3, 1, 13]);
+    assert_eq!(counts, [1, 1, 3, 1, 12]);
     for scheme in SchemeId::ALL {
         let key = key_of(scheme, &falcon);
         let ours = initialize(&payer, scheme, &key).unwrap();
@@ -311,24 +317,38 @@ fn a_migrate_and_the_initializes_after_it_are_the_sdks() {
     let account = address(&PROGRAM_ID, SchemeId::Ed25519, &[9; 32]).unwrap();
     for scheme in SchemeId::ALL {
         let key = key_of(scheme, &falcon);
-        let mut ours = vec![migrate(&account, scheme, &key).unwrap()];
-        ours.extend(
-            initialize_at(
-                &payer,
-                &account,
-                scheme,
-                &key,
-                None,
-                scheme.initializes_per_transaction(),
-            )
-            .unwrap()
-            .concat(),
-        );
+        let ours = migrate(&account, scheme, &key).unwrap();
+        // The client crate's names the fee payer as the `Migrate`'s payer;
+        // this app names the account itself, which signs already.
+        let theirs = sdk_migrate(account, scheme, &key, &account);
+        assert_eq!(ours, theirs[0], "{scheme:?}");
+        assert_eq!(ours.accounts[2].pubkey, account);
+        let initializes = initialize_at(
+            &payer,
+            &account,
+            scheme,
+            &key,
+            None,
+            scheme.initializes_per_transaction(),
+        )
+        .unwrap()
+        .concat();
         assert_eq!(
-            ours,
-            sdk_migrate(account, scheme, &key, &payer),
+            initializes,
+            sdk_migrate(account, scheme, &key, &payer)[1..],
             "{scheme:?}"
         );
+    }
+}
+
+/// `Migrate` grows an identity under 32 bytes to hold the commitment, and
+/// its payer tops up the rent: none of the app's is, so the account it
+/// names as payer, itself, never pays.
+#[test]
+fn no_identity_grows_to_hold_a_commitment() {
+    for scheme in SchemeId::ALL {
+        assert!(scheme.initial_key_len() >= 32, "{scheme:?}");
+        assert!(scheme.identity_len() >= 32, "{scheme:?}");
     }
 }
 
@@ -373,8 +393,9 @@ fn prepared_by_the_sdk(
         fee_payer,
         inner,
         &vector_signer::Options {
-            valid_until,
-            ..vector_signer::Options::default()
+            before: &[],
+            after: &[],
+            valid_until: valid_until.unwrap_or(u64::MAX),
         },
     )
     .unwrap();

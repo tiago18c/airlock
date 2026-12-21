@@ -492,7 +492,7 @@ fn idl_field(field: codama_dynamic_client::DisplayField) -> IdlField {
 /// pasted or scanned with no plan in hand reads the same:
 ///
 /// - A transaction whose first `Initialize` of the account carries the key
-///   starts the creation, so its calls are its first: "step 2 of 13" for a
+///   starts the creation, so its calls are its first: "step 2 of 12" for a
 ///   MAYO-2 account, "step 3 of 3" for an ML-DSA-44 one, as the verifier
 ///   the call names says how many create one. A scheme created by one call
 ///   says nothing.

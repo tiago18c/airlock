@@ -6,7 +6,7 @@
     "kind": "programNode",
     "name": "vectorEd25519",
     "publicKey": "24NFe1yqfouGJXoA9U5AwwCtDbfh5gpm71JfBVzsnibN",
-    "version": "0.1.0",
+    "version": "0.1.0-rc.2",
     "instructions": [
       {
         "kind": "instructionNode",

@@ -285,7 +285,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
     },
     // Vector and its verifiers publish their IDLs in their program-metadata
     // accounts on devnet, for the builds deployed at these IDs
-    // (github.com/tiago18c/vector at 76d2f45 and each verifier's own
+    // (github.com/tiago18c/vector at 86ae90c and each verifier's own
     // repository, as docs/vector-fork.md lists them). These files are
     // those bytes.
     BuiltinIdl {
@@ -296,7 +296,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "99c403fb43be3e2a2ab8ae07ee7004dd19ef37a8f8a81090134d450c376ab3cf",
+            "fd2ada91615a612268f5ffc6c1a901a469d276013374f32e98e4bfffb79da2a3",
         ),
         changes: UNCHANGED,
     },
@@ -308,7 +308,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "80818fbca2754cddc7f740e89aab5e5bf11fc3f116909b6e55749fe0ee77dc48",
+            "386c4331569185c6f5c25bd4a45645a2527fd4f96fd9f02c409786fbf73e4476",
         ),
         changes: UNCHANGED,
     },
@@ -320,7 +320,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "8de475e9c4e8af877871cfa7a5fde2b5929838b26aa2082f78c14d51ab66fc0a",
+            "cd8ba93a769ce8454ee1467e6bbbe98a134f1608e2421884594a3dae688a2f95",
         ),
         changes: UNCHANGED,
     },
@@ -332,7 +332,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "222fc933a89c05cd47caa59d109cbc78fb70923561ae10e03c5a3dfad7e0e191",
+            "a5a7196feb747879e8d4273248c069fdadb2456ddfbe34b44ab86e19ac8f4951",
         ),
         changes: UNCHANGED,
     },
@@ -344,12 +344,12 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "0f773670864ec577e0a1bead99dc855d216ad5ba321801842c9cd89dcac3c495",
+            "a3db63060a2760a602a88bb46eb61a65ca82f401ea99e759e56e8e701fd37d24",
         ),
         changes: UNCHANGED,
     },
     // The MAYO-2 verifier publishes its IDL the same way, for its build of
-    // github.com/tiago18c/vector-mayo2 at e681258.
+    // github.com/tiago18c/vector-mayo2 at 78a0da5.
     BuiltinIdl {
         program_id: VECTOR_MAYO2_VERIFIER_ID,
         name: "vectorMayo2",
@@ -358,7 +358,7 @@ pub static BUILTIN_IDLS: [BuiltinIdl; 15] = [
         source: on_chain(
             IdlNetwork::Devnet,
             IdlOrigin::ProgramMetadata,
-            "ce2b6c5b700fa35a2813f7255f4c798f30ade9a2b37e20c117159a48fa80838f",
+            "f3e27c2d7d4fa6659120b1060010e3e0020f9f992358fb8df24862eaad0baf09",
         ),
         changes: UNCHANGED,
     },

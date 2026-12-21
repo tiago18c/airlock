@@ -104,8 +104,9 @@ fn built_by_vector_signer(holder: &Holder, receiver: &Pubkey, payer: &Pubkey) ->
         payer,
         &[close],
         &vector_signer::Options {
-            valid_until: (expiry != NEVER_EXPIRES).then_some(expiry),
-            ..vector_signer::Options::default()
+            before: &[],
+            after: &[],
+            valid_until: expiry,
         },
     )
     .unwrap();

@@ -49,7 +49,7 @@ pub const PENDING_MESSAGE: [u8; 32] = [0; 32];
 /// the account's initial key; the program creates the account with it, and
 /// it and each one after it append what the verifier's `Expand` returns,
 /// until the account is complete. One transaction of one for every scheme
-/// but ML-DSA-44, whose identity takes three, and MAYO-2, whose thirteen
+/// but ML-DSA-44, whose identity takes three, and MAYO-2, whose twelve
 /// take six transactions.
 ///
 /// Anyone may send them, and only `payer` signs: it pays the rent, each
@@ -155,6 +155,13 @@ pub fn initialize_at(
 /// transaction. The new key does not sign, and only its verifier can
 /// refuse it, at its first `Initialize`: a key nobody can sign with, or
 /// whose bytes are lost, loses the account.
+///
+/// The program names a payer, which signs, and the System program after
+/// the verifier: the payer tops up the rent of an identity under 32 bytes,
+/// which grows to hold the commitment. Every identity of the app's schemes
+/// is 32 bytes or more, so the account never grows here and nothing is
+/// drawn. The payer named is the account itself, which signs already: what
+/// the key signs then names no fee payer, which an XMSS [`rotation`] needs.
 pub fn migrate(account: &Pubkey, scheme: SchemeId, key: &[u8]) -> Result<Instruction, VectorError> {
     scheme.check_creatable(key)?;
     Ok(Instruction {
@@ -162,6 +169,8 @@ pub fn migrate(account: &Pubkey, scheme: SchemeId, key: &[u8]) -> Result<Instruc
         accounts: vec![
             AccountMeta::new(*account, true),
             AccountMeta::new_readonly(scheme.verifier(), false),
+            AccountMeta::new(*account, true),
+            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
         ],
         data: [
             &[MIGRATE_DISCRIMINATOR][..],

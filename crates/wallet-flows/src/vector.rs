@@ -1796,7 +1796,7 @@ mod tests {
                 .len()
         };
 
-        // From nothing: thirteen calls, the last with the one before it.
+        // From nothing: twelve calls, one a transaction.
         let first = simulated(Some(out_of_compute.clone()), None);
         assert_eq!(calls(&first), 1);
         assert_eq!((first.step, first.of), (1, 12));
@@ -1805,8 +1805,8 @@ mod tests {
         assert!(words.contains("no longer fit"), "{words}");
         assert!(words.contains("11 transactions after this one"), "{words}");
 
-        // After the run's two transactions of two: those two, and the nine
-        // calls left in eight.
+        // After the run's two transactions of two: those two, and the eight
+        // calls left, one a transaction.
         let after_two = 112 + 2928 + 7 * 1024 + 3 * 10 * 1024;
         let third = simulated(Some(out_of_compute.clone()), Some(after_two));
         assert_eq!(calls(&third), 1);
