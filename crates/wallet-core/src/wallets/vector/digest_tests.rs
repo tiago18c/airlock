@@ -4,9 +4,9 @@
 //! at the pinned revision, copied here as `vectors.json`): two advances,
 //! each the first signer over a nonce account, with a `Passthrough` and an
 //! expiry, that every scheme the core's tests sign with signs one of. The
-//! signers of schemes the app does not have (secp256k1, EIP-191 and
-//! Winternitz, at verifier addresses of the tests' own) have a state length
-//! only their scheme gives, so the app reads an advance without them; the
+//! signers of schemes the app does not have (secp256k1 and EIP-191, in the
+//! first) have a state length only their scheme gives, so the app reads an
+//! advance without them; the
 //! fixture's digest each signer would sign alone holds the app to the
 //! published bytes all the same. Whether a transaction signed over the
 //! digest lands is proven in `flow-tests`.
@@ -238,8 +238,9 @@ impl Vectors {
             fee_payer,
             &inner,
             &vector_signer::Options {
-                valid_until: Some(self.valid_until()),
-                ..vector_signer::Options::default()
+                before: &[],
+                after: &[],
+                valid_until: self.valid_until(),
             },
         )
         .unwrap()
@@ -278,18 +279,20 @@ fn the_digest_of_the_forks_vectors_is_the_one_they_publish() {
     for tx in Fixture::load().transactions() {
         // The client crate makes the published digest of every signer.
         assert_eq!(tx.client_digest(&tx.fee_payer()), tx.digest());
-        // This app does not: a signer of a scheme it does not have has a
-        // state whose length only that scheme gives.
+        // This app does not when a signer is of a scheme it does not have:
+        // its state has a length only that scheme gives.
         let unknown = tx
             .signers()
             .iter()
             .map(|signer| Fixture::key(&signer["verifier"]))
-            .find(|verifier| SchemeId::from_verifier(verifier).is_none())
-            .unwrap();
-        assert_eq!(
-            advance_message(&tx.instructions(), &tx.fee_payer(), &tx.nonces()),
-            Err(VectorError::UnknownVerifier(unknown))
-        );
+            .find(|verifier| SchemeId::from_verifier(verifier).is_none());
+        let whole = advance_message(&tx.instructions(), &tx.fee_payer(), &tx.nonces());
+        match unknown {
+            Some(unknown) => assert_eq!(whole, Err(VectorError::UnknownVerifier(unknown))),
+            // Every signer's scheme is the app's: its digest is the one
+            // published.
+            None => assert_eq!(whole.unwrap(), tx.digest()),
+        }
         // Without them, the app's digest is the client crate's.
         let readable = tx.readable();
         let instructions = readable.instructions();
@@ -661,16 +664,20 @@ fn a_rotation_message_needs_no_fee_payer() {
         );
     }
     // The client crate's, for an advance that runs the account's
-    // `Migrate` and nothing else.
+    // `Migrate` and nothing else, with the account as the `Migrate`'s payer.
     let ours =
         vector_signer::Account::new(vector_xmss::Xmss::new(key.as_slice().try_into().unwrap()));
     let next_key = vector_xmss::Xmss::new(next.as_slice().try_into().unwrap());
-    let moved = ours.migrate(&pk(1), &next_key);
+    let moved = ours.migrate(&account, &next_key).unwrap();
     let prepared = vector_signer::prepare(
         &[ours.at(nonce, vector_xmss::Leaf(leaf))],
         &pk(1),
         &moved[..1],
-        &vector_signer::Options::default(),
+        &vector_signer::Options {
+            before: &[],
+            after: &[],
+            valid_until: u64::MAX,
+        },
     )
     .unwrap();
     assert_eq!(message, prepared.digest);

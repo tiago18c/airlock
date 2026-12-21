@@ -11805,8 +11805,8 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vector-ed25519"
-version = "0.1.0"
-source = "git+https://github.com/tiago18c/vector-ed25519?rev=d9003065df603d3c24d0d81b61c34f30f66e8399#d9003065df603d3c24d0d81b61c34f30f66e8399"
+version = "0.1.0-rc.2"
+source = "git+https://github.com/tiago18c/vector-ed25519?rev=2e8de2df12c74e91473e24856de1fb7a1a35b587#2e8de2df12c74e91473e24856de1fb7a1a35b587"
 dependencies = [
  "solana-address 2.8.0",
  "vector-signer",
@@ -11814,8 +11814,8 @@ dependencies = [
 
 [[package]]
 name = "vector-falcon512"
-version = "0.1.0"
-source = "git+https://github.com/tiago18c/vector-falcon512?rev=30be970bde1dc06f15d653eba0ac099a5a1bac14#30be970bde1dc06f15d653eba0ac099a5a1bac14"
+version = "0.1.0-rc.2"
+source = "git+https://github.com/tiago18c/vector-falcon512?rev=70950458f6ab25f282830fa9cdcddae58e670579#70950458f6ab25f282830fa9cdcddae58e670579"
 dependencies = [
  "pinocchio",
  "solana-address 2.8.0",
@@ -11825,8 +11825,8 @@ dependencies = [
 
 [[package]]
 name = "vector-interface"
-version = "0.2.0-rc.1"
-source = "git+https://github.com/tiago18c/vector?rev=425008e740ddf865b1968be13f95a043e1e9db8e#425008e740ddf865b1968be13f95a043e1e9db8e"
+version = "0.2.0-rc.2"
+source = "git+https://github.com/tiago18c/vector?rev=088436ede1d810b6c65b3c2217ee074c0dedef7f#088436ede1d810b6c65b3c2217ee074c0dedef7f"
 dependencies = [
  "pinocchio",
  "solana-address 2.8.0",
@@ -11834,8 +11834,8 @@ dependencies = [
 
 [[package]]
 name = "vector-mayo2"
-version = "0.1.0"
-source = "git+https://github.com/tiago18c/vector-mayo2?rev=200bd2b5d889ae57ecedad31a2b61a1fe2525c3b#200bd2b5d889ae57ecedad31a2b61a1fe2525c3b"
+version = "0.1.0-rc.2"
+source = "git+https://github.com/tiago18c/vector-mayo2?rev=62bce415af6756a93c97f560a13f2b938a891d47#62bce415af6756a93c97f560a13f2b938a891d47"
 dependencies = [
  "solana-address 2.8.0",
  "vector-signer",
@@ -11843,8 +11843,8 @@ dependencies = [
 
 [[package]]
 name = "vector-mldsa44"
-version = "0.1.0"
-source = "git+https://github.com/tiago18c/vector-mldsa44?rev=4287dd95a60d237c8c87ad590c618a43dbdb9cd0#4287dd95a60d237c8c87ad590c618a43dbdb9cd0"
+version = "0.1.0-rc.2"
+source = "git+https://github.com/tiago18c/vector-mldsa44?rev=6fab08282f73d3d7a69c4a787f312afc9e2948ab#6fab08282f73d3d7a69c4a787f312afc9e2948ab"
 dependencies = [
  "pinocchio",
  "solana-address 2.8.0",
@@ -11853,23 +11853,23 @@ dependencies = [
 
 [[package]]
 name = "vector-signer"
-version = "0.2.0-rc.1"
-source = "git+https://github.com/tiago18c/vector?rev=425008e740ddf865b1968be13f95a043e1e9db8e#425008e740ddf865b1968be13f95a043e1e9db8e"
+version = "0.2.0-rc.2"
+source = "git+https://github.com/tiago18c/vector?rev=088436ede1d810b6c65b3c2217ee074c0dedef7f#088436ede1d810b6c65b3c2217ee074c0dedef7f"
 dependencies = [
  "pinocchio",
  "sha2 0.10.9",
  "solana-address 2.8.0",
  "solana-hash",
  "solana-instruction 3.5.1",
- "solana-instructions-sysvar 3.0.1",
+ "solana-instructions-sysvar 4.0.0",
  "solana-message",
  "vector-interface",
 ]
 
 [[package]]
 name = "vector-xmss"
-version = "0.1.0"
-source = "git+https://github.com/tiago18c/vector-xmss?rev=b6fc79d27faaf1e6f1c731ee5431d64db5e80d6d#b6fc79d27faaf1e6f1c731ee5431d64db5e80d6d"
+version = "0.1.0-rc.2"
+source = "git+https://github.com/tiago18c/vector-xmss?rev=db7a356f4d076f09337886b4ad51fbf79ce1aa11#db7a356f4d076f09337886b4ad51fbf79ce1aa11"
 dependencies = [
  "pinocchio",
  "solana-address 2.8.0",

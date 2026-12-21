@@ -327,33 +327,41 @@ impl SchemeId {
 
     /// The bytes the `Initialize`s still to come append to an account of
     /// this scheme, one entry per `Initialize`, in order, as the program
-    /// counts them: each appends what the verifier's `Expand` returns, 1,024
-    /// bytes a call, while the account can still grow by that much in the one
-    /// instruction (10,240 bytes); the one that gets nothing back writes the
-    /// nonce. `len` is the account's length now, or `None` when there is no
-    /// account yet: then the first `Initialize` creates it with the initial
-    /// key, which this does not count. A complete account needs none, but a
-    /// length is no proof of that: its nonce is.
+    /// counts them: each asks the verifier's `Expand` at least once, and
+    /// again while the account can still grow by a whole answer (1,024
+    /// bytes) in the one instruction (10,240 bytes), appending each answer
+    /// that fits. Every answer but the last is 1,024 bytes; a shorter one,
+    /// nothing included, is the last, and the `Initialize` that gets it
+    /// writes the nonce. `len` is the account's length now, or `None` when
+    /// there is no account yet: then the first `Initialize` creates it with
+    /// the initial key, which this does not count. A complete account needs
+    /// none, but a length is no proof of that: its nonce is.
     pub fn initialize_appends(self, len: Option<usize>) -> Vec<usize> {
+        const ANSWER: usize = vector_interface::EXPAND_LEN;
         let whole = self.account_len();
         let (mut len, mut limit) = match len {
             None => (HEADER_LEN + self.initial_key_len(), GROWTH_PER_INSTRUCTION),
             Some(len) => (len, len + GROWTH_PER_INSTRUCTION),
         };
         let mut calls = Vec::new();
-        let mut appended = 0;
         loop {
-            while len + vector_interface::EXPAND_LEN <= limit {
-                if len >= whole {
+            let mut appended = 0;
+            loop {
+                let answer = ANSWER.min(whole.saturating_sub(len));
+                if len + answer > limit {
+                    break;
+                }
+                len += answer;
+                appended += answer;
+                if answer < ANSWER {
                     calls.push(appended);
                     return calls;
                 }
-                let next = (len + vector_interface::EXPAND_LEN).min(whole);
-                appended += next - len;
-                len = next;
+                if len + ANSWER > limit {
+                    break;
+                }
             }
             calls.push(appended);
-            appended = 0;
             limit = len + GROWTH_PER_INSTRUCTION;
         }
     }
@@ -361,7 +369,7 @@ impl SchemeId {
     /// How many `Initialize`s create an account of this scheme, the first
     /// with the initial key and the rest without. One for Ed25519,
     /// Falcon-512 and XMSS; three for ML-DSA-44, whose identity grows by
-    /// 20,544 bytes; thirteen for MAYO-2, whose grows by 119,712.
+    /// 20,544 bytes; twelve for MAYO-2, whose grows by 119,712.
     pub fn initialize_count(self) -> usize {
         self.initialize_appends(None).len()
     }
@@ -382,9 +390,10 @@ impl SchemeId {
     /// How the `Initialize`s still to come for an account of `len` bytes
     /// ([`Self::initialize_appends`]) go into transactions: how many in
     /// each, in order. One transaction for every scheme but MAYO-2, whose
-    /// thirteen take six from the start: two a transaction, and the last,
-    /// which appends nothing and only writes the nonce, with the two before
-    /// it. Every `Initialize` after the first carries no key, so anyone may
+    /// twelve take six from the start, two a transaction. A last
+    /// `Initialize` that would append nothing and only write the nonce goes
+    /// with the transaction before it. Every `Initialize` after the first
+    /// carries no key, so anyone may
     /// send it, and each continues the account from where it is: a creation
     /// that stopped goes on with the transactions still to come.
     pub fn initialize_transactions(self, len: Option<usize>) -> Vec<usize> {

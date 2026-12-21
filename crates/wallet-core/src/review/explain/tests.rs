@@ -3460,10 +3460,10 @@ fn the_initializes_of_one_account_read_as_its_steps() {
     );
 }
 
-/// A MAYO-2 account takes thirteen `Initialize`s over six transactions,
+/// A MAYO-2 account takes twelve `Initialize`s over six transactions,
 /// and each reads from what its instructions carry, as one pasted with no
 /// plan would: the first transaction, which carries the key, as the
-/// creation's steps 1 and 2 of 13; one that goes on with it as calls within
+/// creation's steps 1 and 2 of 12; one that goes on with it as calls within
 /// itself, never "step 2 of 2", which would read as the creation's end; and
 /// a lone call as going on with its creation.
 #[test]
@@ -3497,8 +3497,8 @@ fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() 
     assert_eq!(
         intents(first),
         [
-            "Set up vector (step 1 of 13)",
-            "Set up vector (step 2 of 13)"
+            "Set up vector (step 1 of 12)",
+            "Set up vector (step 2 of 12)"
         ]
     );
     // The third, from the length two transactions leave.
@@ -3511,36 +3511,36 @@ fn the_initializes_of_a_creation_in_several_transactions_do_not_claim_its_end() 
             "Set up vector (call 2 of 2 in this transaction)"
         ]
     );
-    // The last, three calls, the last of which only writes the nonce.
+    // The last, two calls, the last of which appends the end of the key
+    // and writes the nonce; and an account whole but for its nonce, one.
     let last = plan(Some(scheme.account_len()), 2).pop().unwrap();
     let before_last = plan(Some(after_two), 2).pop().unwrap();
     assert_eq!(last.len(), 1);
-    assert_eq!(before_last.len(), 3);
+    assert_eq!(before_last.len(), 2);
     assert_eq!(
         intents(before_last),
         [
-            "Set up vector (call 1 of 3 in this transaction)",
-            "Set up vector (call 2 of 3 in this transaction)",
-            "Set up vector (call 3 of 3 in this transaction)"
+            "Set up vector (call 1 of 2 in this transaction)",
+            "Set up vector (call 2 of 2 in this transaction)"
         ]
     );
     assert_eq!(intents(last), ["Set up vector (goes on with its creation)"]);
     // One a transaction, as when two no longer fit: the first is still the
     // creation's first step.
     let alone = plan(None, 1).remove(0);
-    assert_eq!(intents(alone), ["Set up vector (step 1 of 13)"]);
+    assert_eq!(intents(alone), ["Set up vector (step 1 of 12)"]);
     // A transaction made by hand with more calls than create one: the
-    // first with the key, then fourteen more. No step past the thirteenth
+    // first with the key, then thirteen more. No step past the twelfth
     // is claimed: each is counted within the transaction.
     let mut crafted = plan(None, 2).remove(0);
     let more = crafted[1].clone();
-    crafted.extend(std::iter::repeat_n(more, 13));
+    crafted.extend(std::iter::repeat_n(more, 12));
     let said = intents(crafted);
-    assert_eq!(said.len(), 15);
-    assert_eq!(said[0], "Set up vector (call 1 of 15 in this transaction)");
+    assert_eq!(said.len(), 14);
+    assert_eq!(said[0], "Set up vector (call 1 of 14 in this transaction)");
     assert_eq!(
-        said[14],
-        "Set up vector (call 15 of 15 in this transaction)"
+        said[13],
+        "Set up vector (call 14 of 14 in this transaction)"
     );
-    assert!(said.iter().all(|it| !it.contains(" of 13")), "{said:?}");
+    assert!(said.iter().all(|it| !it.contains(" of 12")), "{said:?}");
 }

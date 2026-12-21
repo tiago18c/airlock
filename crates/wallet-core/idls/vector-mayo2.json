@@ -6,7 +6,7 @@
     "kind": "programNode",
     "name": "vectorMayo2",
     "publicKey": "D6xQFYG6NXYwh5C3J7HfoQrezBbfe867PZivQHgPmGgW",
-    "version": "0.1.0",
+    "version": "0.1.0-rc.2",
     "instructions": [
       {
         "kind": "instructionNode",

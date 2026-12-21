@@ -523,10 +523,11 @@ const vectorCloseNonce = () =>
 
 /** An Ed25519 account's `Migrate` to a Falcon-512 key: its state length
  * (0) and the SHA-256 of the verifier and the key, which the key's first
- * `Initialize` gives the account. */
+ * `Initialize` gives the account. The account is its payer too, as the app
+ * names it, then the System program. */
 const vectorMigrate = () =>
-  vectorAuthorizes("ed25519", [], [b58decode(VERIFIERS.falcon512[0])], (at) =>
-    [[at.account, at.readonly(0)],
+  vectorAuthorizes("ed25519", [], [b58decode(VERIFIERS.falcon512[0]), systemProgram], (at) =>
+    [[at.account, at.readonly(0), at.account, at.readonly(1)],
       Buffer.concat([Buffer.from([7, 0, 0]), Buffer.alloc(32, 45)])]);
 
 /** A Subscriptions `createRecurringDelegation` as devnet executed one: the

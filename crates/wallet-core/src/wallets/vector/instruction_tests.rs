@@ -142,22 +142,22 @@ fn an_account_is_initialized_with_its_initial_key_and_its_verifier() {
 }
 
 #[test]
-fn a_mayo2_account_is_created_by_thirteen_initializes_in_six_transactions() {
+fn a_mayo2_account_is_created_by_twelve_initializes_in_six_transactions() {
     let scheme = SchemeId::Mayo2;
     let key = key_of(scheme);
     // The first creates the account with the key and appends 7 pieces of
     // 1,024 bytes; the next ten append 10 each; the twelfth the last 9 and
-    // 928 bytes; the thirteenth gets nothing back and writes the nonce.
+    // 928 bytes, an answer short of 1,024, and so writes the nonce.
     let mut appends = vec![7 * 1024];
     appends.extend([10 * 1024; 10]);
-    appends.extend([9 * 1024 + 928, 0]);
+    appends.push(9 * 1024 + 928);
     assert_eq!(scheme.initialize_appends(None), appends);
     assert_eq!(
         appends.iter().sum::<usize>(),
         scheme.identity_len() - scheme.key_len()
     );
-    // Two a transaction, and the last with the two before it.
-    assert_eq!(scheme.initialize_transactions(None), [2, 2, 2, 2, 2, 3]);
+    // Two a transaction.
+    assert_eq!(scheme.initialize_transactions(None), [2, 2, 2, 2, 2, 2]);
     let made = initialize(&pk(1), scheme, &key).unwrap();
     assert_eq!(made.len(), 6);
     assert_eq!(made[0][0].data.len(), 3 + 2928);
@@ -170,20 +170,20 @@ fn a_mayo2_account_is_created_by_thirteen_initializes_in_six_transactions() {
     let after_two = HEADER_LEN + 2928 + 7 * 1024 + 3 * 10 * 1024;
     assert_eq!(
         scheme.initialize_transactions(Some(after_two)),
-        [2, 2, 2, 3]
+        [2, 2, 2, 2]
     );
     let left = initialize_from(&pk(1), scheme, &key, Some(after_two)).unwrap();
-    assert_eq!(left.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2, 3]);
+    assert_eq!(left.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2, 2]);
     assert!(left
         .concat()
         .iter()
         .all(|ix| ix.data == [INITIALIZE_DISCRIMINATOR, 0, 0]));
     // Stopped after its first `Initialize`, in a transaction of someone
-    // else's: twelve left, the last three together.
+    // else's: eleven left, the last alone.
     let after_one = HEADER_LEN + 2928 + 7 * 1024;
     assert_eq!(
         scheme.initialize_transactions(Some(after_one)),
-        [2, 2, 2, 2, 2, 2]
+        [2, 2, 2, 2, 2, 1]
     );
     // Whole, waiting only for its nonce: the one `Initialize` that writes it.
     assert_eq!(
@@ -465,7 +465,11 @@ fn a_passthrough_of_several_signers_reads_who_signs_as_what() {
         ],
         &pk(9),
         &inner,
-        &vector_signer::Options::default(),
+        &vector_signer::Options {
+            before: &[],
+            after: &[],
+            valid_until: u64::MAX,
+        },
     )
     .unwrap();
     let built = prepared
