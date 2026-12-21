@@ -49,9 +49,9 @@ pub(in crate::ui) fn SignRequest(current: BridgePrompt, on_close: EventHandler<(
     } else if prep.can_sign {
         ""
     } else if risky {
-        "A transaction like this is signed in Review and Sign, not from here."
+        "Sign it in Review and Sign."
     } else {
-        "Sign is offered when this device holds every missing signature and none of them is an authorization. Review signs an authorization first, then the transaction."
+        "This device cannot add every missing signature. Use Review."
     };
 
     rsx! {
@@ -255,9 +255,9 @@ fn review_class(can_sign: bool, unread: bool) -> &'static str {
 /// changed on the way there.
 fn review_note(rebuilt: bool, replaced_payer: bool, onto_nonce: bool) -> String {
     let changed = match (rebuilt, replaced_payer) {
-        (true, true) => "It was rebuilt for the wallet it asks to sign, and a wallet of this device pays its fee in place of the one the site named, so read it again here.",
-        (true, false) => "It was rebuilt for the wallet it asks to sign, so read it again here.",
-        (false, true) => "A wallet of this device pays its fee in place of the one the site named, so read it again here.",
+        (true, true) => "Rebuilt for the wallet it asks to sign; one of your wallets pays the fee instead of the site's. Read it again.",
+        (true, false) => "Rebuilt for the wallet it asks to sign. Read it again.",
+        (false, true) => "One of your wallets pays the fee instead of the site's. Read it again.",
         (false, false) => "",
     };
     match (changed.is_empty(), onto_nonce) {
@@ -362,7 +362,7 @@ fn LockedNotice() -> Element {
         div { class: "btn-row",
             button {
                 onclick: move |_| {
-                    session.when_unlocked("Unlock the vault to prepare and sign this request.", || {});
+                    session.when_unlocked("Unlock to prepare and sign.", || {});
                 },
                 "Unlock"
             }
@@ -414,7 +414,11 @@ fn prepared_body(prep: &PreparedRequest) -> Element {
             // A rebuild says what became of the transaction. Without one,
             // the rewrite as v1 is all that was done to it.
             if let Some(adapted) = prep.adapted.clone() {
-                AdaptedNotice { adapted }
+                AdaptedNotice {
+                    adapted,
+                    // The converted notice says it already.
+                    voided_said: prep.converted.as_ref().is_some_and(|converted| converted.voided > 0),
+                }
             }
             if let Some(converted) = prep.converted.clone() {
                 ConvertedNotice { converted, rebuilt: prep.adapted.is_some() }
@@ -475,12 +479,12 @@ fn prepared_body(prep: &PreparedRequest) -> Element {
                     // usual case.
                     if !verdict.vetted() {
                         p { class: "warn",
-                            "{verdict.unvetted} instruction(s) above were put in words by an IDL read from the chain, which whoever controls the program wrote. Review before signing."
+                            "{verdict.unvetted} instruction(s) are explained by an IDL from the chain, written by whoever controls the program. Review before signing."
                         }
                     }
                 } else {
                     p { class: "warn",
-                        "{verdict.unread} instruction(s) could not be put in words, so there is no summary here. Review shows everything in it."
+                        "{verdict.unread} instruction(s) could not be explained. Use Review to see everything."
                     }
                 }
                 ModalSimulation { simulation: prep.simulation }
@@ -870,7 +874,10 @@ pub(in crate::ui) fn ConvertedNotice(converted: wallet_core::Converted, rebuilt:
 
 /// What was done to the site's transaction before it was shown.
 #[component]
-pub(in crate::ui) fn AdaptedNotice(adapted: Adapted) -> Element {
+pub(in crate::ui) fn AdaptedNotice(
+    adapted: Adapted,
+    #[props(default)] voided_said: bool,
+) -> Element {
     rsx! {
         div { class: "callout",
             for (i, step) in adapted.steps.iter().cloned().enumerate() {
@@ -946,7 +953,7 @@ pub(in crate::ui) fn AdaptedNotice(adapted: Adapted) -> Element {
                 }
             }
             // Who pays is the fee line's to say, under the summary.
-            if adapted.voided > 0 {
+            if adapted.voided > 0 && !voided_said {
                 p { class: "warn",
                     "{adapted.voided} signature(s) the site had added no longer apply."
                 }

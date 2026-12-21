@@ -91,9 +91,7 @@ async fn ask(start: impl FnOnce(i64) -> Result<(), String>) -> Result<String, Se
             return parse(&result);
         }
         if std::time::Instant::now() > end {
-            return Err(SeedVaultError::Failed(
-                "no answer from the Seed Vault".into(),
-            ));
+            return Err(SeedVaultError::Failed("no answer".into()));
         }
         tokio::time::sleep(POLL).await;
     }
@@ -122,9 +120,9 @@ fn parse(result: &str) -> Result<String, SeedVaultError> {
         "declined" => SeedVaultError::Declined,
         "permission" => SeedVaultError::NoPermission,
         "auth" => SeedVaultError::NotAuthorized,
-        "noseeds" => SeedVaultError::Failed(
-            "the Seed Vault has no seed yet. Use Import phrase or Create seed.".into(),
-        ),
+        "noseeds" => {
+            SeedVaultError::Failed("no seed yet. Use Import phrase or Create seed.".into())
+        }
         _ => SeedVaultError::Failed(text.to_string()),
     })
 }
@@ -133,15 +131,9 @@ fn decode<const N: usize>(text: &str) -> Result<[u8; N], SeedVaultError> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(text.trim())
-        .map_err(|_| {
-            SeedVaultError::Failed("the Seed Vault answered something unreadable".into())
-        })?;
-    <[u8; N]>::try_from(bytes.as_slice()).map_err(|_| {
-        SeedVaultError::Failed(format!(
-            "the Seed Vault answered {} bytes, not {N}",
-            bytes.len()
-        ))
-    })
+        .map_err(|_| SeedVaultError::Failed("unreadable answer".into()))?;
+    <[u8; N]>::try_from(bytes.as_slice())
+        .map_err(|_| SeedVaultError::Failed("unexpected answer".into()))
 }
 
 impl SeedVault for AndroidSeedVault {
@@ -160,7 +152,7 @@ impl SeedVault for AndroidSeedVault {
             token
                 .trim()
                 .parse::<u64>()
-                .map_err(|_| SeedVaultError::Failed("the Seed Vault answered no auth token".into()))
+                .map_err(|_| SeedVaultError::Failed("no auth token".into()))
         })
     }
 
@@ -178,11 +170,7 @@ impl SeedVault for AndroidSeedVault {
                 .map(decode::<32>)
                 .collect::<Result<_, _>>()?;
             if keys.len() != paths.len() {
-                return Err(SeedVaultError::Failed(format!(
-                    "asked for {} keys, the Seed Vault answered {}",
-                    paths.len(),
-                    keys.len()
-                )));
+                return Err(SeedVaultError::Failed("unexpected answer".into()));
             }
             Ok(keys)
         })

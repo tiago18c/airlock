@@ -78,17 +78,12 @@ pub fn ExtensionChip() -> Element {
             // Not a place to move the window from.
             div { class: "net-card", "data-drag": "false",
                 dl {
-                    dt { "Status" }
-                    dd { "{status}" }
                     if let Some(why) = unavailable {
                         dt { "Why" }
                         dd { class: "net-err", "{why}" }
                     } else if n > 0 {
                         dt { "Browsers" }
                         dd { "{n}" }
-                    } else {
-                        dt { "Opens" }
-                        dd { "When a site or the extension's popup first asks for Airlock" }
                     }
                     if setup {
                         dt { "Bridge" }
@@ -112,10 +107,6 @@ pub fn ExtensionChip() -> Element {
                     if let (true, Some(why)) = (can_install, transient) {
                         dt { "" }
                         dd { "{why}" }
-                    }
-                    if setup {
-                        dt { "Get it" }
-                        dd { "Download airlock-extension from the latest release and unzip it. In Chrome, Edge or Brave, open the extensions page, turn on Developer mode, and load the folder unpacked." }
                     }
                     if let Some(why) = link_error() {
                         dt { "" }

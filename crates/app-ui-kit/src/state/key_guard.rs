@@ -44,9 +44,7 @@ pub async fn unlock_with_fingerprint(
         Ok(()) => Ok(()),
         Err(VaultError::UnlockFailed) => {
             guard.forget();
-            Err(Some(
-                "The vault's key changed since fingerprint unlock was turned on, so it is off now. Unlock with the password, then turn it on again in Settings.".into(),
-            ))
+            Err(Some(KeyGuardError::Invalidated.to_string()))
         }
         Err(err) => Err(Some(err.to_string())),
     }

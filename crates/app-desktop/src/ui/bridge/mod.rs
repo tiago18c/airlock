@@ -485,7 +485,6 @@ fn RequestHead(current: BridgePrompt, title: String, on_close: EventHandler<()>)
                 }
             }
             button { class: "ghost sm",
-                title: "Keep the request waiting and get back to the app.",
                 onclick: move |_| on_close.call(()),
                 "Not now"
             }

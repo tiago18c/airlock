@@ -196,7 +196,7 @@ fn NoticesBody() -> Element {
                 Empty {
                     glyph: Glyph::Bell,
                     compact: true,
-                    text: "No notifications yet. Transactions you send, requests from apps and sites, and the vault locking or a sync or save failing are listed here.",
+                    text: "No notifications yet.",
                 }
             } else if groups.is_empty() {
                 Empty {
@@ -289,11 +289,11 @@ fn NoticeRow(notice: Notice, focused: bool) -> Element {
 fn TxNoticeDetail(notice: Notice) -> Element {
     let session = use_context::<Session>();
     let NoticeKind::Transaction {
-        flow,
         signature,
         cluster,
         label,
         status,
+        ..
     } = &notice.kind
     else {
         return rsx! {};
@@ -303,7 +303,6 @@ fn TxNoticeDetail(notice: Notice) -> Element {
     let explorer_url = explorer::tx_url(signature, cluster);
     let (chip_class, chip_label, spinning) = tx_status_chip(status);
     let cluster_name = cluster.name().to_string();
-    let flow_id = *flow;
     let in_history = shows_in_history(&session, signature);
     let signature = *signature;
 
@@ -349,9 +348,6 @@ fn TxNoticeDetail(notice: Notice) -> Element {
                     label: "Copy signature",
                     class: "ghost sm",
                 }
-            }
-            p { class: "muted notice-flow",
-                "Flow id {flow_id}. Search the log for this."
             }
             if let Some(error) = status.error() {
                 p { class: "toast-error", "{error}" }

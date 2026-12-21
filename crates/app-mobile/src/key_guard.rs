@@ -115,9 +115,7 @@ async fn ask(
             return parse(&result).map(|text| (id, text));
         }
         if std::time::Instant::now() > end {
-            return Err(KeyGuardError::Failed(
-                "no answer from the fingerprint prompt".into(),
-            ));
+            return Err(KeyGuardError::Failed("no answer".into()));
         }
         tokio::time::sleep(POLL).await;
     }
@@ -160,9 +158,8 @@ impl KeyGuard for AndroidKeyGuard {
             let file = file.ok_or_else(|| KeyGuardError::Failed("no data folder".into()))?;
             let (_, text) = ask(|id| start_enroll(id, &alias, &key)).await?;
             drop(key);
-            let sealed = Sealed::read(&text).ok_or_else(|| {
-                KeyGuardError::Failed("the prompt answered nothing to keep".into())
-            })?;
+            let sealed = Sealed::read(&text)
+                .ok_or_else(|| KeyGuardError::Failed("nothing to keep".into()))?;
             std::fs::write(&file, sealed.write())
                 .map_err(|err| KeyGuardError::Failed(err.to_string()))?;
             tracing::info!(target: "airlock::vault", hardware = %sealed.hardware, "fingerprint unlock on");
@@ -177,8 +174,9 @@ impl KeyGuard for AndroidKeyGuard {
         Box::pin(async move {
             let sealed = sealed.ok_or(KeyGuardError::Invalidated)?;
             match ask(|id| start_open(id, &alias, &sealed.iv, &sealed.sealed)).await {
-                Ok((id, _)) => take_secret(id)?
-                    .ok_or_else(|| KeyGuardError::Failed("the prompt gave no key back".into())),
+                Ok((id, _)) => {
+                    take_secret(id)?.ok_or_else(|| KeyGuardError::Failed("no key came back".into()))
+                }
                 Err(KeyGuardError::Invalidated) => {
                     if let Some(file) = file {
                         let _ = std::fs::remove_file(file);

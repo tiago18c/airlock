@@ -50,9 +50,7 @@ fn OfflineNetworkCard(cluster: Cluster) -> Element {
                     }
                 }
             }
-            p { class: "hint",
-                "A program can sit at another address, or run another version, on each network. Review and Sign explains a transaction with the programs of the network chosen here, and says which."
-            }
+            p { class: "hint", "Review and Sign explains transactions with the programs of this network." }
         }
     }
 }
@@ -163,7 +161,7 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
                             span { class: "label-line",
                                 "RPC URL"
                                 if applied {
-                                    SelectedChip { text: "in use", title: "The RPC the app reads the chain through" }
+                                    SelectedChip { text: "in use" }
                                 }
                             }
                             input {
@@ -207,12 +205,7 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
                                 }
                             }
                         }
-                        p { class: "hint wordy",
-                            "Any Solana JSON-RPC endpoint: a provider's URL, or a validator on this machine such as surfpool, which serves a local copy of a public network at {LOCAL_RPC_URL}. Everything the app reads and submits goes to this URL. The URL is stored in the workspace file as typed, including any API key in it."
-                        }
-                    }
-                    p { class: "hint wordy",
-                        "At launch and on a cluster change the app asks the node for its genesis hash, and may correct the cluster from the reply. A custom RPC is never corrected: it is used as typed, whatever network it reports."
+                        p { class: "hint wordy", "Stored as typed, including any API key in it." }
                     }
                 }
             } else {
@@ -222,7 +215,6 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
             div { class: "card",
                 h3 { "Appearance" }
                 ThemeToggle { labels: true }
-                p { class: "hint wordy", "System follows the light or dark setting of this device." }
             }
 
             div { class: "card",
@@ -240,7 +232,7 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
                     }
                 }
                 p { class: "hint",
-                    "Airlock signs v1 transactions, and a hardware wallet has to read them. Ledger's Solana app reads them from 1.18, which is only a developer build so far. Keystone reads them from firmware 3.0.6, and Airlock's support for it has not been checked on a device yet. On, Add wallet offers both, for testing. A device on an older version is refused. Hardware wallets already added stay listed and sign either way."
+                    "For testing: Add wallet offers Ledger (Solana app 1.18, a developer build) and Keystone (firmware 3.0.6, untested). Wallets already added keep working either way."
                 }
             }
 
@@ -262,9 +254,6 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
                             }
                         }
                     }
-                }
-                p { class: "hint wordy",
-                    "Locks the vault after this time while the window is hidden, or after the same time with no input while it is open. Default is 5 minutes."
                 }
                 FingerprintUnlock {}
                 if unlocked {
@@ -289,9 +278,7 @@ pub fn SettingsPanel(extra: Option<Element>) -> Element {
                             "Close to tray"
                         }
                     }
-                    p { class: "hint",
-                        "Close to tray keeps the app running when the window is closed. Use the tray icon to open the window again, lock the vault, or quit."
-                    }
+                    p { class: "hint", "Keeps the app running in the tray when the window is closed." }
                 }
             }
 
@@ -351,14 +338,10 @@ fn PasswordChange() -> Element {
                         guard.forget();
                     }
                     note.set(Some(
-                        "Password changed. The vault is sealed under it, and the copy kept from before is deleted. Turn fingerprint unlock on again to use it."
-                            .into(),
+                        "Password changed. Turn fingerprint unlock on again.".into(),
                     ))
                 }
-                Ok(()) => note.set(Some(
-                    "Password changed. The vault is sealed under it, and the copy kept from before is deleted."
-                        .into(),
-                )),
+                Ok(()) => note.set(Some("Password changed.".into())),
                 Err(err) => error.set(Some(err.to_string())),
             }
         });
@@ -399,9 +382,7 @@ fn PasswordChange() -> Element {
                 if working() { "Changing…" } else { "Change password" }
             }
         }
-        p { class: "hint",
-            "Seals the vault under a new key and deletes the backup the old password still opens. A copy of the vault made elsewhere before, such as a backup of the data folder, still opens with the old one."
-        }
+        p { class: "hint", "A copy of the vault made before still opens with the old password." }
         if let Some(text) = note() {
             p { class: "hint", "{text}" }
         }
@@ -424,9 +405,7 @@ fn PricesCard() -> Element {
     rsx! {
         div { class: "card",
             h3 { "Prices" }
-            p { class: "hint wordy",
-                "The Portfolio values holdings with the Tokens API (tokens.xyz). Only token mints are sent, never an address or an amount. A token's logo is downloaded once from the address the Tokens API names for it, without the key, and kept on this device. Prices are for mainnet."
-            }
+            p { class: "hint wordy", "Only token mints are sent, never an address or an amount." }
             label { if saved { "API key (saved)" } else { "API key" }
                 input {
                     r#type: "password",
@@ -443,7 +422,7 @@ fn PricesCard() -> Element {
                         let key = typed().trim().to_string();
                         session.edit_workspace(|ws| ws.tokens_api_key = Some(key));
                         typed.set(String::new());
-                        note.set(Some("Saved. Prices refresh within a few minutes, or press Refresh on Portfolio.".into()));
+                        note.set(Some("Saved.".into()));
                     },
                     "Save key"
                 }
@@ -461,7 +440,7 @@ fn PricesCard() -> Element {
                 p { class: "hint", "{text}" }
             }
             p { class: "hint",
-                "The key is stored in workspace.json in plain text, next to the cluster URL, so prices refresh while the vault is locked."
+                "The key is stored unencrypted, so prices refresh while the vault is locked."
             }
         }
     }
@@ -472,7 +451,6 @@ fn DiagnosticsCard() -> Element {
     let mut diagnostic = use_signal(crate::diagnostics::diagnostic_logging);
     let mut copy_note = use_signal(|| None::<String>);
     let mut copy_warned = use_signal(|| false);
-    let log_var = crate::diagnostics::log_env_var();
 
     rsx! {
         div { class: "card",
@@ -494,9 +472,6 @@ fn DiagnosticsCard() -> Element {
                     },
                     "Diagnostic logging"
                 }
-            }
-            p { class: "hint wordy",
-                "Off keeps the default info level. On raises logging to debug until the app restarts. {log_var} overrides the default when set."
             }
             div { class: "btn-row",
                 {open_log_folder_button(copy_note)}
@@ -529,10 +504,7 @@ fn open_log_folder_button(mut copy_note: Signal<Option<String>>) -> Element {
     rsx! {
         button {
             onclick: move |_| {
-                copy_note.set(match crate::diagnostics::open_log_folder() {
-                    Ok(()) => Some("Opened the log folder.".into()),
-                    Err(err) => Some(err),
-                });
+                copy_note.set(crate::diagnostics::open_log_folder().err());
             },
             "Open log folder"
         }
@@ -567,21 +539,18 @@ fn FingerprintUnlock() -> Element {
             }
             error.set(None);
             let guard = guard.clone();
-            session.when_unlocked(
-                "Unlock the vault to keep its key behind your fingerprint.",
-                move || {
-                    working.set(true);
-                    spawn(async move {
-                        let result = crate::state::key_guard::turn_on(session, guard).await;
-                        working.set(false);
-                        match result {
-                            Ok(()) => on.set(true),
-                            Err(Some(why)) => error.set(Some(why)),
-                            Err(None) => {}
-                        }
-                    });
-                },
-            );
+            session.when_unlocked("Unlock to use your fingerprint.", move || {
+                working.set(true);
+                spawn(async move {
+                    let result = crate::state::key_guard::turn_on(session, guard).await;
+                    working.set(false);
+                    match result {
+                        Ok(()) => on.set(true),
+                        Err(Some(why)) => error.set(Some(why)),
+                        Err(None) => {}
+                    }
+                });
+            });
         }
     };
     let turn_off = {
@@ -605,9 +574,6 @@ fn FingerprintUnlock() -> Element {
                 onclick: turn_on,
                 "On"
             }
-        }
-        p { class: "hint wordy",
-            "The vault's key is kept by this phone's secure hardware, and only your fingerprint lets the app use it. The password still unlocks the vault, and is asked for again if the phone's fingerprints change."
         }
         if let Some(err) = error() {
             p { class: "error", "{err}" }

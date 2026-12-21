@@ -27,11 +27,11 @@ fn MessageBody(bytes: Vec<u8>) -> Element {
 fn UnlockFirst() -> Element {
     let session = use_context::<Session>();
     rsx! {
-        p { class: "warn", "The vault is locked. Unlock it to sign this." }
+        p { class: "warn", "The vault is locked." }
         div { class: "btn-row",
             button {
                 onclick: move |_| {
-                    session.when_unlocked("Unlock the vault to sign this request.", || {});
+                    session.when_unlocked("Unlock to sign.", || {});
                 },
                 "Unlock"
             }
