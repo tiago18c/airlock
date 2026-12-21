@@ -21,6 +21,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 ### Fixed
 
 - **A recovery phrase's passphrase is kept with its spaces.** A passphrase with a space before or after it lost that space when the wallet was saved, so Airlock showed the address you expected but kept a key that could not sign for it. It is now kept exactly as typed, and no wallet is added whose key does not match its address. A wallet saved that way before is marked on Wallets and no longer offered: what it holds is safe, and adding it again with the exact passphrase makes it work.
+- **Changing a wallet while Airlock is locked no longer looks done.** When Airlock locked itself while a dialog was open or a nonce account was being prepared, removing or renaming a wallet, or changing its settings, said it was done and changed nothing, and the nonce account's transaction opened although the wallet had not kept its address. Removing now asks for the password, and the others say the vault is locked.
 
 ### Security
 

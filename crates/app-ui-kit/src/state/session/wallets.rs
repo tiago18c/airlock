@@ -545,7 +545,10 @@ impl Session {
     ) -> Result<T, RotationError> {
         let mut answer = None;
         self.mutate_vault(name, |data| answer = Some(f(data)))
-            .map_err(|err| RotationError::Save(err.to_string()))?;
+            .map_err(|err| match err {
+                VaultError::Locked => RotationError::Locked,
+                err => RotationError::Save(err.to_string()),
+            })?;
         answer.unwrap_or(Err(RotationError::Locked))
     }
 

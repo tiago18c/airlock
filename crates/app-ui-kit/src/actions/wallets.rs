@@ -1871,6 +1871,34 @@ mod close_tests {
         ));
     }
 
+    #[tokio::test]
+    async fn a_nonce_account_the_vault_could_not_record_is_not_opened_to_sign() {
+        let mut screen = Screen::new(|_| FakeRpc::default()).await;
+        let (signer, cold) = screen.act(|session| {
+            let payer = session.wallet_at(&screen.payer).unwrap().id;
+            let mut signer = WalletRecord::programmatic("Signer", pk(3), None);
+            signer.kind.set_fee_payer(Some(payer));
+            let mut cold = WalletRecord::offline("Cold", pk(4));
+            cold.kind.set_fee_payer(Some(payer));
+            let ids = (signer.id, cold.id);
+            session.add_contract_wallet(signer).unwrap();
+            session.add_contract_wallet(cold).unwrap();
+            ids
+        });
+        // The app locks itself while the node answers.
+        screen.act(|session| session.lock());
+        let made = screen
+            .run(|session| async move { create_nonce(session, signer).await })
+            .await;
+        assert!(made.is_err());
+        assert_eq!(screen.on_sign(), None);
+        let made = screen
+            .run(|session| async move { create_durable_nonce(session, cold).await })
+            .await;
+        assert!(made.is_err());
+        assert_eq!(screen.on_sign(), None);
+    }
+
     /// The XMSS account of `key` before its first key signed, at `nonce`.
     fn xmss_account(key: &[u8], nonce: [u8; 32]) -> RawAccount {
         moved_xmss_account(key, key, nonce)

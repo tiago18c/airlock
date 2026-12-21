@@ -819,3 +819,33 @@ async fn a_wallet_whose_passphrase_lost_its_spaces_is_kept_and_never_offered() {
         assert_eq!(entry.wallet_id, Some(again.id));
     });
 }
+
+#[tokio::test]
+async fn a_locked_vault_refuses_every_change_and_the_book_follows() {
+    let window = Window::new();
+    window.kit.core.create_vault("pw").unwrap();
+    let signers = spaced("Savings");
+    let address = signers[0].pubkey;
+    window.read(|session| session.add_signers(signers)).unwrap();
+    let id = view(&window).summaries[0].id;
+    window.read(|session| session.lock());
+
+    window.read(|session| {
+        let refused = [
+            session.rename_wallet(id, "Other".into()),
+            session.set_wallet_offered(id, false),
+            session.set_refill_fees(id, true),
+            session.update_wallet(id, |kind| kind.set_fee_payer(None)),
+            session.remove_wallet(id),
+        ];
+        for tried in refused {
+            assert!(matches!(tried, Err(VaultError::Locked)), "{tried:?}");
+        }
+        let entry = (session.book)().get(&address).unwrap().clone();
+        assert_eq!(
+            (entry.wallet_id, entry.label.as_str()),
+            (Some(id), "Savings")
+        );
+    });
+    assert_eq!(view(&window).summaries[0].label, "Savings");
+}
