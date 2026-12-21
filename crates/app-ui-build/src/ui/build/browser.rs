@@ -432,8 +432,8 @@ fn TemplatePickRow(
                         if let Some(summary) = &entry.summary {
                             span { class: "template-pick-summary", "{summary}" }
                         }
-                        if let Some(problem) = &entry.problem {
-                            span { class: "template-pick-problem", "{problem}" }
+                        if off {
+                            span { class: "template-pick-problem", "Not available on this network" }
                         }
                     }
                 }
