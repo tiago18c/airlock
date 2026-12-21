@@ -145,7 +145,7 @@ pub(in crate::ui) fn SeedImportFields(
         }
         if own_path {
             p { class: "note account-here",
-                "Goes into the account of these words, under Other paths."
+                "This wallet goes into the account of these words, under Other paths."
             }
         }
         if let Some((_, name)) = known.as_ref().filter(|_| account) {

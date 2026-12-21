@@ -615,7 +615,13 @@ pub async fn take_landed_move(
     id: WalletId,
     state: wallet_core::protocol::AccountState,
 ) -> Result<String, String> {
-    let taken = take_move(session, id, state, "Nothing was signed").await?;
+    let taken = take_move(
+        session,
+        id,
+        state,
+        "This device keeps signing nothing with the old key, and reads it again on its next visit",
+    )
+    .await?;
     Ok(taken.map_or_else(
         || "The account moved to its next key, and this device now signs with it.".into(),
         |restored| restored.said,
