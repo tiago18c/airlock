@@ -1166,7 +1166,7 @@
                 "display": {
                     "kind": "instructionDisplayNode",
                     "intent": "Create account",
-                    "interpolatedIntent": "Create account ${accounts.newAccount} with ${data.lamports}"
+                    "interpolatedIntent": "Create account ${accounts.newAccount} with ${data.lamports}, owned by program ${data.programAddress}"
                 }
             }
         ],

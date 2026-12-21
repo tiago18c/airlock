@@ -32,6 +32,8 @@ const TOKEN_APPROVAL: &str =
 const TOKEN_AUTHORITY: &str = "Hands over the authority of a token account or mint.";
 const SYSTEM_ASSIGN: &str =
     "Gives an account to a program, which from then on controls it and all it holds.";
+const SYSTEM_ALLOCATE: &str =
+    "Gives an account data of its own. A wallet with data can't send its SOL or pay fees.";
 const NONCE_AUTHORITY: &str = "Hands over who can use a durable nonce.";
 const STAKE_AUTHORITY: &str = "Hands over the authority of a stake account.";
 const STAKE_LOCKUP: &str = "Changes the lockup of a stake account, and who can change it.";
@@ -56,8 +58,12 @@ fn risk_of(program: &Pubkey, data: &[u8]) -> Option<&'static str> {
     }
     if *program == SYSTEM_PROGRAM_ID {
         return match tag()? {
-            1 | 10 => Some(SYSTEM_ASSIGN),
+            // Assign, with a seed too, allocating with a seed, which assigns
+            // as well, and creating an account that may hold SOL already.
+            // Plain creation fails on an account that holds any.
+            1 | 9 | 10 | 13 => Some(SYSTEM_ASSIGN),
             7 => Some(NONCE_AUTHORITY),
+            8 => Some(SYSTEM_ALLOCATE),
             _ => None,
         };
     }
@@ -253,8 +259,13 @@ mod tests {
         assert_eq!(of(SYSTEM_PROGRAM_ID, 1), [SYSTEM_ASSIGN]);
         assert_eq!(of(SYSTEM_PROGRAM_ID, 10), [SYSTEM_ASSIGN]);
         assert_eq!(of(SYSTEM_PROGRAM_ID, 7), [NONCE_AUTHORITY]);
+        // Allocating with a seed assigns as well, and so does creating an
+        // account that may hold SOL already.
+        assert_eq!(of(SYSTEM_PROGRAM_ID, 9), [SYSTEM_ASSIGN]);
+        assert_eq!(of(SYSTEM_PROGRAM_ID, 13), [SYSTEM_ASSIGN]);
+        assert_eq!(of(SYSTEM_PROGRAM_ID, 8), [SYSTEM_ALLOCATE]);
         // Create, transfer and advance a nonce.
-        for harmless in [0, 2, 4] {
+        for harmless in [0, 2, 3, 4] {
             assert!(of(SYSTEM_PROGRAM_ID, harmless).is_empty());
         }
         for tag in [1, 8, 10, 11] {
@@ -279,6 +290,39 @@ mod tests {
         for harmless in [2, 3, 5, 14] {
             assert!(of(VOTE_PROGRAM_ID, harmless).is_empty());
         }
+    }
+
+    /// `CreateAccountAllowPrefund` takes an account that holds SOL, a wallet
+    /// too, and gives it to a program. It says "create", so its sentence has
+    /// to name the program.
+    #[test]
+    fn a_wallet_given_away_as_a_new_account_is_told_and_its_program_is_named() {
+        use crate::fixtures::{compile, pk, shipped_catalog};
+        use crate::review::explain::explain_transaction;
+        use solana_instruction::{AccountMeta, Instruction};
+
+        let mut data = tagged(13);
+        data.extend([0; 16]);
+        data.extend(pk(66).to_bytes());
+        let given = Instruction {
+            program_id: SYSTEM_PROGRAM_ID,
+            accounts: vec![AccountMeta::new(pk(1), true)],
+            data,
+        };
+        let wire = compile(pk(1), vec![given]).wire;
+        let tx = crate::tx::decode::decode_v1_transaction(&wire).unwrap();
+        let catalog = shipped_catalog(crate::IdlNetwork::Mainnet);
+        let explained = explain_transaction(&catalog, &tx);
+        assert_eq!(risks_told(&explained), [SYSTEM_ASSIGN]);
+        let said = explained.instructions[0].idl.as_ref().unwrap();
+        assert_eq!(
+            said.interpolated_intent,
+            Some(format!(
+                "Create account {} with 0 SOL, owned by program {}",
+                pk(1),
+                pk(66)
+            ))
+        );
     }
 
     #[test]
