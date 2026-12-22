@@ -50,18 +50,17 @@
 //! the program's cancel kinds) and for opening a draft for votes.
 
 use super::blind::{squads_call, SquadsCall};
-use crate::edit::{Carrier, CarrierKind};
 use crate::ids::{COMPUTE_BUDGET_PROGRAM_ID, SQUADS_CLEAR_SIGNING_PROGRAM_ID, SYSTEM_PROGRAM_ID};
-use crate::review::explain::{ExplainedIx, ExplainedTx, InnerKind};
+use crate::review::carriers::{carried, Carried, MAX_DEPTH};
+use crate::review::explain::{ExplainedIx, ExplainedTx, InnerKind, RunsAs};
 use crate::tx::decode::DecodedTx;
-use crate::wallets::programmatic::programmatic_signer_address;
 use crate::wallets::squads::{
     checks_for, loader_upgrade, place_checks, BufferHashCheck, CheckForm, ClearSigningAccepts,
     ProposalCheck, ShapeFacts, ShapeRefused, Squad, SquadsProgram, VaultTransaction, VoteAction,
     VERIFY_BUFFER_HASH, VERIFY_PROPOSAL, VERIFY_PROPOSAL_CPI,
 };
 use crate::wallets::vector::{SchemeId, ADVANCE_DISCRIMINATOR, PROGRAM_ID as VECTOR_PROGRAM_ID};
-use solana_instruction::Instruction;
+use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
 
 /// Where an instruction is: its place among the transaction's own
@@ -315,7 +314,7 @@ fn scan(
                 _ => {}
             }
         }
-        let Some(inner) = &instruction.inner else {
+        let Some(inner) = instruction.inner() else {
             continue;
         };
         match &inner.kind {
@@ -338,10 +337,7 @@ fn scan(
             }
             InnerKind::Passthrough { signers } => {
                 let run_by = RunBy {
-                    signs_as: signers
-                        .iter()
-                        .map(|runs| runs.system.unwrap_or(runs.account))
-                        .collect(),
+                    signs_as: signers.iter().map(RunsAs::address).collect(),
                     driver: outer.is_none() && one_passthrough,
                 };
                 scan(
@@ -645,28 +641,17 @@ impl Around {
 
 /// One instruction that runs, with the carriers it runs in opened.
 struct Item {
-    program: Pubkey,
-    accounts: Vec<Pubkey>,
-    data: Vec<u8>,
+    instruction: Instruction,
     around: Around,
 }
 
-struct Flat<N> {
+#[derive(Default)]
+struct Flat {
     items: Vec<Item>,
     /// The leading `AdvanceNonceAccount`.
-    nonce: Option<N>,
+    nonce: Option<Instruction>,
     /// A Vector `Advance` at the top.
     advance: bool,
-}
-
-impl<N> Default for Flat<N> {
-    fn default() -> Self {
-        Self {
-            items: Vec::new(),
-            nonce: None,
-            advance: false,
-        }
-    }
 }
 
 fn is_nonce_advance(program: &Pubkey, data: &[u8]) -> bool {
@@ -687,12 +672,9 @@ fn is_check(program: &Pubkey, data: &[u8]) -> bool {
             || data.starts_with(&VERIFY_BUFFER_HASH))
 }
 
-/// Whether the instruction at `at` of a list is left out of the plain
-/// list, noting what it says in `flat`.
-fn left_out<N>(top: bool, at: usize, program: &Pubkey, data: &[u8], flat: &mut Flat<N>) -> bool {
-    if top && at == 0 && is_nonce_advance(program, data) {
-        return true;
-    }
+/// Whether an instruction is left out of the plain list, noting what it says
+/// in `flat`.
+fn left_out(top: bool, program: &Pubkey, data: &[u8], flat: &mut Flat) -> bool {
     if top && *program == VECTOR_PROGRAM_ID && data.first() == Some(&ADVANCE_DISCRIMINATOR) {
         flat.advance = true;
         return true;
@@ -704,111 +686,64 @@ fn left_out<N>(top: bool, at: usize, program: &Pubkey, data: &[u8], flat: &mut F
     is_check(program, data) || *program == COMPUTE_BUDGET_PROGRAM_ID
 }
 
-fn flatten_explained(list: &[ExplainedIx], top: bool, around: &Around, flat: &mut Flat<()>) {
-    for (at, instruction) in list.iter().enumerate() {
+/// The plain list of `list`, with a keyless wallet's carriers opened, into
+/// `flat`.
+fn flatten(list: Vec<Instruction>, depth: usize, around: &Around, flat: &mut Flat) {
+    let top = depth == 0;
+    for (at, instruction) in list.into_iter().enumerate() {
         if top && at == 0 && is_nonce_advance(&instruction.program_id, &instruction.data) {
-            flat.nonce = Some(());
-        }
-        if left_out(top, at, &instruction.program_id, &instruction.data, flat) {
+            flat.nonce = Some(instruction);
             continue;
         }
-        match instruction.inner.as_ref().map(|inner| (&inner.kind, inner)) {
-            Some((InnerKind::Authorization { authorities, .. }, inner)) => {
-                let signs_as = authorities.iter().map(|key| key.address).collect();
-                flatten_explained(&inner.instructions, false, &around.submit(signs_as), flat)
-            }
-            Some((InnerKind::Passthrough { signers }, inner)) => {
-                let signs_as = signers
-                    .iter()
-                    .map(|runs| runs.system.unwrap_or(runs.account))
-                    .collect();
-                flatten_explained(
-                    &inner.instructions,
-                    false,
-                    &around.passthrough(signs_as),
-                    flat,
-                )
-            }
-            _ => flat.items.push(Item {
-                program: instruction.program_id,
-                accounts: instruction.accounts.clone(),
-                data: instruction.data.clone(),
+        if left_out(top, &instruction.program_id, &instruction.data, flat) {
+            continue;
+        }
+        let within = match carried(&instruction) {
+            Carried::Opened(inner) if depth < MAX_DEPTH => match inner.kind {
+                InnerKind::Authorization { authorities, .. } => {
+                    let signs_as = authorities.iter().map(|key| key.address).collect();
+                    Some((around.submit(signs_as), inner.instructions))
+                }
+                InnerKind::Passthrough { signers } => {
+                    let signs_as = signers.iter().map(RunsAs::address).collect();
+                    Some((around.passthrough(signs_as), inner.instructions))
+                }
+                // Not what a member votes through: see `scan`.
+                InnerKind::SquadsTransaction { .. }
+                | InnerKind::SquadsSync { .. }
+                | InnerKind::ProposalTransaction { .. }
+                | InnerKind::TokenBatch
+                | InnerKind::SquadsCheck { .. } => None,
+            },
+            // One not opened is no vote, so the whole is `Other`.
+            Carried::Opened(_)
+            | Carried::Unreadable
+            | Carried::StoredChange(_)
+            | Carried::NotACarrier => None,
+        };
+        match within {
+            Some((around, inside)) => flatten(inside, depth + 1, &around, flat),
+            None => flat.items.push(Item {
+                instruction,
                 around: around.clone(),
             }),
         }
     }
 }
 
-/// The plain list of `list`, carriers of a keyless wallet opened, into
-/// `flat`, and the instructions themselves into `plain`.
-fn flatten_decoded(
-    list: Vec<Instruction>,
-    top: bool,
-    around: &Around,
-    flat: &mut Flat<Instruction>,
-    plain: &mut Vec<Instruction>,
-) {
-    for (at, instruction) in list.into_iter().enumerate() {
-        if top && at == 0 && is_nonce_advance(&instruction.program_id, &instruction.data) {
-            flat.nonce = Some(instruction);
-            continue;
-        }
-        if left_out(top, at, &instruction.program_id, &instruction.data, flat) {
-            continue;
-        }
-        match Carrier::open(&instruction) {
-            Some((
-                Carrier {
-                    kind: CarrierKind::Programmatic { authorities, .. },
-                    ..
-                },
-                inner,
-            )) => {
-                let signs_as = authorities
-                    .iter()
-                    .map(programmatic_signer_address)
-                    .collect();
-                flatten_decoded(inner, false, &around.submit(signs_as), flat, plain)
-            }
-            Some((
-                Carrier {
-                    kind: CarrierKind::Passthrough { signers },
-                    ..
-                },
-                inner,
-            )) => {
-                let signs_as = signers.iter().map(|signer| signer.address()).collect();
-                flatten_decoded(inner, false, &around.passthrough(signs_as), flat, plain)
-            }
-            _ => {
-                flat.items.push(Item {
-                    program: instruction.program_id,
-                    accounts: instruction
-                        .accounts
-                        .iter()
-                        .map(|meta| meta.pubkey)
-                        .collect(),
-                    data: instruction.data.clone(),
-                    around: around.clone(),
-                });
-                plain.push(instruction);
-            }
-        }
-    }
-}
-
-/// The votes and execution of one v4 proposal `items` are, if that is all
+/// The votes and execution of one v4 proposal `flat` is, if that is all
 /// they are, and a check could reach each vote.
-fn open_of(items: &[Item], nonce: bool, advance: bool) -> Option<OpenApproval> {
+fn open_of(flat: &Flat) -> Option<OpenApproval> {
     let mut votes: Vec<V4Vote> = Vec::new();
     let mut execute: Option<(Pubkey, Pubkey)> = None;
     let (mut in_submit, mut in_passthrough) = (false, false);
-    for item in items {
-        if SquadsProgram::from_program_id(&item.program) != Some(SquadsProgram::V4) {
+    for item in &flat.items {
+        let instruction = &item.instruction;
+        if SquadsProgram::from_program_id(&instruction.program_id) != Some(SquadsProgram::V4) {
             return None;
         }
-        let account = |at: usize| item.accounts.get(at).copied();
-        match squads_call(SquadsProgram::V4, &item.data)? {
+        let account = |at: usize| instruction.accounts.get(at).map(|meta| meta.pubkey);
+        match squads_call(SquadsProgram::V4, &instruction.data)? {
             SquadsCall::Approves { proposal } => {
                 let member = account(1)?;
                 // A check by CPI has to be signed by the member, so the
@@ -847,10 +782,11 @@ fn open_of(items: &[Item], nonce: bool, advance: bool) -> Option<OpenApproval> {
     }
     // A vote beside a Vector `Advance` that no `Passthrough` carries: no
     // check runs beside an `Advance` at the top, and none by CPI reaches it.
-    if advance && !in_passthrough {
+    if flat.advance && !in_passthrough {
         return None;
     }
     // A keyless wallet's rebuild takes no durable nonce.
+    let nonce = flat.nonce.is_some();
     if nonce && (in_submit || in_passthrough) {
         return None;
     }
@@ -869,9 +805,19 @@ fn open_of(items: &[Item], nonce: bool, advance: bool) -> Option<OpenApproval> {
 /// already in it are left out of the reading, so votes some of them leave
 /// blind are offered again.
 pub fn approval_shape(explained: &ExplainedTx) -> ApprovalShape {
+    // Neither what is read here nor what a vote runs in depends on how the
+    // accounts are flagged, which `explained` does not keep.
+    let unflagged = |ix: &ExplainedIx| Instruction {
+        program_id: ix.program_id,
+        accounts: (ix.accounts.iter())
+            .map(|key| AccountMeta::new_readonly(*key, false))
+            .collect(),
+        data: ix.data.clone(),
+    };
+    let list = explained.instructions.iter().map(unflagged).collect();
     let mut flat = Flat::default();
-    flatten_explained(&explained.instructions, true, &Around::default(), &mut flat);
-    let Some(open) = open_of(&flat.items, flat.nonce.is_some(), flat.advance) else {
+    flatten(list, 0, &Around::default(), &mut flat);
+    let Some(open) = open_of(&flat) else {
         return ApprovalShape::Other;
     };
     let pinned = checked_in(explained)
@@ -909,19 +855,15 @@ pub struct PlainApproval {
 /// screen shows.
 pub fn plain_approval(tx: &DecodedTx) -> Option<PlainApproval> {
     let mut flat = Flat::default();
-    let mut instructions = Vec::new();
-    flatten_decoded(
-        tx.native_instructions(),
-        true,
-        &Around::default(),
-        &mut flat,
-        &mut instructions,
-    );
-    let shape = open_of(&flat.items, flat.nonce.is_some(), flat.advance)?;
+    flatten(tx.native_instructions(), 0, &Around::default(), &mut flat);
     Some(PlainApproval {
-        shape,
+        shape: open_of(&flat)?,
         nonce: flat.nonce,
-        instructions,
+        instructions: flat
+            .items
+            .into_iter()
+            .map(|item| item.instruction)
+            .collect(),
     })
 }
 

@@ -239,8 +239,7 @@ fn program_control_is_said(instructions: &[ExplainedIx]) -> bool {
                 .as_ref()
                 .is_some_and(|idl| idl.origin == IdlOrigin::Builtin);
         said && instruction
-            .inner
-            .as_ref()
+            .inner()
             .is_none_or(|inner| program_control_is_said(&inner.instructions))
     })
 }
@@ -267,7 +266,7 @@ fn collect(instruction: &ExplainedIx, stateful: &HashSet<Pubkey>, found: &mut Ve
             found.push(risk);
         }
     }
-    if let Some(inner) = &instruction.inner {
+    if let Some(inner) = instruction.inner() {
         for instruction in &inner.instructions {
             collect(instruction, stateful, found);
         }
@@ -294,6 +293,7 @@ mod table_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::review::carriers::Carried;
 
     fn one(program: Pubkey, data: Vec<u8>) -> ExplainedTx {
         ExplainedTx {
@@ -303,7 +303,7 @@ mod tests {
                 accounts: Vec::new(),
                 data,
                 idl: None,
-                inner: None,
+                carried: Carried::NotACarrier,
             }],
         }
     }
@@ -480,19 +480,19 @@ mod tests {
 
     #[test]
     fn what_an_instruction_carries_is_read_too_and_each_thing_is_said_once() {
-        let approval = |inner| ExplainedIx {
+        let approval = || ExplainedIx {
             program_id: TOKEN_PROGRAM_ID,
             accounts: Vec::new(),
             data: vec![4],
             idl: None,
-            inner,
+            carried: Carried::NotACarrier,
         };
         let carrying = ExplainedIx {
             program_id: Pubkey::new_from_array([9; 32]),
             accounts: Vec::new(),
             data: Vec::new(),
             idl: None,
-            inner: Some(crate::review::explain::InnerMessage {
+            carried: Carried::Opened(crate::review::explain::InnerMessage {
                 kind: crate::review::explain::InnerKind::Authorization {
                     authorities: Vec::new(),
                     forwarded: Vec::new(),
@@ -500,12 +500,12 @@ mod tests {
                     nonce_authority: Pubkey::default(),
                     nonce_value: Default::default(),
                 },
-                instructions: vec![approval(None)],
+                instructions: vec![approval()],
             }),
         };
         let explained = ExplainedTx {
             programs: Vec::new(),
-            instructions: vec![carrying, approval(None)],
+            instructions: vec![carrying, approval()],
         };
         assert_eq!(risks_in(&explained), [TOKEN_APPROVAL]);
     }

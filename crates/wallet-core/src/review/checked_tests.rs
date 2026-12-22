@@ -964,15 +964,10 @@ fn a_programmatic_members_check_ends_up_inside_its_submit() {
     let tx = decode_v1_transaction(&again).unwrap();
     assert_eq!(tx.native_instructions().len(), 1);
     let explained = read(&again);
-    let InnerKind::Authorization { .. } = &explained.instructions[0].inner.as_ref().unwrap().kind
-    else {
+    let InnerKind::Authorization { .. } = &explained.instructions[0].inner().unwrap().kind else {
         panic!("an Execute");
     };
-    let runs = &explained.instructions[0]
-        .inner
-        .as_ref()
-        .unwrap()
-        .instructions;
+    let runs = &explained.instructions[0].inner().unwrap().instructions;
     assert_eq!(runs.len(), 3);
     assert!(BufferHashCheck::from_data(&runs[0].data).is_some());
     let check = ProposalCheck::from_data(&runs[1].data).unwrap();
@@ -1030,11 +1025,7 @@ fn a_vector_members_checks_go_inside_its_passthrough() {
         SchemeId::Ed25519.verifier()
     );
     assert_eq!(explained.instructions[1].data[0], ADVANCE_DISCRIMINATOR);
-    let runs = &explained.instructions[2]
-        .inner
-        .as_ref()
-        .unwrap()
-        .instructions;
+    let runs = &explained.instructions[2].inner().unwrap().instructions;
     assert_eq!(runs.len(), 3);
     assert!(BufferHashCheck::from_data(&runs[0].data).is_some());
     let check = ProposalCheck::from_data(&runs[1].data).unwrap();

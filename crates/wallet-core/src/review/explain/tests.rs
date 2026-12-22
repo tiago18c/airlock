@@ -6,6 +6,7 @@ use crate::ids::{
 };
 use crate::tx::builder::compile_v1;
 use crate::tx::decode::decode_v1_transaction;
+use crate::wallets::programmatic::ED25519_SIGNER_PROGRAM_ID;
 use codama_dynamic_client::Value;
 use solana_hash::Hash;
 use solana_instruction::{AccountMeta, Instruction};
@@ -428,7 +429,7 @@ fn instructions_inside_instructions_are_opened_and_explained() {
     let explained = explain_transaction(&store, &tx);
 
     assert_eq!(explained.instructions.len(), 1);
-    let submit = explained.instructions[0].inner.as_ref().unwrap();
+    let submit = explained.instructions[0].inner().unwrap();
     assert_eq!(
         submit.kind,
         InnerKind::Authorization {
@@ -465,7 +466,7 @@ fn instructions_inside_instructions_are_opened_and_explained() {
         .iter()
         .all(|field| field.label != "Transaction Message"
             && field.value != SYSTEM_PROGRAM_ID.to_string()));
-    let stored = store_tx.inner.as_ref().unwrap();
+    let stored = store_tx.inner().unwrap();
     assert_eq!(
         stored.kind,
         InnerKind::SquadsTransaction {
@@ -478,7 +479,7 @@ fn instructions_inside_instructions_are_opened_and_explained() {
     assert_eq!(pay.program_id, SYSTEM_PROGRAM_ID);
     assert_eq!(pay.data, payment.data);
     assert!(pay.idl.is_some());
-    assert!(pay.inner.is_none());
+    assert!(pay.inner().is_none());
 
     // Every program on the way down is listed. The Squads IDL ships with
     // the app, so it is not one to fetch.
@@ -671,7 +672,7 @@ fn a_vector_passthrough_opens_to_what_it_carries() {
         "{expiry:?}"
     );
 
-    let passthrough = explained.instructions[2].inner.as_ref().unwrap();
+    let passthrough = explained.instructions[2].inner().unwrap();
     assert_eq!(
         passthrough.kind,
         InnerKind::Passthrough {
@@ -846,7 +847,7 @@ fn the_key_a_migrate_hands_an_account_to_is_shown_on_its_passthrough() {
         let passthrough = explained
             .instructions
             .iter()
-            .find_map(|ix| ix.inner.as_ref())
+            .find_map(|ix| ix.inner())
             .unwrap();
         match &passthrough.kind {
             InnerKind::Passthrough { signers } => signers[0].next_key.clone(),
@@ -1692,7 +1693,7 @@ fn a_realms_proposal_transaction_is_opened_and_each_instruction_explained() {
     assert_eq!(idl.intent, "Add proposal transaction");
     // The carried instructions are explained below, not dumped as a field.
     assert!(idl.fields.iter().all(|field| field.label != "Instructions"));
-    let inner = added.inner.as_ref().unwrap();
+    let inner = added.inner().unwrap();
     assert_eq!(
         inner.kind,
         InnerKind::ProposalTransaction {
@@ -1737,7 +1738,7 @@ fn a_realms_proposal_transaction_with_extra_bytes_is_not_opened() {
         let insert = realms_insert(&data);
         let tx = decode_v1_transaction(&compile(author, vec![insert]).wire).unwrap();
         assert!(explain_transaction(&builtins(), &tx).instructions[0]
-            .inner
+            .inner()
             .is_none());
     }
 }
@@ -2816,7 +2817,7 @@ fn a_checked_vote_opens_to_what_the_proposal_holds() {
         let explained = explain_transaction(&catalog, &tx);
         let opened = &explained.instructions[0];
         assert_eq!(opened.idl.is_some(), worded);
-        let inner = opened.inner.as_ref().expect("the check opens");
+        let inner = opened.inner().expect("the check opens");
         assert_eq!(
             inner.kind,
             InnerKind::SquadsCheck {
@@ -2839,10 +2840,10 @@ fn a_checked_vote_opens_to_what_the_proposal_holds() {
                     .collect::<Vec<_>>()
             );
             assert_eq!(shown.data, held.data);
-            assert!(shown.inner.is_none());
+            assert!(shown.inner().is_none());
         }
         // The vote itself is not opened: it holds nothing.
-        assert!(explained.instructions[1].inner.is_none());
+        assert!(explained.instructions[1].inner().is_none());
         // Every program inside is listed, so a missing IDL is looked for.
         let listed: Vec<Pubkey> = explained
             .programs
@@ -2856,11 +2857,7 @@ fn a_checked_vote_opens_to_what_the_proposal_holds() {
     // With the IDLs the app ships, the payment and the upgrade read as
     // sentences, and the vault is what signs the upgrade.
     let explained = explain_transaction(&builtins(), &tx);
-    let inner = &explained.instructions[0]
-        .inner
-        .as_ref()
-        .unwrap()
-        .instructions;
+    let inner = &explained.instructions[0].inner().unwrap().instructions;
     let pay = inner[0].idl.as_ref().unwrap();
     assert_eq!(pay.intent, "Transfer SOL");
     let upgrade = inner[1].idl.as_ref().unwrap();
@@ -2876,7 +2873,7 @@ fn a_checked_vote_opens_to_what_the_proposal_holds() {
     longer.data.push(0);
     let tx = decode_v1_transaction(&compile(member, vec![longer]).wire).unwrap();
     assert!(explain_transaction(&builtins(), &tx).instructions[0]
-        .inner
+        .inner()
         .is_none());
 
     // The same check for a member that signs through a program opens the
@@ -2889,7 +2886,7 @@ fn a_checked_vote_opens_to_what_the_proposal_holds() {
         &IdlStore::open(MemoryStore::new(), MemoryBodies::new()),
         &[by_cpi.instruction(&[])],
     );
-    let inner = carried[0].inner.as_ref().expect("the check opens");
+    let inner = carried[0].inner().expect("the check opens");
     assert_eq!(
         inner.kind,
         InnerKind::SquadsCheck {
@@ -3214,7 +3211,7 @@ fn a_vector_close_runs_as_the_account_and_warns_what_it_gives_up() {
         let wire = wrap_close(&wrap, receiver, pk(1), Hash::new_from_array([2; 32]), 10).unwrap();
         let explained = explain_transaction(&store, &decode_v1_transaction(&wire).unwrap());
 
-        let passthrough = explained.instructions[2].inner.as_ref().unwrap();
+        let passthrough = explained.instructions[2].inner().unwrap();
         assert_eq!(
             passthrough.kind,
             InnerKind::Passthrough {

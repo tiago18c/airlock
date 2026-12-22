@@ -15,9 +15,10 @@ use solana_pubkey::Pubkey;
 use std::collections::{HashMap, HashSet};
 use wallet_core::refill::{refill_lamports, PaidFee};
 use wallet_core::{
-    display_note, explain_with_note, group_thousands, ContextPinMatch, DecodedTx, ExplainedIx,
-    ExplainedTx, IdlExplanation, IdlField, IdlOrigin, IdlPinStatus, InnerKind, InnerMessage,
-    IntentBody, IntentSpan, IntentValue, NextKey, ScaleSource, COMPUTE_BUDGET_PROGRAM_ID,
+    display_note, explain_with_note, group_thousands, Carried, ContextPinMatch, DecodedTx,
+    ExplainedIx, ExplainedTx, IdlExplanation, IdlField, IdlOrigin, IdlPinStatus, InnerKind,
+    InnerMessage, IntentBody, IntentSpan, IntentValue, NextKey, ScaleSource,
+    COMPUTE_BUDGET_PROGRAM_ID,
 };
 
 mod bytes;
@@ -210,7 +211,7 @@ pub fn TxView(
 /// The Vector accounts the `Passthrough`s of `instructions` run as, each
 /// with the system address it signs as, and that address with its account.
 fn vector_pairs(instructions: &[ExplainedIx], pairs: &mut HashMap<Pubkey, (Pubkey, &'static str)>) {
-    for inner in instructions.iter().filter_map(|ix| ix.inner.as_ref()) {
+    for inner in instructions.iter().filter_map(ExplainedIx::inner) {
         if let InnerKind::Passthrough { signers } = &inner.kind {
             for signer in signers {
                 if let Some(system) = signer.system {
@@ -223,20 +224,25 @@ fn vector_pairs(instructions: &[ExplainedIx], pairs: &mut HashMap<Pubkey, (Pubke
     }
 }
 
+/// Whether a carrier only wraps what it carries. In Summary it is a heading
+/// for that, which says all its own row would.
+fn is_envelope(kind: &InnerKind) -> bool {
+    match kind {
+        InnerKind::Authorization { .. }
+        | InnerKind::Passthrough { .. }
+        | InnerKind::TokenBatch
+        | InnerKind::SquadsCheck { .. } => true,
+        InnerKind::SquadsTransaction { .. }
+        | InnerKind::SquadsSync { .. }
+        | InnerKind::ProposalTransaction { .. } => false,
+    }
+}
+
 /// Every address Summary draws for `instructions`, the way
 /// [`InstructionBody`] decides what to draw.
 fn summary_addresses(instructions: &[ExplainedIx], named: &mut HashSet<Pubkey>) {
     for ix in instructions {
-        let envelope = matches!(
-            ix.inner.as_ref().map(|inner| &inner.kind),
-            Some(
-                InnerKind::Authorization { .. }
-                    | InnerKind::Passthrough { .. }
-                    | InnerKind::TokenBatch
-                    | InnerKind::SquadsCheck { .. }
-            )
-        );
-        if !envelope {
+        if !ix.inner().is_some_and(|inner| is_envelope(&inner.kind)) {
             match &ix.idl {
                 Some(IdlExplanation {
                     spans: Some(spans), ..
@@ -251,7 +257,7 @@ fn summary_addresses(instructions: &[ExplainedIx], named: &mut HashSet<Pubkey>) 
                 None => named.extend(ix.accounts.iter().copied()),
             }
         }
-        if let Some(inner) = &ix.inner {
+        if let Some(inner) = ix.inner() {
             match &inner.kind {
                 // Summary leaves the nonce to Inspect.
                 InnerKind::Authorization { authorities, .. } => {
@@ -328,30 +334,11 @@ pub fn InstructionList(
 
 #[component]
 fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Element {
-    // A programmatic signer's Execute only carries other instructions. In
-    // Summary it is a heading for what it carries. So are a token batch and
-    // a Squads check, whose heading says all its own row would.
-    let envelope = matches!(
-        ix.inner.as_ref().map(|inner| &inner.kind),
-        Some(
-            InnerKind::Authorization { .. }
-                | InnerKind::Passthrough { .. }
-                | InnerKind::TokenBatch
-                | InnerKind::SquadsCheck { .. }
-        )
-    );
-    let inner = ix.inner.clone();
-    // Without an IDL the row says already that nothing reads it.
-    let unopened = ix.idl.is_some() && wallet_core::carries_unopened(&ix);
-    // A change to a Squads multisig stored here: its actions, in the words
-    // the Proposals modal uses. Inspect shows its fields.
-    let change = (!inspect)
-        .then(|| wallet_core::squads::stored_change_actions(&ix.program_id, &ix.data))
-        .flatten();
+    let envelope = ix.inner().is_some_and(|inner| is_envelope(&inner.kind));
     // A Vector Passthrough, a programmatic signer's Execute and a token batch
     // say what they are as any instruction does, by their IDL's intent, before
     // who they run as and what they carry.
-    let envelope_title = match (&ix.idl, ix.inner.as_ref().map(|inner| &inner.kind)) {
+    let envelope_title = match (&ix.idl, ix.inner().map(|inner| &inner.kind)) {
         (
             Some(idl),
             Some(
@@ -373,23 +360,29 @@ fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Ele
                 UnknownInstruction { ix: ix.clone(), inspect }
             }
         }
-        if unopened {
-            p { class: "warn", "This app can't show what this would run." }
-        }
-        if let Some(actions) = change {
-            ol { class: "change-actions",
-                for (at, said) in wallet_core::squads::change_lines(None, &actions).into_iter().enumerate() {
-                    li { key: "{at}", class: "change-card",
-                        if actions.len() > 1 {
-                            span { class: "change-number", "{at + 1}" }
+        match ix.carried {
+            // Without an IDL the row says already that nothing reads it.
+            Carried::Unreadable if ix.idl.is_some() => rsx! {
+                p { class: "warn", "This app can't show what this would run." }
+            },
+            // A change to a Squads multisig stored here: its actions, in the
+            // words the Proposals modal uses. Inspect shows its fields.
+            Carried::StoredChange(actions) if !inspect => rsx! {
+                ol { class: "change-actions",
+                    for (at, said) in wallet_core::squads::change_lines(None, &actions).into_iter().enumerate() {
+                        li { key: "{at}", class: "change-card",
+                            if actions.len() > 1 {
+                                span { class: "change-number", "{at + 1}" }
+                            }
+                            crate::ui::SaidLine { said }
                         }
-                        crate::ui::SaidLine { said }
                     }
                 }
-            }
-        }
-        if let Some(inner) = inner {
-            InnerBlock { inner, inspect, paid }
+            },
+            Carried::Opened(inner) => rsx! {
+                InnerBlock { inner, inspect, paid }
+            },
+            Carried::Unreadable | Carried::StoredChange(_) | Carried::NotACarrier => rsx! {},
         }
     }
 }
@@ -625,8 +618,7 @@ fn worded_from_chain(instructions: &[ExplainedIx]) -> bool {
             .as_ref()
             .is_some_and(|idl| idl.origin.is_read_from_chain())
             || ix
-                .inner
-                .as_ref()
+                .inner()
                 .is_some_and(|inner| worded_from_chain(&inner.instructions))
     })
 }

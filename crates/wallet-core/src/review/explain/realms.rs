@@ -12,7 +12,7 @@ const INSERT_TRANSACTION: u8 = 9;
 /// A transaction added to a proposal, read back from the instruction that
 /// adds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ProposalTransaction {
+pub(in crate::review) struct ProposalTransaction {
     pub governance: Pubkey,
     pub proposal: Pubkey,
     pub option_index: u8,

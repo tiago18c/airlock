@@ -13,6 +13,7 @@
 use crate::idl::catalog::IdlCatalog;
 use crate::idl::draft::IdlDraft;
 use crate::ids::COMPUTE_BUDGET_PROGRAM_ID;
+use crate::review::carriers::MAX_DEPTH;
 use crate::tx::builder::NonceSpec;
 use crate::tx::decode::{compute_budget_values, DecodedTx, TxFormat};
 use solana_instruction::Instruction;
@@ -28,9 +29,6 @@ mod tests;
 pub use carrier::{Carrier, CarrierKind};
 pub use idl::idl_draft_for;
 pub use raw::{RawAccountDraft, RawDraft};
-
-/// How many levels of instructions inside instructions are opened.
-const MAX_DEPTH: usize = 4;
 
 /// One instruction, as Build edits it.
 #[derive(Clone, Debug, PartialEq, Eq)]

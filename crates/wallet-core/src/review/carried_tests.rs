@@ -35,11 +35,12 @@ const VECTOR_ACCOUNT: u8 = 40;
 /// carries, how many changes to a multisig it stores, and whether it says that
 /// it carries something nothing here opens.
 fn given(instruction: &ExplainedIx) -> (Option<&InnerMessage>, Option<usize>, bool) {
-    (
-        instruction.inner.as_ref(),
-        stored_change_actions(&instruction.program_id, &instruction.data).map(|all| all.len()),
-        carries_unopened(instruction),
-    )
+    match &instruction.carried {
+        Carried::NotACarrier => (None, None, false),
+        Carried::Opened(inner) => (Some(inner), None, false),
+        Carried::StoredChange(actions) => (None, Some(actions.len()), false),
+        Carried::Unreadable => (None, None, true),
+    }
 }
 
 /// The first word of a kind, as `Debug` writes it.

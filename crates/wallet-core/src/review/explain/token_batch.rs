@@ -12,7 +12,7 @@ const BATCH: u8 = 255;
 /// batch the program refuses: an empty one, one inside another, one with an
 /// instruction of no data, and one cut short. Accounts left over do not make it
 /// refuse, so they do not keep the batch closed here either.
-pub(super) fn parse(instruction: &Instruction) -> Option<Vec<Instruction>> {
+pub(in crate::review) fn parse(instruction: &Instruction) -> Option<Vec<Instruction>> {
     if ![TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].contains(&instruction.program_id) {
         return None;
     }

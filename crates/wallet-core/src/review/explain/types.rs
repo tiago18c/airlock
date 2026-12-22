@@ -2,6 +2,7 @@
 //! stored IDL says about it.
 
 use super::*;
+use crate::review::carriers::Carried;
 use solana_hash::Hash;
 
 /// How the stored IDL compares with the last online check.
@@ -209,15 +210,26 @@ pub struct ExplainedIx {
     pub data: Vec<u8>,
     /// `None` when no stored IDL parses this instruction.
     pub idl: Option<IdlExplanation>,
-    /// The instructions this one carries in its data, when it carries any.
-    pub inner: Option<InnerMessage>,
+    /// What this instruction carries in its data.
+    pub carried: Carried,
+}
+
+impl ExplainedIx {
+    /// The instructions it carries, when they were opened. Whether nothing
+    /// is hidden is for [`Self::carried`] to say.
+    pub fn inner(&self) -> Option<&InnerMessage> {
+        match &self.carried {
+            Carried::Opened(inner) => Some(inner),
+            Carried::NotACarrier | Carried::StoredChange(_) | Carried::Unreadable => None,
+        }
+    }
 }
 
 /// Instructions found inside another instruction's data.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InnerMessage {
+pub struct InnerMessage<I = ExplainedIx> {
     pub kind: InnerKind,
-    pub instructions: Vec<ExplainedIx>,
+    pub instructions: Vec<I>,
 }
 
 /// One key that signs an authorization, and the address it signs as.
@@ -288,6 +300,13 @@ pub struct RunsAs {
     pub next_key: Option<NextKey>,
 }
 
+impl RunsAs {
+    /// The address that signs what runs.
+    pub fn address(&self) -> Pubkey {
+        self.system.unwrap_or(self.account)
+    }
+}
+
 /// What a Vector account signs with after the transaction, as a `Migrate`
 /// it runs as the account names it. An account that keeps its key, an XMSS
 /// one at its next leaf too, has none.
@@ -319,7 +338,7 @@ impl ExplainedTx {
                         }
                     }
                 }
-                if let Some(inner) = &ix.inner {
+                if let Some(inner) = ix.inner() {
                     walk(&inner.instructions, out);
                 }
             }

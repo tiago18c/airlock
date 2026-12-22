@@ -586,7 +586,7 @@ mod tests {
                 accounts: Vec::new(),
                 data: Vec::new(),
                 idl: None,
-                inner: None,
+                carried: Carried::NotACarrier,
             }],
         };
         let of = |worked, stale| TxReading::of(Answer { worked, stale }, bare.clone());
