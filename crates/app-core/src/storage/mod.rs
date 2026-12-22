@@ -4,6 +4,7 @@
 mod dirs;
 #[cfg(not(target_arch = "wasm32"))]
 mod file;
+mod idls;
 #[cfg(not(target_arch = "wasm32"))]
 mod logos;
 mod templates;
@@ -15,6 +16,7 @@ pub use dirs::{app_dirs, set_app_dirs, set_base_dir, AppDirs};
 pub(crate) use file::log_data_dir_move;
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{claim_data_dir, data_dir, logs_dir, DataDirClaim, FileStorage};
+pub use idls::{open_idls_in, AppIdls};
 #[cfg(not(target_arch = "wasm32"))]
 pub use logos::{load_logo, logo_data_url, logo_file, save_logo, LOGOS_DIR};
 pub use templates::{
@@ -22,12 +24,10 @@ pub use templates::{
     MAX_STORED_TEMPLATES, TEMPLATES_PREFIX,
 };
 #[cfg(target_arch = "wasm32")]
-pub use web::{claim_web_data, LocalStorage, WebDataClaim, WebIdlBodies};
+pub use web::{claim_web_data, LocalStorage, WebDataClaim};
 
 use wallet_core::vector::LeafMarks;
-use wallet_core::{
-    HoldingsStore, IdlStore, Vault, VaultError, VaultStore, WalletListStore, WorkspaceStore,
-};
+use wallet_core::{HoldingsStore, Vault, VaultError, VaultStore, WalletListStore, WorkspaceStore};
 
 use crate::history::HistoryStore;
 use crate::notices::NoticesStore;
@@ -99,10 +99,6 @@ pub type AppHoldings = HoldingsStore<BoxedStore>;
 pub type AppNotices = NoticesStore<BoxedStore>;
 pub type AppHistory = HistoryStore<BoxedStore>;
 pub type AppLeafMarks = LeafMarks<BoxedStore>;
-#[cfg(not(target_arch = "wasm32"))]
-pub type AppIdls = IdlStore<BoxedStore, wallet_core::DirIdlBodies>;
-#[cfg(target_arch = "wasm32")]
-pub type AppIdls = IdlStore<BoxedStore, WebIdlBodies>;
 
 /// The files of this platform: the data folder, or `localStorage`.
 ///
@@ -163,48 +159,4 @@ pub fn open_notices_in(storage: &dyn Storage) -> AppNotices {
 
 pub fn open_history_in(storage: &dyn Storage) -> AppHistory {
     HistoryStore::open(BoxedStore(storage.open(HISTORY_FILE)))
-}
-
-pub fn open_vault() -> AppVault {
-    open_vault_in(&*platform_storage())
-}
-
-/// High-water marks for XMSS leaves, outside the vault so a restore of only
-/// the vault cannot reuse a spent leaf.
-pub fn open_workspace() -> AppWorkspace {
-    open_workspace_in(&*platform_storage())
-}
-
-pub fn open_holdings() -> AppHoldings {
-    open_holdings_in(&*platform_storage())
-}
-
-pub fn open_notices() -> AppNotices {
-    open_notices_in(&*platform_storage())
-}
-
-/// The IDL catalog, showing the IDLs of `network`.
-pub fn open_idls(network: wallet_core::IdlNetwork) -> AppIdls {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let dir = owned_data_dir().join("idls");
-        IdlStore::open_on(
-            BoxedStore(Box::new(wallet_core::FileStore::new(
-                dir.join("index.json"),
-            ))),
-            wallet_core::DirIdlBodies::new(dir),
-            network,
-        )
-        .with_builtins()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        web::held_web_data();
-        IdlStore::open_on(
-            BoxedStore(LocalStorage.open("idls-index.json")),
-            WebIdlBodies,
-            network,
-        )
-        .with_builtins()
-    }
 }

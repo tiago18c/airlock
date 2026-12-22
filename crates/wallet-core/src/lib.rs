@@ -47,8 +47,6 @@ pub use book::{
     Workspace, WorkspaceStore, DEFAULT_AUTO_LOCK_SECS, DEVNET_GENESIS, LOCAL_GROUP_ID,
     LOCAL_RPC_URL, MAINNET_BETA_GENESIS, TESTNET_GENESIS,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use idl::DirIdlBodies;
 pub use idl::{
     anchor_idl_account_data, anchor_idl_address, build_idl_instruction, builtin_idl,
     idl_bytes_from_anchor_account, idl_bytes_from_program_metadata, idl_instruction_form,

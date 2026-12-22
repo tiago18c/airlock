@@ -411,7 +411,7 @@ mod tests {
         seen: Rc<RefCell<Answer<u32>>>,
         session: Rc<RefCell<Option<Session>>>,
         key: Signal<u32>,
-        _kit: Kit,
+        kit: Kit,
     }
 
     impl Window {
@@ -439,7 +439,7 @@ mod tests {
                 seen,
                 session,
                 key,
-                _kit: kit,
+                kit,
             }
         }
 
@@ -528,17 +528,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_window_under_test_keeps_away_from_the_real_data_folder() {
-        let _window = Window::new();
-        let folder = crate::platform::storage::data_dir().unwrap();
-        assert!(
-            folder.starts_with(std::env::temp_dir()),
-            "{}",
-            folder.display()
-        );
-    }
-
-    #[tokio::test]
     async fn an_answer_read_before_an_idl_arrived_stands_but_is_marked_until_the_new_one_comes() {
         let mut window = Window::new();
         window.set(999);
@@ -551,6 +540,8 @@ mod tests {
                 .import_idl(idl, Some(Pubkey::new_from_array([9; 32])))
                 .unwrap();
         });
+        // In the storage of this window's core, not in the data folder.
+        assert!(window.kit.storage.read("idls/index.json").is_some());
         // The new reading takes a while. Nothing is decided on the old one meanwhile.
         window.turn().await;
         assert_eq!((window.seen(), window.stale()), (Worked::Done(1998), true));

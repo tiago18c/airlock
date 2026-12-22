@@ -80,20 +80,8 @@ pub fn settle_offline_network(core: &Core) {
 
 /// The IDL catalog, on the network of the cluster in use, with the IDL pack
 /// in it: read while it opens on desktop, fetched once in a browser.
-/// A window under test opens its stores in a folder of its own. The real one holds
-/// someone's vault and IDLs, and a test has no business with them.
-#[cfg(test)]
-fn keep_tests_off_the_data_folder() {
-    static FOLDER: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    FOLDER.get_or_init(|| {
-        let folder = tempfile::tempdir().expect("a folder for this run of the tests");
-        let variable = crate::platform::storage::app_dirs().env_var("DATA_DIR");
-        std::env::set_var(variable, folder.path());
-        folder
-    });
-}
-
 fn use_idls(
+    core: CopyValue<Core>,
     network: ReadSignal<Arc<app_core::NetworkStatus>>,
 ) -> (
     Signal<crate::platform::storage::AppIdls>,
@@ -103,7 +91,10 @@ fn use_idls(
     // Both signals start in this render: the catalog says how the pack went.
     let opened = std::cell::Cell::new(None);
     let idls = use_signal(|| {
-        let (store, state) = open_catalog(wallet_core::IdlNetwork::of(&network.peek().cluster));
+        let (store, state) = open_catalog(
+            core.peek().ports().storage.clone(),
+            wallet_core::IdlNetwork::of(&network.peek().cluster),
+        );
         opened.set(Some(state));
         store
     });
@@ -181,9 +172,7 @@ fn use_forgetting_on_lock(core: CopyValue<Core>, forms: forms::Forms) {
 /// [`SubmitHandle::none`](crate::SubmitHandle::none). Call once, from the root.
 pub fn use_session(core: CopyValue<Core>, online: OnlineHooks, submitter: SubmitHandle) -> Session {
     let pump = pump::use_core(core.peek().clone());
-    #[cfg(test)]
-    keep_tests_off_the_data_folder();
-    let (idls, idl_pack) = use_idls(pump.network);
+    let (idls, idl_pack) = use_idls(core, pump.network);
     let idl_misses = use_hook(|| CopyValue::new(std::collections::HashSet::new()));
     let logo_urls = use_hook(|| CopyValue::new(std::collections::HashMap::new()));
     let xmss_retries = use_signal(wallet_core::vector::XmssRetryCache::default);
