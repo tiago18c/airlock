@@ -27,151 +27,149 @@ pub(in crate::ui) fn AddressModal() -> Element {
     };
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| modal_open.set(false),
-            div { class: "modal",
-                onclick: move |e| e.stop_propagation(),
-                div { class: "stack",
-                    h3 { "{title}" }
-                    label { "Address"
-                        input {
-                            r#type: "text",
-                            placeholder: "Base58 pubkey",
-                            value: "{pubkey}",
-                            disabled: editing.is_some(),
-                            oninput: move |e| pubkey.set(e.value()),
-                        }
+        Modal {
+            title,
+            on_dismiss: move |_| modal_open.set(false),
+            div { class: "stack",
+                h3 { "{title}" }
+                label { "Address"
+                    input {
+                        r#type: "text",
+                        placeholder: "Base58 pubkey",
+                        value: "{pubkey}",
+                        disabled: editing.is_some(),
+                        oninput: move |e| pubkey.set(e.value()),
                     }
-                    if editing.is_none() {
-                        label { "What it is"
-                            select {
-                                onchange: move |e| {
-                                    new_kind.set(match e.value().as_str() {
-                                        "mint" => AddressKind::Mint,
-                                        "program" => AddressKind::Program,
-                                        "validator" => AddressKind::Validator,
-                                        _ => AddressKind::Account,
-                                    });
-                                },
-                                option { value: "account", selected: new_kind() == AddressKind::Account, "Contact" }
-                                option { value: "mint", selected: new_kind() == AddressKind::Mint, "Token mint" }
-                                option { value: "program", selected: new_kind() == AddressKind::Program, "Program" }
-                                option { value: "validator", selected: new_kind() == AddressKind::Validator, "Validator (vote account)" }
-                            }
-                        }
-                    }
-                    label { "Label"
-                        input {
-                            r#type: "text",
-                            placeholder: "Alice",
-                            value: "{label}",
-                            disabled: part_of_wallet.is_some(),
-                            oninput: move |e| label.set(e.value()),
-                        }
-                    }
-                    if let Some(wallet) = wallet.as_ref() {
-                        p { class: "hint", "This is the address of the wallet {wallet.label}. Renaming it here renames the wallet." }
-                    }
-                    if let Some(found) = part_of_wallet.as_ref() {
-                        p { class: "hint",
-                            "This address belongs to a wallet and is named after it"
-                            if let Some(name) = found.label.as_ref() { ", as {name}" }
-                            ". Rename the wallet instead."
-                        }
-                    }
-                    label { "Tags (comma-separated)"
-                        input {
-                            r#type: "text",
-                            placeholder: "ops, personal",
-                            value: "{tags}",
-                            oninput: move |e| tags.set(e.value()),
-                        }
-                    }
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            onclick: move |_| modal_open.set(false),
-                            "Cancel"
-                        }
-                        button { class: "ghost",
-                            onclick: move |_| {
-                                if let Some(pk) = editing {
-                                    let group_id = editing_group.read().clone();
-                                    if let Some(entry) = (session.book)().get_in(&group_id, &pk) {
-                                        label.set(entry.label.clone());
-                                        tags.set(join_tags(&entry.tags));
-                                        error.set(None);
-                                        return;
-                                    }
-                                }
-                                form.clear_draft();
+                }
+                if editing.is_none() {
+                    label { "What it is"
+                        select {
+                            onchange: move |e| {
+                                new_kind.set(match e.value().as_str() {
+                                    "mint" => AddressKind::Mint,
+                                    "program" => AddressKind::Program,
+                                    "validator" => AddressKind::Validator,
+                                    _ => AddressKind::Account,
+                                });
                             },
-                            "Clear"
+                            option { value: "account", selected: new_kind() == AddressKind::Account, "Contact" }
+                            option { value: "mint", selected: new_kind() == AddressKind::Mint, "Token mint" }
+                            option { value: "program", selected: new_kind() == AddressKind::Program, "Program" }
+                            option { value: "validator", selected: new_kind() == AddressKind::Validator, "Validator (vote account)" }
                         }
-                        button { class: "primary",
-                            onclick: move |_| {
-                                error.set(None);
-                                let label_text = label.read().trim().to_string();
-                                if label_text.is_empty() && part_of_wallet.is_none() {
-                                    error.set(Some("Give the address a label.".into()));
+                    }
+                }
+                label { "Label"
+                    input {
+                        r#type: "text",
+                        placeholder: "Alice",
+                        value: "{label}",
+                        disabled: part_of_wallet.is_some(),
+                        oninput: move |e| label.set(e.value()),
+                    }
+                }
+                if let Some(wallet) = wallet.as_ref() {
+                    p { class: "hint", "This is the address of the wallet {wallet.label}. Renaming it here renames the wallet." }
+                }
+                if let Some(found) = part_of_wallet.as_ref() {
+                    p { class: "hint",
+                        "This address belongs to a wallet and is named after it"
+                        if let Some(name) = found.label.as_ref() { ", as {name}" }
+                        ". Rename the wallet instead."
+                    }
+                }
+                label { "Tags (comma-separated)"
+                    input {
+                        r#type: "text",
+                        placeholder: "ops, personal",
+                        value: "{tags}",
+                        oninput: move |e| tags.set(e.value()),
+                    }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        onclick: move |_| modal_open.set(false),
+                        "Cancel"
+                    }
+                    button { class: "ghost",
+                        onclick: move |_| {
+                            if let Some(pk) = editing {
+                                let group_id = editing_group.read().clone();
+                                if let Some(entry) = (session.book)().get_in(&group_id, &pk) {
+                                    label.set(entry.label.clone());
+                                    tags.set(join_tags(&entry.tags));
+                                    error.set(None);
                                     return;
                                 }
-                                let tag_list = parse_tags(&tags());
-                                if let Some(pk) = editing {
-                                    let group_id = editing_group.read().clone();
-                                    let renaming = wallet
-                                        .as_ref()
-                                        .filter(|wallet| wallet.label != label_text);
-                                    if renaming.is_some() && !session.is_unlocked() {
-                                        error.set(Some("Unlock the vault to rename this wallet.".into()));
-                                        return;
-                                    }
-                                    let renamed = renaming
-                                        .map(|wallet| session.rename_wallet(wallet.id, label_text.clone()));
-                                    if let Some(Err(err)) = renamed {
-                                        error.set(Some(err.to_string()));
-                                        return;
-                                    }
-                                    let keep_label = part_of_wallet.is_some();
-                                    if let Err(err) = session.mutate_workspace(|ws| {
-                                        if !keep_label {
-                                            ws.book.set_label_in(&group_id, &pk, label_text.clone());
-                                        }
-                                        ws.book.set_tags_in(&group_id, &pk, tag_list.clone());
-                                    }) {
-                                        error.set(Some(err.to_string()));
-                                        return;
-                                    }
-                                } else {
-                                    let pk = match Pubkey::from_str(pubkey.read().trim()) {
-                                        Ok(pk) => pk,
-                                        Err(_) => {
-                                            error.set(Some("That is not a valid Solana address.".into()));
-                                            return;
-                                        }
-                                    };
-                                    if let Err(err) = session.mutate_workspace(|ws| {
-                                        ws.book.insert_kind(
-                                            pk,
-                                            label_text.clone(),
-                                            new_kind(),
-                                            wallet_core::Origin::Imported,
-                                            None,
-                                        );
-                                        ws.book.set_tags(&pk, tag_list.clone());
-                                    }) {
-                                        error.set(Some(err.to_string()));
-                                        return;
-                                    }
-                                    crate::actions::network::start_refresh(session);
+                            }
+                            form.clear_draft();
+                        },
+                        "Clear"
+                    }
+                    button { class: "primary",
+                        onclick: move |_| {
+                            error.set(None);
+                            let label_text = label.read().trim().to_string();
+                            if label_text.is_empty() && part_of_wallet.is_none() {
+                                error.set(Some("Give the address a label.".into()));
+                                return;
+                            }
+                            let tag_list = parse_tags(&tags());
+                            if let Some(pk) = editing {
+                                let group_id = editing_group.read().clone();
+                                let renaming = wallet
+                                    .as_ref()
+                                    .filter(|wallet| wallet.label != label_text);
+                                if renaming.is_some() && !session.is_unlocked() {
+                                    error.set(Some("Unlock the vault to rename this wallet.".into()));
+                                    return;
                                 }
-                                form.clear_draft();
-                                modal_open.set(false);
-                            },
-                            if editing.is_some() { "Save" } else { "Add address" }
-                        }
+                                let renamed = renaming
+                                    .map(|wallet| session.rename_wallet(wallet.id, label_text.clone()));
+                                if let Some(Err(err)) = renamed {
+                                    error.set(Some(err.to_string()));
+                                    return;
+                                }
+                                let keep_label = part_of_wallet.is_some();
+                                if let Err(err) = session.mutate_workspace(|ws| {
+                                    if !keep_label {
+                                        ws.book.set_label_in(&group_id, &pk, label_text.clone());
+                                    }
+                                    ws.book.set_tags_in(&group_id, &pk, tag_list.clone());
+                                }) {
+                                    error.set(Some(err.to_string()));
+                                    return;
+                                }
+                            } else {
+                                let pk = match Pubkey::from_str(pubkey.read().trim()) {
+                                    Ok(pk) => pk,
+                                    Err(_) => {
+                                        error.set(Some("That is not a valid Solana address.".into()));
+                                        return;
+                                    }
+                                };
+                                if let Err(err) = session.mutate_workspace(|ws| {
+                                    ws.book.insert_kind(
+                                        pk,
+                                        label_text.clone(),
+                                        new_kind(),
+                                        wallet_core::Origin::Imported,
+                                        None,
+                                    );
+                                    ws.book.set_tags(&pk, tag_list.clone());
+                                }) {
+                                    error.set(Some(err.to_string()));
+                                    return;
+                                }
+                                crate::actions::network::start_refresh(session);
+                            }
+                            form.clear_draft();
+                            modal_open.set(false);
+                        },
+                        if editing.is_some() { "Save" } else { "Add address" }
                     }
                 }
             }

@@ -4,7 +4,7 @@ use crate::state::session::Session;
 use crate::ui::Empty;
 use crate::ui::{
     category_class, category_glyph, format_sol, format_token_amount, ActionSheet, Address,
-    AddressRow, CopyAddress, CopyButton, Glyph, Icon, PaneMenu, RefreshButton,
+    AddressRow, CopyAddress, CopyButton, Glyph, Icon, Modal, PaneMenu, RefreshButton,
 };
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
