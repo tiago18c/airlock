@@ -42,6 +42,12 @@ pub trait Storage: Send + Sync {
         self.open(name)
     }
 
+    /// [`open`](Self::open), for something that can be had again: a crash
+    /// can lose or damage it, and saving it is quick.
+    fn open_cache(&self, name: &str) -> Box<dyn VaultStore> {
+        self.open(name)
+    }
+
     /// The names [`open`](Self::open) takes that start with `prefix`, in no
     /// order. A prefix with a `/` names a folder: `templates/` lists the
     /// files in it, not those in folders under it. A folder that is not
@@ -64,7 +70,8 @@ pub const GRANTS_FILE: &str = "grants.json";
 pub const CHAIN_CACHE_FILE: &str = "chain-cache.json";
 pub const HOLDINGS_FILE: &str = "holdings.json";
 pub const NOTICES_FILE: &str = "notices.json";
-/// What the wallets did on chain, as read from nodes and sent from here.
+/// What the wallets did on chain, as read from nodes and sent from here. Each
+/// transaction read in full is beside it, in `history/`.
 pub const HISTORY_FILE: &str = "history.json";
 pub const LEAF_MARKS_FILE: &str = "vector-leaves.json";
 
@@ -97,7 +104,7 @@ pub type AppWalletList = WalletListStore<BoxedStore>;
 pub type AppWorkspace = WorkspaceStore<BoxedStore>;
 pub type AppHoldings = HoldingsStore<BoxedStore>;
 pub type AppNotices = NoticesStore<BoxedStore>;
-pub type AppHistory = HistoryStore<BoxedStore>;
+pub type AppHistory = HistoryStore;
 pub type AppLeafMarks = LeafMarks<BoxedStore>;
 
 /// The files of this platform: the data folder, or `localStorage`.
@@ -157,6 +164,6 @@ pub fn open_notices_in(storage: &dyn Storage) -> AppNotices {
     NoticesStore::open(BoxedStore(storage.open(NOTICES_FILE)))
 }
 
-pub fn open_history_in(storage: &dyn Storage) -> AppHistory {
-    HistoryStore::open(BoxedStore(storage.open(HISTORY_FILE)))
+pub fn open_history_in(storage: std::sync::Arc<dyn Storage>) -> AppHistory {
+    HistoryStore::open(storage)
 }

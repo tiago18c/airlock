@@ -12,7 +12,7 @@ use app_ui_kit::ui::{local_time, BalanceDeltas, CopyButton};
 use app_ui_kit::{use_network, AddressRow, Glyph, Icon, Session};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
-use wallet_core::{explorer, format_sol, landed_balances, DecodedTx};
+use wallet_core::{explorer, format_sol, landed_balances, DecodedTx, LandedTx};
 
 use super::{decoded, OutcomeChip};
 
@@ -26,11 +26,22 @@ pub(super) fn HistoryDetail(entry: HistoryEntry) -> Element {
     let inspect = view() == SignView::Inspect;
     let mut asked = use_signal(|| None::<solana_signature::Signature>);
     let mut read_error = use_signal(|| None::<String>);
+    // Read from the node just now, for one there is no room to keep.
+    let mut read_now = use_signal(|| None::<LandedTx>);
+
+    let signature = entry.signature;
+    let of_entry = entry.clone();
+    let kept = use_memo(use_reactive!(|(of_entry)| {
+        session.history.peek().landed(&of_entry)
+    }));
+    let landed = kept().or_else(|| read_now().filter(|_| asked() == Some(signature)));
 
     // The job reads the newest first. One opened before its turn is read now,
-    // once, from a node of the cluster it ran on.
-    let wants = entry.wants_details() && entry.cluster == session.cluster();
-    let signature = entry.signature;
+    // once, from a node of the cluster it ran on. So is one no longer kept.
+    let wants = landed.is_none()
+        && entry.outcome != Outcome::Pending
+        && entry.misses < app_core::history::MAX_MISSES
+        && entry.cluster == session.cluster();
     let cluster = entry.cluster.clone();
     use_effect(use_reactive!(|(wants, signature, cluster)| {
         if !online || !wants || *asked.peek() == Some(signature) {
@@ -38,6 +49,7 @@ pub(super) fn HistoryDetail(entry: HistoryEntry) -> Element {
         }
         asked.set(Some(signature));
         read_error.set(None);
+        read_now.set(None);
         let rpc = session.rpc();
         spawn(async move {
             let read = match rpc {
@@ -45,22 +57,24 @@ pub(super) fn HistoryDetail(entry: HistoryEntry) -> Element {
                 Err(err) => Err(err),
             };
             match read {
-                Ok(landed) => session.history_deferred("history_landed", |history| {
-                    history.set_landed(&signature, &cluster, landed)
-                }),
+                Ok(landed) => {
+                    read_now.set(landed.clone());
+                    session.history_deferred("history_landed", |history| {
+                        history.set_landed(&signature, &cluster, landed)
+                    });
+                }
                 Err(err) => read_error.set(Some(sentence(err))),
             }
         });
     }));
 
-    let tx = decoded(&entry);
+    let tx = decoded(&entry, landed.as_ref());
     let when = entry.block_time.unwrap_or(entry.seen);
     let date = local_time::date_text(when);
     let time = local_time::clock_text_seconds(when);
     let sig = signature.to_string();
     let explorer_url = explorer::tx_url(&signature, &entry.cluster);
     let cluster_name = entry.cluster.name().to_string();
-    let landed = entry.landed.clone();
     let balances = landed.as_ref().map(landed_balances).unwrap_or_default();
     let logs = landed
         .as_ref()

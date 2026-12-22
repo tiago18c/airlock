@@ -149,6 +149,10 @@ pub struct FakeRpc {
     pub used: Vec<Pubkey>,
     /// What each address's history lists, newest first.
     pub history: HashMap<Pubkey, Vec<AddressSignature>>,
+    /// After this many listings of an address's history, each fails with this.
+    pub history_stop_after: Option<(usize, RpcError)>,
+    /// How many listings of an address's history were asked for.
+    pub history_asked: AtomicUsize,
     /// Landed transactions by signature. Any other is not found.
     pub landed: HashMap<Signature, LandedTx>,
     /// The signatures whose transaction was read, in order.
@@ -522,6 +526,12 @@ impl SolanaRpc for FakeRpc {
         before: Option<&Signature>,
     ) -> Result<Vec<AddressSignature>, RpcError> {
         self.count()?;
+        let asked = self.history_asked.fetch_add(1, Ordering::Relaxed);
+        if let Some((after, err)) = &self.history_stop_after {
+            if asked >= *after {
+                return Err(err.clone());
+            }
+        }
         let mut listed = self.history.get(address).cloned().unwrap_or_default();
         if let Some(before) = before {
             let after = listed

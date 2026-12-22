@@ -22,6 +22,12 @@ pub(super) trait Saves: 'static {
 
     fn data_mut(&mut self) -> &mut Self::Data;
 
+    /// What `save` would take long to write, to write without the store's
+    /// lock held.
+    fn before_save(&self) -> Box<dyn FnOnce() -> Result<(), VaultError>> {
+        Box::new(|| Ok(()))
+    }
+
     fn save(&self) -> Result<(), VaultError>;
 }
 
@@ -171,7 +177,8 @@ impl<S: Saves> Deferred<S> {
         if !self.dirty.swap(false, Ordering::SeqCst) {
             return Ok(());
         }
-        let saved = self.store.lock().save();
+        let before = self.store.lock().before_save();
+        let saved = before().and_then(|()| self.store.lock().save());
         match saved {
             Ok(()) => {
                 debug!(target: CORE, store = self.name, policy = "deferred", result = "ok", "save");
@@ -249,6 +256,10 @@ impl Saves for AppHistory {
 
     fn data_mut(&mut self) -> &mut Self::Data {
         AppHistory::data_mut(self)
+    }
+
+    fn before_save(&self) -> Box<dyn FnOnce() -> Result<(), VaultError>> {
+        Box::new(self.write_bodies())
     }
 
     fn save(&self) -> Result<(), VaultError> {

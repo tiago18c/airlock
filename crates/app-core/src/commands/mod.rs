@@ -108,7 +108,7 @@ impl Core {
         let workspace = open_workspace_in(&*ports.storage);
         let holdings = open_holdings_in(&*ports.storage);
         let mut notices = open_notices_in(&*ports.storage);
-        let history = open_history_in(&*ports.storage);
+        let history = open_history_in(ports.storage.clone());
         if let Some(problem) = history.load_problem() {
             warn!(target: CORE, store = "history", problem = %problem.message(), "load problem");
         }
@@ -126,6 +126,7 @@ impl Core {
         }
         let now_secs = (ports.clock.now_ms() / 1000) as i64;
         let notices_pruned = notices.prune_expired(now_secs);
+        let history_carried_over = history.carried_over();
 
         let settings = settings_from(&workspace);
         let slices = Slices {
@@ -186,6 +187,9 @@ impl Core {
         });
         if notices_pruned {
             inner.notices.mark_dirty(&inner);
+        }
+        if history_carried_over {
+            inner.history.mark_dirty(&inner);
         }
 
         let policy = LockPolicy::new(

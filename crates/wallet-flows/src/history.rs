@@ -9,6 +9,10 @@ use wallet_core::{AddressSignature, LandedTx, RpcError, SolanaRpc};
 /// How many of an address's latest transactions are listed.
 pub const HISTORY_PAGE: usize = 25;
 
+/// How many are listed at once to fill a gap: the most a node gives, since
+/// it is one request either way.
+pub const GAP_PAGE: usize = 1_000;
+
 /// How many transactions one read takes in full at most. The rest wait for
 /// the next read.
 pub const DETAILS_PER_READ: usize = 20;

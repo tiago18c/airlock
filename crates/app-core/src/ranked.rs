@@ -18,6 +18,7 @@ pub(crate) enum Rank {
     Holdings,
     Notices,
     History,
+    HistoryBodies,
     Bridge,
     Reach,
 }

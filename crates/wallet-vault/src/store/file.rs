@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct FileStore {
     path: PathBuf,
     keep_backup: bool,
+    /// Whether a save waits until the disk has it.
+    sync: bool,
 }
 
 impl FileStore {
@@ -16,6 +18,7 @@ impl FileStore {
         Self {
             path: path.into(),
             keep_backup: true,
+            sync: true,
         }
     }
 
@@ -26,6 +29,19 @@ impl FileStore {
         Self {
             path: path.into(),
             keep_backup: false,
+            sync: true,
+        }
+    }
+
+    /// A file of something that can be had again, of which there may be
+    /// thousands. It keeps no older copy, and a save does not wait for the
+    /// disk, which takes far longer than the write: a power cut can lose or
+    /// damage it, so whoever reads it has to check it.
+    pub fn cache(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            keep_backup: false,
+            sync: false,
         }
     }
 
@@ -45,8 +61,11 @@ impl FileStore {
     fn replace(&self, bytes: &[u8]) -> Result<(), VaultError> {
         self.create_parent()?;
         let tmp = sibling(&self.path, ".tmp");
-        write_synced(&tmp, bytes)?;
+        write_file(&tmp, bytes, self.sync)?;
         std::fs::rename(&tmp, &self.path).map_err(io)?;
+        if !self.sync {
+            return Ok(());
+        }
         // A build before this one may have left a copy, and that copy could
         // hide this file's going missing.
         match std::fs::remove_file(sibling(&self.path, ".bak")) {
@@ -130,6 +149,10 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+    write_file(path, bytes, true)
+}
+
+fn write_file(path: &Path, bytes: &[u8], sync: bool) -> Result<(), VaultError> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -144,7 +167,9 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
             .map_err(io)?;
     }
     file.write_all(bytes).map_err(io)?;
-    file.sync_all().map_err(io)?;
+    if sync {
+        file.sync_all().map_err(io)?;
+    }
     Ok(())
 }
 
@@ -248,6 +273,18 @@ mod tests {
         let (_, problem): (Vec<u8>, _) = load_json(&ReadOnly, "address book");
         assert!(matches!(problem, Some(LoadProblem::Blocked(_))));
         assert!(check_saveable(&problem).is_err());
+    }
+
+    #[test]
+    fn a_cache_file_is_replaced_and_leaves_nothing_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileStore::cache(dir.path().join("of").join("one.json"));
+        assert_eq!(store.load().unwrap(), None);
+        store.save(b"first").unwrap();
+        store.save(b"second").unwrap();
+        assert_eq!(store.load().unwrap().unwrap(), b"second");
+        let files = std::fs::read_dir(dir.path().join("of")).unwrap().count();
+        assert_eq!(files, 1);
     }
 
     #[test]
