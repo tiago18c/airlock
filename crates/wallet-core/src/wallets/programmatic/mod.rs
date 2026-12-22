@@ -61,7 +61,7 @@ pub const SIGNER_NONCE_RENT_LAMPORTS: u64 = (128 + SIGNER_NONCE_LEN as u64) * 3_
 const PROGRAMMATIC_SIGNER_SEED: &[u8] = b"programmatic-signer";
 const NONCE_EXECUTE_TAG: &[u8] = b"spl-programmatic-signer::nonce::execute::v1";
 const INITIALIZE_NONCE_TAG: u8 = 0;
-const EXECUTE_TAG: u8 = 3;
+pub(crate) const EXECUTE_TAG: u8 = 3;
 const CONSUME_NONCE_TAG: u8 = 4;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

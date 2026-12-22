@@ -353,10 +353,12 @@ fn scan(
                     found,
                 );
             }
-            // Stored to run some other time, or not known to run now.
+            // Stored to run some other time, or not known to run now, or
+            // a token program's own instructions, none of them a vote.
             InnerKind::SquadsTransaction { .. }
             | InnerKind::SquadsSync { .. }
             | InnerKind::ProposalTransaction { .. }
+            | InnerKind::TokenBatch
             | InnerKind::SquadsCheck { .. } => {}
         }
     }

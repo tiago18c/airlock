@@ -232,6 +232,7 @@ fn summary_addresses(instructions: &[ExplainedIx], named: &mut HashSet<Pubkey>) 
             Some(
                 InnerKind::Authorization { .. }
                     | InnerKind::Passthrough { .. }
+                    | InnerKind::TokenBatch
                     | InnerKind::SquadsCheck { .. }
             )
         );
@@ -280,6 +281,7 @@ fn summary_addresses(instructions: &[ExplainedIx], named: &mut HashSet<Pubkey>) 
                         named.extend(signer.system);
                     }
                 }
+                InnerKind::TokenBatch => {}
                 InnerKind::SquadsCheck {
                     multisig, vault, ..
                 } => {
@@ -327,31 +329,37 @@ pub fn InstructionList(
 #[component]
 fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Element {
     // A programmatic signer's Execute only carries other instructions. In
-    // Summary it is a heading for what it carries. So is a Squads
-    // check, whose heading says all its own row would.
+    // Summary it is a heading for what it carries. So are a token batch and
+    // a Squads check, whose heading says all its own row would.
     let envelope = matches!(
         ix.inner.as_ref().map(|inner| &inner.kind),
         Some(
             InnerKind::Authorization { .. }
                 | InnerKind::Passthrough { .. }
+                | InnerKind::TokenBatch
                 | InnerKind::SquadsCheck { .. }
         )
     );
     let inner = ix.inner.clone();
+    // Without an IDL the row says already that nothing reads it.
+    let unopened = ix.idl.is_some() && wallet_core::carries_unopened(&ix);
     // A change to a Squads multisig stored here: its actions, in the words
     // the Proposals modal uses. Inspect shows its fields.
     let change = (!inspect)
         .then(|| wallet_core::squads::stored_change_actions(&ix.program_id, &ix.data))
         .flatten();
-    // A Vector Passthrough and a programmatic signer's Execute say what they
-    // are as any instruction does, by their IDL's intent, before who they
-    // run as and what they carry.
+    // A Vector Passthrough, a programmatic signer's Execute and a token batch
+    // say what they are as any instruction does, by their IDL's intent, before
+    // who they run as and what they carry.
     let envelope_title = match (&ix.idl, ix.inner.as_ref().map(|inner| &inner.kind)) {
-        (Some(idl), Some(InnerKind::Passthrough { .. } | InnerKind::Authorization { .. }))
-            if !inspect =>
-        {
-            Some(idl.intent.clone())
-        }
+        (
+            Some(idl),
+            Some(
+                InnerKind::Passthrough { .. }
+                | InnerKind::Authorization { .. }
+                | InnerKind::TokenBatch,
+            ),
+        ) if !inspect => Some(idl.intent.clone()),
         _ => None,
     };
     rsx! {
@@ -364,6 +372,9 @@ fn InstructionBody(ix: ExplainedIx, inspect: bool, paid: Option<PaidFee>) -> Ele
             } else {
                 UnknownInstruction { ix: ix.clone(), inspect }
             }
+        }
+        if unopened {
+            p { class: "warn", "This app can't show what this would run." }
         }
         if let Some(actions) = change {
             ol { class: "change-actions",
@@ -519,6 +530,8 @@ fn InnerBlock(inner: InnerMessage, inspect: bool, paid: Option<PaidFee>) -> Elem
                         }
                     }
                 },
+                // Its title says what it is, and its instructions the rest.
+                InnerKind::TokenBatch => rsx! {},
                 InnerKind::SquadsCheck {
                     multisig,
                     transaction_index,

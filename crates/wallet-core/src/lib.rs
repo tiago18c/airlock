@@ -74,9 +74,9 @@ pub use keys::{
 pub use phrase::{Part, Phrase};
 pub use review::{
     approval_shape, batch_steps, blind_in, blind_in_carried, blocks_left, blocks_left_after,
-    carrying_stored, checked_in, checked_instructions, context_is_for, context_note,
-    context_note_for, context_note_with, display_accounts, display_note, explain_instructions,
-    explain_transaction, explain_with_note, format_countdown, keys_asked_for,
+    carries_unopened, carrying_stored, checked_in, checked_instructions, context_is_for,
+    context_note, context_note_for, context_note_with, display_accounts, display_note,
+    explain_instructions, explain_transaction, explain_with_note, format_countdown, keys_asked_for,
     missing_catalog_programs, next_step, note_supplies_accounts, only_simulate_and_sign,
     plain_approval, quick_sign, quick_sign_in, read_clock, risks_in, risks_in_carried, risks_told,
     risks_told_carried, seconds_left, sign_locally, sign_locally_in, sign_locally_in_with,

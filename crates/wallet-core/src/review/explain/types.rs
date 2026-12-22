@@ -260,6 +260,8 @@ pub enum InnerKind {
     /// A Vector `Passthrough`: what runs as its accounts after the
     /// transaction's `Advance`.
     Passthrough { signers: Vec<RunsAs> },
+    /// A token program's `Batch`: instructions of that program, run in order.
+    TokenBatch,
     /// The Squads clear signing program's `verifyProposal`, or the same check
     /// by CPI, `verifyProposalCpi`: the instructions proposal
     /// `transaction_index` of `multisig` must hold, exactly, for the vote
