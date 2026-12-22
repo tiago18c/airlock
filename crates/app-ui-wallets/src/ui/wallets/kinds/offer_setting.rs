@@ -78,38 +78,35 @@ pub(in crate::ui) fn KeySettingsDialog(
         });
     };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| if !dirty { on_close.call(()) },
-            div {
-                class: "modal wide wallet-dialog-modal",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Settings of {wallet.label}",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack wallet-dialog",
-                    h3 { class: "wallet-details-title",
-                        "{wallet.label}"
-                        span { class: "muted", "Settings" }
+        Modal {
+            title: "Settings of {wallet.label}",
+            class: "wide wallet-dialog-modal",
+            outside: !dirty,
+            on_dismiss: move |_| on_close.call(()),
+            div { class: "stack wallet-dialog",
+                h3 { class: "wallet-details-title",
+                    "{wallet.label}"
+                    span { class: "muted", "Settings" }
+                }
+                FeeRefillTick { checked: refill }
+                OfferSetting { offered: offered(), on_change: move |on| offered.set(on) }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    if dirty {
+                        span { class: "muted wallet-dialog-unsaved", "Not saved yet" }
                     }
-                    FeeRefillTick { checked: refill }
-                    OfferSetting { offered: offered(), on_change: move |on| offered.set(on) }
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| on_close.call(()),
+                        "Cancel"
                     }
-                    div { class: "btn-row",
-                        if dirty {
-                            span { class: "muted wallet-dialog-unsaved", "Not saved yet" }
-                        }
-                        button { class: "ghost",
-                            r#type: "button",
-                            onclick: move |_| on_close.call(()),
-                            "Cancel"
-                        }
-                        button { class: "primary",
-                            r#type: "button",
-                            disabled: !dirty,
-                            onclick: save,
-                            "Save"
-                        }
+                    button { class: "primary",
+                        r#type: "button",
+                        disabled: !dirty,
+                        onclick: save,
+                        "Save"
                     }
                 }
             }

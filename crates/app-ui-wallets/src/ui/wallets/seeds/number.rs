@@ -439,7 +439,8 @@ pub(in crate::ui) fn AddMenu(
     rsx! {
         div { class: "pane-menu seed-add-menu",
             onkeydown: move |evt: KeyboardEvent| {
-                if evt.key() == Key::Escape {
+                if evt.key() == Key::Escape && open() {
+                    evt.stop_propagation();
                     open.set(false);
                 }
             },

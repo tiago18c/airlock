@@ -20,7 +20,7 @@
 use crate::state::session::{Session, WalletSummary};
 use crate::ui::wallets::kinds::ContractWalletRow;
 use crate::ui::wallets::WalletRow;
-use crate::ui::{ActionSheet, CopyButton, Glyph, Icon, PaneMenu};
+use crate::ui::{ActionSheet, CopyButton, Glyph, Icon, Modal, PaneMenu};
 use dioxus::prelude::*;
 use std::collections::HashMap;
 use wallet_core::vector::{scheme_offered, signs_here, SchemeId};

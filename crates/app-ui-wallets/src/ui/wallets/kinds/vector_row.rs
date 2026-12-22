@@ -843,36 +843,36 @@ pub(super) fn VectorFacts(
             }
         }
         if show_state() {
-            div { class: "modal-backdrop", onclick: move |_| show_state.set(false),
-                div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                    div { class: "stack",
-                        h3 { "Account state" }
-                        match state_shown() {
-                            None => rsx! {
-                                p { class: "note", role: "status",
-                                    "Reading which transaction moved the account to its key…"
+            Modal {
+                title: "Account state",
+                on_dismiss: move |_| show_state.set(false),
+                div { class: "stack",
+                    h3 { "Account state" }
+                    match state_shown() {
+                        None => rsx! {
+                            p { class: "note", role: "status",
+                                "Reading which transaction moved the account to its key…"
+                            }
+                        },
+                        Some(Err(err)) => rsx! {
+                            p { class: "error", "{err}" }
+                        },
+                        Some(Ok((objects, missing))) => rsx! {
+                            p { class: "lede",
+                                "On the device that holds the key, scan this on Review and Sign or paste the text there. It is read from the chain now, and goes out of date when the account acts."
+                            }
+                            if missing {
+                                p { class: "warn",
+                                    "The node did not show which transaction moved the account to its key, among the transactions sent from this device and the account's last {wallet_flows::vector::MOVE_SEARCH} that succeeded, so this state says nothing of it. The device that holds the key then takes that key as a restored copy, and has to rotate once more: press Rotate key there."
                                 }
-                            },
-                            Some(Err(err)) => rsx! {
-                                p { class: "error", "{err}" }
-                            },
-                            Some(Ok((objects, missing))) => rsx! {
-                                p { class: "lede",
-                                    "On the device that holds the key, scan this on Review and Sign or paste the text there. It is read from the chain now, and goes out of date when the account acts."
+                            }
+                            PayloadShare { objects,
+                                button { class: "ghost",
+                                    onclick: move |_| show_state.set(false),
+                                    "Close"
                                 }
-                                if missing {
-                                    p { class: "warn",
-                                        "The node did not show which transaction moved the account to its key, among the transactions sent from this device and the account's last {wallet_flows::vector::MOVE_SEARCH} that succeeded, so this state says nothing of it. The device that holds the key then takes that key as a restored copy, and has to rotate once more: press Rotate key there."
-                                    }
-                                }
-                                PayloadShare { objects,
-                                    button { class: "ghost",
-                                        onclick: move |_| show_state.set(false),
-                                        "Close"
-                                    }
-                                }
-                            },
-                        }
+                            }
+                        },
                     }
                 }
             }
@@ -946,18 +946,18 @@ pub(super) fn VectorFacts(
             p { class: "error", "{err}" }
         }
         if let Some(object) = rotation() {
-            div { class: "modal-backdrop", onclick: move |_| rotation.set(None),
-                div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                    div { class: "stack",
-                        h3 { "Key rotation" }
-                        p { class: "lede",
-                            "On the online device, scan this on Review and Sign or paste the text there. It sends the move to the new key, paid by this wallet's fee payer. It carries the new public key and signatures, never a secret."
-                        }
-                        PayloadShare { objects: vec![object],
-                            button { class: "ghost",
-                                onclick: move |_| rotation.set(None),
-                                "Close"
-                            }
+            Modal {
+                title: "Key rotation",
+                on_dismiss: move |_| rotation.set(None),
+                div { class: "stack",
+                    h3 { "Key rotation" }
+                    p { class: "lede",
+                        "On the online device, scan this on Review and Sign or paste the text there. It sends the move to the new key, paid by this wallet's fee payer. It carries the new public key and signatures, never a secret."
+                    }
+                    PayloadShare { objects: vec![object],
+                        button { class: "ghost",
+                            onclick: move |_| rotation.set(None),
+                            "Close"
                         }
                     }
                 }

@@ -296,14 +296,12 @@ pub(in crate::ui) fn WalletSettingsDialog(
     }
 
     rsx! {
+        Modal {
+            title: "Settings of {wallet.label}",
+            class: "wide wallet-dialog-modal",
         // A click outside closes it, unless that would drop a choice.
-        div { class: "modal-backdrop", onclick: move |_| if !dirty { on_close.call(()) },
-            div {
-                class: "modal wide wallet-dialog-modal",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Settings of {wallet.label}",
-                onclick: move |evt| evt.stop_propagation(),
+            outside: !dirty,
+            on_dismiss: move |_| on_close.call(()),
                 div { class: "stack wallet-dialog",
                     h3 { class: "wallet-details-title",
                         "{wallet.label}"
@@ -499,7 +497,6 @@ pub(in crate::ui) fn WalletSettingsDialog(
             }
         }
     }
-}
 
 /// What a Vector wallet's Settings offer for closing it, from what was read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1004,13 +1001,10 @@ pub(in crate::ui) fn WalletDetailsDialog(
     let phone = app_ui_kit::ui::use_phone_layout();
 
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
-            div {
-                class: "modal wide wallet-dialog-modal wallet-facts-modal",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Details of {wallet.label}",
-                onclick: move |evt| evt.stop_propagation(),
+        Modal {
+            title: "Details of {wallet.label}",
+            class: "wide wallet-dialog-modal wallet-facts-modal",
+            on_dismiss: move |_| on_close.call(()),
                 div { class: "stack wallet-dialog",
                     h3 { class: "wallet-details-title",
                         "{wallet.label}"
@@ -1190,7 +1184,6 @@ pub(in crate::ui) fn WalletDetailsDialog(
             }
         }
     }
-}
 
 /// The two icon buttons that open a wallet's dialogs: an "i" in a circle for
 /// Details, on a smart contract wallet, and a wheel for Settings. A phone

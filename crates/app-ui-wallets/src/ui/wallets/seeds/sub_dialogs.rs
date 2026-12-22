@@ -61,51 +61,39 @@ pub(in crate::ui) fn AddSubModal(seed: SeedId, number: Signal<Option<u32>>) -> E
         });
     };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| close(),
-            div { class: "modal",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Add sub-account {index}",
-                onclick: move |evt| evt.stop_propagation(),
-                onkeydown: move |evt: KeyboardEvent| {
-                    if evt.key() == Key::Escape {
-                        close();
-                    }
+        Modal {
+            title: "Add sub-account {index}",
+            on_dismiss: move |_| close(),
+            form { class: "stack",
+                onsubmit: move |evt| {
+                    evt.prevent_default();
+                    add();
                 },
-                form { class: "stack",
-                    onsubmit: move |evt| {
-                        evt.prevent_default();
-                        add();
-                    },
-                    h3 { "Add sub-account {index}" }
-                    p { class: "lede", "Another set of keys from the same recovery phrase. Its name is only on this device, and can be left empty." }
-                    label { "Name"
-                        input {
-                            r#type: "text",
-                            value: "{text}",
-                            placeholder: "Sub-account",
-                            autofocus: true,
-                            disabled: busy(),
-                            onmounted: move |evt| async move {
-                                let _ = evt.set_focus(true).await;
-                            },
-                            oninput: move |evt| text.set(evt.value()),
-                        }
+                h3 { "Add sub-account {index}" }
+                p { class: "lede", "Another set of keys from the same recovery phrase. Its name is only on this device, and can be left empty." }
+                label { "Name"
+                    input {
+                        r#type: "text",
+                        value: "{text}",
+                        placeholder: "Sub-account",
+                        autofocus: true,
+                        disabled: busy(),
+                        oninput: move |evt| text.set(evt.value()),
                     }
-                    if let Some(err) = error() {
-                        p { class: "error", role: "alert", "{err}" }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", role: "alert", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost", r#type: "button",
+                        disabled: busy(),
+                        onclick: move |_| close(),
+                        "Cancel"
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost", r#type: "button",
-                            disabled: busy(),
-                            onclick: move |_| close(),
-                            "Cancel"
-                        }
-                        button { class: "primary", r#type: "submit",
-                            disabled: busy(),
-                            aria_busy: busy(),
-                            if busy() { "Adding…" } else { "Add" }
-                        }
+                    button { class: "primary", r#type: "submit",
+                        disabled: busy(),
+                        aria_busy: busy(),
+                        if busy() { "Adding…" } else { "Add" }
                     }
                 }
             }
@@ -151,33 +139,24 @@ pub(in crate::ui) fn RemoveSubModal(
         n => Some(format!("Its {n} post-quantum keys go with it.")),
     };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| open.set(false),
-            div { class: "modal",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Remove {name}",
-                onclick: move |evt| evt.stop_propagation(),
-                onkeydown: move |evt: KeyboardEvent| {
-                    if evt.key() == Key::Escape {
-                        open.set(false);
+        Modal {
+            title: "Remove {name}",
+            on_dismiss: move |_| open.set(false),
+            div { class: "stack",
+                h3 { "Remove {name}" }
+                p { class: "lede",
+                    "It has no wallets. "
+                    if let Some(keys_go) = keys_go {
+                        "{keys_go} "
                     }
-                },
-                div { class: "stack",
-                    h3 { "Remove {name}" }
-                    p { class: "lede",
-                        "It has no wallets. "
-                        if let Some(keys_go) = keys_go {
-                            "{keys_go} "
-                        }
-                        "Nothing on chain changes, and the recovery phrase makes the same keys when it is added again."
-                    }
-                    if let Some(err) = error() {
-                        p { class: "error", role: "alert", "{err}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost", onclick: move |_| open.set(false), "Cancel" }
-                        button { class: "danger solid", onclick: remove, "Remove" }
-                    }
+                    "Nothing on chain changes, and the recovery phrase makes the same keys when it is added again."
+                }
+                if let Some(err) = error() {
+                    p { class: "error", role: "alert", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost", onclick: move |_| open.set(false), "Cancel" }
+                    button { class: "danger solid", onclick: remove, "Remove" }
                 }
             }
         }

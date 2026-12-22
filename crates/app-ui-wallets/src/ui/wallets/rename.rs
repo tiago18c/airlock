@@ -1,6 +1,7 @@
 //! Renaming a wallet from its card.
 
 use crate::state::session::Session;
+use crate::ui::Modal;
 use dioxus::prelude::*;
 use wallet_core::WalletId;
 
@@ -36,35 +37,32 @@ pub(in crate::ui) fn RenameWalletModal(open: Signal<bool>, id: WalletId, label: 
         }
     };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| open.set(false),
-            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                form { class: "stack",
-                    onsubmit: move |evt| {
-                        evt.prevent_default();
-                        save();
-                    },
-                    h3 { "Rename {label}" }
-                    label { "Name"
-                        input {
-                            r#type: "text",
-                            value: "{text}",
-                            autofocus: true,
-                            onmounted: move |evt| async move {
-                                let _ = evt.set_focus(true).await;
-                            },
-                            oninput: move |evt| text.set(evt.value()),
-                        }
+        Modal {
+            title: "Rename {label}",
+            on_dismiss: move |_| open.set(false),
+            form { class: "stack",
+                onsubmit: move |evt| {
+                    evt.prevent_default();
+                    save();
+                },
+                h3 { "Rename {label}" }
+                label { "Name"
+                    input {
+                        r#type: "text",
+                        value: "{text}",
+                        autofocus: true,
+                        oninput: move |evt| text.set(evt.value()),
                     }
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost", r#type: "button",
+                        onclick: move |_| open.set(false),
+                        "Cancel"
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost", r#type: "button",
-                            onclick: move |_| open.set(false),
-                            "Cancel"
-                        }
-                        button { class: "primary", r#type: "submit", disabled: !ready, "Save" }
-                    }
+                    button { class: "primary", r#type: "submit", disabled: !ready, "Save" }
                 }
             }
         }

@@ -6,7 +6,7 @@ use crate::ui::wallets::kinds::{
     SquadsForm, VectorForm, WalletRowMenu,
 };
 use crate::ui::Empty;
-use crate::ui::{format_sol, ActionSheet, AddressHeader, CopyButton, Glyph, Icon, PaneMenu};
+use crate::ui::{format_sol, ActionSheet, AddressHeader, CopyButton, Glyph, Icon, Modal, PaneMenu};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use wallet_core::{

@@ -16,7 +16,6 @@
 
 use super::number::{add_xmss_answered, number_name, sub_label_of};
 use super::*;
-use std::rc::Rc;
 use wallet_core::vector::XmssSeen;
 
 /// The XMSS wallet of number `index` of an account, asked about before it
@@ -132,7 +131,7 @@ pub(in crate::ui) fn XmssAskModal(ask: XmssAsk) -> Element {
 
 /// The question about the XMSS wallet `name`, as a dialog: `on_answer`
 /// gets `Some(true)` for restored, `Some(false)` for fresh, `None` for
-/// Cancel, Escape or a press outside it. Tab stays inside.
+/// Cancel, Escape or a press outside it.
 #[component]
 pub(in crate::ui) fn XmssQuestionModal(
     name: String,
@@ -140,7 +139,6 @@ pub(in crate::ui) fn XmssQuestionModal(
     on_answer: EventHandler<Option<bool>>,
 ) -> Element {
     let network = crate::state::use_network();
-    let mut focus = use_signal(Vec::<Option<Rc<MountedData>>>::new);
     let XmssQuestion {
         title,
         lede,
@@ -148,87 +146,36 @@ pub(in crate::ui) fn XmssQuestionModal(
         cost,
         offers_no,
     } = xmss_question(&name, seen, network.is_some());
-    // The buttons in order, Yes last: No is left out when not offered.
-    let yes_slot = if offers_no { 2 } else { 1 };
-    let mut at = use_signal(move || yes_slot);
     let close = move || on_answer.call(None);
     let no = move |_| on_answer.call(Some(false));
     let yes = move |_| on_answer.call(Some(true));
-    let mut keep = move |slot: usize, mounted: Rc<MountedData>| {
-        let mut all = focus.write();
-        if all.len() <= slot {
-            all.resize(slot + 1, None);
-        }
-        all[slot] = Some(mounted);
-    };
-    let mut cycle = move |back: bool| {
-        let all: Vec<Rc<MountedData>> = focus.peek().iter().flatten().cloned().collect();
-        if all.is_empty() {
-            return;
-        }
-        let n = all.len();
-        let next = if back {
-            (at() + n - 1) % n
-        } else {
-            (at() + 1) % n
-        };
-        at.set(next);
-        let target = all[next].clone();
-        spawn(async move {
-            let _ = target.set_focus(true).await;
-        });
-    };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| close(),
-            div { class: "modal xmss-ask",
-                role: "dialog",
-                aria_modal: "true",
-                aria_labelledby: "xmss-ask-title",
-                onclick: move |evt| evt.stop_propagation(),
-                onkeydown: move |evt: KeyboardEvent| {
-                    if evt.key() == Key::Escape {
-                        evt.prevent_default();
-                        close();
-                    } else if evt.key() == Key::Tab {
-                        evt.prevent_default();
-                        cycle(evt.modifiers().shift());
+        Modal {
+            title: title.clone(),
+            class: "xmss-ask",
+            on_dismiss: move |_| close(),
+            div { class: "stack",
+                h3 { "{title}" }
+                p { class: "lede", "{lede}" }
+                p { class: "muted", "{chain}" }
+                p { class: "muted", "{cost}" }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| close(),
+                        "Cancel"
                     }
-                },
-                div { class: "stack",
-                    h3 { id: "xmss-ask-title", "{title}" }
-                    p { class: "lede", "{lede}" }
-                    p { class: "muted", "{chain}" }
-                    p { class: "muted", "{cost}" }
-                    div { class: "btn-row",
-                        button { class: "ghost",
+                    if offers_no {
+                        button {
                             r#type: "button",
-                            onmounted: move |evt| keep(0, evt.data()),
-                            onfocus: move |_| at.set(0),
-                            onclick: move |_| close(),
-                            "Cancel"
+                            onclick: no,
+                            "{XMSS_NO}"
                         }
-                        if offers_no {
-                            button {
-                                r#type: "button",
-                                onmounted: move |evt| keep(1, evt.data()),
-                                onfocus: move |_| at.set(1),
-                                onclick: no,
-                                "{XMSS_NO}"
-                            }
-                        }
-                        button { class: "primary",
-                            r#type: "button",
-                            onmounted: move |evt| {
-                                let data = evt.data();
-                                keep(yes_slot, data.clone());
-                                async move {
-                                    let _ = data.set_focus(true).await;
-                                }
-                            },
-                            onfocus: move |_| at.set(yes_slot),
-                            onclick: yes,
-                            "{XMSS_YES}"
-                        }
+                    }
+                    button { class: "primary",
+                        r#type: "button",
+                        onclick: yes,
+                        "{XMSS_YES}"
                     }
                 }
             }

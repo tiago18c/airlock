@@ -7,7 +7,8 @@ use crate::actions::wallets::member_candidates;
 use crate::state::forms::SendOpen;
 use crate::state::session::{Session, WalletSummary};
 use crate::ui::{
-    Address, AddressHeader, AddressRow, AddressSelect, CopyButton, SelectedChip, WalletPicker,
+    Address, AddressHeader, AddressRow, AddressSelect, CopyButton, Modal, SelectedChip,
+    WalletPicker,
 };
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;

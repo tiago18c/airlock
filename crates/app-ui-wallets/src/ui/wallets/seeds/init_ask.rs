@@ -9,7 +9,6 @@ use super::number::{number_name, sub_label_of};
 use super::*;
 use crate::ui::wallets::kinds::{rent_note, still_to_come, VectorReads};
 use crate::ui::wallets::CHANGE_WALLET;
-use std::rc::Rc;
 
 /// A wallet of an account just added, whose setup on chain is asked about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +106,7 @@ pub(in crate::ui) fn init_answer(facts: InitFacts) -> InitAnswer {
 /// While it waits nothing is drawn; when it is not to ask, it lets go.
 /// **Not now** (and Escape, and a press outside it) closes it; the action
 /// runs the wallet's own, and a refusal shows under the buttons, as it does
-/// under the wallet's own button. Tab stays inside.
+/// under the wallet's own button.
 #[component]
 pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
     let session = use_context::<Session>();
@@ -116,8 +115,6 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
     let reads = try_use_context::<VectorReads>();
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
-    let mut focus = use_signal(Vec::<Option<Rc<MountedData>>>::new);
-    let mut at = use_signal(|| 1usize);
     let InitAsk {
         seed,
         account_label,
@@ -292,75 +289,29 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
             SeedKind::Key => close(),
         }
     };
-    let mut keep = move |slot: usize, mounted: Rc<MountedData>| {
-        let mut all = focus.write();
-        if all.len() <= slot {
-            all.resize(slot + 1, None);
-        }
-        all[slot] = Some(mounted);
-    };
-    let mut cycle = move |back: bool| {
-        let all: Vec<Rc<MountedData>> = focus.peek().iter().flatten().cloned().collect();
-        if all.is_empty() {
-            return;
-        }
-        let n = all.len();
-        let next = if back {
-            (at() + n - 1) % n
-        } else {
-            (at() + 1) % n
-        };
-        at.set(next);
-        let target = all[next].clone();
-        spawn(async move {
-            let _ = target.set_focus(true).await;
-        });
-    };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| close(),
-            div { class: "modal init-ask",
-                role: "dialog",
-                aria_modal: "true",
-                aria_labelledby: "init-ask-title",
-                onclick: move |evt| evt.stop_propagation(),
-                onkeydown: move |evt: KeyboardEvent| {
-                    if evt.key() == Key::Escape {
-                        evt.prevent_default();
-                        close();
-                    } else if evt.key() == Key::Tab {
-                        evt.prevent_default();
-                        cycle(evt.modifiers().shift());
+        Modal {
+            title: title.clone(),
+            class: "init-ask",
+            on_dismiss: move |_| close(),
+            div { class: "stack",
+                h3 { "{title}" }
+                p { class: "lede", "{lede}" }
+                p { class: "muted", "{cost}" }
+                if let Some(err) = error() {
+                    p { class: "error", role: "alert", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| close(),
+                        "Not now"
                     }
-                },
-                div { class: "stack",
-                    h3 { id: "init-ask-title", "{title}" }
-                    p { class: "lede", "{lede}" }
-                    p { class: "muted", "{cost}" }
-                    if let Some(err) = error() {
-                        p { class: "error", role: "alert", "{err}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            r#type: "button",
-                            onmounted: move |evt| keep(0, evt.data()),
-                            onfocus: move |_| at.set(0),
-                            onclick: move |_| close(),
-                            "Not now"
-                        }
-                        button { class: "primary",
-                            r#type: "button",
-                            disabled: busy(),
-                            onmounted: move |evt| {
-                                let data = evt.data();
-                                keep(1, data.clone());
-                                async move {
-                                    let _ = data.set_focus(true).await;
-                                }
-                            },
-                            onfocus: move |_| at.set(1),
-                            onclick: act,
-                            if busy() { "Preparing…" } else { "{action}" }
-                        }
+                    button { class: "primary",
+                        r#type: "button",
+                        disabled: busy(),
+                        onclick: act,
+                        if busy() { "Preparing…" } else { "{action}" }
                     }
                 }
             }

@@ -129,155 +129,154 @@ pub(in crate::ui) fn AddWalletModal() -> Element {
     let seed_error = accounts.read().error.clone();
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| close(),
-            div { class: "modal wide add-wallet",
-                onclick: move |e| e.stop_propagation(),
-                div { class: "add-wallet-frame",
-                    div { class: "add-wallet-head",
-                        h3 { "Add wallet" }
-                        div { class: "tabs",
+        Modal {
+            title: "Add wallet",
+            class: "wide add-wallet",
+            on_dismiss: move |_| close(),
+            div { class: "add-wallet-frame",
+                div { class: "add-wallet-head",
+                    h3 { "Add wallet" }
+                    div { class: "tabs",
+                        button {
+                            class: if creating() { "tab" } else { "tab on" },
+                            onclick: move |_| show(form, state, false, kind),
+                            "Existing wallet"
+                        }
+                        button {
+                            class: if creating() { "tab on" } else { "tab" },
+                            onclick: move |_| show(form, state, true, kind),
+                            "Create new"
+                        }
+                    }
+                    div { class: "segmented",
+                        for (mode_kind, name) in kinds.iter().copied() {
                             button {
-                                class: if creating() { "tab" } else { "tab on" },
-                                onclick: move |_| show(form, state, false, kind),
-                                "Existing wallet"
-                            }
-                            button {
-                                class: if creating() { "tab on" } else { "tab" },
-                                onclick: move |_| show(form, state, true, kind),
-                                "Create new"
-                            }
-                        }
-                        div { class: "segmented",
-                            for (mode_kind, name) in kinds.iter().copied() {
-                                button {
-                                    key: "{name}",
-                                    class: if kind == mode_kind { "tab on" } else { "tab" },
-                                    onclick: move |_| show(form, state, creating(), mode_kind),
-                                    "{name}"
-                                }
+                                key: "{name}",
+                                class: if kind == mode_kind { "tab on" } else { "tab" },
+                                onclick: move |_| show(form, state, creating(), mode_kind),
+                                "{name}"
                             }
                         }
                     }
+                }
 
-                    div { class: "add-wallet-body",
-                    if kind == AddWalletMode::Hardware {
-                        HardwareForm { seed_vault: false, on_done: move |_| modal_open.set(false) }
-                    } else if kind == AddWalletMode::SeedVault {
-                        HardwareForm { seed_vault: true, on_done: move |_| modal_open.set(false) }
-                    } else if kind == AddWalletMode::Offline {
-                        OfflineForm { on_done: move |_| modal_open.set(false) }
-                    } else if kind == AddWalletMode::FromDevice {
-                        KeyImportForm { on_done: move |_| modal_open.set(false) }
-                    } else if kind == AddWalletMode::Programmatic {
-                        ProgrammaticForm { creating: creating(), on_done: move |_| modal_open.set(false) }
-                    } else if kind == AddWalletMode::Vector {
-                        VectorForm { creating: creating(), on_done: move |_| modal_open.set(false) }
-                    } else if kind == AddWalletMode::Squads {
-                        SquadsForm { creating: creating(), on_done: move |_| modal_open.set(false) }
-                    } else if kind == AddWalletMode::Seed && !keep_words() && known.is_none() {
-                        label { "Account name"
-                            input {
-                                r#type: "text",
-                                placeholder: "Treasury",
-                                value: "{label}",
-                                oninput: move |e| label.set(e.value()),
-                            }
-                        }
-                    } else if kind != AddWalletMode::Seed || keep_words() {
-                        label { "Label"
-                            input {
-                                r#type: "text",
-                                placeholder: "Treasury",
-                                value: "{label}",
-                                oninput: move |e| label.set(e.value()),
-                            }
+                div { class: "add-wallet-body",
+                if kind == AddWalletMode::Hardware {
+                    HardwareForm { seed_vault: false, on_done: move |_| modal_open.set(false) }
+                } else if kind == AddWalletMode::SeedVault {
+                    HardwareForm { seed_vault: true, on_done: move |_| modal_open.set(false) }
+                } else if kind == AddWalletMode::Offline {
+                    OfflineForm { on_done: move |_| modal_open.set(false) }
+                } else if kind == AddWalletMode::FromDevice {
+                    KeyImportForm { on_done: move |_| modal_open.set(false) }
+                } else if kind == AddWalletMode::Programmatic {
+                    ProgrammaticForm { creating: creating(), on_done: move |_| modal_open.set(false) }
+                } else if kind == AddWalletMode::Vector {
+                    VectorForm { creating: creating(), on_done: move |_| modal_open.set(false) }
+                } else if kind == AddWalletMode::Squads {
+                    SquadsForm { creating: creating(), on_done: move |_| modal_open.set(false) }
+                } else if kind == AddWalletMode::Seed && !keep_words() && known.is_none() {
+                    label { "Account name"
+                        input {
+                            r#type: "text",
+                            placeholder: "Treasury",
+                            value: "{label}",
+                            oninput: move |e| label.set(e.value()),
                         }
                     }
-
-                    if kind == AddWalletMode::PrivateKey {
-                        label { "Private key"
-                            textarea {
-                                placeholder: "Base58 secret key, hex seed, or a JSON keypair array.",
-                                autocomplete: "off",
-                                autocapitalize: "off",
-                                autocorrect: "off",
-                                spellcheck: "false",
-                                value: "{secret}",
-                                oninput: move |e| secret.set(e.value()),
-                            }
+                } else if kind != AddWalletMode::Seed || keep_words() {
+                    label { "Label"
+                        input {
+                            r#type: "text",
+                            placeholder: "Treasury",
+                            value: "{label}",
+                            oninput: move |e| label.set(e.value()),
                         }
                     }
+                }
 
-                    if kind == AddWalletMode::Seed && creating() {
-                        NewSeedFields { state }
+                if kind == AddWalletMode::PrivateKey {
+                    label { "Private key"
+                        textarea {
+                            placeholder: "Base58 secret key, hex seed, or a JSON keypair array.",
+                            autocomplete: "off",
+                            autocapitalize: "off",
+                            autocorrect: "off",
+                            spellcheck: "false",
+                            value: "{secret}",
+                            oninput: move |e| secret.set(e.value()),
+                        }
                     }
+                }
 
-                    if kind == AddWalletMode::Seed && !creating() {
-                        SeedImportFields { state, accounts, known: known.clone() }
-                    }
+                if kind == AddWalletMode::Seed && creating() {
+                    NewSeedFields { state }
+                }
 
-                    if let Some(err) = error().or(seed_error) {
-                        p { class: "error", "{err}" }
+                if kind == AddWalletMode::Seed && !creating() {
+                    SeedImportFields { state, accounts, known: known.clone() }
+                }
+
+                if let Some(err) = error().or(seed_error) {
+                    p { class: "error", "{err}" }
+                }
+                }
+                if kind.imports_a_key() {
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        disabled: busy(),
+                        onclick: move |_| close(),
+                        "Cancel"
                     }
-                    }
-                    if kind.imports_a_key() {
-                    div { class: "btn-row",
+                    if !creating() {
                         button { class: "ghost",
                             disabled: busy(),
-                            onclick: move |_| close(),
-                            "Cancel"
+                            onclick: move |_| {
+                                form.clear();
+                                path_custom.set(false);
+                                invalidate_seed(tail, generation);
+                            },
+                            "Clear"
                         }
-                        if !creating() {
-                            button { class: "ghost",
-                                disabled: busy(),
-                                onclick: move |_| {
-                                    form.clear();
-                                    path_custom.set(false);
-                                    invalidate_seed(tail, generation);
-                                },
-                                "Clear"
-                            }
-                        }
-                        if kind.imports_a_key() {
-                            button { class: "primary",
-                                disabled: (creating() && !written()) || busy(),
-                                onclick: move |_| {
-                                    let view = accounts.peek().clone();
-                                    let extra = tail.peek().clone();
-                                    let rows = shown_seed_rows(&view.rows, &extra, *generation.peek());
-                                    if kind == AddWalletMode::Seed && !*keep_words.peek() {
-                                        if known.is_none() && label.peek().trim().is_empty() {
-                                            let mut error = form.error;
-                                            error.set(Some("Name the account.".into()));
-                                            return;
-                                        }
-                                        save_account(session, form, busy, ticked_numbers(&rows));
-                                    } else {
-                                        save_wallet(session, form, &rows);
+                    }
+                    if kind.imports_a_key() {
+                        button { class: "primary",
+                            disabled: (creating() && !written()) || busy(),
+                            onclick: move |_| {
+                                let view = accounts.peek().clone();
+                                let extra = tail.peek().clone();
+                                let rows = shown_seed_rows(&view.rows, &extra, *generation.peek());
+                                if kind == AddWalletMode::Seed && !*keep_words.peek() {
+                                    if known.is_none() && label.peek().trim().is_empty() {
+                                        let mut error = form.error;
+                                        error.set(Some("Name the account.".into()));
+                                        return;
                                     }
-                                },
-                                if busy() {
-                                    "Adding…"
-                                } else if kind == AddWalletMode::Seed && !keep_words() {
-                                    if creating() {
-                                        "Create account"
-                                    } else if let Some(name) = known_label.clone() {
-                                        "Add to {name}"
-                                    } else {
-                                        "Add account"
-                                    }
-                                } else if creating() {
-                                    "Create wallet"
-                                } else if kind == AddWalletMode::Seed {
-                                    "Add selected"
+                                    save_account(session, form, busy, ticked_numbers(&rows));
                                 } else {
-                                    "Save wallet"
+                                    save_wallet(session, form, &rows);
                                 }
+                            },
+                            if busy() {
+                                "Adding…"
+                            } else if kind == AddWalletMode::Seed && !keep_words() {
+                                if creating() {
+                                    "Create account"
+                                } else if let Some(name) = known_label.clone() {
+                                    "Add to {name}"
+                                } else {
+                                    "Add account"
+                                }
+                            } else if creating() {
+                                "Create wallet"
+                            } else if kind == AddWalletMode::Seed {
+                                "Add selected"
+                            } else {
+                                "Save wallet"
                             }
                         }
                     }
-                    }
+                }
                 }
             }
         }
