@@ -52,7 +52,8 @@ fi
 bin="${CARGO_HOME:-$HOME/.cargo}/bin"
 mkdir -p "$bin"
 case "$asset" in
-  *.zip) unzip -q -o "$work/$asset" dx.exe -d "$bin" ;;
+  # The runner's Git Bash has no unzip. Windows' own tar reads a zip.
+  *.zip) "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$work/$asset")" -C "$(cygpath -w "$bin")" dx.exe ;;
   *) tar -xzf "$work/$asset" -C "$bin" dx ;;
 esac
 "$bin/dx" --version
