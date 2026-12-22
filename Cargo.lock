@@ -1895,6 +1895,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "codama-dynamic-codecs-v2"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bs58",
+ "codama-dynamic-codecs",
+ "codama-dynamic-core",
+ "codama-errors 2.0.0-rc.0",
+ "codama-nodes 1.0.0",
+ "codama-nodes 2.0.0-rc.0",
+ "codama-upgrade",
+ "codama-visitors-core 0.1.0",
+ "hex",
+ "indexmap",
+ "serde_json",
+]
+
+[[package]]
 name = "codama-dynamic-core"
 version = "0.1.0"
 dependencies = [

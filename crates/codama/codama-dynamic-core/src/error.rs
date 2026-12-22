@@ -27,6 +27,33 @@ pub enum DynamicError {
     #[error("An injected value expands to more than {0} nodes")]
     ProvidedValueTooLarge(usize),
 
+    #[error("Expected {expected}, got {actual}")]
+    UnexpectedValue { expected: String, actual: String },
+
+    #[error("Field `{field}`: {source}")]
+    Field {
+        field: String,
+        source: Box<DynamicError>,
+    },
+
+    #[error("Cannot encode: {0}")]
+    CannotEncode(String),
+
+    #[error("Cannot decode: {0}")]
+    CannotDecode(String),
+
+    #[error("No codec for this type: {0}")]
+    InvalidType(String),
+
+    #[error("The enum {path} has no variant `{variant}`")]
+    EnumVariantNotFound { variant: String, path: String },
+
+    #[error("A value nests more than {0} levels deep")]
+    ValueTooDeep(usize),
+
+    #[error("The type or its bytes take too much work to read")]
+    TooMuchWork,
+
     #[error("Missing required account: `{0}`")]
     AccountMissing(String),
 
