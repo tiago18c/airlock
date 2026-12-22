@@ -40,6 +40,8 @@ pub fn use_cluster(session: Session, cluster: Cluster) {
         loaded_for.set(None);
         error.set(None);
         stake.clear_rewards();
+        session.forms.sign.leave_network();
+        super::template::forget_facts(&session);
     }
     start_detect(session);
 }

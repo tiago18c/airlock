@@ -235,6 +235,34 @@ pub struct SetAside {
     pub batch: Option<BrowserBatch>,
 }
 
+/// What a task that takes time was started for: the transaction on screen, and
+/// the network it asks about it. See [`SignForm::still_asked`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asked {
+    generation: u64,
+    network: u64,
+}
+
+/// What stays true on another network of what is known of Vector accounts:
+/// which key each signs with. Its nonce, its leaves and whether it takes a
+/// signature are the old chain's.
+fn forget_chain_state(known: &mut [wallet_core::relay::VectorContext]) {
+    for account in known {
+        account.nonce = None;
+        account.leaf_floor = 0;
+        account.cannot_sign = None;
+    }
+}
+
+impl BrowserBatch {
+    fn forget_chain_state(&mut self) {
+        for item in &mut self.items {
+            item.expiry = None;
+            forget_chain_state(&mut item.vector);
+        }
+    }
+}
+
 /// The one transaction the Sign screen is working on.
 #[derive(Clone, Copy)]
 pub struct SignForm {
@@ -244,6 +272,9 @@ pub struct SignForm {
     /// starts, and does nothing with the screen if it has changed: see
     /// [`SignForm::still_on_screen`].
     pub generation: Signal<u64>,
+    /// Goes up each time the app moves to another network, so what the old one
+    /// says after that is told from what the new one says.
+    pub network: Signal<u64>,
     pub source: Signal<Option<TxSource>>,
     /// Log trail id for the transaction on screen. Set when it is received.
     pub flow: Signal<Option<u64>>,
@@ -265,8 +296,9 @@ pub struct SignForm {
     pub view: Signal<SignView>,
     pub share: Signal<ShareTab>,
     pub simulation: Signal<SimState>,
-    /// Checksum of the message `simulation` is about.
-    pub simulated_for: Signal<Option<[u8; 32]>>,
+    /// The network and the message `simulation` is about
+    /// ([`SignForm::simulation_key`]).
+    pub simulated_for: Signal<Option<(u64, [u8; 32])>>,
     /// What the vault would do if it ran the transaction this one stores
     /// for a Squads proposal without executing it. Idle when it stores none,
     /// and simulated whenever `simulation` is.
@@ -355,6 +387,9 @@ pub struct BlockhashClock {
     pub height: Signal<Option<(u64, i64)>>,
     /// Whether the node still accepts the blockhash, as it said last.
     pub valid: Signal<Option<bool>>,
+    /// Goes up with every [`Self::reset`], so an answer on its way since
+    /// before it is dropped and the node is asked again.
+    pub round: Signal<u64>,
 }
 
 impl BlockhashClock {
@@ -363,6 +398,8 @@ impl BlockhashClock {
         this.expiry.set(expiry);
         this.height.set(None);
         this.valid.set(None);
+        let next = *this.round.peek() + 1;
+        this.round.set(next);
     }
 
     /// The countdown at Unix second `now`, and whether its expiry is exact.
@@ -395,6 +432,7 @@ pub fn use_blockhash_clock_state() -> BlockhashClock {
         expiry: use_signal(|| None),
         height: use_signal(|| None),
         valid: use_signal(|| None),
+        round: use_signal(|| 0),
     }
 }
 
@@ -556,6 +594,59 @@ impl SignForm {
     /// have changed since without this changing, by a signature or a rebuild.
     pub fn still_on_screen(&self, generation: u64) -> bool {
         self.generation() == generation
+    }
+
+    /// What a task about to ask the node about the transaction on screen
+    /// remembers.
+    pub fn asked(&self) -> Asked {
+        Asked {
+            generation: self.generation(),
+            network: *self.network.peek(),
+        }
+    }
+
+    /// Whether an answer to `asked` is still about what is on screen: the same
+    /// transaction ([`Self::still_on_screen`]), on the same network.
+    pub fn still_asked(&self, asked: Asked) -> bool {
+        self.asked() == asked
+    }
+
+    /// What `simulated_for` says of a simulation of `message` on the network in
+    /// use.
+    pub fn simulation_key(&self, message: &[u8]) -> (u64, [u8; 32]) {
+        ((self.network)(), wallet_core::sha256_bytes(message))
+    }
+
+    /// The app moved to another network: forget what the old one said of the
+    /// transaction on screen and of the site requests kept beside it, and drop
+    /// what it has yet to say. The transactions stay as they are.
+    pub fn leave_network(&self) {
+        let mut this = *self;
+        let next = *this.network.peek() + 1;
+        this.network.set(next);
+        this.rebuilding.set(false);
+        this.simulation.set(SimState::Idle);
+        this.simulated_for.set(None);
+        this.proposal_simulation.set(SimState::Idle);
+        this.stored_behind.set(None);
+        this.blind_checked.set(None);
+        this.checks_refused.set(None);
+        this.vector.with_mut(|known| forget_chain_state(known));
+        this.clock.reset(None);
+        this.batch.with_mut(|batch| {
+            if let Some(batch) = batch {
+                batch.forget_chain_state();
+            }
+        });
+        this.set_aside.with_mut(|set_aside| {
+            for kept in set_aside {
+                kept.expiry = None;
+                forget_chain_state(&mut kept.vector);
+                if let Some(batch) = &mut kept.batch {
+                    batch.forget_chain_state();
+                }
+            }
+        });
     }
 
     /// Something is on its way to replace the transaction on screen, so what is

@@ -385,6 +385,19 @@ pub fn request_facts(session: Session, needs: Vec<Fact>) {
     });
 }
 
+/// The app moved to another network: forget the chain facts the old one
+/// answered, and read them again from the new one. Those typed by hand stay.
+pub fn forget_facts(session: &Session) {
+    let form = session.forms.build;
+    let mut fact_read = form.fact_read;
+    let read = fact_read.peek().clone();
+    fact_read.set(read.after());
+    if form.template.peek().is_some() {
+        change(session, |open| open.read_facts = Default::default());
+        request_facts(*session, read.needs);
+    }
+}
+
 /// "from the template “Create a token”": what Sign's note says a
 /// transaction was compiled from. The template's name is the only thing of
 /// it that reaches Review and Sign.

@@ -173,7 +173,7 @@ pub fn SignPanel() -> Element {
             }
             return;
         };
-        if *marked.peek() == Some(sha256_bytes(&tx.message)) {
+        if *marked.peek() == Some(form.simulation_key(&tx.message)) {
             return;
         }
         start_simulation(session, tx.as_ref().clone());
@@ -451,7 +451,7 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
     let site_blockhash = from_browser && !exact;
     // The node has answered for this very message: after an authorization,
     // the transaction is signed only once its simulation is on screen.
-    let simulated = (form.simulated_for)() == Some(sha256_bytes(&tx.message))
+    let simulated = (form.simulated_for)() == Some(form.simulation_key(&tx.message))
         && matches!(
             &*form.simulation.read(),
             SimState::Done(_) | SimState::Failed(_)

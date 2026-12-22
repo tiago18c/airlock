@@ -27,6 +27,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **A transaction that landed is no longer called Expired.** After the computer slept or lost its connection, or when a node was slow to confirm, Airlock could say a transaction had expired and to sign it again, although it had gone through: signing it again paid twice. Airlock now says Expired only once the network can no longer take the transaction and the node finds no trace of it. When the node cannot tell, it says the transaction may have landed, and to check History before making it again. A notification that was wrong is corrected once History finds the transaction.
 - **Pressing Sign or Submit twice quickly sends once.** A second press before the first was done could sign the transaction on another blockhash and send both.
 - **Leaving Review and Sign while it rebuilds a transaction no longer leaves it stuck on "Rebuilding…".** The rebuild goes on, and is there when you come back.
+- **Changing network or node no longer leaves the old one's answers on Review and Sign.** The simulation, what a Squads proposal holds and the blockhash's time left are read again from the new one, and so are the facts a template on Build asks the network for.
 
 ### Security
 

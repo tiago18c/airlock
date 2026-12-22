@@ -4,7 +4,9 @@
 use crate::actions::sign::{prepare_request, rebuild_for_wallets, ReceivedMeta, ONTO_NONCE_NOTE};
 use crate::actions::{sentence, spawn_app_task};
 use crate::diagnostics::{next_flow_id, source_name, TxLog};
-use crate::state::forms::{BlockhashExpiry, SignLoad, SimState, SiteSend, Submission, TxSource};
+use crate::state::forms::{
+    Asked, BlockhashExpiry, SignLoad, SimState, SiteSend, Submission, TxSource,
+};
 use crate::state::session::Session;
 use app_core::bridge::BridgeAnswer;
 use dioxus::prelude::*;
@@ -47,12 +49,12 @@ pub fn rebuild_loaded(session: Session) {
     if *rebuilding.peek() {
         return;
     }
-    let generation = form.generation();
+    let asked = form.asked();
     error.set(None);
     rebuilding.set(true);
     spawn_app_task(async move {
         let result = rebuild_for_wallets(session, loaded.clone()).await;
-        if !form.still_on_screen(generation) {
+        if !form.still_asked(asked) {
             return;
         }
         rebuilding.set(false);
@@ -91,7 +93,7 @@ pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
     if *rebuilding.peek() {
         return;
     }
-    let generation = form.generation();
+    let asked = form.asked();
     let known = form.vector.peek().clone();
     let tables = form.tables.peek().clone();
     let flow = form.flow.peek().unwrap_or_else(next_flow_id);
@@ -106,7 +108,7 @@ pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
                 .map_err(sentence)
         }
         .await;
-        if !form.still_on_screen(generation) {
+        if !form.still_asked(asked) {
             return;
         }
         rebuilding.set(false);
@@ -161,12 +163,12 @@ pub fn add_checks_loaded(session: Session, shown: wallet_core::squads::VaultTran
     if *rebuilding.peek() {
         return;
     }
-    let generation = form.generation();
+    let asked = form.asked();
     refused.set(None);
     rebuilding.set(true);
     spawn_app_task(async move {
         let result = with_checks(session, &loaded, shown).await;
-        if !form.still_on_screen(generation) {
+        if !form.still_asked(asked) {
             return;
         }
         rebuilding.set(false);
@@ -334,13 +336,13 @@ pub fn refresh_loaded(session: Session, mut busy: Signal<bool>) {
     let Some(wire) = form.wire.peek().clone() else {
         return;
     };
-    let generation = form.generation();
+    let asked = form.asked();
     error.set(None);
     busy.set(true);
     spawn(async move {
         let refreshed = refresh_blockhash(session, &wire).await;
         busy.set(false);
-        if !form.still_on_screen(generation)
+        if !form.still_asked(asked)
             || form.submission.peek().is_some()
             || form.wire.peek().as_ref() != Some(&wire)
         {
@@ -666,7 +668,7 @@ pub fn decode_on_sign(wire: &[u8], tables: &LookupTables) -> Result<DecodedTx, D
 }
 
 /// Ask the node what is stored behind `targets`. The answer is dropped if another
-/// transaction is on screen by the time it arrives. A node that cannot be asked
+/// transaction is on screen, or another network in use, by the time it arrives. A node that cannot be asked
 /// has said nothing, which leaves it to the user.
 pub fn read_stored_behind(
     session: Session,
@@ -674,7 +676,7 @@ pub fn read_stored_behind(
     mut reading: Signal<bool>,
 ) {
     let form = session.forms.sign;
-    let generation = form.generation();
+    let asked = form.asked();
     reading.set(true);
     spawn(async move {
         let found = match session.rpc() {
@@ -684,7 +686,7 @@ pub fn read_stored_behind(
             Err(_) => Default::default(),
         };
         reading.set(false);
-        if form.still_on_screen(generation) {
+        if form.still_asked(asked) {
             let mut behind = form.stored_behind;
             behind.set(Some(found));
         }
@@ -744,7 +746,8 @@ pub fn attach_context(session: Session, context: TxContext) {
 }
 
 /// Ask the node what `tx` would do. The answer is dropped if another
-/// transaction is on screen by the time it arrives. A failure of a
+/// transaction is on screen, or another network in use, by the time it
+/// arrives. A failure of a
 /// transaction a key made here signs in place of a site's one-time key says
 /// that reshaping it is not supported.
 ///
@@ -762,9 +765,9 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
     let mut wire_signal = form.wire;
     let replaced = form.made_here_in(&tx);
     let mut marked = form.simulated_for;
-    let digest = sha256_bytes(&tx.message);
-    let generation = form.generation();
-    marked.set(Some(digest));
+    let key = form.simulation_key(&tx.message);
+    let asked = form.asked();
+    marked.set(Some(key));
 
     let mut proposal = form.proposal_simulation;
     if !matches!(session.plan_adaptation(&tx), Ok(None)) {
@@ -788,7 +791,7 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
         return;
     }
     state.set(SimState::Running);
-    start_proposal_simulation(session, &tx, generation);
+    start_proposal_simulation(session, &tx, asked);
     let rpc = session.rpc();
     // Only v1 states its limits in a header that fitting can rewrite. Legacy
     // and v0 are signed as they came, and a v0 wire needs the tables the
@@ -798,16 +801,16 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
         .clone()
         .filter(|_| tx.format == TxFormat::V1);
     spawn(async move {
-        let mut answer_for = digest;
+        let mut answer_for = key;
         let result = match (rpc, current_wire) {
             (Ok(rpc), Some(wire)) => {
                 match wallet_flows::adapt::simulate_fitting(rpc.as_ref(), &wire).await {
                     Ok((fitted, simulation)) => {
-                        let still_this_one = form.still_on_screen(generation)
-                            && wire_signal.peek().as_ref() == Some(&wire);
+                        let still_this_one =
+                            form.still_asked(asked) && wire_signal.peek().as_ref() == Some(&wire);
                         if fitted != wire && still_this_one {
                             if let Ok(fitted_tx) = decode_v1_transaction(&fitted) {
-                                answer_for = sha256_bytes(&fitted_tx.message);
+                                answer_for = form.simulation_key(&fitted_tx.message);
                                 marked.set(Some(answer_for));
                             }
                             wire_signal.set(Some(fitted));
@@ -860,7 +863,7 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
 /// (`wallet_core::stored_for_later`): the stored instructions run as the
 /// vault, the transaction's fee payer paying (`wallet_core::squads::VaultRun`).
 /// Idle for any other transaction, and for one that stores more than one.
-fn start_proposal_simulation(session: Session, tx: &DecodedTx, generation: u64) {
+fn start_proposal_simulation(session: Session, tx: &DecodedTx, asked: Asked) {
     let form = session.forms.sign;
     let mut state = form.proposal_simulation;
     let stored = wallet_core::stored_for_later(tx);
@@ -885,7 +888,7 @@ fn start_proposal_simulation(session: Session, tx: &DecodedTx, generation: u64) 
     state.set(SimState::Running);
     spawn(async move {
         let result = wallet_flows::simulate::simulate_vault_run(rpc.as_ref(), &run).await;
-        if form.still_on_screen(generation) {
+        if form.still_asked(asked) {
             state.set(match result {
                 Ok(simulation) => SimState::Done(simulation),
                 Err(err) => SimState::Failed(err.to_string()),
@@ -1242,6 +1245,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         return;
     };
     let generation = form.generation();
+    let asked = form.asked();
     error.set(None);
     busy.set(true);
     // Without a network, the transaction is signed on the blockhash it has.
@@ -1280,7 +1284,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         let known_is_current = read.current;
         let known = read.known.clone();
         // Before a hash-based key spends a leaf on what is no longer on screen.
-        if !form.still_on_screen(generation) {
+        if !form.still_asked(asked) {
             busy.set(false);
             return;
         }
@@ -1350,7 +1354,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                 let mut device_error = None;
                 // The authorities whose keys are on a device, when no vault
                 // key authorized on this press.
-                if done.authorizations == 0 && form.still_on_screen(generation) {
+                if done.authorizations == 0 && form.still_asked(asked) {
                     match authorize_on_devices(session, &done.wire, &tables, &known, &devices).await
                     {
                         Ok((wire, count)) if count > 0 => {
@@ -1371,10 +1375,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                         Err(why) => device_error = Some(why),
                     }
                 }
-                if !done.transaction_next
-                    && device_error.is_none()
-                    && form.still_on_screen(generation)
-                {
+                if !done.transaction_next && device_error.is_none() && form.still_asked(asked) {
                     match sign_on_devices(session, &done.wire, &tables, &known, &devices).await {
                         Ok((wire, count)) => {
                             done.wire = wire;
@@ -1397,11 +1398,11 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                     cluster: Some(&cluster),
                 }
                 .log_signed(by);
-                if !form.still_on_screen(generation) {
+                if !form.still_asked(asked) {
                     tracing::info!(
                         target: "airlock::tx",
                         flow,
-                        "signed, but another transaction is on screen: not used"
+                        "signed, but another transaction or network is in use: not used"
                     );
                     busy.set(false);
                     return;

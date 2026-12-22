@@ -499,8 +499,11 @@ async fn a_simulation_fits_the_limits_of_the_transaction_it_asked_about() {
             .unwrap()
             .plain()
             .contains("compute limits"));
-        let digest = sha256_bytes(&decode_v1_transaction(&fitted).unwrap().message);
-        assert_eq!(*form.simulated_for.peek(), Some(digest));
+        let fitted = decode_v1_transaction(&fitted).unwrap();
+        assert_eq!(
+            *form.simulated_for.peek(),
+            Some(form.simulation_key(&fitted.message))
+        );
     });
 }
 
@@ -1093,6 +1096,174 @@ async fn a_rebuild_ends_only_its_own_flag() {
     screen.act(|| assert!(*form.rebuilding.peek()));
 }
 
+// ---- Another network.
+
+/// Choose another network in Settings.
+fn change_network(screen: &Screen) {
+    screen.act(|| crate::actions::network::use_cluster(screen.session, Cluster::MainnetBeta));
+}
+
+#[tokio::test]
+async fn what_one_network_said_is_not_shown_on_another() {
+    use wallet_core::relay::VectorContext;
+    let mut screen = Screen::new().await;
+    let wire = signed_by_seed(&screen.transfer(1));
+    let told = VectorContext {
+        account: pk(60),
+        scheme: wallet_core::vector::SchemeId::Falcon512,
+        nonce: Some([4; 32]),
+        key: Some(vec![5; 3]),
+        leaf_floor: 0,
+        cannot_sign: Some(wallet_core::relay::CannotSign::Unfinished),
+    };
+    screen.act(|| {
+        screen.form().load(
+            SignLoad::new(wire.clone(), TxSource::Pasted)
+                .with_note("a note")
+                .with_vector(vec![told.clone()])
+                .expiring_at(Some(9)),
+        )
+    });
+    let tx = decode_v1_transaction(&wire).unwrap();
+    screen.act(|| start_simulation(screen.session, tx));
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| {
+        assert!(matches!(*form.simulation.peek(), SimState::Done(_)));
+        let (mut behind, mut checked) = (form.stored_behind, form.blind_checked);
+        let (mut height, mut refused) = (form.clock.height, form.checks_refused);
+        behind.set(Some(Default::default()));
+        checked.set(Some([1; 32]));
+        height.set(Some((5, 0)));
+        refused.set(Some(([1; 32], "no".into())));
+    });
+
+    change_network(&screen);
+    screen.act(|| {
+        assert!(*form.simulation.peek() == SimState::Idle);
+        assert_eq!(*form.simulated_for.peek(), None);
+        assert_eq!(*form.stored_behind.peek(), None);
+        assert_eq!(*form.blind_checked.peek(), None);
+        assert_eq!(*form.checks_refused.peek(), None);
+        assert_eq!(*form.clock.expiry.peek(), None);
+        assert_eq!(*form.clock.height.peek(), None);
+        // Which key an account signs with is no answer of the chain's.
+        assert_eq!(
+            *form.vector.peek(),
+            [VectorContext {
+                nonce: None,
+                cannot_sign: None,
+                ..told
+            }]
+        );
+        // The transaction stays, as it was signed.
+        assert_eq!(form.wire.peek().as_ref(), Some(&wire));
+        assert_eq!(*form.source.peek(), Some(TxSource::Pasted));
+        assert!(form.note.peek().is_some());
+    });
+}
+
+#[tokio::test]
+async fn an_answer_from_the_network_left_behind_is_dropped() {
+    let mut screen = Screen::new().await;
+    let wire = screen.transfer(1);
+    screen.load(&wire, TxSource::Pasted);
+    screen.settle().await;
+    let form = screen.form();
+    let (reading, busy) = (screen.busy(), screen.busy());
+    screen.rpc.gate.hold();
+    screen.act(|| {
+        start_simulation(screen.session, decode_v1_transaction(&wire).unwrap());
+        read_stored_behind(screen.session, vec![some_target()], reading);
+        refresh_loaded(screen.session, busy);
+    });
+    screen.settle().await;
+
+    change_network(&screen);
+    screen.rpc.gate.open();
+    screen.settle().await;
+    screen.act(|| {
+        assert!(*form.simulation.peek() == SimState::Idle);
+        assert_eq!(*form.stored_behind.peek(), None);
+        assert!(!*reading.peek());
+        assert!(!*busy.peek());
+    });
+    // Neither its limits nor its blockhash are the old network's.
+    assert_eq!(screen.wire(), Some(wire));
+}
+
+#[tokio::test]
+async fn a_rebuild_from_the_network_left_behind_is_dropped() {
+    let mut screen = Screen::new().await;
+    let (squad, stored) = stored_squad();
+    let approval = compile_v1(
+        screen.key,
+        vec![squad.approve(1, &pk(9))],
+        None,
+        Some(solana_hash::Hash::new_from_array([3; 32])),
+    )
+    .unwrap()
+    .wire;
+    screen.load(&approval, TxSource::Pasted);
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| add_checks_loaded(screen.session, stored));
+    change_network(&screen);
+    screen.act(|| assert!(!*form.rebuilding.peek()));
+    screen.settle().await;
+    screen.act(|| assert_eq!(*form.checks_refused.peek(), None));
+}
+
+#[tokio::test]
+async fn a_batch_and_a_request_set_aside_keep_nothing_of_the_network_left_behind() {
+    let screen = Screen::new().await;
+    let form = screen.form();
+    let known = vec![wallet_core::relay::VectorContext {
+        account: pk(60),
+        scheme: wallet_core::vector::SchemeId::Ed25519,
+        nonce: Some([4; 32]),
+        key: None,
+        leaf_floor: 0,
+        cannot_sign: None,
+    }];
+    let item = |to: u8| crate::state::forms::BatchItem {
+        wire: screen.transfer(to),
+        tables: LookupTables::new(),
+        vector: known.clone(),
+        expiry: Some(BlockhashExpiry::exact(9)),
+        flow: 1,
+        note: None,
+        signed: false,
+    };
+    let batch = |id: &str| crate::state::forms::BrowserBatch {
+        id: id.into(),
+        origin: SITE.into(),
+        items: vec![item(1), item(2)],
+        current: 0,
+    };
+    screen.act(|| {
+        // The second takes the screen from the first, which is set aside.
+        form.load_batch(batch("first"));
+        form.load_batch(batch("second"));
+    });
+    change_network(&screen);
+    screen.act(|| {
+        let aside = form.set_aside.peek().clone();
+        assert_eq!(aside[0].expiry, None);
+        assert_eq!(aside[0].vector[0].nonce, None);
+        let on_screen = form.batch.peek().clone().unwrap();
+        for item in aside[0]
+            .batch
+            .iter()
+            .chain([&on_screen])
+            .flat_map(|batch| &batch.items)
+        {
+            assert_eq!(item.expiry, None);
+            assert_eq!(item.vector[0].nonce, None);
+        }
+    });
+}
+
 // ---- Arrivals.
 
 /// A legacy transaction asking a signer unknown here to sign, which makes
@@ -1209,7 +1380,7 @@ async fn loading_or_clearing_leaves_nothing_of_the_last_transaction() {
         error.set(Some("wrong".into()));
         rebuilt.set(true);
         returned.set(true);
-        marked.set(Some([1; 32]));
+        marked.set(Some((0, [1; 32])));
         state.set(SimState::Running);
     });
     let settled = |wire_expected: Option<&[u8]>, note: bool, expiry: Option<u64>| {
