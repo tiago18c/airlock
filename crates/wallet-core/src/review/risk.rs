@@ -12,7 +12,10 @@
 //! [`super::blind`].
 
 use crate::idl::catalog::IdlOrigin;
-use crate::ids::{STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID};
+use crate::ids::{
+    SQUADS_SMART_ACCOUNT_PROGRAM_ID, SQUADS_V4_PROGRAM_ID, STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID,
+    TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
+};
 use crate::review::blind::{blind_in, blind_in_carried, collapse_squads_notes, CHECKED_APPROVAL};
 use crate::review::checked::checked_in;
 use crate::review::explain::{ExplainedIx, ExplainedTx};
@@ -40,9 +43,61 @@ const STAKE_LOCKUP: &str = "Changes the lockup of a stake account, and who can c
 const VOTE_AUTHORITY: &str =
     "Hands over who can vote with a vote account, or who can withdraw from it.";
 const PROGRAM_CONTROL: &str = "Changes a program, or who can upgrade it.";
+const SQUADS_CONTROL: &str =
+    "Changes who controls a Squads multisig, or what it takes to spend from it.";
 const VECTOR_CLOSE: &str = "Closes a Vector wallet's account and sends its rent to the address named. Anything still at the wallet's address can't be moved until the account is created again.";
 const VECTOR_MIGRATE: &str = "Gives a Vector wallet's account to another key. From then on only that key can act for the account and everything at the wallet's address, and the key that signs this no longer can.";
 const VECTOR_CLOSE_STATEFUL: &str = "Closes a Vector wallet's account and sends its rent to the address named. Its XMSS key is never used again, so anything still at the wallet's address can't be moved after this.";
+
+/// Token-2022's instructions that start with eight bytes, and hand over the
+/// authority of a mint's metadata or of its group.
+const TOKEN_2022_AUTHORITIES: [[u8; 8]; 2] = [
+    // updateTokenMetadataUpdateAuthority
+    [0xd7, 0xe4, 0xa6, 0xe4, 0x54, 0x64, 0x56, 0x7b],
+    // updateTokenGroupUpdateAuthority
+    [0xa1, 0x69, 0x58, 0x01, 0xed, 0xdd, 0xd8, 0xcb],
+];
+
+/// What changes a Squads multisig at once, with no proposal: its config
+/// authority's instructions, and a change its members sign together.
+const SQUADS_CHANGES: [(Pubkey, &[[u8; 8]]); 2] = [
+    (
+        SQUADS_V4_PROGRAM_ID,
+        &[
+            // multisigAddMember
+            [0x01, 0xdb, 0xd7, 0x6c, 0xb8, 0xe5, 0xd6, 0x08],
+            // multisigRemoveMember
+            [0xd9, 0x75, 0xb1, 0xd2, 0xb6, 0x91, 0xda, 0x48],
+            // multisigSetTimeLock
+            [0x94, 0x9a, 0x79, 0x4d, 0xd4, 0xfe, 0x9b, 0x48],
+            // multisigChangeThreshold
+            [0x8d, 0x2a, 0x0f, 0x7e, 0xa9, 0x5c, 0x3e, 0xb5],
+            // multisigSetConfigAuthority
+            [0x8f, 0x5d, 0xc7, 0x8f, 0x5c, 0xa9, 0xc1, 0xe8],
+            // multisigAddSpendingLimit
+            [0x0b, 0xf2, 0x9f, 0x2a, 0x56, 0xc5, 0x59, 0x73],
+        ],
+    ),
+    (
+        SQUADS_SMART_ACCOUNT_PROGRAM_ID,
+        &[
+            // addSignerAsAuthority
+            [0x50, 0xc6, 0xe4, 0x9a, 0x07, 0xea, 0x63, 0x38],
+            // removeSignerAsAuthority
+            [0x3a, 0x13, 0x95, 0x10, 0xb5, 0x10, 0x7d, 0x94],
+            // setTimeLockAsAuthority
+            [0x02, 0xea, 0x5d, 0x5d, 0x28, 0x5c, 0x1f, 0xea],
+            // changeThresholdAsAuthority
+            [0x33, 0x8d, 0x4e, 0x85, 0x46, 0x2f, 0x5f, 0x7c],
+            // setNewSettingsAuthorityAsAuthority
+            [0xdd, 0x70, 0x85, 0xe5, 0x92, 0x3a, 0x5a, 0x38],
+            // addSpendingLimitAsAuthority
+            [0xa9, 0xbd, 0x54, 0x36, 0x1e, 0xf4, 0xdf, 0xd4],
+            // executeSettingsTransactionSync
+            [0x8a, 0xd1, 0x40, 0xa3, 0x4f, 0x43, 0xe9, 0x4c],
+        ],
+    ),
+];
 
 /// What is risky about one instruction, if anything.
 fn risk_of(program: &Pubkey, data: &[u8]) -> Option<&'static str> {
@@ -53,8 +108,21 @@ fn risk_of(program: &Pubkey, data: &[u8]) -> Option<&'static str> {
         return match data.first()? {
             4 | 13 => Some(TOKEN_APPROVAL),
             6 => Some(TOKEN_AUTHORITY),
+            _ if *program == TOKEN_2022_PROGRAM_ID
+                && TOKEN_2022_AUTHORITIES
+                    .iter()
+                    .any(|tag| data.starts_with(tag)) =>
+            {
+                Some(TOKEN_AUTHORITY)
+            }
             _ => None,
         };
+    }
+    if let Some((_, tags)) = SQUADS_CHANGES.iter().find(|(squads, _)| squads == program) {
+        return tags
+            .iter()
+            .any(|tag| data.starts_with(tag))
+            .then_some(SQUADS_CONTROL);
     }
     if *program == SYSTEM_PROGRAM_ID {
         return match tag()? {
@@ -218,6 +286,10 @@ fn stateful_accounts(instructions: &[ExplainedIx]) -> HashSet<Pubkey> {
         .filter_map(|instruction| instruction.accounts.first().copied())
         .collect()
 }
+
+#[cfg(test)]
+#[path = "risk_table_tests.rs"]
+mod table_tests;
 
 #[cfg(test)]
 mod tests {
