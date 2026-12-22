@@ -24,6 +24,25 @@ fn codama(program: Pubkey, version: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+impl IdlStore<MemoryStore, MemoryBodies> {
+    /// This catalog, which has nothing stored, on empty storage. The two
+    /// share the clients either parses, by the checksum of their file.
+    pub(crate) fn with_storage_of_its_own(&self) -> Self {
+        Self {
+            index_store: MemoryStore::new(),
+            bodies: MemoryBodies::new(),
+            network: self.network,
+            records: self.records.clone(),
+            elsewhere: Vec::new(),
+            loaded: self.loaded.clone(),
+            clients: self.clients.clone(),
+            peeked: self.peeked.clone(),
+            embedded: self.embedded.clone(),
+            problem: None,
+        }
+    }
+}
+
 fn open() -> IdlStore<MemoryStore, MemoryBodies> {
     IdlStore::open(MemoryStore::new(), MemoryBodies::new())
 }
