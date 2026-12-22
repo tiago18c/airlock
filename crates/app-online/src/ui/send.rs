@@ -4,6 +4,7 @@
 
 use app_ui_kit::actions::wallets::{send, send_destination};
 use app_ui_kit::state::forms::{SendAsset, SendOpen};
+use app_ui_kit::ui::Modal;
 use app_ui_kit::{format_sol, format_token_amount, AddressPicker, Session, WalletPicker};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
@@ -194,12 +195,10 @@ fn SendModal(open: SendOpen) -> Element {
     };
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| close(),
-            div { class: "modal send",
-                role: "dialog",
-                aria_modal: "true",
-                onclick: move |evt| evt.stop_propagation(),
+        Modal {
+            title: "Send",
+            class: "send",
+            on_dismiss: move |_| close(),
                 div { class: "stack",
                     h3 { "Send" }
                     WalletPicker {
@@ -305,7 +304,6 @@ fn SendModal(open: SendOpen) -> Element {
             }
         }
     }
-}
 
 /// A token amount as the app shows amounts everywhere: digits grouped in
 /// thousands, every decimal kept. What goes into the amount field stays

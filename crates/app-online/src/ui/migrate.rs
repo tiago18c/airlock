@@ -5,6 +5,7 @@
 //! the SOL when it was ticked.
 
 use app_ui_kit::actions::migrate;
+use app_ui_kit::ui::Modal;
 use app_ui_kit::{
     format_sol, format_token_amount, AddressPicker, AddressRow, Session, WalletPicker,
 };
@@ -227,12 +228,10 @@ fn MigrateModal(from: Option<WalletId>) -> Element {
     let finished = steps == 0 && snapshot.is_some();
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| close(),
-            div { class: "modal wide migrate",
-                role: "dialog",
-                aria_modal: "true",
-                onclick: move |evt| evt.stop_propagation(),
+        Modal {
+            title: "Migrate wallet",
+            class: "wide migrate",
+            on_dismiss: move |_| close(),
                 div { class: "stack",
                     h3 { "Migrate wallet" }
                     p { class: "lede",
@@ -358,7 +357,6 @@ fn MigrateModal(from: Option<WalletId>) -> Element {
             }
         }
     }
-}
 
 /// What moves, by group. A group's box ticks or unticks all of it; an
 /// item's box ticks that item alone, and with it its group.

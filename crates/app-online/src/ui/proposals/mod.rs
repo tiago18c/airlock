@@ -34,7 +34,7 @@ use app_ui_kit::actions::squads::keep_reading;
 use app_ui_kit::actions::unix_now;
 use app_ui_kit::state::ProposalsOpen;
 use app_ui_kit::ui::tx_view::ReadInstructions;
-use app_ui_kit::ui::{Empty, Glyph, RefreshButton};
+use app_ui_kit::ui::{Empty, Glyph, Modal, RefreshButton};
 use app_ui_kit::{Address, Session};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
@@ -240,8 +240,10 @@ pub fn ProposalsModal(
     let close_request = ProposalRequest::Close(close_now.clone());
 
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
-            div { class: "modal wide proposals", onclick: move |evt| evt.stop_propagation(),
+        Modal {
+            title: "Proposals of {label}",
+            class: "wide proposals",
+            on_dismiss: move |_| on_close.call(()),
                 div { class: "stack",
                     div { class: "page-head",
                         div {
@@ -425,4 +427,3 @@ pub fn ProposalsModal(
             }
         }
     }
-}

@@ -1,5 +1,6 @@
 //! Which address book accounts count in the portfolio, next to the wallets.
 
+use app_ui_kit::ui::Modal;
 use app_ui_kit::{AddressRow, Session, Tab};
 use dioxus::prelude::*;
 use wallet_core::AddressKind;
@@ -38,72 +39,69 @@ pub(super) fn WatchModal(open: Signal<bool>) -> Element {
     };
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| close(),
-            div { class: "modal wide",
-                role: "dialog",
-                aria_modal: "true",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Watched addresses" }
-                    p { class: "lede", "Addresses counted in the portfolio. They cannot sign." }
-                    input {
-                        r#type: "search",
-                        placeholder: "Filter by name or address",
-                        value: "{query}",
-                        oninput: move |e| query.set(e.value()),
-                    }
-                    if rows.is_empty() {
-                        p { class: "hint",
-                            if needle.is_empty() {
-                                "No other accounts in the address book."
-                            } else {
-                                "No account matches."
-                            }
+        Modal {
+            title: "Watched addresses",
+            class: "wide",
+            on_dismiss: move |_| close(),
+            div { class: "stack",
+                h3 { "Watched addresses" }
+                p { class: "lede", "Addresses counted in the portfolio. They cannot sign." }
+                input {
+                    r#type: "search",
+                    placeholder: "Filter by name or address",
+                    value: "{query}",
+                    oninput: move |e| query.set(e.value()),
+                }
+                if rows.is_empty() {
+                    p { class: "hint",
+                        if needle.is_empty() {
+                            "No other accounts in the address book."
+                        } else {
+                            "No account matches."
                         }
-                    } else {
-                        ul { class: "book-list pf-watch-list",
-                            for (pubkey, _label, on) in rows {
-                                li { class: "book-row", key: "{pubkey}",
-                                    AddressRow { pubkey,
-                                        label { class: "check",
-                                            input {
-                                                r#type: "checkbox",
-                                                aria_label: "Count in portfolio",
-                                                checked: on,
-                                                onchange: move |e| {
-                                                    let watch = e.checked();
-                                                    session.edit_workspace(|ws| {
-                                                        if let Some(entry) = ws.book.get_mut(&pubkey) {
-                                                            entry.watched = watch;
-                                                        }
-                                                    });
-                                                    if watch {
-                                                        // Price what it holds now, not in five minutes.
-                                                        spawn(async move {
-                                                            let _ = session.refresh_prices().await;
-                                                        });
+                    }
+                } else {
+                    ul { class: "book-list pf-watch-list",
+                        for (pubkey, _label, on) in rows {
+                            li { class: "book-row", key: "{pubkey}",
+                                AddressRow { pubkey,
+                                    label { class: "check",
+                                        input {
+                                            r#type: "checkbox",
+                                            aria_label: "Count in portfolio",
+                                            checked: on,
+                                            onchange: move |e| {
+                                                let watch = e.checked();
+                                                session.edit_workspace(|ws| {
+                                                    if let Some(entry) = ws.book.get_mut(&pubkey) {
+                                                        entry.watched = watch;
                                                     }
-                                                },
-                                            }
+                                                });
+                                                if watch {
+                                                    // Price what it holds now, not in five minutes.
+                                                    spawn(async move {
+                                                        let _ = session.refresh_prices().await;
+                                                    });
+                                                }
+                                            },
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            onclick: move |_| {
-                                close();
-                                session.goto(Tab::AddressBook);
-                            },
-                            "Open Address Book"
-                        }
-                        button { class: "primary",
-                            onclick: move |_| close(),
-                            "Done"
-                        }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        onclick: move |_| {
+                            close();
+                            session.goto(Tab::AddressBook);
+                        },
+                        "Open Address Book"
+                    }
+                    button { class: "primary",
+                        onclick: move |_| close(),
+                        "Done"
                     }
                 }
             }

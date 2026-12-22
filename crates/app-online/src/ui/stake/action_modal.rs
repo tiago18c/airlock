@@ -247,118 +247,118 @@ pub(in crate::ui) fn ActionModal(action: Action, on_close: EventHandler<()>) -> 
     };
 
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
-            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "{title}" }
-                    if let Some(lede) = lede {
-                        p { class: "lede", "{lede}" }
-                    }
+        Modal {
+            title: title.clone(),
+            on_dismiss: move |_| on_close.call(()),
+            div { class: "stack",
+                h3 { "{title}" }
+                if let Some(lede) = lede {
+                    p { class: "lede", "{lede}" }
+                }
 
-                    if kind == Kind::New {
-                        WalletPicker {
-                            label: "Wallet",
-                            options: wallets.clone(),
-                            selected: wallet(),
-                            none_label: "Choose a wallet",
-                            on_change: move |choice| wallet.set(choice),
+                if kind == Kind::New {
+                    WalletPicker {
+                        label: "Wallet",
+                        options: wallets.clone(),
+                        selected: wallet(),
+                        none_label: "Choose a wallet",
+                        on_change: move |choice| wallet.set(choice),
+                    }
+                }
+                if matches!(kind, Kind::New | Kind::Withdraw | Kind::Split) {
+                    label { "Amount (SOL)"
+                        input {
+                            r#type: "text",
+                            inputmode: "decimal",
+                            placeholder: if kind == Kind::Withdraw { "Everything available" } else { "1.5" },
+                            value: "{amount}",
+                            oninput: move |evt| amount.set(evt.value()),
                         }
                     }
-                    if matches!(kind, Kind::New | Kind::Withdraw | Kind::Split) {
-                        label { "Amount (SOL)"
-                            input {
-                                r#type: "text",
-                                inputmode: "decimal",
-                                placeholder: if kind == Kind::Withdraw { "Everything available" } else { "1.5" },
-                                value: "{amount}",
-                                oninput: move |evt| amount.set(evt.value()),
-                            }
-                        }
+                }
+                if kind == Kind::New {
+                    p { class: "hint",
+                        "Of this, {format_sol(rent)} is the account's rent reserve. It is not staked, and comes back when the account is closed."
                     }
-                    if kind == Kind::New {
-                        p { class: "hint",
-                            "Of this, {format_sol(rent)} is the account's rent reserve. It is not staked, and comes back when the account is closed."
-                        }
+                }
+                if kind == Kind::Withdraw {
+                    p { class: "hint", "Up to {format_sol(withdrawable)} can be withdrawn now." }
+                }
+                if kind == Kind::Split {
+                    p { class: "hint",
+                        "The new account's rent reserve of {format_sol(rent)} is paid by the wallet, on top of the amount."
                     }
-                    if kind == Kind::Withdraw {
-                        p { class: "hint", "Up to {format_sol(withdrawable)} can be withdrawn now." }
-                    }
-                    if kind == Kind::Split {
-                        p { class: "hint",
-                            "The new account's rent reserve of {format_sol(rent)} is paid by the wallet, on top of the amount."
-                        }
-                    }
-                    if kind == Kind::Merge {
-                        label { "Account to merge in"
-                            select {
-                                onchange: move |evt| merge_source.set(evt.value().parse().ok()),
-                                for stake in candidates.clone() {
-                                    option {
-                                        key: "{stake.account.pubkey}",
-                                        value: "{stake.account.pubkey}",
-                                        selected: merge_source().or(first_candidate) == Some(stake.account.pubkey),
-                                        "{short_pubkey(&stake.account.pubkey)} · {format_sol(stake.account.lamports)}"
-                                    }
+                }
+                if kind == Kind::Merge {
+                    label { "Account to merge in"
+                        select {
+                            onchange: move |evt| merge_source.set(evt.value().parse().ok()),
+                            for stake in candidates.clone() {
+                                option {
+                                    key: "{stake.account.pubkey}",
+                                    value: "{stake.account.pubkey}",
+                                    selected: merge_source().or(first_candidate) == Some(stake.account.pubkey),
+                                    "{short_pubkey(&stake.account.pubkey)} · {format_sol(stake.account.lamports)}"
                                 }
                             }
                         }
                     }
-                    if kind == Kind::Authorize {
-                        label { "Authority"
-                            select {
-                                onchange: move |evt| {
-                                    role.set(if evt.value() == "withdrawer" {
-                                        StakeRole::Withdrawer
-                                    } else {
-                                        StakeRole::Staker
-                                    });
-                                },
-                                option { value: "staker", selected: role() == StakeRole::Staker,
-                                    "Stake authority: delegates, deactivates, splits and merges"
-                                }
-                                if is_withdrawer {
-                                    option { value: "withdrawer", selected: role() == StakeRole::Withdrawer,
-                                        "Withdraw authority: withdraws, and can replace both"
-                                    }
+                }
+                if kind == Kind::Authorize {
+                    label { "Authority"
+                        select {
+                            onchange: move |evt| {
+                                role.set(if evt.value() == "withdrawer" {
+                                    StakeRole::Withdrawer
+                                } else {
+                                    StakeRole::Staker
+                                });
+                            },
+                            option { value: "staker", selected: role() == StakeRole::Staker,
+                                "Stake authority: delegates, deactivates, splits and merges"
+                            }
+                            if is_withdrawer {
+                                option { value: "withdrawer", selected: role() == StakeRole::Withdrawer,
+                                    "Withdraw authority: withdraws, and can replace both"
                                 }
                             }
                         }
                     }
-                    if matches!(kind, Kind::New | Kind::Delegate | Kind::Withdraw | Kind::Authorize) {
-                        AddressPicker {
-                            label: match kind {
-                                Kind::New => "Validator vote account (optional)",
-                                Kind::Delegate => "Validator vote account",
-                                Kind::Withdraw => "Send to",
-                                _ => "New authority",
-                            }.to_string(),
-                            selected: address(),
-                            reset: picker_reset,
-                            on_change: move |picked| address.set(picked),
+                }
+                if matches!(kind, Kind::New | Kind::Delegate | Kind::Withdraw | Kind::Authorize) {
+                    AddressPicker {
+                        label: match kind {
+                            Kind::New => "Validator vote account (optional)",
+                            Kind::Delegate => "Validator vote account",
+                            Kind::Withdraw => "Send to",
+                            _ => "New authority",
+                        }.to_string(),
+                        selected: address(),
+                        reset: picker_reset,
+                        on_change: move |picked| address.set(picked),
+                    }
+                }
+                if kind == Kind::New {
+                    p { class: "hint",
+                        "Leave the validator blank to create the account now and delegate it later."
+                        if min_delegation > 1 {
+                            " A delegation needs at least {format_sol(min_delegation)} of stake."
                         }
                     }
-                    if kind == Kind::New {
-                        p { class: "hint",
-                            "Leave the validator blank to create the account now and delegate it later."
-                            if min_delegation > 1 {
-                                " A delegation needs at least {format_sol(min_delegation)} of stake."
-                            }
-                        }
+                }
+                if kind == Kind::Authorize {
+                    p { class: "warn",
+                        "Takes effect at once. If the address is not one of your wallets, you lose control of this account for that role. This cannot be undone."
                     }
-                    if kind == Kind::Authorize {
-                        p { class: "warn",
-                            "Takes effect at once. If the address is not one of your wallets, you lose control of this account for that role. This cannot be undone."
-                        }
-                    }
+                }
 
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost", onclick: move |_| on_close.call(()), "Cancel" }
-                        button { class: "primary", disabled: busy(), onclick: submit,
-                            if busy() { "Preparing…" } else { "Review and Sign" }
-                        }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost", onclick: move |_| on_close.call(()), "Cancel" }
+                    button { class: "primary", disabled: busy(), onclick: submit,
+                        if busy() { "Preparing…" } else { "Review and Sign" }
                     }
                 }
             }
