@@ -171,129 +171,129 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
     };
 
     rsx! {
-        Modal {
-            title: "Submit",
-            class: "submit-progress",
-            outside: false,
-            // The button of the stage that leaves it. One still being sent has
-            // none.
-            on_dismiss: {
-                let stage = stage.clone();
-                move |_| match &stage {
-                    Stage::Working(_) if !sent => {}
-                    Stage::Working(_) | Stage::NotKnown => submission.set(None),
-                    Stage::Landed(_) => form.clear(),
-                    Stage::FailedOnChain(_, why) => back(format!("It landed, and failed: {why}")),
-                    Stage::DidNotLand(why) => back(why.clone()),
-                }
-            },
-                match stage {
-                    Stage::Working(what) => rsx! {
-                        div { class: "submit-stage", role: "status",
-                            span { class: "submit-spin", "aria-hidden": "true" }
-                            p { class: "submit-title", "{what}" }
-                            if let Submission::Sent(signature) = current {
-                                code { class: "mono submit-sig", "{signature}" }
-                                div { class: "btn-row",
-                                    button { class: "ghost",
-                                        onclick: move |_| submission.set(None),
-                                        "Hide"
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    Stage::Landed(signature) => rsx! {
-                        div { class: "submit-stage done",
-                            span { class: "submit-mark ok", Icon { glyph: Glyph::Check } }
-                            p { class: "submit-title", "It landed." }
+    Modal {
+        title: "Submit",
+        class: "submit-progress",
+        outside: false,
+        // The button of the stage that leaves it. One still being sent has
+        // none.
+        on_dismiss: {
+            let stage = stage.clone();
+            move |_| match &stage {
+                Stage::Working(_) if !sent => {}
+                Stage::Working(_) | Stage::NotKnown => submission.set(None),
+                Stage::Landed(_) => form.clear(),
+                Stage::FailedOnChain(_, why) => back(format!("It landed, and failed: {why}")),
+                Stage::DidNotLand(why) => back(why.clone()),
+            }
+        },
+            match stage {
+                Stage::Working(what) => rsx! {
+                    div { class: "submit-stage", role: "status",
+                        span { class: "submit-spin", "aria-hidden": "true" }
+                        p { class: "submit-title", "{what}" }
+                        if let Submission::Sent(signature) = current {
                             code { class: "mono submit-sig", "{signature}" }
-                            if let Some((step, run)) = run_step {
-                                p { class: "hint", "{run.landed(step)}" }
-                            }
-                            if let Some(err) = next_error() {
-                                p { class: "error", role: "alert", "{err}" }
-                            }
-                            if let Some(behind) = next_behind() {
-                                p { class: "note", role: "status", "{behind}" }
-                            }
                             div { class: "btn-row",
                                 button { class: "ghost",
-                                    onclick: move |_| form.clear(),
-                                    "Clear"
-                                }
-                                button { class: if has_next || proposals.is_some() { "" } else { "primary" },
-                                    onclick: move |_| view(signature),
-                                    "View transaction"
-                                }
-                                if let Some(open) = proposals.clone() {
-                                    button { class: "primary",
-                                        onclick: move |_| {
-                                            form.clear();
-                                            session.goto(Tab::Wallets);
-                                            session.open_proposals(open.wallet, open.label.clone(), open.squad);
-                                        },
-                                        "Back to proposals"
-                                    }
-                                }
-                                if has_next && next_error().is_none() {
-                                    button { class: "primary",
-                                        disabled: continuing(),
-                                        onclick: next_step,
-                                        if continuing() { "Reading the chain…" } else { "Next step" }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    Stage::FailedOnChain(signature, why) => rsx! {
-                        div { class: "submit-stage failed", role: "alert",
-                            span { class: "submit-mark danger", Icon { glyph: Glyph::Alert } }
-                            p { class: "submit-title", "It landed, and failed." }
-                            p { class: "error", "{why}" }
-                            p { class: "hint", "The fee was charged. Nothing else changed." }
-                            div { class: "btn-row",
-                                button {
-                                    onclick: move |_| view(signature),
-                                    "View transaction"
-                                }
-                                button { class: "primary",
-                                    onclick: move |_| back(format!("It landed, and failed: {why}")),
-                                    "Back to review"
-                                }
-                            }
-                        }
-                    },
-                    Stage::NotKnown => rsx! {
-                        div { class: "submit-stage", role: "alert",
-                            span { class: "submit-mark warn", Icon { glyph: Glyph::Unknown } }
-                            p { class: "submit-title", "It may have landed." }
-                            p { "Check History before you make it again." }
-                            div { class: "btn-row",
-                                button { class: "primary",
                                     onclick: move |_| submission.set(None),
-                                    "Back to review"
+                                    "Hide"
                                 }
                             }
                         }
-                    },
-                    Stage::DidNotLand(why) => rsx! {
-                        div { class: "submit-stage failed", role: "alert",
-                            span { class: "submit-mark danger", Icon { glyph: Glyph::Alert } }
-                            p { class: "submit-title", "It did not land." }
-                            p { class: "error", "{why}" }
-                            div { class: "btn-row",
+                    }
+                },
+                Stage::Landed(signature) => rsx! {
+                    div { class: "submit-stage done",
+                        span { class: "submit-mark ok", Icon { glyph: Glyph::Check } }
+                        p { class: "submit-title", "It landed." }
+                        code { class: "mono submit-sig", "{signature}" }
+                        if let Some((step, run)) = run_step {
+                            p { class: "hint", "{run.landed(step)}" }
+                        }
+                        if let Some(err) = next_error() {
+                            p { class: "error", role: "alert", "{err}" }
+                        }
+                        if let Some(behind) = next_behind() {
+                            p { class: "note", role: "status", "{behind}" }
+                        }
+                        div { class: "btn-row",
+                            button { class: "ghost",
+                                onclick: move |_| form.clear(),
+                                "Clear"
+                            }
+                            button { class: if has_next || proposals.is_some() { "" } else { "primary" },
+                                onclick: move |_| view(signature),
+                                "View transaction"
+                            }
+                            if let Some(open) = proposals.clone() {
                                 button { class: "primary",
-                                    onclick: move |_| back(why.clone()),
-                                    "Back to review"
+                                    onclick: move |_| {
+                                        form.clear();
+                                        session.goto(Tab::Wallets);
+                                        session.open_proposals(open.wallet, open.label.clone(), open.squad);
+                                    },
+                                    "Back to proposals"
+                                }
+                            }
+                            if has_next && next_error().is_none() {
+                                button { class: "primary",
+                                    disabled: continuing(),
+                                    onclick: next_step,
+                                    if continuing() { "Reading the chain…" } else { "Next step" }
                                 }
                             }
                         }
-                    },
-                }
+                    }
+                },
+                Stage::FailedOnChain(signature, why) => rsx! {
+                    div { class: "submit-stage failed", role: "alert",
+                        span { class: "submit-mark danger", Icon { glyph: Glyph::Alert } }
+                        p { class: "submit-title", "It landed, and failed." }
+                        p { class: "error", "{why}" }
+                        p { class: "hint", "The fee was charged. Nothing else changed." }
+                        div { class: "btn-row",
+                            button {
+                                onclick: move |_| view(signature),
+                                "View transaction"
+                            }
+                            button { class: "primary",
+                                onclick: move |_| back(format!("It landed, and failed: {why}")),
+                                "Back to review"
+                            }
+                        }
+                    }
+                },
+                Stage::NotKnown => rsx! {
+                    div { class: "submit-stage", role: "alert",
+                        span { class: "submit-mark warn", Icon { glyph: Glyph::Unknown } }
+                        p { class: "submit-title", "It may have landed." }
+                        p { "Check History before you make it again." }
+                        div { class: "btn-row",
+                            button { class: "primary",
+                                onclick: move |_| submission.set(None),
+                                "Back to review"
+                            }
+                        }
+                    }
+                },
+                Stage::DidNotLand(why) => rsx! {
+                    div { class: "submit-stage failed", role: "alert",
+                        span { class: "submit-mark danger", Icon { glyph: Glyph::Alert } }
+                        p { class: "submit-title", "It did not land." }
+                        p { class: "error", "{why}" }
+                        div { class: "btn-row",
+                            button { class: "primary",
+                                onclick: move |_| back(why.clone()),
+                                "Back to review"
+                            }
+                        }
+                    }
+                },
             }
         }
     }
+}
 
 #[cfg(test)]
 mod tests {

@@ -12,13 +12,13 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 ### Changed
 
 - **Wallets and Add wallet say less.** The Add wallet lede, the seed phrase form's notes, the tooltips that repeated their button, and the explanations in the remove, default wallet, Vector wallet and nonce account dialogs are gone or shorter, and Remove buttons say just "Remove".
+- **Every dialog can be used from the keyboard.** Escape does what its Cancel or Close does, Tab stays inside it, and closing it puts you back on the button that opened it. Screen readers say its name. The unlock prompt opens in its password field.
 - **Review and Sign, Inspect, Share and Submit say less.** Hints that repeated a button, a step or a heading are gone, the Share tabs lose their explanations, the warnings about accounts and bytes an IDL does not describe are shorter, and the notes after loading a transaction, attaching a context note or moving to a fresh blockhash are one short line.
 - **Address Book, Programs and Build say less.** Dialogs, empty lists and notes that repeated what the screen shows are gone or shorter, a template that cannot be used here gives only its reason, and Build's advanced options read "Use a durable nonce" and "Nonce hash", with "Automatic" in place of the hints for the compute budget and blockhash.
 - **Less explaining text in Settings, the lock screen, notifications, browser requests, the extension popup and the phone's setup.** Settings, the lock screen and unlock prompts, the empty notifications panel, Connections, the extension's card, the request dialogs and the phone's setup and Mode cards say what they are for in a line instead of a paragraph, and their error and status messages are shorter.
 - **Portfolio, History, Proposals, Stake, Send, Migrate wallet, Manage tokens and the QR scanner and codes say less.** Empty lists, dialog ledes and notes that repeated what a chip, a button or the title already showed are gone or shortened, and the codes no longer carry their version, size and transfer id on screen.
 - **A long History no longer slows Airlock down.** A new transaction used to write every transaction kept again, and all of them were read at start and held in memory. Each now has its own file, read when History shows it. The first start after the update moves what you have, which can take a few seconds in the background.
 - **Less text on each kind of wallet.** The rows, forms, Settings and Details of Vector, multisig, programmatic signer and hardware wallets say what a wallet can do once instead of in several places, and drop tooltips that repeated their button.
-- **Every dialog can be used from the keyboard.** Escape does what its Cancel or Close does, Tab stays inside it, and closing it puts you back on the button that opened it. Screen readers say its name. The unlock prompt opens in its password field.
 
 ### Fixed
 

@@ -240,184 +240,183 @@ pub fn ProposalsModal(
     let close_request = ProposalRequest::Close(close_now.clone());
 
     rsx! {
-        Modal {
-            title: "Proposals of {label}",
-            class: "wide proposals",
-            on_dismiss: move |_| on_close.call(()),
-                div { class: "stack",
-                    div { class: "page-head",
-                        div {
-                            h3 { "Proposals of {label}" }
-                            if let Some(current) = &current {
-                                p { class: "muted",
-                                    "{current.state.threshold} of {current.state.members.len()} approvals needed"
-                                    if current.state.time_lock > 0 {
-                                        " · {time_lock_words(current.state.time_lock)} time lock"
-                                    }
-                                    " · {current.state.transaction_index} transaction(s)"
+    Modal {
+        title: "Proposals of {label}",
+        class: "wide proposals",
+        on_dismiss: move |_| on_close.call(()),
+            div { class: "stack",
+                div { class: "page-head",
+                    div {
+                        h3 { "Proposals of {label}" }
+                        if let Some(current) = &current {
+                            p { class: "muted",
+                                "{current.state.threshold} of {current.state.members.len()} approvals needed"
+                                if current.state.time_lock > 0 {
+                                    " · {time_lock_words(current.state.time_lock)} time lock"
                                 }
+                                " · {current.state.transaction_index} transaction(s)"
                             }
-                        }
-                        div { class: "btn-row",
-                            RefreshButton {
-                                class: "ghost sm",
-                                busy: loading(),
-                                busy_text: "Reading…",
-                                onclick: move |_| fetch(None),
-                            }
-                            button { class: "ghost sm", onclick: move |_| on_close.call(()), "Close" }
                         }
                     }
-                    match &acting {
-                        Some((member, payer)) => rsx! {
+                    div { class: "btn-row",
+                        RefreshButton {
+                            class: "ghost sm",
+                            busy: loading(),
+                            busy_text: "Reading…",
+                            onclick: move |_| fetch(None),
+                        }
+                        button { class: "ghost sm", onclick: move |_| on_close.call(()), "Close" }
+                    }
+                }
+                match &acting {
+                    Some((member, payer)) => rsx! {
+                        p { class: "chip-row",
+                            span { class: "muted", "Acting as member" }
+                            Address { pubkey: *member }
+                            if let Some(payer) = payer {
+                                span { class: "muted", "fees paid by" }
+                                Address { pubkey: *payer }
+                            }
+                        }
+                        if !together.is_empty() {
                             p { class: "chip-row",
-                                span { class: "muted", "Acting as member" }
-                                Address { pubkey: *member }
-                                if let Some(payer) = payer {
-                                    span { class: "muted", "fees paid by" }
-                                    Address { pubkey: *payer }
-                                }
-                            }
-                            if !together.is_empty() {
-                                p { class: "chip-row",
-                                    span { class: "muted", "Approves together with" }
-                                    for other in together.iter() {
-                                        Address {
-                                            key: "{other.address}",
-                                            pubkey: other.address,
-                                            warn: other.permissions == 0,
-                                        }
+                                span { class: "muted", "Approves together with" }
+                                for other in together.iter() {
+                                    Address {
+                                        key: "{other.address}",
+                                        pubkey: other.address,
+                                        warn: other.permissions == 0,
                                     }
                                 }
-                                if together.iter().any(|other| other.permissions == 0) {
-                                    p { class: "hint", "A wallet marked here is not a member of this multisig on this cluster, so it does not vote." }
-                                }
                             }
-                            if payer.is_none() {
-                                p { class: "warn", "Nothing on this device can pay fees for this wallet. Pick a hot wallet in its Settings, on Wallets." }
+                            if together.iter().any(|other| other.permissions == 0) {
+                                p { class: "hint", "A wallet marked here is not a member of this multisig on this cluster, so it does not vote." }
                             }
-                        },
-                        None => rsx! {
-                            p { class: "warn",
-                                {route_problem.clone().unwrap_or_else(|| "Choose which wallet acts as a member in this wallet's Settings, on Wallets.".into())}
-                            }
-                        },
-                    }
-                    if let (Some(payer), Some(entry), true) = (payer, close_entry.clone(), close_total >= 2) {
-                        div { class: "btn-row",
-                                button { class: "sm", disabled: busy(),
-                                    onclick: move |_| {
-                                        let label = label_for_note();
-                                        let Some(state) = loaded.peek().as_ref().map(|current| current.state.clone()) else {
-                                            return;
-                                        };
-                                        let (entry, request) = (entry.clone(), close_request.clone());
-                                        busy.set(true);
-                                        error.set(None);
-                                        spawn(async move {
-                                            match open_request(session, &squad, &state, &entry, &request, payer, &label, None).await {
-                                                Ok(()) => {
-                                                    session.forms.sign.from_proposals(ProposalsOpen { wallet, label, squad });
-                                                    on_close.call(());
-                                                }
-                                                Err(err) => error.set(Some(err)),
-                                            }
-                                            busy.set(false);
-                                        });
-                                    },
-                                    "Close accounts of {close_count}"
-                                }
                         }
-                    }
-                    if let Some(text) = error() {
-                        p { class: "error", role: "alert", "{text}" }
-                    }
-                    match current {
-                        None if error().is_none() => rsx! {
-                            p { class: "muted", role: "status", "Reading the multisig…" }
-                        },
-                        None => rsx! {},
-                        Some(current) if current.entries.is_empty() => rsx! {
-                            Empty {
-                                glyph: Glyph::Safe,
-                                compact: true,
-                                text: "No proposals yet.",
+                        if payer.is_none() {
+                            p { class: "warn", "Nothing on this device can pay fees for this wallet. Pick a hot wallet in its Settings, on Wallets." }
+                        }
+                    },
+                    None => rsx! {
+                        p { class: "warn",
+                            {route_problem.clone().unwrap_or_else(|| "Choose which wallet acts as a member in this wallet's Settings, on Wallets.".into())}
+                        }
+                    },
+                }
+                if let (Some(payer), Some(entry), true) = (payer, close_entry.clone(), close_total >= 2) {
+                    div { class: "btn-row",
+                            button { class: "sm", disabled: busy(),
+                                onclick: move |_| {
+                                    let label = label_for_note();
+                                    let Some(state) = loaded.peek().as_ref().map(|current| current.state.clone()) else {
+                                        return;
+                                    };
+                                    let (entry, request) = (entry.clone(), close_request.clone());
+                                    busy.set(true);
+                                    error.set(None);
+                                    spawn(async move {
+                                        match open_request(session, &squad, &state, &entry, &request, payer, &label, None).await {
+                                            Ok(()) => {
+                                                session.forms.sign.from_proposals(ProposalsOpen { wallet, label, squad });
+                                                on_close.call(());
+                                            }
+                                            Err(err) => error.set(Some(err)),
+                                        }
+                                        busy.set(false);
+                                    });
+                                },
+                                "Close accounts of {close_count}"
                             }
-                        },
-                        Some(current) => {
-                            let older = current.older();
-                            let state = current.state.clone();
-                            rsx! {
-                                ul { class: "book-list",
-                                    for line in lines(&current.entries) {
-                                        if let Line::Closed { newest, oldest } = line {
-                                            li { key: "{newest}-{oldest}", class: "book-row proposal-row",
-                                                div { class: "proposal-head still",
-                                                    span { class: "proposal-number", "#{newest}–{oldest}" }
-                                                    span { class: "chip", "closed" }
-                                                }
+                    }
+                }
+                if let Some(text) = error() {
+                    p { class: "error", role: "alert", "{text}" }
+                }
+                match current {
+                    None if error().is_none() => rsx! {
+                        p { class: "muted", role: "status", "Reading the multisig…" }
+                    },
+                    None => rsx! {},
+                    Some(current) if current.entries.is_empty() => rsx! {
+                        Empty {
+                            glyph: Glyph::Safe,
+                            compact: true,
+                            text: "No proposals yet.",
+                        }
+                    },
+                    Some(current) => {
+                        let older = current.older();
+                        let state = current.state.clone();
+                        rsx! {
+                            ul { class: "book-list",
+                                for line in lines(&current.entries) {
+                                    if let Line::Closed { newest, oldest } = line {
+                                        li { key: "{newest}-{oldest}", class: "book-row proposal-row",
+                                            div { class: "proposal-head still",
+                                                span { class: "proposal-number", "#{newest}–{oldest}" }
+                                                span { class: "chip", "closed" }
                                             }
                                         }
-                                        if let Line::Entry(entry) = line {
-                                        ProposalRow {
-                                            key: "{entry.index}",
-                                            squad,
-                                            state: state.clone(),
-                                            entry: (*entry).clone(),
-                                            acting,
-                                            chosen: chosen.clone(),
-                                            approval_nonce,
-                                            now,
-                                            open: opened() == Some(entry.index),
-                                            busy: busy(),
-                                            on_toggle: move |index: u64| {
-                                                opened.set(if opened() == Some(index) { None } else { Some(index) });
-                                            },
-                                            on_act: move |(entry, request, payer): (ProposalEntry, ProposalRequest, Pubkey)| {
-                                                let label = label_for_note();
-                                                // The note says what a rejection does, from the
-                                                // multisig as it was read.
-                                                let Some(state) = loaded.peek().as_ref().map(|current| current.state.clone()) else {
-                                                    return;
-                                                };
-                                                // A member alone that signs through QR codes
-                                                // can use the row's durable nonce.
-                                                let offline_nonce = match &request {
-                                                    ProposalRequest::Single { member, .. } => {
-                                                        loaded.peek().as_ref().and_then(|current| {
-                                                            let (chosen, nonce) = session.chosen_members(wallet, &current.state);
-                                                            chosen
-                                                                .iter()
-                                                                .any(|one| one.address == *member && one.kind == MemberKind::Offline)
-                                                                .then_some(nonce)
-                                                                .flatten()
-                                                        })
+                                    }
+                                    if let Line::Entry(entry) = line {
+                                    ProposalRow {
+                                        key: "{entry.index}",
+                                        squad,
+                                        state: state.clone(),
+                                        entry: (*entry).clone(),
+                                        acting,
+                                        chosen: chosen.clone(),
+                                        approval_nonce,
+                                        now,
+                                        open: opened() == Some(entry.index),
+                                        busy: busy(),
+                                        on_toggle: move |index: u64| {
+                                            opened.set(if opened() == Some(index) { None } else { Some(index) });
+                                        },
+                                        on_act: move |(entry, request, payer): (ProposalEntry, ProposalRequest, Pubkey)| {
+                                            let label = label_for_note();
+                                            // The note says what a rejection does, from the
+                                            // multisig as it was read.
+                                            let Some(state) = loaded.peek().as_ref().map(|current| current.state.clone()) else {
+                                                return;
+                                            };
+                                            // A member alone that signs through QR codes
+                                            // can use the row's durable nonce.
+                                            let offline_nonce = match &request {
+                                                ProposalRequest::Single { member, .. } => {
+                                                    loaded.peek().as_ref().and_then(|current| {
+                                                        let (chosen, nonce) = session.chosen_members(wallet, &current.state);
+                                                        chosen
+                                                            .iter()
+                                                            .any(|one| one.address == *member && one.kind == MemberKind::Offline)
+                                                            .then_some(nonce)
+                                                            .flatten()
+                                                    })
+                                                }
+                                                ProposalRequest::Combined(_) | ProposalRequest::Close(_) => None,
+                                            };
+                                            busy.set(true);
+                                            error.set(None);
+                                            spawn(async move {
+                                                match open_request(session, &squad, &state, &entry, &request, payer, &label, offline_nonce).await {
+                                                    Ok(()) => {
+                                                        session.forms.sign.from_proposals(ProposalsOpen { wallet, label, squad });
+                                                        on_close.call(());
                                                     }
-                                                    ProposalRequest::Combined(_) | ProposalRequest::Close(_) => None,
-                                                };
-                                                busy.set(true);
-                                                error.set(None);
-                                                spawn(async move {
-                                                    match open_request(session, &squad, &state, &entry, &request, payer, &label, offline_nonce).await {
-                                                        Ok(()) => {
-                                                            session.forms.sign.from_proposals(ProposalsOpen { wallet, label, squad });
-                                                            on_close.call(());
-                                                        }
-                                                        Err(err) => error.set(Some(err)),
-                                                    }
-                                                    busy.set(false);
-                                                });
-                                            },
-                                        }
-                                        }
+                                                    Err(err) => error.set(Some(err)),
+                                                }
+                                                busy.set(false);
+                                            });
+                                        },
+                                    }
                                     }
                                 }
-                                if let Some(from) = older {
-                                    div { class: "btn-row",
-                                        button { disabled: loading(),
-                                            onclick: move |_| fetch(Some(from)),
-                                            if loading() { "Reading…" } else { "Older" }
-                                        }
+                            }
+                            if let Some(from) = older {
+                                div { class: "btn-row",
+                                    button { disabled: loading(),
+                                        onclick: move |_| fetch(Some(from)),
+                                        if loading() { "Reading…" } else { "Older" }
                                     }
                                 }
                             }
@@ -427,3 +426,4 @@ pub fn ProposalsModal(
             }
         }
     }
+}
