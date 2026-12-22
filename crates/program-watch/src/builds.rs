@@ -30,6 +30,8 @@ struct Entry {
     source: Option<SourceEntry>,
     #[serde(default)]
     verified: Option<String>,
+    #[serde(default)]
+    ours: bool,
     reviewed: String,
 }
 
@@ -54,6 +56,8 @@ pub struct Build {
     pub source: Option<(String, String)>,
     /// The uploader of the verify PDA whose build OtterSec reproduced.
     pub verified: Option<Pubkey>,
+    /// This project deploys the program.
+    pub ours: bool,
     pub reviewed: String,
 }
 
@@ -85,6 +89,7 @@ pub fn parse(text: &str) -> Result<Vec<Build>, String> {
                 Some(key) => Some(pubkey(key).ok_or_else(|| format!("{at}: bad verified"))?),
                 None => None,
             },
+            ours: entry.ours,
             reviewed: entry.reviewed,
         };
         if builds

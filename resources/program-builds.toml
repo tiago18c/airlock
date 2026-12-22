@@ -18,6 +18,9 @@
 #   verified     the uploader of the verify PDA whose build OtterSec
 #                reproduced at programHash (mainnet only). Left out: not
 #                verified, or not checked
+#   ours         true for a program this project deploys. Its redeploys do not
+#                count as needing action while the IDL it publishes still
+#                reads like the one that ships
 #   reviewed     the date of the review, YYYY-MM-DD
 #
 # The watcher's report prints entries filled with what the chain holds now.
@@ -282,6 +285,7 @@ programHash = "d975fc6aef21c704a7884dbda17ab23128fea054ce6953cbac66a6837516cb36"
 authority = "4NQjumUQG6YTRTvnhy9PYBftD55JwyYJrozNwQR67gDX"
 idlSha256 = "3015df41c9e3d3835ccf0fcfa256d4b4cd7a582ae165a2ce19f19b4e5d83865c"
 source = { repo = "https://github.com/tiago18c/squads-cs-poc", commit = "48fb0393b05142cd6c2c85ddc780a8aeb8f992ce" }
+ours = true
 reviewed = "2026-12-12"
 
 [[builds]]
@@ -343,6 +347,7 @@ programHash = "3a549541286f31a8203189ac4c4d05cef634697e9ff7c14cd564ac7ae2aa80c2"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
 idlSha256 = "fd2ada91615a612268f5ffc6c1a901a469d276013374f32e98e4bfffb79da2a3"
 source = { repo = "https://github.com/tiago18c/vector", commit = "86ae90cb0abaee5bb5e8f3efc9fc9340d4755f2f" }
+ours = true
 reviewed = "2026-12-21"
 
 [[builds]]
@@ -353,6 +358,7 @@ programHash = "6fdb6e8bbf3bbff65ea0942135a6a7b729aba9f72c4eb607e555b5edcfa3e1e9"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
 idlSha256 = "386c4331569185c6f5c25bd4a45645a2527fd4f96fd9f02c409786fbf73e4476"
 source = { repo = "https://github.com/tiago18c/vector-ed25519", commit = "9fc6b7e419561b783a9632a7d7dfedebe0b86e38" }
+ours = true
 reviewed = "2026-12-21"
 
 [[builds]]
@@ -363,6 +369,7 @@ programHash = "47fa20737b099b423fb9dadce50141284d22f07ad87553994c7114f9649be402"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
 idlSha256 = "cd8ba93a769ce8454ee1467e6bbbe98a134f1608e2421884594a3dae688a2f95"
 source = { repo = "https://github.com/tiago18c/vector-falcon512", commit = "cabf7157a4dce23b3831c4de4e072c16db0f6bda" }
+ours = true
 reviewed = "2026-12-21"
 
 [[builds]]
@@ -373,6 +380,7 @@ programHash = "519fb503502a99b87cdf7d77ab67badcc16db7808340fc21a5da47dee117e407"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
 idlSha256 = "a5a7196feb747879e8d4273248c069fdadb2456ddfbe34b44ab86e19ac8f4951"
 source = { repo = "https://github.com/tiago18c/vector-mldsa44", commit = "7bf380bd2d3a6bf344c6d3fb4dde230a58982ad6" }
+ours = true
 reviewed = "2026-12-21"
 
 [[builds]]
@@ -383,6 +391,7 @@ programHash = "f47158501e5ef59cb008b201c4febe7aec6a0330abe069bb0feb34e1b95bd73d"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
 idlSha256 = "a3db63060a2760a602a88bb46eb61a65ca82f401ea99e759e56e8e701fd37d24"
 source = { repo = "https://github.com/tiago18c/vector-xmss", commit = "7e2f7850239fa7a3e240a581b423fc58be6e4c32" }
+ours = true
 reviewed = "2026-12-21"
 
 [[builds]]
@@ -393,6 +402,7 @@ programHash = "e3a6f7349b1d6612e36b3bf6278e9811ae0af0ec60d21b3ff5f8dbc8d4a667e1"
 authority = "HfS8bGrFqfMCkh4wjUdTzqVQggx1eRc4V16SJycmVYJH"
 idlSha256 = "f3e27c2d7d4fa6659120b1060010e3e0020f9f992358fb8df24862eaad0baf09"
 source = { repo = "https://github.com/tiago18c/vector-mayo2", commit = "78a0da5071a91bc2f194705db1b5cff64d8ce698" }
+ours = true
 reviewed = "2026-12-21"
 
 [[builds]]

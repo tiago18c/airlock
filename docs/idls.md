@@ -242,9 +242,14 @@ Nothing on chain ties an IDL to a program build. The program-metadata and Anchor
 - an embedded file changed after its review,
 - the on-chain IDL a file was made from changed or gone,
 - OtterSec starting or stopping verifying the running build (mainnet only: OtterSec does not cover devnet),
-- a program with no entry, with an entry filled in from the chain to paste once reviewed.
+- a program with no entry.
 
-`.github/workflows/program-watch.yml` runs it daily and keeps one issue labelled `program-watch` open while anything needs action. The executable hash comes from the program-data account over RPC (`wallet_core::program_code`). Only the verification status comes from OtterSec's API, and only in CI.
+What moved about one program on one network is one item. The report ends with an entry for each, filled in from the chain, to put in place of the old one once reviewed. Two kinds of item need no action by themselves:
+
+- An on-chain IDL that changed only in its docs, display text, order or version, while the program did not. It is a note. The published IDL is compared with our file (`crates/program-watch/src/interface.rs`), leaving out what our files add to an Anchor IDL. A file that differs from its source in more than that is always reported as changed.
+- A program this project deploys (`ours = true` in its entry: Vector, its verifiers and the Squads clear signing program), while the shipped IDL still fits it. That is so when the running build is the reviewed one, or when the new build publishes the IDL our file was made from or one that reads the same. A new build that publishes any other IDL or none, an upgrade authority nobody recorded, and an IDL file changed after its review all count. A build redeployed without publishing its new IDL cannot be told apart: publish the IDL with the build.
+
+`.github/workflows/program-watch.yml` runs it daily and keeps one issue labelled `program-watch` open while anything needs action. A program that could not be read fails the run and leaves the issue alone. The executable hash comes from the program-data account over RPC (`wallet_core::program_code`). Only the verification status comes from OtterSec's API, and only in CI.
 
 The account inspector shows the same hash, so a user can compare a program with a build they trust. An account of the upgradeable loader shows, above its decoded state: for a program, its program-data account (which opens in the inspector), the program hash, the upgrade authority or that nobody can upgrade it, and the slot it was last deployed in, read from that program-data account through `wallet_flows::loader::program_data` (a closed program, or an address that is not a program-data account of the loader, says so instead); for a program-data account opened directly, the same rows; for a buffer, the buffer hash, the digest `solana-verify get-buffer-hash` prints (SHA-256 of the bytes after its 37-byte header, trailing zeros cut, `wallet_core::program_code::buffer_hash`), and its authority. Each hash is in full, in lowercase hex, with a copy button and the `solana-verify` command that prints it. The hashing runs off the window, since a program-data account holds up to 10 MiB. Programs of the other loaders (the non-upgradeable BPF loaders, loader v4) show no hash there.
 
