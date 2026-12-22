@@ -179,12 +179,12 @@ impl Inner {
     fn site_accounts(&self) -> (Vec<ShareableAccount>, Option<Pubkey>) {
         let vault = locked(&self.vault);
         let list = locked(&self.wallet_list);
-        let data = shown_wallets(&vault, &list);
-        let current = data.and_then(VaultData::acting_address);
         let workspace = self.workspace.lock();
+        let data = shown_wallets(&vault, &list, &workspace);
+        let data = data.as_deref();
         (
             wallet_core::shareable_accounts(data, workspace.data()),
-            current,
+            data.and_then(VaultData::acting_address),
         )
     }
 

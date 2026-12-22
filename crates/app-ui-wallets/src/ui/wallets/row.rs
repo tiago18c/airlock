@@ -2,6 +2,12 @@
 
 use super::seeds::LineChip;
 use super::*;
+use crate::ui::{NoteTip, NoteTone};
+
+/// Why a wallet that keeps the wrong key for its address cannot send, and
+/// what the person does about it.
+const WRONG_KEY: &str =
+    "Cannot sign: its passphrase was saved without its spaces. Add it again with the exact passphrase.";
 
 /// One hot, offline or hardware wallet on the Wallets pane.
 #[component]
@@ -38,6 +44,12 @@ pub(in crate::ui) fn WalletRow(
     // name's line: see [`WalletFoot`].
     let phone = app_ui_kit::ui::use_phone_layout();
     let can_send = show_balances && pubkey.is_some();
+    let cannot_send = wallet.wrong_key.then_some(WRONG_KEY);
+    let wrong_key = rsx! {
+        if wallet.wrong_key {
+            NoteTip { label: "It cannot sign", text: WRONG_KEY, tone: NoteTone::Warn }
+        }
+    };
     let show_on_device = on_device.and(pubkey);
     let send = move |_| {
         session.open_send(SendOpen {
@@ -47,7 +59,7 @@ pub(in crate::ui) fn WalletRow(
     };
     let buttons = rsx! {
         if phone && can_send {
-            WalletSend { on_send: send }
+            WalletSend { cannot_send, on_send: send }
         }
         if let Some(address) = show_on_device {
             button { class: "sm",
@@ -89,9 +101,10 @@ pub(in crate::ui) fn WalletRow(
                 pubkey,
                 lamports,
                 show_balance: can_send,
+                notes: wrong_key,
                 buttons: rsx! {
                     if can_send {
-                        WalletSend { on_send: send }
+                        WalletSend { cannot_send, on_send: send }
                     }
                     if let Some(address) = show_on_device {
                         button { class: "sm",
@@ -123,20 +136,21 @@ pub(in crate::ui) fn WalletRow(
                         if current {
                             CurrentChip {}
                         }
+                        {wrong_key}
                     },
                     if phone {
                         if can_send || show_on_device.is_some() {
                             WalletFoot {
                                 balance: rsx! {
                                     if can_send {
-                                        WalletBalance { lamports, on_send: send }
+                                        WalletBalance { lamports, cannot_send, on_send: send }
                                     }
                                 },
                                 {buttons.clone()}
                             }
                         }
                     } else if can_send {
-                        WalletBalance { lamports, on_send: send }
+                        WalletBalance { lamports, cannot_send, on_send: send }
                     }
                 }
                 div { class: "wallet-end",

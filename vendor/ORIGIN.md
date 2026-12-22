@@ -15,5 +15,6 @@ This fork:
 - Adds `get_stake_minimum_delegation`
 - Fixes `get_multiple_accounts`, which dropped accounts that do not exist and so answered out of order
 - Adds `get_multiple_accounts_with_config_and_slot`, which answers with the slot the node read at, and `get_token_accounts_by_owner_with_config`, which can ask for a `minContextSlot`
+- Leaves the node's URL, which can hold an API key, out of the text of an HTTP error
 
 License: Apache-2.0 (see `solana-client-wasm/LICENSE-APACHE`).

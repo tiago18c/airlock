@@ -39,6 +39,7 @@ fn wallet(label: &str, address: Pubkey) -> WalletSummary {
         class: WalletClass::Hot,
         summary: String::new(),
         address: Some(address),
+        wrong_key: false,
         contract: None,
         fee_payer: None,
         source: None,

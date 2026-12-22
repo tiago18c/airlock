@@ -1,5 +1,6 @@
 //! Shared confirmation when removing a wallet from the vault.
 
+use crate::state::session::Session;
 use dioxus::prelude::*;
 
 /// Ask before removing a wallet. When `require_label` is set, the user must
@@ -13,6 +14,7 @@ pub(in crate::ui) fn ConfirmRemoveModal(
     lede: String,
     on_confirm: Callback<(), bool>,
 ) -> Element {
+    let session = use_context::<Session>();
     let mut confirm_text = use_signal(String::new);
     let expected = label.clone();
     let confirmed = move || !require_label || confirm_text().trim() == expected.trim();
@@ -51,10 +53,17 @@ pub(in crate::ui) fn ConfirmRemoveModal(
                             class: "danger solid",
                             disabled: !confirmed(),
                             onclick: move |_| {
-                                if confirmed() && on_confirm.call(()) {
-                                    confirm_text.set(String::new());
-                                    open.set(false);
+                                if !confirmed() {
+                                    return;
                                 }
+                                // The app may have locked itself since the
+                                // dialog opened.
+                                session.when_unlocked("Unlock to remove this wallet.", move || {
+                                    if on_confirm.call(()) {
+                                        confirm_text.set(String::new());
+                                        open.set(false);
+                                    }
+                                });
                             },
                             "Remove"
                         }

@@ -7,8 +7,10 @@
 //! as the node has answered a probe: when the app starts, the vault is
 //! unlocked once, so that is once per start. A later lock and unlock reads
 //! them again, as the balances are read again after an unlock. The periodic
-//! refreshes and a change of cluster do not; Details reads one again by hand,
-//! and the Proposals modal whenever it opens.
+//! refreshes do not; Details reads one again by hand, and the Proposals modal
+//! whenever it opens. A change of cluster reads the smart accounts alone,
+//! once its node answers: one that is on the new cluster was not read on the
+//! last, and one created on it may have landed since.
 //!
 //! Only the online shells call it. The offline app does not link this crate,
 //! so it never asks a node.
@@ -18,24 +20,32 @@ use app_ui_kit::Session;
 use dioxus::prelude::*;
 
 /// Read every multisig again once the vault is unlocked and the node has
-/// answered, once per unlock. Quiet: see
-/// [`app_ui_kit::actions::squads::refresh_quietly`]. Call once, from the
-/// root, after [`app_ui_kit::use_session`].
+/// answered, once per unlock, and every smart account again on another
+/// cluster. Quiet: see [`app_ui_kit::actions::squads::refresh_quietly`]. Call
+/// once, from the root, after [`app_ui_kit::use_session`].
 pub fn use_squads_refresh(session: Session) {
-    // Whether this unlock has had its reading.
-    let mut done = use_signal(|| false);
+    // The cluster this unlock had its last reading on.
+    let mut done = use_signal(|| None::<String>);
     use_effect(move || {
         let unlocked = (session.vault_state)() == VaultState::Unlocked;
-        let answered = session.network.read().reach == Reach::Answered;
+        let (cluster, answered) = {
+            let network = session.network.read();
+            let answered = network.reach == Reach::Answered;
+            (network.cluster.network_key(), answered)
+        };
         if !unlocked {
-            if *done.peek() {
-                done.set(false);
+            if done.peek().is_some() {
+                done.set(None);
             }
             return;
         }
-        if answered && !*done.peek() {
-            done.set(true);
+        if !answered || done.peek().as_ref() == Some(&cluster) {
+            return;
+        }
+        if done.replace(Some(cluster)).is_none() {
             spawn(app_ui_kit::actions::squads::refresh_quietly(session, None));
+        } else {
+            spawn(app_ui_kit::actions::squads::refresh_smart_accounts(session));
         }
     });
 }
@@ -52,8 +62,8 @@ mod tests {
     use dioxus::dioxus_core::{NoOpMutations, VirtualDom};
     use std::sync::Arc;
     use std::time::Duration;
-    use wallet_core::squads::Squad;
-    use wallet_core::{SolanaRpc, WalletRecord};
+    use wallet_core::squads::{Squad, SquadNetwork};
+    use wallet_core::{Cluster, SolanaRpc, WalletRecord};
     use wallet_flows::testing::{pk, FakeRpc};
 
     #[derive(Clone)]
@@ -125,6 +135,57 @@ mod tests {
         assert_eq!(rpc.asked(), 1);
         kit.core.unlock("pw").unwrap();
         settle(&mut dom).await;
+        assert_eq!(rpc.asked(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_change_of_cluster_reads_the_smart_accounts_that_may_be_on_it() {
+        let kit = kit();
+        kit.core.create_vault("pw").unwrap();
+        let here = SquadNetwork::of(&kit.core.slices().network.get().cluster);
+        let mut smart = WalletRecord::squads("Smart", Squad::smart_account(41), vec![], 0);
+        smart.kind.set_squad_network(here);
+        for wallet in [
+            WalletRecord::squads("Team", Squad::v4(&pk(40)), vec![], 0),
+            smart,
+        ] {
+            kit.core
+                .enroll(
+                    "add_contract_wallet",
+                    |data| data.add_contract_wallet(wallet),
+                    |_, _| {},
+                )
+                .unwrap();
+        }
+        let rpc = Arc::new(FakeRpc::default());
+        let mut dom = VirtualDom::new_with_props(
+            app,
+            Held {
+                core: kit.core.clone(),
+                rpc: rpc.clone(),
+            },
+        );
+        dom.rebuild_in_place();
+        kit.core.public().set_reach(Reach::Answered);
+        settle(&mut dom).await;
+        assert_eq!(rpc.asked(), 1);
+
+        // Nothing there is on the other network: nothing is asked.
+        let first = kit.core.slices().network.get().cluster.clone();
+        let mut change = async |cluster: Cluster| {
+            kit.core.public().set_reach(Reach::Probing);
+            (kit.core)
+                .workspace_checked("cluster", |ws| {
+                    ws.use_cluster(cluster);
+                })
+                .unwrap();
+            settle(&mut dom).await;
+            kit.core.public().set_reach(Reach::Answered);
+            settle(&mut dom).await;
+        };
+        change(Cluster::Testnet).await;
+        assert_eq!(rpc.asked(), 1);
+        change(first).await;
         assert_eq!(rpc.asked(), 2);
     }
 }

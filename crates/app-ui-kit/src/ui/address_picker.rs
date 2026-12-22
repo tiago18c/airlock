@@ -43,9 +43,14 @@ pub fn AddressPicker(
     // Choices are only built while the menu is open (P4).
     let choices = if open() {
         let holding_hits = session.search_holdings(&query(), 8);
-        picker_choices(&query(), book.as_ref(), &holding_hits, |pk| {
+        let typed = Pubkey::from_str(query().trim()).ok();
+        let mut choices = picker_choices(&query(), book.as_ref(), &holding_hits, |pk| {
             session.flag_of(pk)
-        })
+        });
+        choices.retain(|choice| {
+            typed == Some(choice.pubkey) || !session.cannot_receive(&choice.pubkey)
+        });
+        choices
     } else {
         Vec::new()
     };
@@ -78,6 +83,9 @@ pub fn AddressPicker(
     };
 
     let commit = move |raw: String| match resolve_address(raw.trim(), (session.book)().as_ref()) {
+        Ok(Some(pk)) if raw.trim() != pk.to_string() && session.cannot_receive(&pk) => {
+            on_change.call(None)
+        }
         Ok(pk) => on_change.call(pk),
         Err(()) => on_change.call(None),
     };

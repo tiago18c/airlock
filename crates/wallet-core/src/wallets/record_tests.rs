@@ -437,3 +437,26 @@ fn the_refill_tick_reads_as_off_from_a_record_written_before_it() {
     assert!(back.refill_fees);
     assert!(on.without_secrets().refill_fees);
 }
+
+#[test]
+fn a_nonce_made_on_a_custom_rpc_before_its_path_was_left_out_is_still_there() {
+    let on = |url| crate::Cluster::custom("", url).unwrap().network_key();
+    let mut wallet = WalletRecord::offline("Cold", Pubkey::new_from_array([1; 32]));
+    let nonce = Pubkey::new_from_array([2; 32]);
+    let stored = "custom https://sol.example/v2/SMOKE-KEY";
+    wallet
+        .kind
+        .set_durable_nonce_on(Some(nonce), Some(stored.into()));
+    let kind = &wallet.kind;
+    assert_eq!(
+        kind.durable_nonce_on(&on("https://sol.example/v2/SMOKE-KEY")),
+        Some(nonce)
+    );
+    assert_eq!(
+        kind.durable_nonce_on(&on("https://sol.example/v2/OTHER-KEY")),
+        None
+    );
+    // The copy that is not encrypted holds no key of the path.
+    let plain = serde_json::to_string(&wallet.without_secrets()).unwrap();
+    assert!(!plain.contains("SMOKE-KEY"), "{plain}");
+}

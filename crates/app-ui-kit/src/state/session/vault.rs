@@ -20,16 +20,17 @@ pub struct UnlockRequest {
 }
 
 impl Session {
-    /// Signer records — no-op when the vault is locked. A failed save rolls
-    /// the change back and records it on `save_error`. `name` is what the
-    /// core logs the command as.
+    /// Signer records. A locked vault changes nothing and is
+    /// [`VaultError::Locked`], which is the caller's to say: `save_error` is
+    /// left as it was. A failed save rolls the change back and records it on
+    /// `save_error`. `name` is what the core logs the command as.
     pub(in crate::state) fn mutate_vault(
         &self,
         name: &'static str,
         f: impl FnOnce(&mut VaultData),
     ) -> Result<(), VaultError> {
         if *self.core().slices().vault.get() != VaultState::Unlocked {
-            return Ok(());
+            return Err(VaultError::Locked);
         }
         let saved = self.command(|core| core.vault_checked(name, f));
         self.report_save(saved)

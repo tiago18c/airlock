@@ -13,10 +13,10 @@ use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use std::str::FromStr;
 use wallet_core::programmatic::programmatic_signer_address;
-use wallet_core::squads::{Squad, SquadsProgram};
+use wallet_core::squads::{Squad, SquadNetwork, SquadsProgram};
 use wallet_core::{
-    Authority, Category, KeypairSigner, NewSigner, Origin, WalletClass, WalletId, WalletKind,
-    WalletRecord, WalletSigner,
+    Authority, Category, KeypairSigner, NewSigner, Origin, SquadAbsence, WalletClass, WalletId,
+    WalletKind, WalletRecord, WalletSigner,
 };
 
 mod account_source;
@@ -65,7 +65,7 @@ pub fn find_id(wallets: &[WalletSummary], value: &str) -> Option<WalletId> {
 pub(in crate::ui) fn hot(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
     wallets
         .iter()
-        .filter(|wallet| wallet.class == WalletClass::Hot)
+        .filter(|wallet| wallet.class == WalletClass::Hot && !wallet.wrong_key)
         .cloned()
         .collect()
 }
@@ -86,6 +86,7 @@ fn keys(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
     wallets
         .iter()
         .filter(|wallet| matches!(wallet.class, WalletClass::Hot | WalletClass::Offline))
+        .filter(|wallet| !wallet.wrong_key)
         .cloned()
         .collect()
 }

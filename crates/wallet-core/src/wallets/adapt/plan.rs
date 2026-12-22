@@ -253,6 +253,9 @@ fn planned_members(
         let Some(wallet) = wallets.iter().find(|wallet| wallet.id == id) else {
             return Ok(None);
         };
+        if wallet.kind.wrong_key() {
+            return Ok(None);
+        }
         let address = wallet.address().unwrap_or_default();
         Ok(Some(match &wallet.kind {
             WalletKind::Keypair { .. } | WalletKind::Seed { .. } => PlannedMember {

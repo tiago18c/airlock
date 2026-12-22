@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use solana_hash::Hash;
 
 /// `getGenesisHash` for mainnet-beta.
@@ -60,6 +61,20 @@ pub enum Cluster {
 /// `solana-test-validator` or surfpool.
 pub const LOCAL_RPC_URL: &str = "http://127.0.0.1:8899";
 
+/// [`Cluster::network_key`] of a custom RPC at `url`.
+fn custom_key(url: &str) -> String {
+    let bare = url.split(['?', '#']).next().unwrap_or_default();
+    let (scheme, rest) = bare.split_once("://").unwrap_or(("", bare));
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    if path.trim_matches('/').is_empty() {
+        return format!("custom {scheme}://{host}");
+    }
+    let digest = Sha256::digest(path);
+    let tag: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
+    format!("custom {scheme}://{host} ({tag})")
+}
+
 impl Cluster {
     /// A cluster reached through an RPC URL the user typed. The URL has to
     /// be `http://` or `https://` with a host. A blank name becomes "custom".
@@ -79,6 +94,16 @@ impl Cluster {
             rpc_url: rpc_url.to_string(),
             known: None,
         })
+    }
+
+    /// The public network this is, or that a custom RPC says it serves.
+    pub fn known(&self) -> Option<KnownCluster> {
+        match self {
+            Self::MainnetBeta => Some(KnownCluster::MainnetBeta),
+            Self::Devnet => Some(KnownCluster::Devnet),
+            Self::Testnet => Some(KnownCluster::Testnet),
+            Self::Custom { known, .. } => *known,
+        }
     }
 
     pub fn is_custom(&self) -> bool {
@@ -102,23 +127,26 @@ impl Cluster {
     }
 
     /// The network as a wallet's durable nonce records it: a public
-    /// cluster's name, or for a custom RPC its URL without credentials,
-    /// since a local copy of a network holds accounts the network does not.
+    /// cluster's name, or for a custom RPC its scheme, host and port, since
+    /// a local copy of a network holds accounts the network does not. A
+    /// path, where some providers put the API key, is a short tag that tells
+    /// it from another path on the same host. Compare one that was stored
+    /// through [`Self::stored_network_key`].
     pub fn network_key(&self) -> String {
         match self {
-            Self::Custom { rpc_url, .. } => {
-                let bare = rpc_url.split(['?', '#']).next().unwrap_or_default();
-                let bare = match bare.split_once("://") {
-                    Some((scheme, rest)) => {
-                        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-                        let host = authority.rsplit('@').next().unwrap_or(authority);
-                        format!("{scheme}://{host}{path}")
-                    }
-                    None => bare.to_string(),
-                };
-                format!("custom {bare}")
-            }
+            Self::Custom { rpc_url, .. } => custom_key(rpc_url),
             other => other.name().to_string(),
+        }
+    }
+
+    /// A network key as [`Self::network_key`] writes it now. One stored by
+    /// Airlock 0.6.1 and earlier has the custom RPC's path, which can hold
+    /// an API key, where one has a tag now.
+    pub fn stored_network_key(stored: &str) -> String {
+        match stored.strip_prefix("custom ") {
+            // No URL has a space: this one has its tag already.
+            Some(url) if !url.contains(' ') => custom_key(url),
+            _ => stored.to_string(),
         }
     }
 
@@ -218,12 +246,41 @@ mod tests {
         assert_eq!(Cluster::MainnetBeta.network_key(), "mainnet-beta");
         let custom =
             Cluster::custom("fork", "https://user:pw@rpc.example/v1?api-key=SECRET").unwrap();
-        assert_eq!(custom.network_key(), "custom https://rpc.example/v1");
+        assert_eq!(
+            custom.network_key(),
+            "custom https://rpc.example (2d234c97)"
+        );
         assert_eq!(
             Cluster::network_words(&custom.network_key()),
-            "the custom RPC at https://rpc.example/v1"
+            "the custom RPC at https://rpc.example (2d234c97)"
         );
         assert_eq!(Cluster::network_words("devnet"), "Devnet");
+    }
+
+    #[test]
+    fn a_network_key_holds_no_key_of_the_path_and_tells_two_paths_apart() {
+        let key = |url| Cluster::custom("", url).unwrap().network_key();
+        let one = key("https://sol.example/v2/SMOKE-KEY");
+        let other = key("https://sol.example/v2/OTHER-KEY");
+        assert!(!one.contains("SMOKE-KEY") && !one.contains("/v2"), "{one}");
+        assert_ne!(one, other);
+        // The same node, written with and without its last slash.
+        assert_eq!(key("http://127.0.0.1:8899"), "custom http://127.0.0.1:8899");
+        assert_eq!(key("http://127.0.0.1:8899/"), key("http://127.0.0.1:8899"));
+    }
+
+    #[test]
+    fn a_network_key_stored_with_its_path_is_still_the_same_network() {
+        let key = |url| Cluster::custom("", url).unwrap().network_key();
+        let now = key("https://sol.example/v2/SMOKE-KEY");
+        let stored = "custom https://sol.example/v2/SMOKE-KEY";
+        assert_eq!(Cluster::stored_network_key(stored), now);
+        assert_eq!(Cluster::stored_network_key(&now), now);
+        assert_eq!(Cluster::stored_network_key("devnet"), "devnet");
+        assert_ne!(
+            Cluster::stored_network_key("custom https://sol.example/v2/OTHER-KEY"),
+            now
+        );
     }
 
     use super::*;

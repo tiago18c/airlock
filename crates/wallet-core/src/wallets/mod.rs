@@ -40,8 +40,8 @@ pub use import::NewSigner;
 pub use listing::WalletListStore;
 pub use offered::{first_offered, offer, Offer, Offered};
 pub use record::{
-    Authority, KeyPhrase, OfflinePath, Protocol, PublicBytes, VectorSettings, WalletClass,
-    WalletKind, WalletRecord,
+    Authority, KeyPhrase, OfflinePath, Protocol, PublicBytes, SquadAbsence, VectorSettings,
+    WalletClass, WalletKind, WalletRecord,
 };
 pub use roster::{
     acting_wallet, name_offline_wallet, name_signers, refresh_targets, shareable_accounts,

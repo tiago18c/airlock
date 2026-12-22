@@ -49,7 +49,7 @@ fn SendModal(open: SendOpen) -> Element {
     let senders: Vec<_> = session
         .wallet_summaries()
         .into_iter()
-        .filter(|wallet| wallet.address.is_some())
+        .filter(|wallet| wallet.address.is_some() && !wallet.wrong_key)
         .collect();
     let initial = open.clone();
     let initial_senders = senders.clone();

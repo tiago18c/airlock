@@ -756,3 +756,96 @@ async fn a_rename_that_reaches_no_wallet_writes_the_vault_alone() {
     assert_eq!(kept, "Savings");
     assert_eq!(window.kit.storage.writes(WORKSPACE_FILE), book_writes);
 }
+
+/// A wallet as Airlock 0.6.1 kept it: its address made with the passphrase
+/// `"pass "`, and `"pass"` stored.
+async fn with_a_wrong_key() -> (Window, WalletId, Pubkey) {
+    let mut window = Window::new();
+    let session = window.session;
+    window.kit.core.create_vault("pw").unwrap();
+    let signers = spaced("Spaced");
+    let address = signers[0].pubkey;
+    window.read(|session| session.add_signers(signers)).unwrap();
+    let id = view(&window).summaries[0].id;
+    window
+        .read(|session| {
+            session.update_wallet(id, |kind| {
+                if let WalletKind::Seed { passphrase, .. } = kind {
+                    passphrase.as_mut().unwrap().0 = "pass".into();
+                }
+            })
+        })
+        .unwrap();
+    session.lock();
+    window
+        .run(async move { session.unlock(zeroize::Zeroizing::new("pw".into())).await })
+        .await
+        .unwrap();
+    (window, id, address)
+}
+
+fn spaced(label: &str) -> Vec<NewSigner> {
+    let made = wallet_core::derive_batch(PHRASE, "pass ", "m/44'/501'/0'/0'", 0, 1).unwrap();
+    NewSigner::from_seed_accounts(label, PHRASE, "pass ", &made)
+}
+
+#[tokio::test]
+async fn a_wallet_whose_passphrase_lost_its_spaces_is_kept_and_never_offered() {
+    let (window, id, address) = with_a_wrong_key().await;
+    let marked = view(&window).summaries[0].clone();
+    assert!(marked.wrong_key);
+    assert_eq!((marked.id, marked.address), (id, Some(address)));
+    window.read(|session| {
+        assert!(session.cannot_receive(&address));
+        assert!(session.shareable_accounts().is_empty());
+        assert!(session.picker_wallets().none_offered);
+        assert!(session.route_of(id).is_err());
+        assert!(session.sign_site_message(address, b"hello").is_err());
+        assert!(crate::actions::wallets::member_candidates(&[marked]).is_empty());
+    });
+
+    // Added again with the passphrase as it is, it works, and removing the
+    // old one leaves the new one its address in the book.
+    window
+        .read(|session| session.add_signers(spaced("Again")))
+        .unwrap();
+    window.read(|session| {
+        assert!(!session.cannot_receive(&address));
+        assert!(session.sign_site_message(address, b"hello").is_ok());
+        let again = session.wallet_at(&address).unwrap();
+        assert_eq!(again.label, "Again");
+        session.remove_wallet(id).unwrap();
+        let entry = (session.book)().get(&address).unwrap().clone();
+        assert_eq!(entry.wallet_id, Some(again.id));
+    });
+}
+
+#[tokio::test]
+async fn a_locked_vault_refuses_every_change_and_the_book_follows() {
+    let window = Window::new();
+    window.kit.core.create_vault("pw").unwrap();
+    let signers = spaced("Savings");
+    let address = signers[0].pubkey;
+    window.read(|session| session.add_signers(signers)).unwrap();
+    let id = view(&window).summaries[0].id;
+    window.read(|session| session.lock());
+
+    window.read(|session| {
+        let refused = [
+            session.rename_wallet(id, "Other".into()),
+            session.set_wallet_offered(id, false),
+            session.set_refill_fees(id, true),
+            session.update_wallet(id, |kind| kind.set_fee_payer(None)),
+            session.remove_wallet(id),
+        ];
+        for tried in refused {
+            assert!(matches!(tried, Err(VaultError::Locked)), "{tried:?}");
+        }
+        let entry = (session.book)().get(&address).unwrap().clone();
+        assert_eq!(
+            (entry.wallet_id, entry.label.as_str()),
+            (Some(id), "Savings")
+        );
+    });
+    assert_eq!(view(&window).summaries[0].label, "Savings");
+}

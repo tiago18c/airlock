@@ -380,25 +380,41 @@ pub async fn read_move_proof(
     if state.leaf_floor != 0 {
         return Ok(None);
     }
-    let proof_in = |landed: Option<LandedTx>| {
+    let account = Pubkey::new_from_array(state.account);
+    find_landed(rpc, &account, sent_here, |landed| {
+        move_proof(&landed.wire, state)
+    })
+    .await
+}
+
+/// What `find` says of the first transaction it recognises, among those that
+/// landed without failing: the ones `sent_here`, each asked for by its
+/// signature, then those that name `account`, newest first, as far back as
+/// [`MOVE_SEARCH`] and [`MOVE_LISTED`] go.
+pub(crate) async fn find_landed<T>(
+    rpc: &dyn SolanaRpc,
+    account: &Pubkey,
+    sent_here: &[Signature],
+    find: impl Fn(&LandedTx) -> Option<T>,
+) -> Result<Option<T>, FlowError> {
+    let found_in = |landed: Option<LandedTx>| {
         landed
             .filter(|landed| landed.err.is_none())
-            .and_then(|landed| move_proof(&landed.wire, state))
+            .and_then(|landed| find(&landed))
     };
     for signature in sent_here {
         let landed = rpc
             .get_landed_transaction(signature)
             .await
             .map_err(FlowError::Rpc)?;
-        if let Some(proof) = proof_in(landed) {
-            return Ok(Some(proof));
+        if let Some(found) = found_in(landed) {
+            return Ok(Some(found));
         }
     }
-    let account = Pubkey::new_from_array(state.account);
     let (mut before, mut listed, mut read) = (None::<Signature>, 0, 0);
     while listed < MOVE_LISTED {
         let page = rpc
-            .get_address_history(&account, MOVE_PAGE, before.as_ref())
+            .get_address_history(account, MOVE_PAGE, before.as_ref())
             .await
             .map_err(FlowError::Rpc)?;
         listed += page.len();
@@ -415,8 +431,8 @@ pub async fn read_move_proof(
                 .get_landed_transaction(&entry.signature)
                 .await
                 .map_err(FlowError::Rpc)?;
-            if let Some(proof) = proof_in(landed) {
-                return Ok(Some(proof));
+            if let Some(found) = found_in(landed) {
+                return Ok(Some(found));
             }
         }
         if page.len() < MOVE_PAGE {

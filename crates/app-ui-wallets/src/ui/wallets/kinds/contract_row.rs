@@ -102,9 +102,11 @@ pub fn ContractWalletRow(
         && vector_account
             .zip(reads)
             .is_some_and(|(account, reads)| reads.rotating(&account));
+    let absence = wallet.contract.as_ref().and_then(NotSetUp::of_absent_squad);
     let not_set_up = NotSetUp::of(uninitialized, moved, unusable, wants_nonce)
         .map(|not| not.part_way(steps))
-        .or(rotating.then_some(NotSetUp::VectorRotating));
+        .or(rotating.then_some(NotSetUp::VectorRotating))
+        .or(absence);
     let cannot_send = not_set_up.map(NotSetUp::cannot_send);
     let lamports = lamports.filter(|_| not_set_up.is_none());
     let send_title = "Send SOL or a token from this wallet. Sign rebuilds the transfer around it.";
@@ -114,7 +116,7 @@ pub fn ContractWalletRow(
             ..SendOpen::default()
         })
     };
-    let proposals = squad.filter(|_| proposals_offered);
+    let proposals = squad.filter(|_| proposals_offered && absence.is_none());
     let buttons = rsx! {
         if phone && can_send {
             crate::ui::wallets::WalletSend { send_title, cannot_send, on_send: send }
@@ -137,6 +139,8 @@ pub fn ContractWalletRow(
             "Pick a hot wallet in its Settings to pay fees.".to_string()
         }),
         Ok(_) => None,
+        // Its note says why.
+        Err(_) if absence.is_some() => None,
         Err(err) => Some(err.to_string()),
     };
     let fee_label = match &route {
@@ -270,6 +274,11 @@ pub(in crate::ui) enum NotSetUp {
     VectorRotating,
     /// A programmatic signer with no nonce account.
     SignerNonce,
+    /// A smart account created here whose creation was not seen on chain.
+    SquadPending,
+    /// A smart account on another network than this one, or on one not
+    /// `known`.
+    SquadElsewhere { known: bool },
 }
 
 impl NotSetUp {
@@ -296,6 +305,16 @@ impl NotSetUp {
         }
     }
 
+    /// Why the smart account `kind` has no address here, when it has none.
+    pub(in crate::ui) fn of_absent_squad(kind: &WalletKind) -> Option<Self> {
+        Some(match kind.squad_absence()? {
+            SquadAbsence::Pending => Self::SquadPending,
+            SquadAbsence::Elsewhere => Self::SquadElsewhere {
+                known: kind.squad_network().and_then(SquadNetwork::key).is_some(),
+            },
+        })
+    }
+
     /// A Vector account `steps` says is part way created, with how many
     /// transactions are left.
     pub(in crate::ui) fn part_way(self, steps: Option<usize>) -> Self {
@@ -314,6 +333,8 @@ impl NotSetUp {
             Self::VectorUnusable => "Account cannot be used",
             Self::VectorRotating => "Key rotation part way",
             Self::SignerNonce => "No nonce account yet",
+            Self::SquadPending => "Not created yet",
+            Self::SquadElsewhere { .. } => "Not on this network",
         }
     }
 
@@ -325,7 +346,10 @@ impl NotSetUp {
             | Self::VectorPartly { .. }
             | Self::VectorRotating
             | Self::SignerNonce => true,
-            Self::VectorMoved | Self::VectorUnusable => false,
+            Self::VectorMoved
+            | Self::VectorUnusable
+            | Self::SquadPending
+            | Self::SquadElsewhere { .. } => false,
         }
     }
 
@@ -345,6 +369,15 @@ impl NotSetUp {
                 "Key rotation part way. It cannot send until you finish it in Settings.".into()
             }
             Self::SignerNonce => "No nonce account yet. Create it in Settings.".into(),
+            Self::SquadPending => {
+                "Not created yet. If its transaction did not land, remove it.".into()
+            }
+            Self::SquadElsewhere { known: true } => {
+                "Not on this network. Switch to its own to use it.".into()
+            }
+            Self::SquadElsewhere { known: false } => {
+                "Not found on this network. On its own, read it again in Details.".into()
+            }
         }
     }
 
@@ -357,6 +390,8 @@ impl NotSetUp {
             Self::VectorUnusable => "Its account cannot be used.",
             Self::VectorRotating => "Finish the key rotation in Settings first.",
             Self::SignerNonce => "Create its nonce account in Settings first.",
+            Self::SquadPending => "It is not created yet.",
+            Self::SquadElsewhere { .. } => "It is not on this network.",
         }
     }
 }

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use tracing::{debug, debug_span, info, warn};
 use wallet_core::{
-    AddressBook, EnrollError, PasswordChange, RosterError, SealKey, Unlocked, Unlocking, Vault,
-    VaultData, VaultError, WalletId,
+    AddressBook, Cluster, EnrollError, PasswordChange, RosterError, SealKey, Unlocked, Unlocking,
+    Vault, VaultData, VaultError, WalletId,
 };
 
 use super::{locked, report_checked, report_command, Core, Inner, CORE, VAULT};
@@ -13,7 +13,7 @@ use crate::events::Event;
 use crate::lock::LockReason;
 use crate::notices::NoticeKind;
 use crate::slices::{shown_wallets, vault_state_from, wallets_view_from};
-use crate::storage::{AppLeafMarks, AppVault};
+use crate::storage::{AppLeafMarks, AppVault, AppWalletList};
 
 impl Core {
     // The vault. Only here, never on `PublicCore`.
@@ -106,7 +106,8 @@ impl Core {
     pub fn with_wallets<R>(&self, f: impl FnOnce(Option<&VaultData>) -> R) -> R {
         let vault = locked(&self.inner.vault);
         let list = locked(&self.inner.wallet_list);
-        f(shown_wallets(&vault, &list))
+        let shown = shown_wallets(&vault, &list, &self.inner.workspace.lock());
+        f(shown.as_deref())
     }
 
     /// Act as `id` from now on. While the vault is locked the choice is kept
@@ -168,10 +169,33 @@ impl Inner {
                 });
             }
         }
+        self.publish_wallets(vault, &marks, &list);
+        self.slices.vault.publish(Arc::new(vault_state_from(vault)));
+    }
+
+    fn publish_wallets(&self, vault: &AppVault, marks: &AppLeafMarks, list: &AppWalletList) {
+        let shown = shown_wallets(vault, list, &self.workspace.lock());
         self.slices
             .wallets
-            .publish(wallets_view_from(shown_wallets(vault, &list), &marks));
-        self.slices.vault.publish(Arc::new(vault_state_from(vault)));
+            .publish(wallets_view_from(shown.as_deref(), marks));
+    }
+
+    /// Show the wallets again when the network is no longer `before`: a
+    /// smart account has its address only on its own.
+    pub(super) fn follow_network(&self, before: &Cluster) {
+        if self.cluster() == *before {
+            return;
+        }
+        let vault = locked(&self.vault);
+        let marks = locked(&self.leaf_marks);
+        let list = locked(&self.wallet_list);
+        self.publish_wallets(&vault, &marks, &list);
+    }
+
+    pub(super) fn cluster(&self) -> Cluster {
+        wallet_core::WorkspaceStore::data(&*self.workspace.lock())
+            .cluster
+            .clone()
     }
 
     // The vault.

@@ -83,6 +83,19 @@ mod tests {
     }
 
     #[test]
+    fn a_passphrase_signs_for_its_address_with_every_space_it_was_typed_with() {
+        for pass in ["pass ", " pass", "  ", "\tpass\n", "pass", ""] {
+            let accounts = derive_batch(ABANDON_24, pass, SOLANA_PATH_TEMPLATE, 0, 1).unwrap();
+            let made = NewSigner::from_seed_accounts("Cold", ABANDON_24, pass, &accounts);
+            assert_eq!(
+                made[0].wallet.signer().unwrap().pubkey(),
+                accounts[0].pubkey,
+                "{pass:?}"
+            );
+        }
+    }
+
+    #[test]
     fn seed_accounts_are_labelled_by_index_only_when_there_are_several() {
         let accounts = derive_batch(ABANDON_24, "", SOLANA_PATH_TEMPLATE, 0, 3).unwrap();
 

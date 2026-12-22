@@ -100,11 +100,7 @@ async fn run_prices(ctx: JobCtx, source: SourceFn, tries: LogoTries) -> JobResul
 /// The addresses the portfolio counts: every wallet with an address, and
 /// every account in the book marked as watched.
 pub fn portfolio_addresses(book: &AddressBook, wallets: &app_core::WalletsView) -> Vec<Pubkey> {
-    let mut out: Vec<Pubkey> = wallets
-        .summaries
-        .iter()
-        .filter_map(|wallet| wallet.address)
-        .collect();
+    let mut out = super::balances::wallet_addresses(wallets);
     for entry in book.iter() {
         if entry.watched && entry.kind == AddressKind::Account && !out.contains(&entry.pubkey) {
             out.push(entry.pubkey);
