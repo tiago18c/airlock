@@ -18,7 +18,7 @@ bs58.workspace = true
 hex.workspace = true
 idl-pack.workspace = true
 # Vector ML-DSA-44 and Falcon-512 authorities (D3: falcon-rust, not on the web build).
-fips204 = { version = "0.5.1", default-features = false, features = ["ml-dsa-44", "default-rng"] }
+fips204 = { version = "0.5.2", default-features = false, features = ["ml-dsa-44", "default-rng"] }
 falcon-rust = "0.3.1"
 # Vector MAYO-2 keys: the signer the MAYO-2 verifier is tested with, byte for
 # byte MAYO-C's round-3 MAYO_2. Unaudited, no constant-time audit.
