@@ -63,8 +63,7 @@ pub(in crate::ui) fn move_notes(scheme: SchemeId) -> Vec<String> {
     if later > 0 {
         let transactions = later.div_ceil(scheme.initializes_per_transaction());
         notes.push(format!(
-            "A {} key's account takes {} after the move, sent from Initialize in this wallet's Settings, before it can sign again. Until then it can receive, and keeps what it holds.",
-            scheme.label(),
+            "Then {} from Initialize in Settings before it can sign again.",
             if transactions == 1 {
                 "one more transaction".to_string()
             } else {
@@ -158,7 +157,7 @@ pub(in crate::ui) fn VectorMigrateSection(
         section { class: "vector-migrate", aria_label: "Move to another key",
             h4 { class: "eyebrow", "Move to another key" }
             p { class: "hint",
-                "Gives this wallet's account to another key of this device with the Vector program's Migrate. The address and everything it holds stay where they are, and the wallet keeps its name. Once the move lands, only the new key signs for it, and the wallet is listed under that key."
+                "Moves this wallet to another key of this device. Address, funds and name stay."
             }
             if candidates.is_empty() {
                 p { class: "note", role: "status",
@@ -205,9 +204,12 @@ pub(in crate::ui) fn VectorMigrateSection(
                     p { class: "warn",
                         {
                             format!(
-                                "Once the move lands, only the {} signs for this wallet. The {} key it signs with now can no longer act for it, and nothing undoes that but another move signed by the new key.",
+                                "After the move only {} signs for this wallet. {} can no longer act.",
                                 target_name(&picked, &wallets, &seeds),
-                                now.map_or("current", SchemeId::label),
+                                now.map_or("The current key".to_string(), |now| format!(
+                                    "The current {} key",
+                                    now.label()
+                                )),
                             )
                         }
                     }
@@ -232,7 +234,6 @@ pub(in crate::ui) fn VectorMigrateSection(
                         button { class: "ghost",
                             r#type: "button",
                             disabled: picked.is_none(),
-                            title: if picked.is_none() { "Choose the key to move the account to" } else { "Check what the move does, then sign it" },
                             onclick: move |_| {
                                 error.set(None);
                                 confirming.set(true);

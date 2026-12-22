@@ -5,6 +5,7 @@
 //! "i", or on a phone both from its sheet of actions: see
 //! [`WalletSettingsDialog`] and [`WalletDetailsDialog`].
 
+use super::vector_row::NOT_INITIALIZED;
 use super::*;
 use crate::ui::{NoteTip, NoteTone};
 /// One programmatic signer or multisig on the Wallets pane, with its settings.
@@ -120,7 +121,6 @@ pub fn ContractWalletRow(
         }
         if let Some(squad) = proposals {
             button { class: "sm",
-                title: "Browse this multisig's proposals, and approve or execute them",
                 onclick: move |_| {
                     session.open_proposals(id, proposals_label.clone(), squad);
                 },
@@ -132,10 +132,9 @@ pub fn ContractWalletRow(
     // to act on in its settings, which its buttons open.
     let fee_warning = match &route {
         Ok(route) if route.fee_payer.is_none() => Some(if offline_app {
-            "Nothing pays fees for this wallet yet. Pick a hot or offline wallet in its settings."
-                .to_string()
+            "Pick a hot or offline wallet in its Settings to pay fees.".to_string()
         } else {
-            "Nothing on this device can pay fees for this wallet. Pick a hot wallet in its settings.".to_string()
+            "Pick a hot wallet in its Settings to pay fees.".to_string()
         }),
         Ok(_) => None,
         Err(err) => Some(err.to_string()),
@@ -172,9 +171,9 @@ pub fn ContractWalletRow(
             label: wallet.label.clone(),
             require_label: false,
             lede: if holds_key {
-                "This removes the wallet from this device, with the key kept in it, which is deleted. Nothing on chain changes.".to_string()
+                "Removes the wallet and its key from this device. Nothing on chain changes.".to_string()
             } else {
-                "This removes the wallet from this device. Nothing on chain changes, and no key is deleted. You can add it again by its address.".to_string()
+                "Removes the wallet from this device. Nothing on chain changes.".to_string()
             },
             on_confirm: move |_| session.remove_wallet(id).is_ok(),
         }
@@ -333,50 +332,40 @@ impl NotSetUp {
     /// The note: what is missing, and where to make it, or why nothing can.
     pub(in crate::ui) fn note(self) -> String {
         match self {
-            Self::VectorAccount => {
-                "Not initialized on this cluster yet. It can already receive SOL and tokens; initializing keeps what it holds. It cannot send until then. Initialize it in this wallet's settings.".into()
-            }
+            Self::VectorAccount => format!("{NOT_INITIALIZED} Initialize it in Settings."),
             Self::VectorPartly { left } => format!(
-                "Part way created on this cluster: {}. It can already receive SOL and tokens, and keeps what it holds. It cannot send until they have landed. Initialize goes on from there in this wallet's settings.",
-                super::still_to_come(left)
+                "{} Continue with Initialize in Settings.",
+                super::vector_row::partly_created(left)
             ),
             Self::VectorMoved => {
-                "Its account now uses another scheme or key, which this wallet does not hold: it was moved on chain. This wallet can no longer act for it, and what its address holds moves only with that key.".into()
+                "Its account was moved on chain to a key this wallet does not hold. This wallet can no longer act for it.".into()
             }
-            Self::VectorUnusable => {
-                "The account at its address is not one this wallet can use, and Initialize cannot make it one. This wallet can no longer act for it on this cluster.".into()
-            }
+            Self::VectorUnusable => "The account at its address cannot be used by this wallet.".into(),
             Self::VectorRotating => {
-                "Its key rotation is part way: the move to its next key landed, and the transaction that gives the account that key has not. It cannot send until then. Finish it in this wallet's settings.".into()
+                "Key rotation part way. It cannot send until you finish it in Settings.".into()
             }
-            Self::SignerNonce => {
-                "This signer has no nonce account yet. It needs one before it can act: the nonce is what stops a signed message from running twice. Create it in this wallet's settings.".into()
-            }
+            Self::SignerNonce => "No nonce account yet. Create it in Settings.".into(),
         }
     }
 
     /// Why Send is disabled.
     pub(in crate::ui) fn cannot_send(self) -> &'static str {
         match self {
-            Self::VectorAccount => {
-                "This Vector wallet cannot send until its account is initialized on this cluster. Initialize it in this wallet's settings."
-            }
-            Self::VectorPartly { .. } => {
-                "This Vector wallet cannot send until every step that creates its account has landed. Initialize goes on in this wallet's settings."
-            }
-            Self::VectorMoved => {
-                "This Vector wallet cannot send: its account now uses another scheme or key, which this wallet does not hold."
-            }
-            Self::VectorUnusable => {
-                "This Vector wallet cannot send: the account at its address is not one it can use."
-            }
-            Self::VectorRotating => {
-                "This Vector wallet cannot send until its key rotation is finished. Finish it in this wallet's settings."
-            }
-            Self::SignerNonce => {
-                "This signer cannot send until it has a nonce account. Create it in this wallet's settings."
-            }
+            Self::VectorAccount => "Initialize it in Settings first.",
+            Self::VectorPartly { .. } => "Finish creating it in Settings first.",
+            Self::VectorMoved => "Its account moved to another key.",
+            Self::VectorUnusable => "Its account cannot be used.",
+            Self::VectorRotating => "Finish the key rotation in Settings first.",
+            Self::SignerNonce => "Create its nonce account in Settings first.",
         }
+    }
+}
+
+/// The protocol of a multisig.
+pub(super) fn squads_name(program: &SquadsProgram) -> &'static str {
+    match program {
+        SquadsProgram::V4 => "Squads v4",
+        SquadsProgram::SmartAccount => "Squads smart account",
     }
 }
 
@@ -390,10 +379,7 @@ pub(super) fn kind_chip(kind: &WalletKind) -> Option<String> {
             threshold,
             ..
         } => {
-            let name = match program {
-                SquadsProgram::V4 => "Squads v4",
-                SquadsProgram::SmartAccount => "Squads smart account",
-            };
+            let name = squads_name(program);
             Some(if members.is_empty() {
                 name.into()
             } else {
@@ -448,7 +434,7 @@ mod tests {
         );
         assert!(NotSetUp::VectorPartly { left: 4 }
             .note()
-            .contains("Part way created on this cluster: at least 4 more transactions finish it."));
+            .contains("Part way created: at least 4 more transactions finish it."));
         assert!(NotSetUp::VectorPartly { left: 1 }
             .note()
             .contains("at least one more transaction finishes it"));
@@ -459,19 +445,19 @@ mod tests {
             NotSetUp::VectorUnusable,
             NotSetUp::SignerNonce,
         ] {
-            assert!(state.cannot_send().contains("cannot send"), "{state:?}");
             if state.has_step() {
                 // The row has no step of its own: both sentences name
                 // Settings, where it is.
-                assert!(state.note().ends_with("in this wallet's settings."));
-                assert!(state.cannot_send().ends_with("in this wallet's settings."));
-                assert!(state.cannot_send().contains("cannot send until"));
+                assert!(state.note().ends_with("in Settings."), "{state:?}");
+                assert!(
+                    state.cannot_send().ends_with("in Settings first."),
+                    "{state:?}"
+                );
             } else {
                 // No step brings it back, so neither sentence sends
-                // anywhere, and the note says the wallet can no longer act.
-                assert!(!state.note().contains("settings"), "{state:?}");
-                assert!(!state.cannot_send().contains("settings"), "{state:?}");
-                assert!(state.note().contains("can no longer act"), "{state:?}");
+                // anywhere.
+                assert!(!state.note().contains("Settings"), "{state:?}");
+                assert!(!state.cannot_send().contains("Settings"), "{state:?}");
             }
         }
     }

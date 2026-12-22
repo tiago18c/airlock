@@ -200,7 +200,7 @@ async fn review_and_sign_says_which_transaction_of_the_creation_is_on_screen() {
     let line = screen.act(|session| creation_line(&session)).unwrap();
     assert_eq!(
         line,
-        "Transaction 1 of the 4 that finish the account of Treasury MAYO. The wallet cannot sign until the last has landed."
+        "Transaction 1 of the 4 that finish the account of Treasury MAYO."
     );
     assert_eq!(
         screen.act(|session| step_on_screen(&session)),
