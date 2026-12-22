@@ -158,192 +158,188 @@ pub(in crate::ui) fn TemplateBrowser(
     let exportable = files && entry.as_ref().is_some_and(|entry| !entry.is_broken());
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| leave(Leave::Close),
-            div {
-                class: if phone { "modal template-browser phone" } else { "modal template-browser" },
-                role: "dialog",
-                aria_label: "Templates",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "template-browser-head",
-                    if let Some((_, title)) = &editor {
-                        h3 { class: "editor-title", "{title}" }
-                    } else if phone && !show_list {
-                        button {
-                            class: "ghost template-back",
-                            r#type: "button",
-                            // What Android's Back presses (MainActivity).
-                            "data-back": "true",
-                            onclick: move |_| selected.set(None),
-                            Icon { glyph: Glyph::ChevronLeft }
-                            "Templates"
-                        }
-                    } else {
-                        h3 { "Templates" }
+        Modal {
+            title: "Templates",
+            class: if phone { "template-browser phone" } else { "template-browser" },
+            on_dismiss: move |_| leave(Leave::Close),
+            div { class: "template-browser-head",
+                if let Some((_, title)) = &editor {
+                    h3 { class: "editor-title", "{title}" }
+                } else if phone && !show_list {
+                    button {
+                        class: "ghost template-back",
+                        r#type: "button",
+                        // What Android's Back presses (MainActivity).
+                        "data-back": "true",
+                        onclick: move |_| selected.set(None),
+                        Icon { glyph: Glyph::ChevronLeft }
+                        "Templates"
                     }
-                    if show_list || editor.is_some() {
-                        div { class: "template-browser-ways",
+                } else {
+                    h3 { "Templates" }
+                }
+                if show_list || editor.is_some() {
+                    div { class: "template-browser-ways",
+                        button {
+                            class: "sm",
+                            r#type: "button",
+                            title: "Write a template as text, from a short example",
+                            onclick: move |_| leave(Leave::New),
+                            "New template"
+                        }
+                        if files {
                             button {
                                 class: "sm",
                                 r#type: "button",
-                                title: "Write a template as text, from a short example",
-                                onclick: move |_| leave(Leave::New),
-                                "New template"
-                            }
-                            if files {
-                                button {
-                                    class: "sm",
-                                    r#type: "button",
-                                    disabled: busy,
-                                    title: if busy { "A file dialog is open" } else { "Read a template file into the editor, and see what it does before it is kept" },
-                                    onclick: move |_| leave(Leave::Import),
-                                    "Import a template"
-                                }
+                                disabled: busy,
+                                title: if busy { "A file dialog is open" } else { "Read a template file into the editor, and see what it does before it is kept" },
+                                onclick: move |_| leave(Leave::Import),
+                                "Import a template"
                             }
                         }
                     }
                 }
-                if let Some((opened, _)) = editor {
-                    TemplateEditor { key: "{opened}", on_cancel: move |_| leave(Leave::Back) }
-                } else {
-                div { class: if phone { "template-browser-body one" } else { "template-browser-body" },
-                    if show_list {
-                        div { class: "template-side",
-                            div { class: "filter-bar template-filter",
-                                label {
-                                    span { class: "sr-only", "Filter templates" }
-                                    input {
-                                        r#type: "search",
-                                        placeholder: "Name or summary",
-                                        value: "{filter}",
-                                        oninput: move |e| filter.set(e.value()),
-                                    }
+            }
+            if let Some((opened, _)) = editor {
+                TemplateEditor { key: "{opened}", on_cancel: move |_| leave(Leave::Back) }
+            } else {
+            div { class: if phone { "template-browser-body one" } else { "template-browser-body" },
+                if show_list {
+                    div { class: "template-side",
+                        div { class: "filter-bar template-filter",
+                            label {
+                                span { class: "sr-only", "Filter templates" }
+                                input {
+                                    r#type: "search",
+                                    placeholder: "Name or summary",
+                                    value: "{filter}",
+                                    oninput: move |e| filter.set(e.value()),
                                 }
-                            }
-                            if shown.is_empty() {
-                                p { class: "muted template-none", "No matches." }
-                            }
-                            ul { class: "group-list template-pick-list",
-                                for item in shown {
-                                    TemplatePickRow {
-                                        key: "{item.source.key()}",
-                                        on: picked_key.as_deref() == Some(item.source.key().as_str()) && !phone,
-                                        phone,
-                                        entry: item.clone(),
-                                        on_pick: move |key: String| selected.set(Some(key)),
-                                    }
-                                }
-                            }
-                            if kept.left_out > 0 {
-                                p { class: "hint template-side-note",
-                                    "{kept.left_out} more of your templates are kept and not listed: at most {app_ui_kit::platform::storage::MAX_STORED_TEMPLATES} are read."
-                                }
-                            }
-                            if let Some(why) = kept.error.clone() {
-                                p { class: "error template-side-note", "{why}" }
                             }
                         }
+                        if shown.is_empty() {
+                            p { class: "muted template-none", "No matches." }
+                        }
+                        ul { class: "group-list template-pick-list",
+                            for item in shown {
+                                TemplatePickRow {
+                                    key: "{item.source.key()}",
+                                    on: picked_key.as_deref() == Some(item.source.key().as_str()) && !phone,
+                                    phone,
+                                    entry: item.clone(),
+                                    on_pick: move |key: String| selected.set(Some(key)),
+                                }
+                            }
+                        }
+                        if kept.left_out > 0 {
+                            p { class: "hint template-side-note",
+                                "{kept.left_out} more of your templates are kept and not listed: at most {app_ui_kit::platform::storage::MAX_STORED_TEMPLATES} are read."
+                            }
+                        }
+                        if let Some(why) = kept.error.clone() {
+                            p { class: "error template-side-note", "{why}" }
+                        }
                     }
-                    if show_reader {
-                        div { class: "template-reader",
-                            match (entry.clone(), view()) {
-                                (Some(entry), Some(view)) => rsx! {
-                                    ReaderHead {
-                                        name: view.template.name.clone(),
-                                        summary: view.template.summary.clone(),
-                                        chip: entry.source.chip(),
-                                        file: entry.source.slug().map(|slug| format!("{slug}.toml")),
-                                        problems: view.problems.clone(),
-                                    }
-                                    div { class: "reader-actions",
-                                        if let Some(edit) = edit_kept(&entry.source) {
-                                            button { class: "sm",
-                                                r#type: "button",
-                                                title: "Change its text. Saving writes over it",
-                                                onclick: move |_| start(Some(edit.clone())),
-                                                "Edit"
-                                            }
-                                        }
+                }
+                if show_reader {
+                    div { class: "template-reader",
+                        match (entry.clone(), view()) {
+                            (Some(entry), Some(view)) => rsx! {
+                                ReaderHead {
+                                    name: view.template.name.clone(),
+                                    summary: view.template.summary.clone(),
+                                    chip: entry.source.chip(),
+                                    file: entry.source.slug().map(|slug| format!("{slug}.toml")),
+                                    problems: view.problems.clone(),
+                                }
+                                div { class: "reader-actions",
+                                    if let Some(edit) = edit_kept(&entry.source) {
                                         button { class: "sm",
                                             r#type: "button",
-                                            title: "Write a template of your own from its text",
-                                            onclick: {
-                                                let source = entry.source.clone();
-                                                move |_| start(edit_copy(&source))
-                                            },
-                                            "Edit a copy"
+                                            title: "Change its text. Saving writes over it",
+                                            onclick: move |_| start(Some(edit.clone())),
+                                            "Edit"
                                         }
                                     }
-                                    TemplateReading { view, tab }
-                                },
-                                (Some(entry), None) => rsx! {
-                                    BrokenReader {
-                                        entry: entry.clone(),
-                                        on_edit: move |_| start(edit_kept(&entry.source)),
+                                    button { class: "sm",
+                                        r#type: "button",
+                                        title: "Write a template of your own from its text",
+                                        onclick: {
+                                            let source = entry.source.clone();
+                                            move |_| start(edit_copy(&source))
+                                        },
+                                        "Edit a copy"
                                     }
-                                },
-                                (None, _) => rsx! {
-                                    div { class: "empty", p { "No template to show." } }
-                                },
-                            }
+                                }
+                                TemplateReading { view, tab }
+                            },
+                            (Some(entry), None) => rsx! {
+                                BrokenReader {
+                                    entry: entry.clone(),
+                                    on_edit: move |_| start(edit_kept(&entry.source)),
+                                }
+                            },
+                            (None, _) => rsx! {
+                                div { class: "empty", p { "No template to show." } }
+                            },
                         }
                     }
                 }
-                if let Some(text) = (desk.note)() {
-                    p { class: "note", "{text}" }
+            }
+            if let Some(text) = (desk.note)() {
+                p { class: "note", "{text}" }
+            }
+            if let Some(err) = (desk.error)() {
+                p { class: "error", "{err}" }
+            }
+            div { class: "btn-row",
+                button { class: "ghost",
+                    r#type: "button",
+                    onclick: move |_| leave(Leave::Close),
+                    "Close"
                 }
-                if let Some(err) = (desk.error)() {
-                    p { class: "error", "{err}" }
-                }
-                div { class: "btn-row",
-                    button { class: "ghost",
-                        r#type: "button",
-                        onclick: move |_| leave(Leave::Close),
-                        "Close"
-                    }
-                    if show_reader {
-                        if let Some(target) = removable {
-                            button {
-                                r#type: "button",
-                                onclick: move |_| removing.set(Some(target.clone())),
-                                "Remove"
-                            }
-                        }
-                        if exportable {
-                            button {
-                                r#type: "button",
-                                disabled: busy,
-                                title: if busy { "A file dialog is open" } else { "Save this template to a file" },
-                                onclick: {
-                                    let source = entry.as_ref().map(|entry| entry.source.clone());
-                                    move |_| {
-                                        if let Some(source) = &source {
-                                            desk.clear();
-                                            export_template(source, desk.note, desk.error, desk.dialog);
-                                        }
-                                    }
-                                },
-                                "Export"
-                            }
-                        }
-                        if let Some(entry) = entry.clone().filter(|entry| !entry.is_broken()) {
-                            button { class: "primary",
-                                r#type: "button",
-                                disabled: !usable,
-                                title: entry.problem.clone().unwrap_or_default(),
-                                onclick: {
-                                    let source = entry.source.clone();
-                                    move |_| {
-                                        open.set(false);
-                                        on_pick.call(source.clone());
-                                    }
-                                },
-                                "Use this template"
-                            }
+                if show_reader {
+                    if let Some(target) = removable {
+                        button {
+                            r#type: "button",
+                            onclick: move |_| removing.set(Some(target.clone())),
+                            "Remove"
                         }
                     }
+                    if exportable {
+                        button {
+                            r#type: "button",
+                            disabled: busy,
+                            title: if busy { "A file dialog is open" } else { "Save this template to a file" },
+                            onclick: {
+                                let source = entry.as_ref().map(|entry| entry.source.clone());
+                                move |_| {
+                                    if let Some(source) = &source {
+                                        desk.clear();
+                                        export_template(source, desk.note, desk.error, desk.dialog);
+                                    }
+                                }
+                            },
+                            "Export"
+                        }
+                    }
+                    if let Some(entry) = entry.clone().filter(|entry| !entry.is_broken()) {
+                        button { class: "primary",
+                            r#type: "button",
+                            disabled: !usable,
+                            title: entry.problem.clone().unwrap_or_default(),
+                            onclick: {
+                                let source = entry.source.clone();
+                                move |_| {
+                                    open.set(false);
+                                    on_pick.call(source.clone());
+                                }
+                            },
+                            "Use this template"
+                        }
+                    }
                 }
-                }
+            }
             }
         }
         if let Some(pending) = leaving() {
@@ -367,28 +363,25 @@ fn DiscardChanges(
     on_discard: EventHandler<()>,
 ) -> Element {
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| on_keep.call(()),
-            div { class: "modal",
-                role: "alertdialog",
-                aria_label: "Discard your changes?",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Discard your changes?" }
-                    p { class: "lede",
-                        "Unsaved changes to {title} will be lost."
+        Modal {
+            title: "Discard your changes?",
+            role: "alertdialog",
+            on_dismiss: move |_| on_keep.call(()),
+            div { class: "stack",
+                h3 { "Discard your changes?" }
+                p { class: "lede",
+                    "Unsaved changes to {title} will be lost."
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| on_keep.call(()),
+                        "Cancel"
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            r#type: "button",
-                            onclick: move |_| on_keep.call(()),
-                            "Cancel"
-                        }
-                        button { class: "danger solid",
-                            r#type: "button",
-                            onclick: move |_| on_discard.call(()),
-                            "Discard"
-                        }
+                    button { class: "danger solid",
+                        r#type: "button",
+                        onclick: move |_| on_discard.call(()),
+                        "Discard"
                     }
                 }
             }

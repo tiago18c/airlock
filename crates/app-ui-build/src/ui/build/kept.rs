@@ -121,87 +121,84 @@ pub(in crate::ui) fn SaveTemplateDialog() -> Element {
     };
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| close(),
-            div { class: "modal wide save-template",
-                role: "dialog",
-                aria_label: "Save as template",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Save as template" }
-                    p { class: "lede",
-                        "A template asks what you choose each time and fills in the rest. Whoever opens it sees every value it keeps."
+        Modal {
+            title: "Save as template",
+            class: "wide save-template",
+            on_dismiss: move |_| close(),
+            div { class: "stack",
+                h3 { "Save as template" }
+                p { class: "lede",
+                    "A template asks what you choose each time and fills in the rest. Whoever opens it sees every value it keeps."
+                }
+                label { "Name"
+                    input {
+                        r#type: "text",
+                        value: "{name}",
+                        maxlength: "80",
+                        oninput: move |e| {
+                            name.set(e.value());
+                            replacing.set(None);
+                        },
                     }
-                    label { "Name"
-                        input {
-                            r#type: "text",
-                            value: "{name}",
-                            maxlength: "80",
-                            oninput: move |e| {
-                                name.set(e.value());
-                                replacing.set(None);
-                            },
+                }
+                label { "Summary (optional)"
+                    input {
+                        r#type: "text",
+                        value: "{summary}",
+                        maxlength: "300",
+                        oninput: move |e| summary.set(e.value()),
+                    }
+                }
+                for (index, block) in plan.blocks.iter().enumerate() {
+                    div { class: "save-block", key: "{index}",
+                        h4 {
+                            "{index + 1}. {program_label(&block.program_id, &block.program_name)} · {block.instruction}"
                         }
-                    }
-                    label { "Summary (optional)"
-                        input {
-                            r#type: "text",
-                            value: "{summary}",
-                            maxlength: "300",
-                            oninput: move |e| summary.set(e.value()),
+                        if block.fields.is_empty() {
+                            p { class: "hint", "Nothing to fill in: the IDL fills in every field." }
                         }
-                    }
-                    for (index, block) in plan.blocks.iter().enumerate() {
-                        div { class: "save-block", key: "{index}",
-                            h4 {
-                                "{index + 1}. {program_label(&block.program_id, &block.program_name)} · {block.instruction}"
-                            }
-                            if block.fields.is_empty() {
-                                p { class: "hint", "Nothing to fill in: the IDL fills in every field." }
-                            }
-                            ul { class: "save-fields",
-                                for field in block.fields.iter() {
-                                    SaveFieldRow {
-                                        key: "{field.at.field}",
-                                        field: field.clone(),
-                                        choice: plan.choice(&choices(), field),
-                                        joined: joined_with(&plan, &inputs, field),
-                                        on_choice: {
-                                            let at = field.at.clone();
-                                            move |choice: Choice| {
-                                                choices.write().insert(at.clone(), choice);
-                                                replacing.set(None);
-                                            }
-                                        },
-                                    }
+                        ul { class: "save-fields",
+                            for field in block.fields.iter() {
+                                SaveFieldRow {
+                                    key: "{field.at.field}",
+                                    field: field.clone(),
+                                    choice: plan.choice(&choices(), field),
+                                    joined: joined_with(&plan, &inputs, field),
+                                    on_choice: {
+                                        let at = field.at.clone();
+                                        move |choice: Choice| {
+                                            choices.write().insert(at.clone(), choice);
+                                            replacing.set(None);
+                                        }
+                                    },
                                 }
                             }
                         }
                     }
-                    for reason in errors() {
-                        p { class: "error", "{reason}" }
+                }
+                for reason in errors() {
+                    p { class: "error", "{reason}" }
+                }
+                if let Some(existing) = replacing() {
+                    p { class: "warn", "You already have “{existing}”." }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| close(),
+                        "Cancel"
                     }
-                    if let Some(existing) = replacing() {
-                        p { class: "warn", "You already have “{existing}”." }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost",
+                    if replacing().is_some() {
+                        button { class: "danger solid",
                             r#type: "button",
-                            onclick: move |_| close(),
-                            "Cancel"
+                            onclick: move |_| save(true),
+                            "Replace"
                         }
-                        if replacing().is_some() {
-                            button { class: "danger solid",
-                                r#type: "button",
-                                onclick: move |_| save(true),
-                                "Replace"
-                            }
-                        } else {
-                            button { class: "primary",
-                                r#type: "button",
-                                onclick: move |_| save(false),
-                                "Save"
-                            }
+                    } else {
+                        button { class: "primary",
+                            r#type: "button",
+                            onclick: move |_| save(false),
+                            "Save"
                         }
                     }
                 }
@@ -305,40 +302,36 @@ pub(in crate::ui) fn RemoveTemplate() -> Element {
         return rsx! {};
     };
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| removing.set(None),
-            div { class: "modal",
-                role: "dialog",
-                aria_label: "Remove a template",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Remove “{name}”?" }
-                    p { class: "lede",
-                        "It goes from this device. A file you exported it to stays where you saved it."
+        Modal {
+            title: "Remove a template",
+            on_dismiss: move |_| removing.set(None),
+            div { class: "stack",
+                h3 { "Remove “{name}”?" }
+                p { class: "lede",
+                    "It goes from this device. A file you exported it to stays where you saved it."
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| removing.set(None),
+                        "Cancel"
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            r#type: "button",
-                            onclick: move |_| removing.set(None),
-                            "Cancel"
-                        }
-                        button { class: "danger solid",
-                            r#type: "button",
-                            onclick: move |_| {
-                                match remove_kept(&session, &slug) {
-                                    Ok(()) => {
-                                        error.set(None);
-                                        note.set(None);
-                                    }
-                                    Err(err) => {
-                                        note.set(None);
-                                        error.set(Some(err));
-                                    }
+                    button { class: "danger solid",
+                        r#type: "button",
+                        onclick: move |_| {
+                            match remove_kept(&session, &slug) {
+                                Ok(()) => {
+                                    error.set(None);
+                                    note.set(None);
                                 }
-                                removing.set(None);
-                            },
-                            "Remove"
-                        }
+                                Err(err) => {
+                                    note.set(None);
+                                    error.set(Some(err));
+                                }
+                            }
+                            removing.set(None);
+                        },
+                        "Remove"
                     }
                 }
             }

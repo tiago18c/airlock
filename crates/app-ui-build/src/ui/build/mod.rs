@@ -3,7 +3,7 @@ use crate::actions::kept_templates::{ensure_kept, read_import, save_plan, TEMPLA
 use crate::actions::template::{compile_template, show_as_blocks};
 use crate::state::forms::{GeneratedKey, IxBody, IxDraft, TemplateSource};
 use crate::state::session::Session;
-use crate::ui::{Accordion, Address, AddressPicker, AddressSelect, Glyph, Icon};
+use crate::ui::{Accordion, Address, AddressPicker, AddressSelect, Glyph, Icon, Modal};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use std::str::FromStr;

@@ -69,33 +69,29 @@ pub(in crate::ui) fn DiscardBlocks(mut pending: Signal<Option<TemplateSource>>) 
         format!("the {count} blocks")
     };
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| pending.set(None),
-            div { class: "modal",
-                role: "dialog",
-                aria_label: "Discard the blocks on Build",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Discard the blocks on Build?" }
-                    p { class: "lede",
-                        "“{name}” takes the place of {blocks} on Build. They are not kept."
+        Modal {
+            title: "Discard the blocks on Build",
+            on_dismiss: move |_| pending.set(None),
+            div { class: "stack",
+                h3 { "Discard the blocks on Build?" }
+                p { class: "lede",
+                    "“{name}” takes the place of {blocks} on Build. They are not kept."
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| pending.set(None),
+                        "Cancel"
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            r#type: "button",
-                            onclick: move |_| pending.set(None),
-                            "Cancel"
-                        }
-                        button { class: "danger solid",
-                            r#type: "button",
-                            onclick: move |_| {
-                                if let Some(source) = pending() {
-                                    pick_template(session, source);
-                                }
-                                pending.set(None);
-                            },
-                            "Discard and open"
-                        }
+                    button { class: "danger solid",
+                        r#type: "button",
+                        onclick: move |_| {
+                            if let Some(source) = pending() {
+                                pick_template(session, source);
+                            }
+                            pending.set(None);
+                        },
+                        "Discard and open"
                     }
                 }
             }
