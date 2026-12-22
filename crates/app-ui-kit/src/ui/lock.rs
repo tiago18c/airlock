@@ -1,5 +1,5 @@
 use crate::state::session::{Session, Tab};
-use crate::ui::{Glyph, Icon};
+use crate::ui::{Glyph, Icon, Modal};
 use dioxus::prelude::*;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -37,16 +37,14 @@ pub fn UnlockPrompt() -> Element {
         return rsx! {};
     };
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| session.unlock_prompt_cancel(),
-            div { class: "modal",
-                onclick: move |evt| evt.stop_propagation(),
-                VaultUnlock {
-                    show_skip: false,
-                    reason: request.why,
-                    on_unlocked: move |_| session.unlock_prompt_done(),
-                    on_cancel: move |_| session.unlock_prompt_cancel(),
-                }
+        Modal {
+            title: if session.is_initialized() { "Unlock vault" } else { "Create vault" },
+            on_dismiss: move |_| session.unlock_prompt_cancel(),
+            VaultUnlock {
+                show_skip: false,
+                reason: request.why,
+                on_unlocked: move |_| session.unlock_prompt_done(),
+                on_cancel: move |_| session.unlock_prompt_cancel(),
             }
         }
     }
@@ -73,36 +71,41 @@ pub fn FingerprintOffer() -> Element {
         error.set(None);
     };
     rsx! {
-        div { class: "modal-backdrop",
-            div { class: "modal", role: "dialog", "aria-label": "Fingerprint unlock",
-                h3 { "Unlock with your fingerprint?" }
-                p { class: "muted", "The password still works, and you can change this in Settings." }
-                if let Some(err) = error() {
-                    p { class: "error", "{err}" }
+        Modal {
+            title: "Fingerprint unlock",
+            outside: false,
+            on_dismiss: move |_| {
+                if !working() {
+                    close();
                 }
-                div { class: "btn-row",
-                    button { class: "ghost", disabled: working(), onclick: move |_| close(), "Not now" }
-                    button {
-                        class: "primary",
-                        disabled: working(),
-                        onclick: move |_| {
-                            let guard = guard.clone();
-                            working.set(true);
-                            error.set(None);
-                            spawn(async move {
-                                let result = turn_on(session, guard).await;
-                                working.set(false);
-                                match result {
-                                    Ok(()) => close(),
-                                    Err(Some(why)) => error.set(Some(why)),
-                                    // Backed out of the fingerprint prompt:
-                                    // the question stays, with Not now.
-                                    Err(None) => {}
-                                }
-                            });
-                        },
-                        if working() { "Waiting for fingerprint…" } else { "Turn on" }
-                    }
+            },
+            h3 { "Unlock with your fingerprint?" }
+            p { class: "muted", "The password still works, and you can change this in Settings." }
+            if let Some(err) = error() {
+                p { class: "error", "{err}" }
+            }
+            div { class: "btn-row",
+                button { class: "ghost", disabled: working(), onclick: move |_| close(), "Not now" }
+                button {
+                    class: "primary",
+                    disabled: working(),
+                    onclick: move |_| {
+                        let guard = guard.clone();
+                        working.set(true);
+                        error.set(None);
+                        spawn(async move {
+                            let result = turn_on(session, guard).await;
+                            working.set(false);
+                            match result {
+                                Ok(()) => close(),
+                                Err(Some(why)) => error.set(Some(why)),
+                                // Backed out of the fingerprint prompt:
+                                // the question stays, with Not now.
+                                Err(None) => {}
+                            }
+                        });
+                    },
+                    if working() { "Waiting for fingerprint…" } else { "Turn on" }
                 }
             }
         }
@@ -243,6 +246,8 @@ pub fn VaultUnlock(
                 label { "Password"
                     input {
                         r#type: "password",
+                        // The prompt asks for nothing else.
+                        autofocus: reason.is_some() && !fingerprint_offered,
                         value: "{password}",
                         disabled: working(),
                         oninput: move |e| password.set(e.value()),

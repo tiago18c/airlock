@@ -1,6 +1,7 @@
 //! Whether the window is laid out for a phone. The shell provides it; panes
 //! read it to leave out what a phone has no room for.
 
+use crate::ui::Modal;
 use dioxus::prelude::*;
 
 /// Provided by the shell: true when it was given a phone's More list.
@@ -88,25 +89,21 @@ pub fn ActionSheet(
         return rsx! {};
     }
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| open.set(false),
-            div {
-                class: "modal action-sheet",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "{label}",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "{title}" }
-                    div { class: "action-list",
+        Modal {
+            title: label,
+            class: "action-sheet",
+            on_dismiss: move |_| open.set(false),
+            div { class: "stack",
+                h3 { "{title}" }
+                div { class: "action-list",
+                    onclick: move |_| open.set(false),
+                    {children}
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
                         onclick: move |_| open.set(false),
-                        {children}
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            r#type: "button",
-                            onclick: move |_| open.set(false),
-                            "Close"
-                        }
+                        "Close"
                     }
                 }
             }

@@ -42,7 +42,8 @@ pub fn Address(
                 card.toggle();
             },
             onkeydown: move |e| {
-                if e.key() == Key::Escape {
+                if e.key() == Key::Escape && card.at().is_some() {
+                    e.stop_propagation();
                     card.close();
                 }
             },

@@ -3693,6 +3693,8 @@ textarea.editor-input:focus { box-shadow: none; }
   box-shadow: var(--shadow-lg);
   animation: rise var(--slow) var(--ease);
 }
+/* The dialog itself has the keyboard as it opens. */
+.modal:focus { outline: none; }
 .modal.wide { width: min(42rem, 100%); }
 .modal .btn-row:last-child { justify-content: flex-end; margin-top: var(--space-2); }
 /* A footer with a button at its other end, such as Block site: it stays at

@@ -10,6 +10,7 @@ mod icons;
 pub mod inspect;
 pub mod local_time;
 pub mod lock;
+mod modal;
 mod multisig_change;
 mod pane_menu;
 pub mod phone;
@@ -28,6 +29,7 @@ pub use device::DeviceDialog;
 pub use icons::{Glyph, Icon};
 pub use inspect::AccountInspector;
 pub use lock::{FingerprintOffer, LockScreen, UnlockPrompt, VaultUnlock};
+pub use modal::{use_modal_keyboard, Modal};
 pub use multisig_change::{MultisigChange, SaidLine};
 pub use pane_menu::PaneMenu;
 pub use phone::{use_phone_layout, ActionSheet, PhoneLayout, PhoneSheet};
@@ -204,7 +206,8 @@ pub fn NoteTip(label: String, text: String, #[props(default)] tone: NoteTone) ->
             },
             onblur: move |_| open.set(false),
             onkeydown: move |evt: KeyboardEvent| {
-                if evt.key() == Key::Escape {
+                if evt.key() == Key::Escape && open() {
+                    evt.stop_propagation();
                     open.set(false);
                 }
             },

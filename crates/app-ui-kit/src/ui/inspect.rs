@@ -8,7 +8,7 @@
 use crate::actions::idl_check::fetch_missing_idls;
 use crate::rt::off_the_window;
 use crate::state::session::Session;
-use crate::ui::{format_sol, Address, AddressHeader, CopyButton, Glyph, Icon};
+use crate::ui::{format_sol, Address, AddressHeader, CopyButton, Glyph, Icon, Modal};
 use dioxus::dioxus_core::Task;
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
@@ -51,19 +51,11 @@ pub fn AccountInspector() -> Element {
     let back = trail().last().copied();
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| inspect.set(None),
-            div { class: "modal inspect",
-                role: "dialog",
-                aria_label: "Inspect an account",
-                onclick: move |e| e.stop_propagation(),
-                onkeydown: move |e| {
-                    if e.key() == Key::Escape {
-                        inspect.set(None);
-                    }
-                },
-                InspectBody { pubkey, back }
-            }
+        Modal {
+            title: "Inspect an account",
+            class: "inspect",
+            on_dismiss: move |_| inspect.set(None),
+            InspectBody { pubkey, back }
         }
     }
 }

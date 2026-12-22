@@ -20,7 +20,8 @@ pub fn PaneMenu(
     rsx! {
         div { class: "pane-menu",
             onkeydown: move |evt: KeyboardEvent| {
-                if evt.key() == Key::Escape {
+                if evt.key() == Key::Escape && open() {
+                    evt.stop_propagation();
                     open.set(false);
                 }
             },

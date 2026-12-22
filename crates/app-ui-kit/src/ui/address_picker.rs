@@ -209,7 +209,10 @@ pub fn AddressPicker(
                                         "document.activeElement && document.activeElement.blur();",
                                     );
                                 }
-                                "Escape" => open.set(false),
+                                "Escape" if open() => {
+                                    e.stop_propagation();
+                                    open.set(false);
+                                }
                                 _ => {}
                             }
                         },
@@ -226,6 +229,10 @@ pub fn AddressPicker(
             if open() {
                 div {
                     class: "picker-menu",
+                    // Chosen from with the arrows. Tab goes on to the next field,
+                    // since leaving this one closes the list. A list that
+                    // scrolls would take the keyboard itself.
+                    tabindex: "-1",
                     onmounted: move |e| beside.mounted(e),
                     onmousedown: move |e| {
                         picking.set(true);
@@ -239,6 +246,7 @@ pub fn AddressPicker(
                                 class: picker_item_class(i == active(), &choice),
                                 key: "{choice.group_id}:{choice.pubkey}",
                                 "data-index": "{i}",
+                                tabindex: "-1",
                                 onclick: move |_| {
                                     apply_pick(
                                         choice.pubkey,
