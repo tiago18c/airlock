@@ -20,7 +20,7 @@ if ! command -v cargo >/dev/null 2>&1; then
   fi
 fi
 
-ALWAYS='reqwest|hyper|solana-client|solana-rpc-client|interprocess|wallet-rpc|bridge-host'
+ALWAYS='reqwest|hyper|solana-client|solana-rpc-client|interprocess|wallet-rpc|bridge-host|app-requests'
 # Plan also lists these; they may appear only via dioxus*.
 VIA_DIOXUS='tokio-tungstenite tungstenite rustls native-tls'
 

@@ -3,8 +3,11 @@ use app_core::bridge::BridgeAnswer;
 use app_core::testing::{kit, Kit};
 use app_core::{BridgeRequestOutcome, NoticeKind};
 use bridge_protocol::reply::SendError;
+use serde_json::json;
 use wallet_core::TxFormat as Format;
 use wallet_core::WalletSigner;
+
+mod frames;
 
 /// A bridge attached to a test core.
 fn attached_bridge() -> (Kit, Bridge) {
@@ -16,16 +19,19 @@ fn attached_bridge() -> (Kit, Bridge) {
 
 /// The reply, however long it takes.
 fn settled(answer: Answer) -> Vec<u8> {
-    match answer {
-        Answer::Now(bytes) => bytes,
-        Answer::Later(wait) => wait(),
-    }
+    answer.wait()
+}
+
+/// The reply to request `id`, as the extension reads it.
+fn settled_as(id: &str, answer: Answer<Reply>) -> Value {
+    read(&answer.wait().encode(id))
 }
 
 fn ask(bridge: &Bridge, request: Value) -> Value {
     let message = serde_json::to_vec(&request).unwrap();
     let frame = Frame::parse(&message).unwrap();
-    serde_json::from_slice(&settled(bridge.answer(frame, &Waiting::default()))).unwrap()
+    let id = frame.id.clone();
+    settled_as(&id, bridge.answer(frame, &Waiting::default()))
 }
 
 /// `request` from the connection `peer`, as it is taken in.
@@ -60,69 +66,6 @@ fn a_send(id: &str) -> BridgeRequest {
             plan: SendPlan::InOrder,
         },
     }
-}
-
-fn endpoint(label: &str) -> Endpoint {
-    let endpoint = bridge_host::endpoint::test_endpoint(label).unwrap();
-    bridge_host::endpoint::prepare_directory(&endpoint).unwrap();
-    endpoint
-}
-
-const SHORT: Duration = Duration::from_millis(500);
-
-#[test]
-fn a_second_launch_asks_the_app_that_holds_the_socket_to_show() {
-    let endpoint = endpoint("second-launch");
-    let Bootstrap::Primary(first) = Bridge::new().claim(&endpoint, SHOW_TIMEOUT) else {
-        panic!("the socket was free");
-    };
-    assert_eq!(first.unavailable(), None);
-    let show = first.subscribe_show();
-
-    assert!(matches!(
-        Bridge::new().claim(&endpoint, SHOW_TIMEOUT),
-        Bootstrap::AlreadyRunning
-    ));
-    assert!(show.has_changed().unwrap());
-}
-
-#[test]
-fn what_holds_the_socket_and_does_not_answer_does_not_stop_the_app() {
-    use interprocess::local_socket::traits::Listener as _;
-    let endpoint = endpoint("silent");
-    let holder = bridge_host::endpoint::bind(&endpoint.name).unwrap();
-    std::thread::spawn(move || {
-        let mut held = Vec::new();
-        while let Ok(stream) = holder.accept() {
-            held.push(stream);
-        }
-    });
-
-    let Bootstrap::Primary(bridge) = Bridge::new().claim(&endpoint, SHORT) else {
-        panic!("nothing answered, so no app is running");
-    };
-    assert_eq!(bridge.unavailable(), Some(HELD_BY_SOMETHING_ELSE));
-    // Nothing is listening, and the window still answers what it can.
-    assert_eq!(
-        ask(&bridge, json!({ "v": 1, "id": "s", "method": "status" }))["result"]["role"],
-        "desktop"
-    );
-}
-
-#[test]
-fn what_holds_the_socket_and_hangs_up_is_not_a_running_app() {
-    use interprocess::local_socket::traits::Listener as _;
-    let endpoint = endpoint("hangs-up");
-    let holder = bridge_host::endpoint::bind(&endpoint.name).unwrap();
-    std::thread::spawn(move || {
-        while let Ok(stream) = holder.accept() {
-            drop(stream);
-        }
-    });
-    let Bootstrap::Primary(bridge) = Bridge::new().claim(&endpoint, SHOW_TIMEOUT) else {
-        panic!("nothing answered, so no app is running");
-    };
-    assert!(bridge.unavailable().is_some());
 }
 
 #[test]
@@ -172,13 +115,13 @@ fn a_second_launch_can_show_the_window_before_the_core_opens() {
 #[tokio::test]
 async fn a_request_nobody_answers_leaves_the_queue() {
     let (kit, _bridge) = attached_bridge();
-    let bytes = settled(wait_for_user(
+    let answer = wait_for_user(
         &kit.core.public(),
         connect("stale"),
         Duration::from_millis(10),
         &Waiting::default(),
-    ));
-    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    );
+    let value = settled_as("stale", answer);
     assert_eq!(value["error"]["code"], "expired");
     assert!(kit.core.slices().bridge.get().is_empty());
     let expired = kit.core.slices().notices.get().items().iter().any(|n| {
@@ -199,12 +142,11 @@ async fn the_window_answers_from_the_core_queue() {
     let waiting = |id: &'static str| {
         let core = kit.core.public();
         std::thread::spawn(move || {
-            settled(wait_for_user(
-                &core,
-                connect(id),
-                Duration::from_secs(5),
-                &Waiting::default(),
-            ))
+            let five = Duration::from_secs(5);
+            settled_as(
+                id,
+                wait_for_user(&core, connect(id), five, &Waiting::default()),
+            )
         })
     };
     let first = waiting("count-1");
@@ -229,8 +171,8 @@ async fn the_window_answers_from_the_core_queue() {
         }])
     ));
     assert!(kit.core.bridge_answer("count-2", &BridgeAnswer::Rejected));
-    let first: Value = serde_json::from_slice(&first.join().unwrap()).unwrap();
-    let second: Value = serde_json::from_slice(&second.join().unwrap()).unwrap();
+    let first = first.join().unwrap();
+    let second = second.join().unwrap();
     assert_eq!(first["id"], "count-1");
     assert_eq!(first["result"]["accounts"].as_array().unwrap().len(), 1);
     assert_eq!(second["error"]["code"], "rejected");
@@ -994,7 +936,7 @@ async fn a_send_approved_as_time_runs_out_answers_with_its_result() {
     let sending = kit.core.bridge_begin_send("late", 1).unwrap();
 
     // The time runs out with the send still going.
-    let answer = std::thread::spawn(move || read(&settled(waiting)));
+    let answer = std::thread::spawn(move || settled_as("late", waiting));
     std::thread::sleep(Duration::from_millis(300));
     assert!(!answer.is_finished());
 
@@ -1015,7 +957,7 @@ async fn a_send_dropped_without_a_result_does_not_wait_for_ever() {
         &Waiting::default(),
     );
     drop(kit.core.bridge_begin_send("lost", 1).unwrap());
-    assert_eq!(read(&settled(waiting))["error"]["code"], "expired");
+    assert_eq!(settled_as("lost", waiting)["error"]["code"], "expired");
 }
 
 #[tokio::test]

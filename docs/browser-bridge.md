@@ -86,7 +86,7 @@ These names can be worked out by anyone, and another account can take one first:
 
 ### Desktop app
 
-The listener is `app-desktop`'s bridge, behind the `bridge` feature that only the online app turns on. It binds the socket at startup, before the window opens. A launch that cannot bind it sends `show`, and exits if that is answered within five seconds. Otherwise something else holds the socket: the app starts without the bridge, and the Extension chip says so. The data folder's own lock is what keeps two processes off one vault ([architecture](architecture.md)).
+The listener is in `app-desktop`, behind the `bridge` feature that only the online app turns on, and hands each frame to `app-requests`, which checks and answers it. It binds the socket at startup, before the window opens. A launch that cannot bind it sends `show`, and exits if that is answered within five seconds. Otherwise something else holds the socket: the app starts without the bridge, and the Extension chip says so. The data folder's own lock is what keeps two processes off one vault ([architecture](architecture.md)).
 
 - `status` is answered at once. So is `disconnect`, which ends the site's connection and keeps what it was granted.
 - A `connect` from a site that has a grant holding the current wallet is answered at once, with the accounts it was granted and the current wallet first, whether or not they are still offered. The modal of any other `connect`, and of a `signIn`, lists the wallets offered to sites and what the site was granted before (see [Connections](signing.md#connect)). Any other `connect` with `silent` gets no accounts, and never opens the modal, including from a site that disconnected. See [Connections](signing.md#connect).

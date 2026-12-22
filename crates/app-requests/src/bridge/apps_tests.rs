@@ -1,7 +1,6 @@
 use super::*;
 use app_core::bridge::BridgeAnswer;
 use app_core::testing::{kit, Kit};
-use bridge_protocol::reply::SendError;
 use std::time::Duration;
 
 const SITE: &str = "https://dapp.example";
@@ -153,26 +152,22 @@ fn answers_read_as_mwa_bridge_takes_them() {
 
 #[test]
 fn a_send_answers_every_signature_or_says_what_went_out() {
+    let (one, two) = (b64(&[1; 64]), b64(&[2; 64]));
     assert_eq!(
-        sent(&json!([{ "signature": "YQ==" }, { "signature": "Yg==" }])),
-        AppAnswer::Sent(vec!["YQ==".into(), "Yg==".into()])
+        sent(&[Ok([1; 64]), Ok([2; 64])]),
+        AppAnswer::Sent(vec![one.clone(), two])
     );
     assert_eq!(
-        sent(&json!([{ "signature": "YQ==" }, { "error": { "code": "send_failed" } }])),
-        AppAnswer::NotSubmitted(vec!["YQ==".into(), String::new()])
+        sent(&[Ok([1; 64]), Err(SendError::Failed("no".into()))]),
+        AppAnswer::NotSubmitted(vec![one, String::new()])
     );
-    assert_eq!(sent(&json!([])), AppAnswer::Declined);
+    assert_eq!(sent(&[]), AppAnswer::Declined);
 }
 
 /// One the node has not confirmed went out as far as anyone knows: the app is
 /// given its signature to look for, and not told to send it again.
 #[test]
 fn a_send_that_may_still_land_answers_with_its_signature() {
-    let answer = |results: &[Result<[u8; 64], SendError>]| {
-        let frame = bridge_protocol::reply::sent_each("a", results);
-        let value: Value = serde_json::from_slice(&frame).unwrap();
-        sent(&value["result"]["results"])
-    };
     let unknown = || {
         Err(SendError::Unknown {
             signature: [2; 64],
@@ -181,13 +176,13 @@ fn a_send_that_may_still_land_answers_with_its_signature() {
     };
     let failed = || Err(SendError::Failed("no".into()));
     let (one, two) = (b64(&[1; 64]), b64(&[2; 64]));
-    assert_eq!(answer(&[unknown()]), AppAnswer::Sent(vec![two.clone()]));
+    assert_eq!(sent(&[unknown()]), AppAnswer::Sent(vec![two.clone()]));
     assert_eq!(
-        answer(&[Ok([1; 64]), unknown()]),
+        sent(&[Ok([1; 64]), unknown()]),
         AppAnswer::Sent(vec![one, two.clone()])
     );
     assert_eq!(
-        answer(&[unknown(), failed()]),
+        sent(&[unknown(), failed()]),
         AppAnswer::NotSubmitted(vec![two, String::new()])
     );
 }
@@ -349,4 +344,200 @@ async fn an_app_with_no_site_and_no_package_is_turned_away() {
         session.answer(AppCall::Authorize { sign_in: None }),
         AppAnswer::Declined
     );
+}
+
+/// Every answer an app on the phone gets, byte for byte: `MwaBridge` reads
+/// them.
+const ANSWERS: &str = r#"
+not connected: {"kind":"declined"}
+message not connected: {"kind":"declined"}
+authorize rejected: {"kind":"declined"}
+authorize nothing: {"kind":"declined"}
+sign-in: {"accounts":[{"label":"Hot","publicKey":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="}],"kind":"authorized","signIn":{"publicKey":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=","signature":"BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ==","signedMessage":"c2lnbiBpbg=="}}
+sign-in elsewhere: {"kind":"declined"}
+authorize: {"accounts":[{"label":"Main","publicKey":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="}],"kind":"authorized"}
+reauthorize: {"kind":"reauthorized"}
+sign garbled: {"kind":"invalid","valid":[true,false]}
+sign none: {"kind":"declined"}
+sign too many: {"kind":"tooMany"}
+sign: {"kind":"signed","payloads":["gQE=","gQI="]}
+sign rejected: {"kind":"declined"}
+send: {"kind":"sent","signatures":["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ==","AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw=="]}
+send failed: {"kind":"notSubmitted","signatures":["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ==",""]}
+send unknown: {"kind":"sent","signatures":["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ==","AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=="]}
+send too many: {"kind":"tooMany"}
+send dropped: {"kind":"declined"}
+message: {"kind":"signed","payloads":["aGkEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"]}
+message rejected: {"kind":"declined"}
+message garbled: {"kind":"declined"}
+two messages: {"kind":"tooMany"}
+queue full: {"kind":"tooMany"}
+closed: {"kind":"declined"}
+closed sign: {"kind":"declined"}
+blocked: {"kind":"declined"}
+blocked sign: {"kind":"declined"}
+deauthorize: {"kind":"done"}"#;
+
+#[tokio::test]
+async fn every_answer_to_an_app_is_written_as_it_always_was() {
+    use wallet_core::{NewSigner, WalletRecord};
+    let (kit, bridge) = attached();
+    let core = &kit.core;
+    core.create_vault("pw").unwrap();
+    let wallet = WalletRecord::from_keypair_seed("Hot", [7; 32]);
+    let key = wallet.address().unwrap();
+    let signers = vec![NewSigner {
+        pubkey: key,
+        label: wallet.label.clone(),
+        origin: wallet_core::Origin::Imported,
+        wallet,
+    }];
+    core.enroll(
+        "add_signers",
+        |data| data.add_signers(&signers),
+        |book, _| wallet_core::name_signers(book, &signers),
+    )
+    .unwrap();
+
+    let mut written = String::new();
+    let mut add = |case: &str, answer: AppAnswer| {
+        written += &format!("\n{case}: {}", answer.to_json());
+    };
+    let now = |call: AppCall| {
+        let answer = bridge.app_session(dapp()).answer(call);
+        assert!(core.slices().bridge.get().is_empty());
+        answer
+    };
+    // The answer to `call`, once `decide` did what it does with its id.
+    let later = |call: AppCall, decide: &dyn Fn(&str)| {
+        let session = bridge.app_session(dapp());
+        let asking = std::thread::spawn(move || session.answer(call));
+        decide(&waiting_id(&kit));
+        asking.join().unwrap()
+    };
+    let reject = |id: &str| assert!(core.bridge_answer(id, &BridgeAnswer::Rejected));
+    let authorize = || AppCall::Authorize { sign_in: None };
+    let sign_in = |input: Value| AppCall::Authorize {
+        sign_in: Some(input),
+    };
+    let accounts = || vec![key.to_string()];
+    let wire = legacy_transfer(&key);
+    let sign = |payloads: Vec<String>| AppCall::SignTransactions {
+        accounts: accounts(),
+        chain: "solana:devnet".into(),
+        payloads,
+    };
+    let send = |count: usize| AppCall::SignAndSend {
+        accounts: accounts(),
+        chain: "solana:devnet".into(),
+        payloads: vec![b64(&wire); count],
+        commitment: None,
+        serial: false,
+    };
+    let message = |payload: &str| AppCall::SignMessages {
+        addresses: accounts(),
+        payloads: vec![payload.into()],
+    };
+
+    add("not connected", now(sign(vec![b64(&wire)])));
+    add("message not connected", now(message("aGk=")));
+    add("authorize rejected", later(authorize(), &reject));
+    let nothing = |id: &str| assert!(core.bridge_connect(id, Vec::new(), false));
+    add("authorize nothing", later(authorize(), &nothing));
+    let signed_in = |id: &str| {
+        assert!(core.bridge_sign_in(id, key, b"sign in".to_vec(), [5; 64], false));
+    };
+    add("sign-in", later(sign_in(json!({})), &signed_in));
+    add(
+        "sign-in elsewhere",
+        now(sign_in(json!({ "domain": "bank.example" }))),
+    );
+    let approve = |id: &str| assert!(core.bridge_connect(id, vec![shareable(key)], false));
+    add("authorize", later(authorize(), &approve));
+    let again = AppCall::Reauthorize {
+        accounts: accounts(),
+    };
+    add("reauthorize", now(again));
+
+    add(
+        "sign garbled",
+        now(sign(vec![b64(&wire), "not base64!".into()])),
+    );
+    add("sign none", now(sign(Vec::new())));
+    add("sign too many", now(sign(vec![b64(&wire); 17])));
+    let signed = |id: &str| {
+        let wires = vec![vec![0x81, 1], vec![0x81, 2]];
+        assert!(core.bridge_answer(id, &BridgeAnswer::Signed(wires)));
+    };
+    add("sign", later(sign(vec![b64(&wire); 2]), &signed));
+    add("sign rejected", later(sign(vec![b64(&wire)]), &reject));
+
+    let failed = || Err(SendError::Failed("no".into()));
+    let unknown = || {
+        Err(SendError::Unknown {
+            signature: [2; 64],
+            why: "perhaps".into(),
+        })
+    };
+    for (case, results) in [
+        ("send", vec![Ok([1; 64]), Ok([3; 64])]),
+        ("send failed", vec![Ok([1; 64]), failed()]),
+        ("send unknown", vec![Ok([1; 64]), unknown()]),
+    ] {
+        let finish = |id: &str| {
+            let sending = core.bridge_begin_send(id, 2).unwrap();
+            core.bridge_send_finished(sending, results.clone());
+        };
+        add(case, later(send(2), &finish));
+    }
+    add("send too many", now(send(17)));
+    let lose = |id: &str| drop(core.bridge_begin_send(id, 1).unwrap());
+    add("send dropped", later(send(1), &lose));
+
+    let message_signed = |id: &str| {
+        let signed = BridgeAnswer::SignedMessage {
+            signed: b"hi".to_vec(),
+            signature: [4; 64],
+        };
+        assert!(core.bridge_answer(id, &signed));
+    };
+    add("message", later(message("aGk="), &message_signed));
+    add("message rejected", later(message("aGk="), &reject));
+    add("message garbled", now(message("not base64!")));
+    let two = AppCall::SignMessages {
+        addresses: accounts(),
+        payloads: vec!["aGk=".into(); 2],
+    };
+    add("two messages", now(two));
+
+    for n in 0..bridge_protocol::MAX_PENDING_PER_ORIGIN {
+        let request = BridgeRequest {
+            id: format!("w{n}"),
+            origin: SITE.into(),
+            call: SiteCall::Connect,
+        };
+        core.public()
+            .bridge_push(request, Box::new(|_| {}))
+            .unwrap();
+    }
+    let full = bridge.app_session(dapp()).answer(authorize());
+    add("queue full", full);
+    for n in 0..bridge_protocol::MAX_PENDING_PER_ORIGIN {
+        assert!(core.public().bridge_expire(&format!("w{n}")));
+    }
+
+    let closed = bridge.app_session(dapp());
+    closed.close();
+    add("closed", closed.answer(authorize()));
+    add("closed sign", closed.answer(sign(vec![b64(&wire)])));
+    core.site_block(SITE);
+    add("blocked", now(authorize()));
+    add("blocked sign", now(sign(vec![b64(&wire)])));
+    core.site_unblock(SITE);
+    add("deauthorize", now(AppCall::Deauthorize));
+
+    for (now, then) in written.lines().zip(ANSWERS.lines()) {
+        assert_eq!(now, then);
+    }
+    assert_eq!(written.lines().count(), ANSWERS.lines().count());
 }

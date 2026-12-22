@@ -8,6 +8,7 @@ use app_core::bridge::{
 };
 use app_core::testing::{kit, kit_on, settle, MemoryStorage};
 use app_core::{BridgeRequestOutcome, Event, NoticeKind};
+use bridge_protocol::reply::Reply;
 use serde_json::Value;
 
 fn unsigned() -> SiteTransaction {
@@ -37,19 +38,20 @@ fn request(id: &str, method: &str) -> BridgeRequest {
     }
 }
 
-/// A reply that hands its bytes to the returned receiver.
-fn reply() -> (BridgeReply, mpsc::Receiver<Vec<u8>>) {
+/// A reply that hands what it is given to the returned receiver.
+fn reply() -> (BridgeReply, mpsc::Receiver<Reply>) {
     let (tx, rx) = mpsc::channel();
     (
-        Box::new(move |bytes| {
-            let _ = tx.send(bytes);
+        Box::new(move |reply| {
+            let _ = tx.send(reply);
         }),
         rx,
     )
 }
 
-fn read(bytes: &[u8]) -> Value {
-    serde_json::from_slice(bytes).unwrap()
+/// The reply as a site reads it.
+fn read(reply: &Reply) -> Value {
+    serde_json::from_slice(&reply.encode("id")).unwrap()
 }
 
 fn outcome_of(kit: &app_core::testing::Kit, id: &str) -> Option<BridgeRequestOutcome> {
@@ -112,7 +114,6 @@ async fn an_answer_reaches_the_site_and_leaves_the_queue() {
     ));
 
     let reply = read(&answer.try_recv().unwrap());
-    assert_eq!(reply["id"], "c1");
     assert_eq!(reply["result"]["accounts"][0]["label"], "Treasury");
     assert!(kit.core.slices().bridge.get().is_empty());
     assert_eq!(outcome_of(&kit, "c1"), Some(BridgeRequestOutcome::Answered));

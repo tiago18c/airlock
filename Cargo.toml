@@ -13,6 +13,7 @@ members = [
   "crates/app-ui-sign",
   "crates/app-ui-wallets",
   "crates/app-online",
+  "crates/app-requests",
   "crates/app-desktop",
   "crates/app-mobile",
   "crates/wallet-core",
@@ -51,6 +52,7 @@ publish = false
 # Our own crates.
 app-core = { path = "crates/app-core" }
 app-desktop = { path = "crates/app-desktop", default-features = false }
+app-requests = { path = "crates/app-requests", default-features = false }
 app-ui = { path = "crates/app-ui", default-features = false }
 app-ui-kit = { path = "crates/app-ui-kit", default-features = false }
 bridge-protocol = { path = "crates/bridge-protocol" }

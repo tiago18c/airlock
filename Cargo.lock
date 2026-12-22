@@ -210,6 +210,7 @@ dependencies = [
  "app-core",
  "app-desktop",
  "app-online",
+ "app-requests",
  "app-ui",
  "dioxus",
  "hw-transport",
@@ -230,9 +231,9 @@ name = "airlock-mobile"
 version = "0.6.1"
 dependencies = [
  "app-core",
- "app-desktop",
  "app-mobile",
  "app-online",
+ "app-requests",
  "app-ui",
  "dioxus",
  "tracing",
@@ -379,28 +380,18 @@ name = "app-desktop"
 version = "0.6.1"
 dependencies = [
  "app-core",
+ "app-requests",
  "app-ui-kit",
- "base64 0.23.1",
  "bridge-host",
- "bridge-protocol",
  "dioxus",
  "interprocess",
  "notify-rust",
- "serde",
- "serde_json",
- "solana-hash",
- "solana-message",
- "solana-pubkey 4.4.0",
  "solana-signature",
- "solana-system-interface",
- "solana-transaction",
  "tokio",
  "tracing",
  "wallet-core",
- "wallet-flows",
  "wallet-vault",
  "webview2-com",
- "wincode",
  "windows-core 0.61.2",
  "windows-sys 0.101.0",
 ]
@@ -410,7 +401,7 @@ name = "app-mobile"
 version = "0.6.1"
 dependencies = [
  "app-core",
- "app-desktop",
+ "app-requests",
  "app-ui-kit",
  "base64 0.23.1",
  "dioxus",
@@ -445,6 +436,31 @@ dependencies = [
  "wallet-flows",
  "wallet-rpc",
  "wallet-vault",
+]
+
+[[package]]
+name = "app-requests"
+version = "0.6.1"
+dependencies = [
+ "app-core",
+ "app-ui-kit",
+ "base64 0.23.1",
+ "bridge-protocol",
+ "dioxus",
+ "serde",
+ "serde_json",
+ "solana-hash",
+ "solana-message",
+ "solana-pubkey 4.4.0",
+ "solana-signature",
+ "solana-system-interface",
+ "solana-transaction",
+ "tokio",
+ "tracing",
+ "wallet-core",
+ "wallet-flows",
+ "wallet-vault",
+ "wincode",
 ]
 
 [[package]]

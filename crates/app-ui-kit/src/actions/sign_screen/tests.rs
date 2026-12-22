@@ -208,6 +208,7 @@ impl Screen {
     /// A site's request waiting in the core, and where its reply goes.
     fn request(&self, id: &str, origin: &str, wire: &[u8]) -> mpsc::Receiver<Vec<u8>> {
         let (send, reply) = mpsc::channel();
+        let answers = id.to_owned();
         self.kit
             .core
             .public()
@@ -222,8 +223,8 @@ impl Screen {
                         commitment: None,
                     }]),
                 },
-                Box::new(move |bytes| {
-                    let _ = send.send(bytes);
+                Box::new(move |reply| {
+                    let _ = send.send(reply.encode(&answers));
                 }),
             )
             .unwrap();

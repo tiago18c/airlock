@@ -5,11 +5,11 @@
 use std::sync::Arc;
 
 use app_core::{Core, DeviceHub};
+use app_requests::bridge::Bridge;
 use app_ui_kit::Session;
 use dioxus::prelude::*;
 use tokio::sync::watch;
 
-use crate::bridge::Bridge;
 use crate::notifier::{DesktopNotifier, ToastClick};
 use crate::shell::{run_hidden_notifier, toast_click_action, ToastClickAction};
 use crate::window::reveal;
@@ -35,14 +35,14 @@ pub fn use_online_core(devices: Option<Arc<dyn DeviceHub>>) -> (Core, watch::Rec
 /// Bring the window forward when a second launch asks, and when an OS toast
 /// is clicked, then open what the toast is about: the request modal for a
 /// request still waiting, the notification center for anything else.
-/// Provides the [`RequestModal`](crate::RequestModal). Call once, from the root.
+/// Provides the [`RequestModal`](app_requests::RequestModal). Call once, from the root.
 pub fn use_online_window(
     core: CopyValue<Core>,
     session: Session,
     clicks: watch::Receiver<ToastClick>,
 ) {
     let bridge = use_context::<Bridge>();
-    let request_modal = crate::use_request_modal();
+    let request_modal = app_requests::use_request_modal();
     let window = dioxus::desktop::use_window();
 
     use_future({

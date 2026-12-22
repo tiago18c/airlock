@@ -8,4 +8,4 @@ pub mod install;
 pub mod log;
 pub mod relay;
 
-pub use bridge_protocol::{extension_id, frame, message};
+pub use bridge_protocol::{extension_id, frame, message, reply};

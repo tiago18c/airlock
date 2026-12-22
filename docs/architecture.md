@@ -32,12 +32,12 @@ How the app is put together: the two builds, the core that outlives the window, 
 └───────────────┘   └──────────────────────┘   └─────────────────────┘
 
 apps/airlock
-  desktop: core + ui + online + desktop (with the bridge)
+  desktop: core + ui + online + requests + desktop (with the bridge)
   web:     core + ui + online
 apps/airlock-offline
   desktop: core + ui + desktop (no bridge)
 apps/airlock-mobile
-  android: core + ui + online + mobile (offline mode: core + ui + mobile, no Network)
+  android: core + ui + online + requests + mobile (offline mode: core + ui + mobile, no Network)
 ```
 
 Each app is a thin `main.rs`: it picks its tabs and services and hands them to `AppShell` in `app-ui`. `apps/airlock` picks its desktop services with `cfg(target_arch)`, which is the only `cfg` on build flavour the code allows. Each app has its own `Dioxus.toml` and icons, because `dx -p` reads them from the package directory.
@@ -115,7 +115,7 @@ An account is a recovery phrase kept once in the vault, as its seed, with every 
 
 **Wallets is one list** (`ui/wallets/mod.rs`). Its entries are accounts, multisigs and wallets of their own, in the order they were added, each with a chip that says what holds it: `seed`, `multisig`, `key`, `offline`, `hardware`, `vector`, `signer`. An account is one card. Inside it, number 0's Ed25519 key's wallet with the wallets of that key a step under it, then each post-quantum key added there (a row of its scheme and the SHA-256 of its public key, no wallet) with its Vector wallet under it, then each sub-account as a card the same way. The **+** of a card lists the keys not added, then the wallets not added whose key is here, each with what the chain has at its address, while the seed is here. A programmatic signer or Vector wallet whose authority is a wallet of this vault is listed under that wallet, or under its account's number. The pills above the list narrow it by entry chip. The status line is read through `use_network()`, so Airlock Offline lists the kinds with none, and nothing on Wallets derives a key or hashes one: a number's public keys are made once, when it is opened or a key is added, and kept in the account, and a key's hash is `SchemeId::show_key`'s.
 
-**Which wallets are offered** (D26, `wallet-core`, `wallets/offered.rs`). Each record says whether it is offered (`WalletRecord.offered`, on unless the person turned it off in its Settings). Two lists offer wallets, and both take them from `wallet_core::offer`: the picker of the wallet the app acts as (`Session::picker_wallets`, `kinds/switcher.rs`), which keeps the wallet acting so it always shows its value, and a site's connect or sign-in modal (`app_core::sites::choice`, `app-desktop`, `ui/bridge/connect.rs`), which keeps what the site was given. Every other list, and what a site already holds, has every wallet. A wallet the app picks by itself is the first offered (`first_offered`, in `VaultData::acting_wallet`).
+**Which wallets are offered** (D26, `wallet-core`, `wallets/offered.rs`). Each record says whether it is offered (`WalletRecord.offered`, on unless the person turned it off in its Settings). Two lists offer wallets, and both take them from `wallet_core::offer`: the picker of the wallet the app acts as (`Session::picker_wallets`, `kinds/switcher.rs`), which keeps the wallet acting so it always shows its value, and a site's connect or sign-in modal (`app_core::sites::choice`, `app-requests`, `ui/bridge/connect.rs`), which keeps what the site was given. Every other list, and what a site already holds, has every wallet. A wallet the app picks by itself is the first offered (`first_offered`, in `VaultData::acting_wallet`).
 
 - **The pump.** `use_core(core)` (`app-ui-kit`, `state/pump.rs`) starts one task per slice. Each task waits on `changed()` and writes a `Signal<Arc<T>>`. It is the only code that writes those signals, so the core never touches Dioxus. Screens read the slices as `ReadSignal`s, with memos on top.
 - **Screen state** (drafts, tabs, the Sign view, filters) stays in plain Dioxus signals. It belongs to the window, and it survives hiding because the webview does.
@@ -136,11 +136,18 @@ Native and wasm:
 - **Transaction history** (`sync::history`): the latest transactions of each wallet (`getSignaturesForAddress`), merged into the `history` slice, then those not yet read in full (`getTransaction`), newest first and a few at a time. What is read is kept, so a transaction is read from a node once, and one the node does not have is asked for only a few times. The activity feed, a transaction landing and a new wallet run it at once. Older pages are the History pane's to ask for (`sync::load_older`): each wallet's next page before the oldest it keeps, read in full at once. A page shorter than asked marks where that wallet's history starts, so nothing older is asked for. The submitter puts what it sends in the history as it sends it, read from its own bytes, and the tracker's last word settles it: kept with its outcome once it lands, dropped if it never did.
 - **Online-only panes:** Portfolio, Stake, History and Proposals. History opens a transaction as Review and Sign shows one, with what it did to each balance. Submit on Review and Sign waits on screen for the transaction to land, then offers History or a clear screen, or the same transaction again when it did not land.
 
+## app-requests
+
+What a site asks through the browser extension, and what another app on the phone asks through Mobile Wallet Adapter. Native only, linked by the online desktop app and the Android app, and never by Airlock Offline. It opens no connection.
+
+- **`bridge`** takes a frame in (`Peer` for a browser, `AppSession` for an app on the phone), checks it, answers what needs nobody, and feeds the `BridgeQueue` slice with the rest. When a request arrives it publishes the queue, sends `RequestArrived`, and the app notifies and asks for attention. Every answer is a `bridge_protocol::reply::Reply`: a browser gets it encoded, and the phone matches on it.
+- **`ui`** has the request modals, the bar of a request set aside, and the connections.
+
 ## app-desktop
 
 The native services:
 
-- **The bridge server** (online build only, the `bridge` feature). It binds the local socket through `bridge-host`'s endpoint and relay code and feeds the `BridgeQueue` slice. When a request arrives it publishes the queue, sends `RequestArrived`, and the app notifies and asks for attention. The browser request modals are here too.
+- **The bridge server** (online build only, the `bridge` feature). It binds the local socket through `bridge-host`'s endpoint and relay code and hands each connection to `app-requests`.
 - **Tray and window.** Close hides the window when close-to-tray is on; the tray menu has Open, Lock now and Quit; the window reports when it is shown or hidden.
 - **Single instance.** Each app locks its data folder (`airlock.lock`, `app_core::storage::claim_data_dir`) before any store opens, and refuses to start when another process holds it: every store keeps its file in memory and writes it whole, so two processes would undo each other's saves, including the record of used XMSS leaves. The online app also binds the bridge's local socket first: a second launch that cannot bind it sends `show` to the running app and exits.
 - **The `Notifier`** (OS toasts). Clicking one shows the window on what it is about.
@@ -213,7 +220,7 @@ Settings has **Open log folder** (desktop) and **Copy diagnostics**: the version
 | A new kind of notice | a `NoticeKind` variant in `app-core`, pushed by whoever knows it happened |
 | Sending a transaction from a new place | `app-online::tx::Submitter`, never `send_transaction` directly, so every send is logged, noticed and tracked |
 | OS notifications for anything | a notice or event in `app-core`, a rule in the app, the toast in `app-desktop` |
-| Browser bridge methods | `bridge-protocol` (types), `app-desktop::bridge` (transport and modals), `BridgeQueue` in `app-core` |
+| Browser bridge methods | `bridge-protocol` (types), `app-requests` (checks, answers and modals), `BridgeQueue` in `app-core` |
 | A pane only the online build has | `app-online` (or `app-desktop` if native only), mounted by the online app |
 | A new online action inside a shared pane | `wallet-flows` (the logic, over `SolanaRpc`) plus `use_network()` in the pane |
 | Logging for a new area | a new `airlock::<area>` target, added to the table above |

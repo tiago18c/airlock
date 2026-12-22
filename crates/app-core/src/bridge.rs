@@ -3,12 +3,12 @@
 //! published [`BridgeQueue`], and the user's answer goes back through
 //! [`Core::bridge_answer`](crate::Core::bridge_answer).
 //!
-//! The transport (the socket) stays in the desktop shell.
+//! What fills it is `app-requests`, and the socket is in the desktop shell.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use bridge_protocol::reply::{SendError, SiteAccount};
+use bridge_protocol::reply::{Reply, SendError, SiteAccount};
 use bridge_protocol::{MAX_PENDING, MAX_PENDING_PER_ORIGIN};
 use solana_pubkey::Pubkey;
 use wallet_core::site_message::SignIn;
@@ -16,8 +16,8 @@ use wallet_core::{ConfirmationLevel, ConnectChoice, SiteGrant, TxFormat};
 
 use crate::notices::BridgeRequestOutcome;
 
-/// Sends the bytes of the reply frame back to the site. Called at most once.
-pub type BridgeReply = Box<dyn FnOnce(Vec<u8>) + Send>;
+/// Gives the reply back to whoever asked. Called at most once.
+pub type BridgeReply = Box<dyn FnOnce(Reply) + Send>;
 
 /// What the user decided about a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,57 +66,42 @@ impl BridgeAnswer {
         }
     }
 
-    /// The reply frame for `request`, and the outcome for its notice.
-    pub(crate) fn reply(&self, request: &BridgeRequest) -> (Vec<u8>, BridgeRequestOutcome) {
-        let id = request.id.as_str();
-        match self {
-            Self::Sent(results) if request.send_plan() != SendPlan::InOrder => (
-                bridge_protocol::reply::sent_each(id, results),
-                BridgeRequestOutcome::Answered,
-            ),
+    /// The reply to `request`, and the outcome for its notice.
+    pub(crate) fn reply(self, request: &BridgeRequest) -> (Reply, BridgeRequestOutcome) {
+        let reply = match self {
+            Self::Rejected => return (Reply::rejected(), BridgeRequestOutcome::Rejected),
+            Self::Sent(results) if request.send_plan() != SendPlan::InOrder => {
+                Reply::SentEach(results)
+            }
             Self::Sent(results) => {
                 // All of them, or why not: the first failure says what happened,
                 // unless one may still land, which a site must hear about.
                 let failures = || results.iter().filter_map(|one| one.as_ref().err());
                 let why = failures()
                     .find(|why| matches!(why, SendError::Unknown { .. }))
-                    .or_else(|| failures().next());
-                let frame = match why {
-                    Some(why) => bridge_protocol::reply::send_error(id, why),
-                    None => {
-                        let signatures: Vec<[u8; 64]> =
-                            results.iter().filter_map(|one| one.clone().ok()).collect();
-                        bridge_protocol::reply::sent(id, &signatures)
-                    }
-                };
-                (frame, BridgeRequestOutcome::Answered)
+                    .or_else(|| failures().next())
+                    .cloned();
+                match why {
+                    Some(why) => Reply::NotSent(why),
+                    None => Reply::Sent(results.into_iter().flatten().collect()),
+                }
             }
-            Self::Connect(accounts) => (
-                bridge_protocol::reply::connected(id, accounts),
-                BridgeRequestOutcome::Answered,
-            ),
-            Self::Signed(wires) => (
-                bridge_protocol::reply::signed(id, wires),
-                BridgeRequestOutcome::Answered,
-            ),
-            Self::SignedMessage { signed, signature } => (
-                bridge_protocol::reply::message_signed(id, signed, signature),
-                BridgeRequestOutcome::Answered,
-            ),
+            Self::Connect(accounts) => Reply::Connected(accounts),
+            Self::Signed(wires) => Reply::Signed(wires),
+            Self::SignedMessage { signed, signature } => Reply::MessageSigned { signed, signature },
             Self::SignedIn {
                 account,
                 accounts,
                 signed,
                 signature,
-            } => (
-                bridge_protocol::reply::signed_in(id, account, accounts, signed, signature),
-                BridgeRequestOutcome::Answered,
-            ),
-            Self::Rejected => (
-                bridge_protocol::reply::rejected(id),
-                BridgeRequestOutcome::Rejected,
-            ),
-        }
+            } => Reply::SignedIn {
+                account,
+                accounts,
+                signed,
+                signature,
+            },
+        };
+        (reply, BridgeRequestOutcome::Answered)
     }
 }
 
