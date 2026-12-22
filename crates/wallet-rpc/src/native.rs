@@ -1,10 +1,10 @@
 //! The desktop backend: Agave's `solana-client`.
 
 use crate::convert::{
-    address_signature, landed_tx, rpc_error, signature_status, simulation_reply, stake_reward,
-    token_account, SimulationParts,
+    account_head, address_signature, landed_params, landed_tx, refusal, rpc_error,
+    simulation_reply, stake_reward, statuses, token_account, token_accounts_params,
+    SimulationParts,
 };
-use serde_json::json;
 use solana_account_decoder_client_types::{UiAccountEncoding, UiDataSliceConfig};
 use solana_client::client_error::{reqwest, ClientError, ClientErrorKind};
 use solana_client::nonblocking::rpc_client::RpcClient;
@@ -13,7 +13,7 @@ use solana_client::rpc_config::{
     RpcSimulateTransactionConfig,
 };
 use solana_client::rpc_filter::{Memcmp, RpcFilterType};
-use solana_client::rpc_request::RpcRequest;
+use solana_client::rpc_request::{self, RpcRequest};
 use solana_client::rpc_response::{Response, RpcKeyedAccount};
 use solana_commitment_config::CommitmentConfig;
 use solana_hash::Hash;
@@ -21,7 +21,7 @@ use solana_pubkey::Pubkey;
 use solana_signature::Signature;
 use solana_transaction::versioned::VersionedTransaction;
 use solana_transaction_status_client_types::{
-    EncodedConfirmedTransactionWithStatusMeta, TransactionStatus, UiTransactionEncoding,
+    EncodedConfirmedTransactionWithStatusMeta, UiTransactionEncoding,
 };
 use std::time::Duration;
 use wallet_core::simulate::{SimulationReply, SimulationRequest};
@@ -56,6 +56,9 @@ fn client_error(err: ClientError) -> RpcError {
         }
         ClientErrorKind::Reqwest(inner) => rpc_error(http_error_text(inner)),
         ClientErrorKind::Io(inner) => RpcError::NoAnswer(inner.to_string()),
+        ClientErrorKind::RpcError(rpc_request::RpcError::RpcResponseError { code, .. }) => {
+            refusal(*code, err.to_string())
+        }
         _ => rpc_error(err),
     }
 }
@@ -176,25 +179,7 @@ impl Backend {
         Ok(answer
             .value
             .into_iter()
-            .map(|account| {
-                let account = account?;
-                let head = (|| {
-                    let whole = usize::try_from(account.space?).ok()?;
-                    let data = account.data.decode()?;
-                    let owner = account.owner.parse().ok()?;
-                    Some((
-                        RawAccount {
-                            lamports: account.lamports,
-                            data,
-                            owner,
-                            executable: account.executable,
-                            rent_epoch: account.rent_epoch,
-                        },
-                        whole,
-                    ))
-                })();
-                Some(head)
-            })
+            .map(|account| account.map(account_head))
             .collect())
     }
 
@@ -238,22 +223,11 @@ impl Backend {
         min_slot: u64,
     ) -> Result<Vec<DiscoveredTokenAccount>, RpcError> {
         // The client's own call cannot ask for a slot.
-        let mut config = json!({
-            "encoding": "jsonParsed",
-            "commitment": self.client.commitment().commitment,
-        });
-        if min_slot > 0 {
-            config["minContextSlot"] = json!(min_slot);
-        }
         let keyed: Response<Vec<RpcKeyedAccount>> = self
             .client
             .send(
                 RpcRequest::GetTokenAccountsByOwner,
-                json!([
-                    owner.to_string(),
-                    { "programId": program.to_string() },
-                    config
-                ]),
+                token_accounts_params(owner, &program, min_slot),
             )
             .await
             .map_err(client_error)?;
@@ -388,17 +362,7 @@ impl Backend {
     ) -> Result<Option<LandedTx>, RpcError> {
         let answer: Option<EncodedConfirmedTransactionWithStatusMeta> = self
             .client
-            .send(
-                RpcRequest::GetTransaction,
-                json!([
-                    signature.to_string(),
-                    {
-                        "encoding": "base64",
-                        "commitment": self.client.commitment().commitment,
-                        "maxSupportedTransactionVersion": 1,
-                    }
-                ]),
-            )
+            .send(RpcRequest::GetTransaction, landed_params(signature))
             .await
             .map_err(client_error)?;
         answer.map(landed_tx).transpose()
@@ -491,24 +455,8 @@ impl Backend {
     }
 }
 
-fn statuses(answered: Vec<Option<TransactionStatus>>) -> Vec<Option<SignatureStatus>> {
-    answered
-        .into_iter()
-        .map(|status| {
-            status.map(|s| {
-                signature_status(
-                    s.slot,
-                    s.confirmations.map(|c| c as u64),
-                    s.err.as_ref().map(|err| err.to_string()),
-                    s.confirmation_status.as_ref(),
-                )
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use solana_message::{Message as LegacyMessage, MessageHeader, VersionedMessage};
     use solana_signature::Signature;
@@ -517,7 +465,7 @@ mod tests {
     use wallet_core::{KeypairSigner, WalletSigner, SYSTEM_PROGRAM_ID};
 
     /// A node on a local port that deals with every request by `serve`.
-    fn local_node(serve: impl Fn(TcpStream) + Send + 'static) -> String {
+    pub(crate) fn local_node(serve: impl Fn(TcpStream) + Send + 'static) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -554,7 +502,7 @@ mod tests {
     }
 
     /// A node that answers every request with `status` and `body`.
-    fn answering(status: &'static str, body: &'static str) -> String {
+    pub(crate) fn answering(status: &'static str, body: &'static str) -> String {
         local_node(move |mut stream| {
             read_request(&mut stream);
             let reply = format!(
@@ -581,7 +529,7 @@ mod tests {
             .unwrap_err()
     }
 
-    const LONG: Duration = Duration::from_secs(20);
+    pub(crate) const LONG: Duration = Duration::from_secs(20);
 
     #[tokio::test]
     async fn no_read_that_fails_names_the_node() {
@@ -599,7 +547,7 @@ mod tests {
     }
 
     /// Reads one HTTP request, and gives its body.
-    fn read_body(stream: &mut TcpStream) -> String {
+    pub(crate) fn read_body(stream: &mut TcpStream) -> String {
         let mut seen = Vec::new();
         let mut chunk = [0; 4096];
         loop {

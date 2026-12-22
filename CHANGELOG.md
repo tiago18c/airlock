@@ -30,6 +30,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Changing network or node no longer leaves the old one's answers on Review and Sign.** The simulation, what a Squads proposal holds and the blockhash's time left are read again from the new one, and so are the facts a template on Build asks the network for.
 - **A transaction another device signed goes back where it came from.** Scanning or pasting the signed transaction itself, instead of its signature, replaced the one on Review and Sign: a site never got its answer, a batch lost its place, and signatures already there were gone. When it is the transaction that is open, its signatures are now added to it.
 - **Android apps are no longer told that a transaction which may still land was not submitted.** When the node gave no answer, or the transaction was not confirmed in time, an app connected through Mobile Wallet Adapter heard "not submitted" and could send it again, paying twice. It now gets the transaction's signature.
+- **A transaction the node refused is no longer said to maybe land because of a program's logs.** When its simulation failed and a program had logged a word like "timeout", Airlock waited for it instead of saying it was refused.
 
 ### Security
 

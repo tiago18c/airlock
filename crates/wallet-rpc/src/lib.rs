@@ -1,11 +1,10 @@
 //! Everything the app asks a Solana node.
 //!
 //! [`Rpc`] is one client for one node. Underneath it is Agave's
-//! `solana-client` on desktop and the vendored `solana-client-wasm` in a
-//! browser. Each backend calls its client's own methods and answers in the
-//! types of `wallet-core`, so nothing above this crate knows which one is in
-//! use. This crate only asks and translates: what the app does with the
-//! answers is in `wallet-flows`.
+//! `solana-client` on desktop and a small JSON-RPC client of our own in a
+//! browser. Each backend answers in the types of `wallet-core`, so nothing
+//! above this crate knows which one is in use. This crate only asks and
+//! translates: what the app does with the answers is in `wallet-flows`.
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "activity_native.rs"]
@@ -20,6 +19,11 @@ mod backend;
 #[path = "web.rs"]
 mod backend;
 mod convert;
+/// The browser's backend, for its tests.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod web;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod web_tests;
 
 pub use activity::{subscribe_activity, ActivityStream};
 
@@ -124,9 +128,7 @@ impl SolanaRpc for Rpc {
         Ok(out)
     }
 
-    /// On desktop, a `dataSlice` of each account and the length the node
-    /// gives beside it. The browser's client reads whole accounts.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// A `dataSlice` of each account and the length the node gives beside it.
     async fn get_account_heads(
         &self,
         pubkeys: &[Pubkey],

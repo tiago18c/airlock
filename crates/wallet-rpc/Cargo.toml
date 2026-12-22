@@ -2,7 +2,7 @@
 name = "wallet-rpc"
 version.workspace = true
 edition.workspace = true
-description = "The one Solana RPC client of the app: Agave's client on desktop, the vendored WASM client in a browser"
+description = "The one Solana RPC client of the app: Agave's client on desktop, a small client of our own in a browser"
 license.workspace = true
 publish.workspace = true
 
@@ -14,6 +14,7 @@ async-trait.workspace = true
 base64.workspace = true
 bs58.workspace = true
 futures.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 solana-account-decoder-client-types = { version = "4.3", features = ["agave-unstable-api"] }
 solana-hash.workspace = true
@@ -30,12 +31,14 @@ tokio = { workspace = true, features = ["rt", "macros"] }
 wincode.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-solana-client-wasm = { path = "../../vendor/solana-client-wasm" }
+reqwest = { version = "0.12", default-features = false }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = ["CloseEvent", "Event", "MessageEvent", "WebSocket"] }
 
 [dev-dependencies]
 pollster.workspace = true
+# What the browser's client is built on, for its tests.
+reqwest = { version = "0.12", default-features = false }
 solana-message.workspace = true
 solana-signature.workspace = true

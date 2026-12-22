@@ -1,22 +1,29 @@
-//! From the types both clients answer in to the app's own. The clients share
-//! Agave's account and transaction-status types, so this is written once.
+//! What both clients share: from the types they answer in to the app's own, the
+//! errors a node gives, and the requests each writes out itself. Both read
+//! Agave's account and transaction-status types.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use serde_json::{json, Value};
 use solana_account_decoder_client_types::token::TokenAccountType;
 use solana_account_decoder_client_types::{UiAccount, UiAccountData};
 use solana_pubkey::Pubkey;
 use solana_signature::Signature;
 use solana_transaction_status_client_types::{
     EncodedConfirmedTransactionWithStatusMeta, EncodedTransaction, TransactionBinaryEncoding,
-    TransactionConfirmationStatus, UiInnerInstructions, UiInstruction, UiTransactionTokenBalance,
+    TransactionConfirmationStatus, TransactionStatus, UiInnerInstructions, UiInstruction,
+    UiTransactionTokenBalance,
 };
 use wallet_core::simulate::{CompiledCall, InnerReply, SimulationReply};
 use wallet_core::stake::StakeReward;
 use wallet_core::{
-    AddressSignature, ConfirmationLevel, DiscoveredTokenAccount, LandedTx, RpcError,
+    AddressSignature, ConfirmationLevel, DiscoveredTokenAccount, LandedTx, RawAccount, RpcError,
     SignatureStatus, TokenBalanceChange,
 };
+
+/// The code of a transaction the node simulated before sending, and did not
+/// send because it failed.
+const PREFLIGHT_FAILURE: i64 = -32002;
 
 /// From either client's signature status into the app's.
 pub fn signature_status(
@@ -44,6 +51,50 @@ pub fn signature_status(
         err,
         confirmation,
     }
+}
+
+pub fn statuses(answered: Vec<Option<TransactionStatus>>) -> Vec<Option<SignatureStatus>> {
+    answered
+        .into_iter()
+        .map(|status| {
+            status.map(|s| {
+                signature_status(
+                    s.slot,
+                    s.confirmations.map(|c| c as u64),
+                    s.err.as_ref().map(|err| err.to_string()),
+                    s.confirmation_status.as_ref(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The start of an account's data and how long all of it is. `None` when the
+/// node did not say how long.
+pub fn account_head(account: UiAccount) -> Option<(RawAccount, usize)> {
+    let whole = usize::try_from(account.space?).ok()?;
+    Some((account.to_account()?.into(), whole))
+}
+
+/// The parameters of `getTokenAccountsByOwner`.
+pub fn token_accounts_params(owner: &Pubkey, program: &Pubkey, min_slot: u64) -> Value {
+    let mut config = json!({ "encoding": "jsonParsed", "commitment": "confirmed" });
+    if min_slot > 0 {
+        config["minContextSlot"] = json!(min_slot);
+    }
+    json!([owner.to_string(), { "programId": program.to_string() }, config])
+}
+
+/// The parameters of `getTransaction`.
+pub fn landed_params(signature: &Signature) -> Value {
+    json!([
+        signature.to_string(),
+        {
+            "encoding": "base64",
+            "commitment": "confirmed",
+            "maxSupportedTransactionVersion": 1,
+        }
+    ])
 }
 
 /// Whether a client's text says the node is being asked too often. What a program
@@ -79,6 +130,16 @@ pub fn rpc_error(err: impl ToString) -> RpcError {
         RpcError::NoAnswer(message)
     } else {
         RpcError::Message(message)
+    }
+}
+
+/// A JSON-RPC error, from its code and its text. A transaction that failed its
+/// simulation was not sent, whatever its logs say.
+pub fn refusal(code: i64, text: String) -> RpcError {
+    if code == PREFLIGHT_FAILURE {
+        RpcError::Message(text)
+    } else {
+        rpc_error(text)
     }
 }
 
