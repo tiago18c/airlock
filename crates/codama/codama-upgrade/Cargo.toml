@@ -1,0 +1,15 @@
+[package]
+name = "codama-upgrade"
+description = "Upgrade Codama IDLs of spec 1.x to spec 2.0"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+serde_json = "1"
+thiserror = "2.0"
+
+[dev-dependencies]
+# The spec 2.0 schema, to check that what an upgrade writes can be read.
+codama-nodes-v2 = { package = "codama-nodes", version = "=2.0.0-rc.0" }

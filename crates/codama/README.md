@@ -15,8 +15,9 @@ Runtime Rust port of the TypeScript `@codama/dynamic-*` packages. Given a Codama
 | `codama-dynamic-parsers` | `@codama/dynamic-parsers` | Identify and decode account, event, and instruction bytes |
 | `codama-dynamic-client` | `@codama/dynamic-client` | `ProgramClient` facade. Start here |
 | `codama-nodes-from-anchor` | `@codama/nodes-from-anchor` | Anchor IDL JSON (legacy and 0.30+) into a `RootNode` |
+| `codama-upgrade` | `@codama/upgrade` | Codama IDL JSON of spec 1.x into spec 2.0. Nothing uses it yet: see [Upgrading to spec 2.0](#upgrading-to-spec-20) |
 
-Dependency direction: parsers and resolution depend on codecs; instructions depend on parsers, resolution, and codecs; the client depends on all of them. `nodes-from-anchor` depends only on `codama-nodes` at build time. Its dev-dependency on the client is for fixture tests.
+Dependency direction: parsers and resolution depend on codecs; instructions depend on parsers, resolution, and codecs; the client depends on all of them. `nodes-from-anchor` depends only on `codama-nodes` at build time. Its dev-dependency on the client is for fixture tests. `codama-upgrade` depends on none of them.
 
 Node types and the error enum come from crates.io, not from this tree:
 
@@ -24,6 +25,8 @@ Node types and the error enum come from crates.io, not from this tree:
 - `codama-errors` 1.0.0
 - `codama-nodes-derive` 1.0.0
 - `codama-syn-helpers` 1.0.0
+
+The tests of `codama-upgrade` also take `codama-nodes` 2.0.0-rc.0, to check that the schema of spec 2.0 reads what it writes.
 
 There is no nested Cargo workspace under `crates/codama`. Members are listed in the root `Cargo.toml`.
 
@@ -49,7 +52,7 @@ Packages this port tracks:
 - `packages/visitors-core`
 - `packages/nodes-from-anchor`
 
-`main` is Codama spec 2.0 and is not the baseline. Do not diff `main` into this tree until the "Future work" note on spec 2.0 is in scope.
+`main` is Codama spec 2.0 and is not the baseline. Do not diff `main` into this tree until the "Future work" note on spec 2.0 is in scope. `codama-upgrade` is the exception: it follows `packages/upgrade` on `main`, at **`a63fcda694fd736f1b152f1aab6927829ba622e0`** (14 December 2026).
 
 ```bash
 git diff 2b8b0e4cc4f5bce442f8977853d17d12c2453e0b..origin/1.x -- \
@@ -158,6 +161,28 @@ Tests that lock the wire format live in `codama-dynamic-client/tests/spl_fixture
 cargo test -p codama-dynamic-client -p codama-dynamic-instructions -p codama-nodes-from-anchor
 ```
 
+## Upgrading to spec 2.0
+
+`codama-upgrade` turns an IDL of spec 1.x into one of spec 2.0, JSON to JSON:
+
+```rust
+let v2 = codama_upgrade::upgrade_from_json(v1_json)?;
+```
+
+It is the first part of the move to spec 2.0. The other crates here still read spec 1.x, and nothing in the app calls it.
+
+It writes what upstream writes, except where noted here:
+
+- **A dotted argument is a path.** The display here reads `argumentValueNode("args.decimals")` as the field `decimals` of `args`, and spec 2.0 has that path. Upstream refuses the dot, and with it `squads-multisig.json` and `squads-smart-account.json`.
+- **A 64-bit number keeps every digit.** JavaScript rounds a number past 2^53 as it reads the file, so upstream writes `u64::MAX` as `18446744073709551616`.
+- **A node it does not know is an error**, as is a missing or misplaced attribute. Upstream drops some of these silently.
+- **`dependsOn` has no set order.** It lists the same inputs as upstream, which has them in the order of the file's attributes.
+- **An IDL cannot make it run away.** One that nests more than `MAX_DEPTH` levels deep is refused, and so is one that takes more than `MAX_STEPS` of work.
+
+An upgrade is refused with `ConflictingProvidedKey`, as upstream does, when the default of an argument would be provided under a name something else in the instruction already uses. An amount could otherwise be scaled by the wrong decimals.
+
+`tests/fixtures` holds upstream's own fixtures, and `upstream-cases.json` every node its unit tests convert, each put into a whole IDL, with what upstream makes of it.
+
 ## What this port does not include
 
 Left on the TypeScript side on purpose:
@@ -175,7 +200,7 @@ The display carries three things the TypeScript one does not, for a reader that 
 
 ## Future work
 
-- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so the move needs a Rust port of `@codama/upgrade` for the 1.x IDLs people import and programs publish. Until then, keep diffing `1.x`.
+- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so 1.x IDLs that people import and programs publish go through `codama-upgrade` first. What is left is the other crates and the IDLs that ship. Until then, keep diffing `1.x`.
 - Anchor v00 `kind: "programId"` seeds. The runtime encoder writes a `programIdValueNode` as the raw 32-byte derivation program id. `codama-nodes-from-anchor`'s v00 converter still drops the whole PDA when it sees that seed, so a converted legacy IDL will not derive it.
 - `accountFieldValueNode` as an *argument default* while building a transaction. Display can decode a preloaded account. The encoder still returns an error (`account field requires fetched account data`) and will not put fetched data into the signed instruction.
 - Anchor v01 PDA seeds whose `path` contains a dot (`a.b`). The converter skips that account's default instead of emitting a nested read.

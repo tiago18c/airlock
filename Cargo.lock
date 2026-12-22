@@ -1869,8 +1869,8 @@ dependencies = [
  "codama-dynamic-instructions",
  "codama-dynamic-parsers",
  "codama-dynamic-resolution",
- "codama-errors",
- "codama-nodes",
+ "codama-errors 1.0.0",
+ "codama-nodes 1.0.0",
  "codama-visitors-core",
  "hex",
  "indexmap",
@@ -1886,8 +1886,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bs58",
- "codama-errors",
- "codama-nodes",
+ "codama-errors 1.0.0",
+ "codama-nodes 1.0.0",
  "codama-visitors-core",
  "hex",
  "indexmap",
@@ -1901,8 +1901,8 @@ dependencies = [
  "codama-dynamic-codecs",
  "codama-dynamic-parsers",
  "codama-dynamic-resolution",
- "codama-errors",
- "codama-nodes",
+ "codama-errors 1.0.0",
+ "codama-nodes 1.0.0",
  "codama-visitors-core",
  "indexmap",
  "pretty_assertions",
@@ -1917,8 +1917,8 @@ name = "codama-dynamic-parsers"
 version = "0.1.0"
 dependencies = [
  "codama-dynamic-codecs",
- "codama-errors",
- "codama-nodes",
+ "codama-errors 1.0.0",
+ "codama-nodes 1.0.0",
  "codama-visitors-core",
  "pretty_assertions",
  "solana-instruction 4.0.0",
@@ -1931,8 +1931,8 @@ version = "0.1.0"
 dependencies = [
  "bs58",
  "codama-dynamic-codecs",
- "codama-errors",
- "codama-nodes",
+ "codama-errors 1.0.0",
+ "codama-nodes 1.0.0",
  "codama-visitors-core",
  "indexmap",
  "pretty_assertions",
@@ -1953,13 +1953,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "codama-errors"
+version = "2.0.0-rc.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98f3545aa46bbb4ba1a048cd43cc604b3bc6102c90aecdcd7dda4109768ec48a"
+dependencies = [
+ "cargo_toml",
+ "proc-macro2",
+ "serde_json",
+ "syn 2.0.119",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "codama-nodes"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a99dd7fd70cd32c0142d4dee00006f1f9c4374c4031356e084710f7b9da6f0c2"
 dependencies = [
- "codama-errors",
- "codama-nodes-derive",
+ "codama-errors 1.0.0",
+ "codama-nodes-derive 1.0.0",
+ "derive_more 1.0.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "codama-nodes"
+version = "2.0.0-rc.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7fb34b361654cd9835b40244c304e12a03a4cb1871e53e83282f14bad3b38fba"
+dependencies = [
+ "codama-errors 2.0.0-rc.0",
+ "codama-nodes-derive 2.0.0-rc.0",
  "derive_more 1.0.0",
  "serde",
  "serde_json",
@@ -1971,8 +1997,22 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "50b7942152e9d5e0ff90b7fc94c13f3df4239831e2f9387a7b08e47293bb82d3"
 dependencies = [
- "codama-errors",
- "codama-syn-helpers",
+ "codama-errors 1.0.0",
+ "codama-syn-helpers 1.0.0",
+ "derive_more 1.0.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "codama-nodes-derive"
+version = "2.0.0-rc.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67bb0f5a1a87c59a5fdfcbf05112a6a48eff8449d55a16ee5a59738a01a836c3"
+dependencies = [
+ "codama-errors 2.0.0-rc.0",
+ "codama-syn-helpers 2.0.0-rc.0",
  "derive_more 1.0.0",
  "proc-macro2",
  "quote",
@@ -1985,7 +2025,7 @@ version = "0.1.0"
 dependencies = [
  "bs58",
  "codama-dynamic-client",
- "codama-nodes",
+ "codama-nodes 1.0.0",
  "hex",
  "serde_json",
  "sha2 0.11.3",
@@ -1999,7 +2039,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f19e4ed3835f27d1e2fbb08af3ddf71a479d3187da6b85958b30d528d74368da"
 dependencies = [
- "codama-errors",
+ "codama-errors 1.0.0",
  "derive_more 1.0.0",
  "proc-macro2",
  "quote",
@@ -2007,11 +2047,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "codama-syn-helpers"
+version = "2.0.0-rc.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52de12433f054f189ebb8c08b0ea9026eb31c4f5077aa91fee0b388594a3fd42"
+dependencies = [
+ "codama-errors 2.0.0-rc.0",
+ "derive_more 1.0.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "codama-upgrade"
+version = "0.1.0"
+dependencies = [
+ "codama-nodes 2.0.0-rc.0",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "codama-visitors-core"
 version = "0.1.0"
 dependencies = [
- "codama-errors",
- "codama-nodes",
+ "codama-errors 1.0.0",
+ "codama-nodes 1.0.0",
  "pretty_assertions",
  "thiserror 2.0.21",
 ]
@@ -11865,7 +11927,7 @@ dependencies = [
  "bs58",
  "chacha20",
  "codama-dynamic-client",
- "codama-nodes",
+ "codama-nodes 1.0.0",
  "codama-nodes-from-anchor",
  "falcon-rust",
  "fips204",
