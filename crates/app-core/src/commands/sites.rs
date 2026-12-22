@@ -130,9 +130,9 @@ impl Inner {
             debug!(target: CORE, outcome = "not waiting", "command");
             return false;
         };
-        let (bytes, outcome) = answer.reply(&taken.request);
+        let (answer, outcome) = answer.clone().reply(&taken.request);
         if let Some(reply) = taken.reply {
-            reply(bytes);
+            reply(answer);
         }
         self.bridge_finished(&taken.request, outcome);
         true
@@ -156,9 +156,9 @@ impl Inner {
     ) {
         let _span = debug_span!(target: CORE, "command", name = "bridge_send_finished").entered();
         let answer = BridgeAnswer::Sent(results);
-        let (bytes, outcome) = answer.reply(&sending.request);
+        let (answer, outcome) = answer.reply(&sending.request);
         if let Some(reply) = sending.reply {
-            reply(bytes);
+            reply(answer);
         }
         self.bridge_finished(&sending.request, outcome);
     }
@@ -391,9 +391,9 @@ impl Inner {
             self.keep_site(&origin, ordered, remember);
             self.publish_sites();
         }
-        let (bytes, outcome) = answer.reply(&taken.request);
+        let (answer, outcome) = answer.reply(&taken.request);
         if let Some(reply) = taken.reply {
-            reply(bytes);
+            reply(answer);
         }
         self.bridge_finished(&taken.request, outcome);
         true
@@ -433,9 +433,9 @@ impl Inner {
             self.keep_site(&origin, keys, remember);
             self.publish_sites();
         }
-        let (bytes, outcome) = answer.reply(&taken.request);
+        let (answer, outcome) = answer.reply(&taken.request);
         if let Some(reply) = taken.reply {
-            reply(bytes);
+            reply(answer);
         }
         self.bridge_finished(&taken.request, outcome);
         true

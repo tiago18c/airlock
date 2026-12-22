@@ -4,7 +4,7 @@
 //! session: the association, its encryption, and the auth tokens it issues.
 //! Each request it hands over is read here into the frame the extension
 //! would have sent, and goes through [`Bridge`]'s own checks, queue and
-//! modals. What comes back is read into what MWA answers.
+//! modals. The [`Reply`] that comes back is put in MWA's terms.
 //!
 //! Unlike a browser, Android does not vouch for who an app says it is. The
 //! origin a request is filed under is the identity URI the app gave, which
@@ -20,7 +20,7 @@ use std::sync::{Mutex, PoisonError};
 
 use app_core::bridge::{BridgeRequest, SiteCall, SiteConnect, SiteSign, SEND_ALL};
 use base64::Engine;
-use bridge_host::relay::Answer;
+use bridge_protocol::reply::{Code, Reply, SendError, SiteAccount};
 use bridge_protocol::Frame;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -299,10 +299,11 @@ impl AppSession {
                 let Some(params) = transactions_params(&accounts, &chain, &payloads, None) else {
                     return AppAnswer::InvalidPayloads(readable(&payloads));
                 };
-                let reply = self.ask("signTransaction", params);
-                match reply.result() {
-                    Ok(result) => AppAnswer::Signed(strings(&result["signedTransactions"])),
-                    Err(code) => refused(&code),
+                match self.ask("signTransaction", params) {
+                    Reply::Signed(wires) => {
+                        AppAnswer::Signed(wires.iter().map(|wire| b64(wire)).collect())
+                    }
+                    other => refused(&other),
                 }
             }
             AppCall::SignAndSend {
@@ -318,10 +319,9 @@ impl AppSession {
                     return AppAnswer::InvalidPayloads(readable(&payloads));
                 };
                 params["mode"] = json!(if serial { "serial" } else { "parallel" });
-                let reply = self.ask(SEND_ALL, params);
-                match reply.result() {
-                    Ok(result) => sent(&result["results"]),
-                    Err(code) => refused(&code),
+                match self.ask(SEND_ALL, params) {
+                    Reply::SentEach(results) => sent(&results),
+                    other => refused(&other),
                 }
             }
             AppCall::SignMessages {
@@ -331,21 +331,13 @@ impl AppSession {
                 let ([address], [payload]) = (addresses.as_slice(), payloads.as_slice()) else {
                     return AppAnswer::TooManyPayloads;
                 };
-                let reply = self.ask(
-                    "signMessage",
-                    json!({ "account": address, "message": payload }),
-                );
-                match reply.result() {
-                    Ok(result) => {
-                        let (Some(signed), Some(signature)) =
-                            (bytes(&result["signedMessage"]), bytes(&result["signature"]))
-                        else {
-                            return AppAnswer::Declined;
-                        };
-                        // MWA's signed message carries its signature after it.
-                        AppAnswer::Signed(vec![b64(&[signed, signature].concat())])
+                let params = json!({ "account": address, "message": payload });
+                match self.ask("signMessage", params) {
+                    // MWA's signed message carries its signature after it.
+                    Reply::MessageSigned { signed, signature } => {
+                        AppAnswer::Signed(vec![b64(&[&signed[..], &signature].concat())])
                     }
-                    Err(code) => refused(&code),
+                    other => refused(&other),
                 }
             }
         }
@@ -374,33 +366,37 @@ impl AppSession {
                     origin,
                     call: SiteCall::Connect,
                 };
-                let reply = finish(wait_for_user(
-                    core,
-                    request,
-                    DECISION_TIMEOUT,
-                    &self.waiting,
-                ));
+                let reply = wait_for_user(core, request, DECISION_TIMEOUT, &self.waiting).wait();
                 self.unclaim(&id);
-                Reply::read(&reply)
+                reply
             }
         };
-        match reply.result() {
-            Ok(result) => {
-                let accounts = site_accounts(&result["accounts"]);
-                if accounts.is_empty() {
-                    return AppAnswer::Declined;
-                }
-                let sign_in = result
-                    .get("account")
-                    .and_then(Value::as_str)
-                    .map(|account| SignedIn {
-                        account: account.to_owned(),
-                        signed_message: text(&result["signedMessage"]),
-                        signature: text(&result["signature"]),
-                    });
-                AppAnswer::Authorized { accounts, sign_in }
+        let (accounts, sign_in) = match reply {
+            Reply::Connected(accounts) => (accounts, None),
+            Reply::SignedIn {
+                account,
+                accounts,
+                signed,
+                signature,
+            } => {
+                let sign_in = SignedIn {
+                    account: b64(&account),
+                    signed_message: b64(&signed),
+                    signature: b64(&signature),
+                };
+                (accounts, Some(sign_in))
             }
-            Err(code) => refused(&code),
+            other => return refused(&other),
+        };
+        if accounts.is_empty() {
+            return AppAnswer::Declined;
+        }
+        AppAnswer::Authorized {
+            accounts: accounts
+                .into_iter()
+                .map(|SiteAccount { pubkey, label, .. }| (b64(&pubkey), label))
+                .collect(),
+            sign_in,
         }
     }
 
@@ -417,11 +413,11 @@ impl AppSession {
             params,
         };
         if !self.claim(&id) {
-            return Reply(Value::Null);
+            return Reply::rejected();
         }
-        let bytes = finish(self.bridge.answer(frame, &self.waiting));
+        let reply = self.bridge.answer(frame, &self.waiting).wait();
         self.unclaim(&id);
-        Reply::read(&bytes)
+        reply
     }
 
     /// Note request `id` as this session's, and who it comes from. False
@@ -495,40 +491,29 @@ impl Drop for AppSession {
     }
 }
 
-/// The reply's bytes, once the user decided if they had to.
-fn finish(answer: Answer) -> Vec<u8> {
-    match answer {
-        Answer::Now(bytes) => bytes,
-        Answer::Later(wait) => wait(),
-    }
-}
-
-/// A reply of the bridge, read back.
-struct Reply(Value);
-
-impl Reply {
-    fn read(bytes: &[u8]) -> Self {
-        Self(serde_json::from_slice(bytes).unwrap_or(Value::Null))
-    }
-
-    /// Its result, or its error code.
-    fn result(self) -> Result<Value, String> {
-        let Self(mut value) = self;
-        if let Some(result) = value.get_mut("result") {
-            return Ok(result.take());
-        }
-        Err(value["error"]["code"]
-            .as_str()
-            .unwrap_or("internal")
-            .to_owned())
-    }
-}
-
-/// What MWA answers for a bridge error.
-fn refused(code: &str) -> AppAnswer {
-    match code {
-        "not_implemented" | "too_many_requests" => AppAnswer::TooManyPayloads,
-        _ => AppAnswer::Declined,
+/// What MWA answers for a reply that does not give what was asked. Every one
+/// is named, so a new one has to be decided here too.
+fn refused(reply: &Reply) -> AppAnswer {
+    match reply {
+        Reply::Refused { code, .. } => match code {
+            Code::NotImplemented | Code::TooManyRequests => AppAnswer::TooManyPayloads,
+            Code::AppNotRunning
+            | Code::BadRequest
+            | Code::Busy
+            | Code::Expired
+            | Code::Rejected => AppAnswer::Declined,
+        },
+        // What a send came to is in its own reply, `SentEach`. The rest answer
+        // some other request.
+        Reply::NotSent(_)
+        | Reply::Ready { .. }
+        | Reply::Done
+        | Reply::Connected(_)
+        | Reply::Signed(_)
+        | Reply::Sent(_)
+        | Reply::SentEach(_)
+        | Reply::MessageSigned { .. }
+        | Reply::SignedIn { .. } => AppAnswer::Declined,
     }
 }
 
@@ -584,15 +569,12 @@ fn readable(payloads: &[String]) -> Vec<bool> {
 /// signature, or what went out when something did not. One that may still land
 /// counts as sent: the app has its signature to look for, and one told it was
 /// not submitted would make it again.
-fn sent(results: &Value) -> AppAnswer {
-    let results = results.as_array().map_or(&[][..], Vec::as_slice);
+fn sent(results: &[Result<[u8; 64], SendError>]) -> AppAnswer {
     let signatures: Vec<Option<String>> = results
         .iter()
-        .map(|one| {
-            one.get("signature")
-                .or_else(|| one["error"].get("signature"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
+        .map(|one| match one {
+            Ok(signature) | Err(SendError::Unknown { signature, .. }) => Some(b64(signature)),
+            Err(SendError::Failed(_)) => None,
         })
         .collect();
     if signatures.is_empty() {
@@ -609,44 +591,11 @@ fn sent(results: &Value) -> AppAnswer {
     )
 }
 
-/// The base64 keys and labels of a reply's accounts.
-fn site_accounts(accounts: &Value) -> Vec<(String, String)> {
-    accounts
-        .as_array()
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .filter_map(|account| {
-            let key = account.get("publicKey")?.as_str()?.to_owned();
-            Some((key, text(&account["label"])))
-        })
-        .collect()
-}
-
 fn keys(accounts: &[String]) -> Vec<Pubkey> {
     accounts
         .iter()
         .filter_map(|account| account.parse().ok())
         .collect()
-}
-
-fn strings(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
-}
-
-fn bytes(value: &Value) -> Option<Vec<u8>> {
-    base64::engine::general_purpose::STANDARD
-        .decode(value.as_str()?)
-        .ok()
 }
 
 fn b64(bytes: &[u8]) -> String {

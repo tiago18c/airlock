@@ -1,26 +1,153 @@
-//! The desktop app's replies to the extension, as the bytes of one frame.
+//! What the wallet answers a request with, whoever asked: a site through the
+//! extension, or an app on the phone. The extension reads it as the bytes of
+//! one frame, and [`Reply::encode`] is the only place that writes them.
 
 use base64::Engine;
 use serde_json::{json, Value};
 
-/// A successful reply carrying `result`.
-pub fn result(id: &str, result: Value) -> Vec<u8> {
-    encode(&json!({ "v": 1, "id": id, "result": result }))
+/// The answer to one request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// To a `status`: who answers.
+    Ready { role: &'static str },
+    /// Done, with nothing to give back.
+    Done,
+    /// The accounts the site may see, exactly these.
+    Connected(Vec<SiteAccount>),
+    /// To a `signTransaction`: its transactions signed, in the order the site
+    /// sent them.
+    Signed(Vec<Vec<u8>>),
+    /// To a `signAndSendTransaction`: the signature of each transaction sent,
+    /// in the order the site sent them.
+    Sent(Vec<[u8; 64]>),
+    /// To a `signAndSendAllTransactions`, one for each transaction: its
+    /// signature, or why there is none.
+    SentEach(Vec<Result<[u8; 64], SendError>>),
+    /// The user approved sending, and there is no signature to give back.
+    NotSent(SendError),
+    /// To a `signMessage`: the bytes signed, and the signature over them.
+    MessageSigned {
+        signed: Vec<u8>,
+        signature: [u8; 64],
+    },
+    /// To a `signIn`: `account` signed `signed`, and `accounts` are what the
+    /// site may see now, `account` first.
+    SignedIn {
+        account: [u8; 32],
+        accounts: Vec<SiteAccount>,
+        signed: Vec<u8>,
+        signature: [u8; 64],
+    },
+    /// None of it. `message` is what the extension shows.
+    Refused { code: Code, message: String },
 }
 
-/// A failed reply. `code` is what the extension branches on, `message` what
-/// it shows.
-pub fn error(id: &str, code: &str, message: &str) -> Vec<u8> {
-    encode(&json!({
-        "v": 1,
-        "id": id,
-        "error": { "code": code, "message": message }
-    }))
+/// Why a request was refused, as the extension branches on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// `bridge-host` found no app on the socket.
+    AppNotRunning,
+    BadRequest,
+    /// The app is still starting.
+    Busy,
+    Expired,
+    NotImplemented,
+    Rejected,
+    TooManyRequests,
 }
 
-/// The user turned the request down in the app.
-pub fn rejected(id: &str) -> Vec<u8> {
-    error(id, "rejected", "Rejected in Airlock.")
+impl Code {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::AppNotRunning => "app_not_running",
+            Self::BadRequest => "bad_request",
+            Self::Busy => "busy",
+            Self::Expired => "expired",
+            Self::NotImplemented => "not_implemented",
+            Self::Rejected => "rejected",
+            Self::TooManyRequests => "too_many_requests",
+        }
+    }
+}
+
+impl Reply {
+    pub fn refused(code: Code, message: impl Into<String>) -> Self {
+        Self::Refused {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// The user turned the request down in the app.
+    pub fn rejected() -> Self {
+        Self::refused(Code::Rejected, "Rejected in Airlock.")
+    }
+
+    /// The frame that answers request `id`.
+    pub fn encode(&self, id: &str) -> Vec<u8> {
+        let result = match self {
+            Self::Ready { role } => json!({ "ready": true, "role": role }),
+            Self::Done => json!({}),
+            Self::Connected(accounts) => json!({ "accounts": accounts_json(accounts) }),
+            Self::Signed(wires) => json!({ "signedTransactions": base64_each(wires) }),
+            Self::Sent(signatures) => json!({ "signatures": base64_each(signatures) }),
+            Self::SentEach(results) => {
+                let results: Vec<Value> = results
+                    .iter()
+                    .map(|one| match one {
+                        Ok(signature) => json!({ "signature": base64(signature) }),
+                        Err(why) => json!({ "error": why.body() }),
+                    })
+                    .collect();
+                json!({ "results": results })
+            }
+            Self::MessageSigned { signed, signature } => {
+                json!({ "signedMessage": base64(signed), "signature": base64(signature) })
+            }
+            Self::SignedIn {
+                account,
+                accounts,
+                signed,
+                signature,
+            } => json!({
+                "account": base64(account),
+                "accounts": accounts_json(accounts),
+                "signedMessage": base64(signed),
+                "signature": base64(signature),
+            }),
+            Self::NotSent(why) => return failed(id, why.body()),
+            Self::Refused { code, message } => {
+                return failed(id, json!({ "code": code.as_str(), "message": message }))
+            }
+        };
+        encode(&json!({ "v": 1, "id": id, "result": result }))
+    }
+}
+
+/// What becomes of one request.
+pub enum Answer<T = Vec<u8>> {
+    /// The reply, ready now.
+    Now(T),
+    /// A reply that waits for someone. It gets a thread of its own, so it holds
+    /// up nothing else: match replies by their id.
+    Later(Box<dyn FnOnce() -> T + Send>),
+}
+
+impl<T: 'static> Answer<T> {
+    pub fn map<U>(self, change: impl FnOnce(T) -> U + Send + 'static) -> Answer<U> {
+        match self {
+            Self::Now(reply) => Answer::Now(change(reply)),
+            Self::Later(wait) => Answer::Later(Box::new(move || change(wait()))),
+        }
+    }
+
+    /// The reply, however long it takes.
+    pub fn wait(self) -> T {
+        match self {
+            Self::Now(reply) => reply,
+            Self::Later(wait) => wait(),
+        }
+    }
 }
 
 /// An account a site is shown.
@@ -48,18 +175,6 @@ fn accounts_json(accounts: &[SiteAccount]) -> Vec<Value> {
             account
         })
         .collect()
-}
-
-/// A `connect` answered with exactly these accounts.
-pub fn connected(id: &str, accounts: &[SiteAccount]) -> Vec<u8> {
-    result(id, json!({ "accounts": accounts_json(accounts) }))
-}
-
-/// A `signAndSendTransaction` answered with the signature of each transaction
-/// sent, in the order the site sent them.
-pub fn sent(id: &str, signatures: &[[u8; 64]]) -> Vec<u8> {
-    let signatures: Vec<String> = signatures.iter().map(|one| base64(one)).collect();
-    result(id, json!({ "signatures": signatures }))
 }
 
 /// Why a site gets no signature for a transaction it asked to have sent.
@@ -97,52 +212,6 @@ impl SendError {
     }
 }
 
-/// A `signAndSendAllTransactions` answered, one result for each transaction:
-/// its signature, or why there is none.
-pub fn sent_each(id: &str, results: &[Result<[u8; 64], SendError>]) -> Vec<u8> {
-    let results: Vec<Value> = results
-        .iter()
-        .map(|one| match one {
-            Ok(signature) => json!({ "signature": base64(signature) }),
-            Err(why) => json!({ "error": why.body() }),
-        })
-        .collect();
-    result(id, json!({ "results": results }))
-}
-
-/// The user approved sending, and there is no signature to give back.
-pub fn send_error(id: &str, why: &SendError) -> Vec<u8> {
-    encode(&json!({ "v": 1, "id": id, "error": why.body() }))
-}
-
-/// A `signMessage` answered: the bytes signed, and the signature over them.
-pub fn message_signed(id: &str, signed: &[u8], signature: &[u8; 64]) -> Vec<u8> {
-    result(
-        id,
-        json!({ "signedMessage": base64(signed), "signature": base64(signature) }),
-    )
-}
-
-/// A `signIn` answered: `account` signed `signed`, and `accounts` are what the
-/// site may see now, `account` first.
-pub fn signed_in(
-    id: &str,
-    account: &[u8; 32],
-    accounts: &[SiteAccount],
-    signed: &[u8],
-    signature: &[u8; 64],
-) -> Vec<u8> {
-    result(
-        id,
-        json!({
-            "account": base64(account),
-            "accounts": accounts_json(accounts),
-            "signedMessage": base64(signed),
-            "signature": base64(signature),
-        }),
-    )
-}
-
 /// Not a reply: tells the extension what `origin`'s pages may now see, the
 /// account they should act as first. Empty when the site is disconnected.
 pub fn accounts_changed(origin: &str, accounts: &[SiteAccount]) -> Vec<u8> {
@@ -154,11 +223,12 @@ pub fn accounts_changed(origin: &str, accounts: &[SiteAccount]) -> Vec<u8> {
     }))
 }
 
-/// A `signTransaction` answered with its signed transactions, in the order
-/// the site sent them.
-pub fn signed(id: &str, wires: &[Vec<u8>]) -> Vec<u8> {
-    let wires: Vec<String> = wires.iter().map(|wire| base64(wire)).collect();
-    result(id, json!({ "signedTransactions": wires }))
+fn failed(id: &str, error: Value) -> Vec<u8> {
+    encode(&json!({ "v": 1, "id": id, "error": error }))
+}
+
+fn base64_each(all: &[impl AsRef<[u8]>]) -> Vec<String> {
+    all.iter().map(|one| base64(one.as_ref())).collect()
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -188,15 +258,15 @@ mod tests {
             why: "perhaps".into(),
         };
         assert_eq!(
-            read(&send_error("a", &failed))["error"]["code"],
+            read(&Reply::NotSent(failed.clone()).encode("a"))["error"]["code"],
             "send_failed"
         );
-        let reply = read(&send_error("a", &unknown));
+        let reply = read(&Reply::NotSent(unknown.clone()).encode("a"));
         assert_eq!(reply["error"]["code"], "send_unknown");
         assert_eq!(reply["error"]["message"], "perhaps");
         assert_eq!(reply["error"]["signature"], base64(&[2; 64]));
 
-        let each = read(&sent_each("a", &[Ok([1; 64]), Err(failed), Err(unknown)]));
+        let each = read(&Reply::SentEach(vec![Ok([1; 64]), Err(failed), Err(unknown)]).encode("a"));
         assert!(each["result"]["results"][0]["signature"].is_string());
         assert_eq!(each["result"]["results"][1]["error"]["code"], "send_failed");
         assert!(each["result"]["results"][1]["error"]
@@ -214,9 +284,8 @@ mod tests {
 
     #[test]
     fn a_connect_reply_lists_only_the_given_accounts() {
-        let reply = read(&connected(
-            "c1",
-            &[
+        let reply = read(
+            &Reply::Connected(vec![
                 SiteAccount {
                     pubkey: [1; 32],
                     label: "Treasury".into(),
@@ -227,8 +296,9 @@ mod tests {
                     label: String::new(),
                     signs_messages: false,
                 },
-            ],
-        ));
+            ])
+            .encode("c1"),
+        );
         assert_eq!(reply["id"], "c1");
         let accounts = reply["result"]["accounts"].as_array().unwrap();
         assert_eq!(accounts.len(), 2);
@@ -241,9 +311,12 @@ mod tests {
 
     #[test]
     fn a_signed_reply_carries_the_wire_and_a_rejection_its_code() {
-        let reply = read(&signed("s1", &[vec![0x81, 1], vec![0x81, 2]]));
+        let reply = read(&Reply::Signed(vec![vec![0x81, 1], vec![0x81, 2]]).encode("s1"));
         assert_eq!(reply["result"]["signedTransactions"][0], base64(&[0x81, 1]));
         assert_eq!(reply["result"]["signedTransactions"][1], base64(&[0x81, 2]));
-        assert_eq!(read(&rejected("s1"))["error"]["code"], "rejected");
+        assert_eq!(
+            read(&Reply::rejected().encode("s1"))["error"]["code"],
+            "rejected"
+        );
     }
 }

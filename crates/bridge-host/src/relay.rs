@@ -7,8 +7,7 @@
 //! next request.
 
 use std::{
-    io::{self, Read, Write},
-    process,
+    io, process,
     sync::{Arc, Mutex, PoisonError},
     thread,
     time::Duration,
@@ -19,6 +18,7 @@ use interprocess::local_socket::Name;
 use crate::endpoint;
 use bridge_protocol::frame::{read_frame, write_frame};
 use bridge_protocol::message::error_reply;
+use bridge_protocol::reply::{Answer, Code};
 
 pub fn relay_stdio() -> io::Result<()> {
     crate::log::init();
@@ -50,7 +50,7 @@ pub fn relay_stdio() -> io::Result<()> {
                     &mut output,
                     &error_reply(
                         &message,
-                        "app_not_running",
+                        Code::AppNotRunning,
                         "The Airlock desktop app is not running.",
                     ),
                 )?;
@@ -98,52 +98,6 @@ fn duplex(stream: interprocess::local_socket::Stream) -> ! {
     }
 }
 
-pub fn reject_until_eof(input: &mut impl Read, output: &mut impl Write) -> io::Result<()> {
-    while let Some(message) = read_frame(input)? {
-        write_frame(
-            output,
-            &error_reply(
-                &message,
-                "app_not_running",
-                "The Airlock desktop app is not running.",
-            ),
-        )?;
-    }
-    Ok(())
-}
-
-/// Turns one request frame into its reply frame.
-pub type Handler = std::sync::Arc<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>;
-
-/// Accept connections and answer each frame with `on_message`.
-pub fn serve_app(on_message: Handler) -> io::Result<()> {
-    let endpoint = endpoint::desktop_endpoint()?;
-    endpoint::prepare_directory(&endpoint)?;
-    let listener = endpoint::bind_endpoint(&endpoint)?;
-    serve_listener(listener, on_message)
-}
-
-/// Serve on an already-bound listener (used so the online shell can claim the
-/// socket before the UI starts, for single-instance).
-pub fn serve_listener(listener: endpoint::Listener, on_message: Handler) -> io::Result<()> {
-    struct Plain(Handler);
-    impl Connection for Plain {
-        fn answer(&self, message: &[u8]) -> Answer {
-            Answer::Now((self.0)(message))
-        }
-    }
-    serve_connections(listener, move |_| Arc::new(Plain(on_message.clone())))
-}
-
-/// What becomes of one frame.
-pub enum Answer {
-    /// The reply, ready now.
-    Now(Vec<u8>),
-    /// A reply that waits for someone. It gets a thread of its own, so it holds
-    /// up nothing else: match replies by their id.
-    Later(Box<dyn FnOnce() -> Vec<u8> + Send>),
-}
-
 /// One open connection to the socket.
 pub trait Connection: Send + Sync {
     /// Take in one frame. Frames come here one at a time, in the order they
@@ -172,9 +126,10 @@ impl FrameSender {
     }
 }
 
-/// Like [`serve_listener`], with a handler made for each connection by
-/// `accept`, which also gets the way to send it frames of the app's own.
-/// It serves until the process ends: see [`accept_each`].
+/// Serve on an already-bound listener (used so the online shell can claim the
+/// socket before the UI starts, for single-instance), with a handler made for
+/// each connection by `accept`, which also gets the way to send it frames of
+/// the app's own. It serves until the process ends: see [`accept_each`].
 pub fn serve_connections(
     listener: endpoint::Listener,
     accept: impl Fn(FrameSender) -> Arc<dyn Connection>,
@@ -313,21 +268,6 @@ mod tests {
     use crate::frame::{read_frame, write_frame};
     use serde_json::Value;
     use std::thread;
-
-    #[test]
-    fn missing_desktop_replies_with_the_request_id() {
-        let frame = {
-            let mut buf = Vec::new();
-            write_frame(&mut buf, br#"{"v":1,"id":"abc","method":"connect"}"#).unwrap();
-            buf
-        };
-        let mut output = Vec::new();
-        reject_until_eof(&mut &frame[..], &mut output).unwrap();
-        let reply = read_frame(&mut &output[..]).unwrap().unwrap();
-        let value: Value = serde_json::from_slice(&reply).unwrap();
-        assert_eq!(value["id"], "abc");
-        assert_eq!(value["error"]["code"], "app_not_running");
-    }
 
     #[test]
     fn failed_accepts_wait_longer_each_time_and_start_over_after_one_works() {
