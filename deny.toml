@@ -19,10 +19,6 @@ yanked = "deny"
 # One we depend on directly is ours.
 unmaintained = "workspace"
 ignore = [
-    # bincode 1 is unmaintained. Solana's nonce and stake account layouts are
-    # bincode, and the Solana crates depend on it themselves. Revisit when
-    # they move to wincode.
-    { id = "RUSTSEC-2025-0141", reason = "Solana account layouts are bincode 1; upstream still depends on it" },
     # crypto-bigint 0.5 has no fixed release. It comes in through k256 0.13,
     # which solana-secp256k1-recover links for the secp256k1 syscall of
     # solana-syscalls, which litesvm runs: the flow tests' local validator,
