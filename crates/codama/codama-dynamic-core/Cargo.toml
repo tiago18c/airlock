@@ -1,0 +1,17 @@
+[package]
+name = "codama-dynamic-core"
+description = "What the dynamic Codama crates share to walk an IDL of spec 2.0 that nobody vouches for"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+codama-errors = "=2.0.0-rc.0"
+codama-nodes = "=2.0.0-rc.0"
+codama-visitors-core = "=2.0.0-rc.0"
+thiserror = "2"
+
+[dev-dependencies]
+codama-upgrade = { path = "../codama-upgrade" }
+serde_json = "1"

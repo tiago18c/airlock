@@ -1871,7 +1871,7 @@ dependencies = [
  "codama-dynamic-resolution",
  "codama-errors 1.0.0",
  "codama-nodes 1.0.0",
- "codama-visitors-core",
+ "codama-visitors-core 0.1.0",
  "hex",
  "indexmap",
  "pretty_assertions",
@@ -1888,10 +1888,22 @@ dependencies = [
  "bs58",
  "codama-errors 1.0.0",
  "codama-nodes 1.0.0",
- "codama-visitors-core",
+ "codama-visitors-core 0.1.0",
  "hex",
  "indexmap",
  "pretty_assertions",
+]
+
+[[package]]
+name = "codama-dynamic-core"
+version = "0.1.0"
+dependencies = [
+ "codama-errors 2.0.0-rc.0",
+ "codama-nodes 2.0.0-rc.0",
+ "codama-upgrade",
+ "codama-visitors-core 2.0.0-rc.0",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1903,7 +1915,7 @@ dependencies = [
  "codama-dynamic-resolution",
  "codama-errors 1.0.0",
  "codama-nodes 1.0.0",
- "codama-visitors-core",
+ "codama-visitors-core 0.1.0",
  "indexmap",
  "pretty_assertions",
  "serde",
@@ -1919,7 +1931,7 @@ dependencies = [
  "codama-dynamic-codecs",
  "codama-errors 1.0.0",
  "codama-nodes 1.0.0",
- "codama-visitors-core",
+ "codama-visitors-core 0.1.0",
  "pretty_assertions",
  "solana-instruction 4.0.0",
  "solana-pubkey 4.4.0",
@@ -1933,7 +1945,7 @@ dependencies = [
  "codama-dynamic-codecs",
  "codama-errors 1.0.0",
  "codama-nodes 1.0.0",
- "codama-visitors-core",
+ "codama-visitors-core 0.1.0",
  "indexmap",
  "pretty_assertions",
  "solana-pubkey 4.4.0",
@@ -2076,6 +2088,16 @@ dependencies = [
  "codama-nodes 1.0.0",
  "pretty_assertions",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "codama-visitors-core"
+version = "2.0.0-rc.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ba837a59735b32f9fe793ce17dcd9bca2eff9bd380e640e9e9ad7759b457f87"
+dependencies = [
+ "codama-errors 2.0.0-rc.0",
+ "codama-nodes 2.0.0-rc.0",
 ]
 
 [[package]]
