@@ -111,22 +111,28 @@ impl From<[u8; 32]> for Value {
 }
 
 impl NumberValue {
-    /// Reinterprets the number as `u128` for unsigned-integer encoding.
-    pub fn as_u128(&self) -> u128 {
-        match self {
-            NumberValue::Unsigned(n) => *n,
-            NumberValue::Signed(n) => *n as u128,
-            NumberValue::Float(n) => *n as u128,
+    /// The number as an integer of type `T`. `None` when `T` cannot hold it,
+    /// or it is a float that is not whole.
+    pub fn to_integer<T: TryFrom<u128> + TryFrom<i128>>(&self) -> Option<T> {
+        match *self {
+            NumberValue::Unsigned(n) => T::try_from(n).ok(),
+            NumberValue::Signed(n) => T::try_from(n).ok(),
+            // The bounds are powers of two, which a float holds exactly. A
+            // cast past them would give the nearest integer instead.
+            NumberValue::Float(n) if n.fract() != 0.0 => None,
+            NumberValue::Float(n) if (0.0..2f64.powi(128)).contains(&n) => {
+                T::try_from(n as u128).ok()
+            }
+            NumberValue::Float(n) if (-(2f64.powi(127))..0.0).contains(&n) => {
+                T::try_from(n as i128).ok()
+            }
+            NumberValue::Float(_) => None,
         }
     }
 
-    /// Reinterprets the number as `i128` for signed-integer encoding.
-    pub fn as_i128(&self) -> i128 {
-        match self {
-            NumberValue::Unsigned(n) => *n as i128,
-            NumberValue::Signed(n) => *n,
-            NumberValue::Float(n) => *n as i128,
-        }
+    /// Whether the number is zero.
+    pub fn is_zero(&self) -> bool {
+        self.as_f64() == 0.0
     }
 
     /// Reinterprets the number as `f64` for float encoding.

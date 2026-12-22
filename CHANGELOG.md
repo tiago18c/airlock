@@ -43,6 +43,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Anchor IDLs with a type alias load.** An IDL whose program declares one, such as `pub type Amount = u64`, was refused whole, so its instructions read as raw data.
 - **A value that its own end marker would cut short is refused.** Build wrote text or bytes holding the marker that ends them in an instruction, and the program would have read only the part before it.
 - **A `shortU16` number spelled in more bytes than it needs, or over 65535, is not read.** Solana refuses that spelling, so an instruction with one now shows as raw data.
+- **Build refuses text, bytes or a list longer than the instruction can say.** Some instructions write a length in one or two bytes, such as the data in Token's Batch. A longer value was built with its length cut short, so the program would have read the rest as something else.
 
 ### Security
 

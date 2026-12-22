@@ -17,9 +17,9 @@ pub(super) fn field<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     }
 }
 
-pub(super) fn number<T: TryFrom<i128>>(value: &Value) -> Option<T> {
+pub(super) fn number<T: TryFrom<u128> + TryFrom<i128>>(value: &Value) -> Option<T> {
     match value {
-        Value::Number(number) => T::try_from(number.as_i128()).ok(),
+        Value::Number(number) => number.to_integer(),
         _ => None,
     }
 }
