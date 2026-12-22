@@ -21,13 +21,23 @@ pub enum Code {
     Program(ProgramCode),
 }
 
+/// An IDL a program publishes on chain.
+#[derive(Debug)]
+pub struct Published {
+    pub sha256: [u8; 32],
+    pub json: Vec<u8>,
+}
+
+/// `Ok(None)` when the program publishes none there.
+pub type PublishedIdl = Result<Option<Published>, String>;
+
 #[derive(Debug)]
 pub struct Observed {
     pub code: Result<Code, String>,
-    /// SHA-256 of the IDL in the canonical program-metadata account.
-    pub metadata_idl: Result<Option<[u8; 32]>, String>,
-    /// SHA-256 of the IDL in the Anchor IDL account.
-    pub anchor_idl: Result<Option<[u8; 32]>, String>,
+    /// The IDL in the canonical program-metadata account.
+    pub metadata_idl: PublishedIdl,
+    /// The IDL in the Anchor IDL account.
+    pub anchor_idl: PublishedIdl,
     /// `None` when OtterSec was not asked: not mainnet, a native program, or
     /// turned off.
     pub builds: Option<Result<Vec<Verification>, String>>,
@@ -101,7 +111,7 @@ pub async fn observe(
         }
     }
 
-    let metadata = idl_hashes(
+    let metadata = published_idls(
         rpc,
         programs,
         |program_id| program_metadata_idl_address(program_id).map_err(|err| err.to_string()),
@@ -109,7 +119,7 @@ pub async fn observe(
     )
     .await
     .map_err(|err| format!("{network:?} program-metadata IDLs: {err}"))?;
-    let anchor = idl_hashes(
+    let anchor = published_idls(
         rpc,
         programs,
         |program_id| anchor_idl_address(program_id).map_err(|err| err.to_string()),
@@ -138,13 +148,13 @@ pub async fn observe(
     Ok(observed)
 }
 
-/// The SHA-256 of the IDL each program keeps in the account `address` names.
-async fn idl_hashes(
+/// The IDL each program keeps in the account `address` names.
+async fn published_idls(
     rpc: &Rpc,
     programs: &[Pubkey],
     address: impl Fn(&Pubkey) -> Result<Pubkey, String>,
     decode: impl Fn(&RawAccount) -> Result<Vec<u8>, String>,
-) -> Result<Vec<Result<Option<[u8; 32]>, String>>, String> {
+) -> Result<Vec<PublishedIdl>, String> {
     let addresses: Vec<Result<Pubkey, String>> = programs.iter().map(address).collect();
     let asked: Vec<Pubkey> = addresses.iter().filter_map(|a| a.clone().ok()).collect();
     let mut found = rpc
@@ -158,7 +168,12 @@ async fn idl_hashes(
             address?;
             match found.next().flatten() {
                 None => Ok(None),
-                Some(account) => decode(&account).map(|bytes| Some(sha256_bytes(&bytes))),
+                Some(account) => decode(&account).map(|json| {
+                    Some(Published {
+                        sha256: sha256_bytes(&json),
+                        json,
+                    })
+                }),
             }
         })
         .collect())

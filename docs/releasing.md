@@ -71,7 +71,7 @@ Commit messages are not parsed. They can stay as full sentences.
    - In `CHANGELOG.md`, rename `## [Unreleased]` to `## [1.2.3] - YYYY-MM-DD` and add a new empty `## [Unreleased]` above it.
    - Run `node scripts/release-check.mjs 1.2.3`. It prints the release notes, or says what is inconsistent.
 2. **Merge** that pull request once CI, Security, Changelog and Dependency age pass.
-3. **Tag** the merge commit and push the tag, on the day, once two things are green: Security for that commit (`gh run list --workflow Security --branch main --limit 1`), since the release does not run it; and a Program watch run on `main` (`gh run list --workflow "Program watch" --branch main --limit 1`), scheduled at 06:41 UTC or started by hand from the Actions tab. If Program watch reports something, deal with what its issue lists first.
+3. **Tag** the merge commit and push the tag, on the day, once two things are green: Security for that commit (`gh run list --workflow Security --branch main --limit 1`), since the release does not run it; and a Program watch run on `main` (`gh run list --workflow "Program watch" --branch main --limit 1`), scheduled at 06:41 UTC or started by hand from the Actions tab. If Program watch has an issue open, deal with what it lists first. A redeploy of one of our own programs that the shipped IDL still fits opens none: it is under "Programs we deploy" in the run's summary.
    ```bash
    git tag -a v1.2.3 -m "Airlock 1.2.3"
    git push origin v1.2.3

@@ -6921,6 +6921,7 @@ dependencies = [
 name = "program-watch"
 version = "0.6.1"
 dependencies = [
+ "codama-nodes-from-anchor",
  "hex",
  "idl-pack",
  "reqwest",

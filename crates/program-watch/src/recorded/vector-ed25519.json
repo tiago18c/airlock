@@ -1,0 +1,64 @@
+{
+  "kind": "rootNode",
+  "standard": "codama",
+  "version": "1.8.0",
+  "program": {
+    "kind": "programNode",
+    "name": "vectorEd25519",
+    "publicKey": "24NFe1yqfouGJXoA9U5AwwCtDbfh5gpm71JfBVzsnibN",
+    "version": "0.1.0",
+    "instructions": [
+      {
+        "kind": "instructionNode",
+        "name": "verify",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "vector",
+            "isWritable": false,
+            "isSigner": false,
+            "docs": [
+              "The vector account, which stores the key"
+            ]
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "digest",
+            "isWritable": false,
+            "isSigner": false,
+            "docs": [
+              "The digest, as an address: no account is there"
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "signature",
+            "type": {
+              "kind": "arrayTypeNode",
+              "item": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "count": {
+                "kind": "fixedCountNode",
+                "value": 64
+              }
+            }
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Verify Ed25519 signature",
+          "interpolatedIntent": "Verify Ed25519 signature by vector ${accounts.vector}"
+        }
+      }
+    ]
+  }
+}

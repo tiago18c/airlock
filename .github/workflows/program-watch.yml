@@ -3,8 +3,9 @@ name: Program watch
 # Once a day, check every program whose IDL ships with the app against the
 # build it was reviewed for (resources/program-builds.toml) and against the
 # on-chain IDL it was made from. While something needs action, one issue
-# labelled `program-watch` holds the latest report. It is closed when the
-# report is clean.
+# labelled `program-watch` holds the latest report. It is closed when nothing
+# does. A program we deploy that the shipped IDL still fits needs none: it is
+# in the run's summary only.
 on:
   schedule:
     - cron: "41 6 * * *"
@@ -60,7 +61,7 @@ jobs:
 
           if [ "$NEEDS_ACTION" = "0" ]; then
             if [ -n "$issue" ]; then
-              gh issue close "$issue" --comment "Clean as of $RUN_URL."
+              gh issue close "$issue" --comment "Nothing needs action as of $RUN_URL."
             fi
             exit 0
           fi
