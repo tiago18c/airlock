@@ -17,6 +17,11 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Less explaining text in Settings, the lock screen, notifications, browser requests, the extension popup and the phone's setup.** Settings, the lock screen and unlock prompts, the empty notifications panel, Connections, the extension's card, the request dialogs and the phone's setup and Mode cards say what they are for in a line instead of a paragraph, and their error and status messages are shorter.
 - **Portfolio, History, Proposals, Stake, Send, Migrate wallet, Manage tokens and the QR scanner and codes say less.** Empty lists, dialog ledes and notes that repeated what a chip, a button or the title already showed are gone or shortened, and the codes no longer carry their version, size and transfer id on screen.
 - **Less text on each kind of wallet.** The rows, forms, Settings and Details of Vector, multisig, programmatic signer and hardware wallets say what a wallet can do once instead of in several places, and drop tooltips that repeated their button.
+- **A Vector wallet can no longer be moved to an XMSS key.** An XMSS key signs a limited number of times, and two wallets on the same one could sign with the same part of it, which gives the key away. Move to another key still offers every other kind. A wallet already moved to an XMSS key keeps working. If the same recovery phrase is on another device with an XMSS wallet too, move one of them to another kind of key.
+
+### Security
+
+- **An XMSS key shared by two Vector wallets never signs twice with the same part of it.** Airlock counted what an XMSS key had used for each wallet apart. When two wallets came to the same key, such as one added again after the Vector programs moved in 0.6.0, the second started over, and two signatures with one part of the key let others forge more. It now counts for the key, and what was counted before is kept.
 
 ## [0.6.1] - 2026-12-21
 

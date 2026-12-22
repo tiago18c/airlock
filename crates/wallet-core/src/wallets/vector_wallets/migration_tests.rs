@@ -79,6 +79,34 @@ fn the_keys_offered_are_those_no_vector_wallet_signs_with() {
 }
 
 #[test]
+fn an_xmss_key_is_not_offered_but_an_account_moved_to_one_takes_it_restored() {
+    let (mut data, seed, falcon, _) = vault();
+    data.add_key(seed, 1, SchemeId::Xmss).unwrap();
+    let target = MigrationTarget::SeedKey {
+        seed,
+        sub: 1,
+        scheme: SchemeId::Xmss,
+    };
+    assert!(!targets(&data, falcon).contains(&target));
+    assert_eq!(
+        data.migration_key(falcon, target),
+        Err(RosterError::NotMigrationTarget)
+    );
+    // An earlier version could send the move, and it may still land.
+    let landing = data
+        .migration_landings(falcon)
+        .into_iter()
+        .find(|candidate| candidate.target == target)
+        .unwrap();
+    let address = record(&data, falcon).address();
+    data.install_migration(falcon, target).unwrap();
+    let moved = record(&data, falcon);
+    assert_eq!(moved.address(), address);
+    assert_eq!(moved.kind.vector_settings().unwrap().key, landing.key);
+    assert!(moved.vector_phrase().unwrap().restored);
+}
+
+#[test]
 fn a_wallet_moved_to_a_key_of_another_number_keeps_its_address_and_goes_there() {
     let (mut data, seed, falcon, _) = vault();
     let before = record(&data, falcon).clone();

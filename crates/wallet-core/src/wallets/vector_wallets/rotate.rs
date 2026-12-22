@@ -355,7 +355,7 @@ pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
                 .is_some_and(|kept| kept.signed.iter().any(|signed| signed.nonce == read.nonce));
         // Counted in the vault too: marks lost or older still leave an
         // attempt out, and the next one asked about.
-        let out = recovery_spent(record, marks, &account, &held) > 0 || kept.is_some();
+        let out = recovery_spent(record, marks, &held) > 0 || kept.is_some();
         let other_key = read.key != held;
         let left = if other_key {
             // Counted as the signer counts it once the key is taken: the
@@ -365,7 +365,7 @@ pub fn sign_rotation_from_read<V: VaultStore, M: VaultStore>(
                 (Some(KeySearch::At(number)), Some(phrase)) => phrase.recovery_spent_of(*number),
                 _ => 0,
             };
-            let spent = marks.recovery_used(&account, &read.key).max(in_vault);
+            let spent = marks.recovery_used(&read.key).max(in_vault);
             XMSS_RECOVERY_LEAVES.saturating_sub(spent)
         } else {
             recovery_attempts_left(vault, marks, wallet).unwrap_or(0)

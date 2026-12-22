@@ -13,8 +13,12 @@
 //! counters in memory stay where they were moved: a leaf can be skipped,
 //! never reused.
 //!
-//! Each mark belongs to one key of one account. A key that replaces another
-//! starts with no mark, at its own first leaf.
+//! A leaf is spent for the key, whichever account it signed for: one key can
+//! come to sign for two accounts, when an account was moved to it or the
+//! same words made a wallet under another Vector program. So a mark is kept
+//! under the account and the key, and a key signs from the highest of its
+//! marks under any account ([`LeafMarks::lowest_unused`]). A key that
+//! replaces another starts at its own first leaf only when it never signed.
 //!
 //! The same file keeps, for each XMSS account, where its nonce may be. Only
 //! this device signs for the account, so the nonce is the one it last signed
@@ -172,6 +176,16 @@ fn mark_id(account: &Pubkey, key: &[u8]) -> String {
     format!("{account}:{}", hex::encode(Sha256::digest(key)))
 }
 
+/// The highest of what `marks` keeps for `key`, under any account.
+fn highest_of_key(marks: &BTreeMap<String, u32>, key: &[u8]) -> Option<u32> {
+    let key = hex::encode(Sha256::digest(key));
+    marks
+        .iter()
+        .filter(|(id, _)| id.rsplit_once(':').is_some_and(|(_, of)| of == key))
+        .map(|(_, mark)| *mark)
+        .max()
+}
+
 /// The marks of this device's hash-based keys, in a store of their own.
 pub struct LeafMarks<S: VaultStore> {
     store: S,
@@ -197,10 +211,17 @@ impl<S: VaultStore> LeafMarks<S> {
         self.problem.as_ref()
     }
 
-    /// The lowest leaf of `key`, signing for `account`, not yet reserved,
-    /// when there is a mark.
+    /// The lowest leaf of `key` not yet reserved for `account`, when there
+    /// is a mark. It says what of the account's leaves were signed here, not
+    /// what the key may sign with: [`Self::lowest_unused`] does.
     pub fn next_leaf(&self, account: &Pubkey, key: &[u8]) -> Option<u32> {
         self.marks.leaves.get(&mark_id(account, key)).copied()
+    }
+
+    /// The lowest leaf of `key` not yet reserved for any account, when
+    /// there is a mark: what it may sign with next.
+    pub fn lowest_unused(&self, key: &[u8]) -> Option<u32> {
+        highest_of_key(&self.marks.leaves, key)
     }
 
     /// Move the mark of `key` up to `next`, and save. A mark never goes
@@ -257,24 +278,28 @@ impl<S: VaultStore> LeafMarks<S> {
         self.save()
     }
 
-    /// How many of the leaves kept for recovery `key` has signed with here.
-    pub fn recovery_used(&self, account: &Pubkey, key: &[u8]) -> u32 {
-        self.marks
-            .recovery
-            .get(&mark_id(account, key))
-            .copied()
-            .unwrap_or(0)
+    /// How many of the leaves kept for recovery `key` has signed with here,
+    /// for any account. Each is taken below the last, so the highest count
+    /// covers them all.
+    pub fn recovery_used(&self, key: &[u8]) -> u32 {
+        highest_of_key(&self.marks.recovery, key).unwrap_or(0)
     }
 
-    /// Count one more of the leaves kept for recovery as used by `key`, and
-    /// save. When the save fails it stays counted in memory.
-    fn spend_recovery(&mut self, account: &Pubkey, key: &[u8]) -> Result<(), VaultError> {
-        let used = self
+    /// Count `used` of the leaves kept for recovery as used by `key`, now
+    /// for `account`, and save. The count never goes down. When the save
+    /// fails it stays raised in memory.
+    fn raise_recovery(
+        &mut self,
+        account: &Pubkey,
+        key: &[u8],
+        used: u32,
+    ) -> Result<(), VaultError> {
+        let mark = self
             .marks
             .recovery
             .entry(mark_id(account, key))
             .or_insert(0);
-        *used = used.saturating_add(1);
+        *mark = (*mark).max(used);
         self.save()
     }
 
@@ -693,7 +718,7 @@ pub fn reserve<V: VaultStore, M: VaultStore>(
 
 /// Reserve the next leaf of `wallet`'s XMSS key `key`, before it signs.
 ///
-/// The leaf is the highest of the record's `next_leaf`, the key's mark, and
+/// The leaf is the highest of the record's `next_leaf`, the key's marks, and
 /// the account's `next_leaf` on chain when it is known. Both counters are
 /// moved past it and saved before this returns it. Past
 /// [`XMSS_FORCE_ROTATE_USED`] only a [`LeafFor::Rotation`] gets a leaf, from
@@ -730,7 +755,7 @@ pub fn reserve_leaf<V: VaultStore, M: VaultStore>(
         return Err(LeafError::NotStateful(label));
     }
 
-    let (floor, skipped) = floor_of(*next_leaf, marks.next_leaf(&account, key));
+    let (floor, skipped) = floor_of(*next_leaf, marks.lowest_unused(key));
     let leaf = floor.max(chain_floor.unwrap_or(0));
     if leaf >= XMSS_LEAVES {
         return Err(LeafError::Exhausted(label));
@@ -798,7 +823,7 @@ pub fn local_leaf_floor<M: VaultStore>(
         return None;
     };
     let key = VectorSigner::from_record(wallets, record.id).ok()?.key();
-    Some(floor_of(*next_leaf, marks.next_leaf(account, &key)).0)
+    Some(floor_of(*next_leaf, marks.lowest_unused(&key)).0)
 }
 
 /// Reserve `leaf` of `wallet`'s XMSS key `signer`, the leaf the transaction
@@ -865,7 +890,7 @@ pub fn reserve_named_leaf<V: VaultStore, M: VaultStore>(
             skipped: false,
         });
     }
-    let (own, skipped) = floor_of(*next_leaf, marks.next_leaf(&account, &key));
+    let (own, skipped) = floor_of(*next_leaf, marks.lowest_unused(&key));
     let expected = match floors {
         FloorsFrom::Chain => own.max(chain_floor.unwrap_or(0)),
         FloorsFrom::Note => {
@@ -936,10 +961,9 @@ pub fn recovery_attempts_left<V: VaultStore, M: VaultStore>(
     if !record.vector_phrase().is_some_and(|phrase| phrase.restored) {
         return None;
     }
-    let account = record.vector_account()?;
     let key = VectorSigner::from_record(&data.wallets, wallet).ok()?.key();
-    let used = recovery_spent(record, marks, &account, &key);
-    let floor = own_count(record, marks, &account, &key);
+    let used = recovery_spent(record, marks, &key);
+    let floor = own_count(record, marks, &key);
     // Leaves from `floor` up are still good, and those from the top down
     // to `XMSS_LEAVES - used` are spent.
     let good = XMSS_LEAVES.saturating_sub(floor.max(XMSS_RECOVERY_FROM));
@@ -954,13 +978,12 @@ pub fn recovery_attempts_left<V: VaultStore, M: VaultStore>(
 pub(super) fn recovery_spent<M: VaultStore>(
     record: &WalletRecord,
     marks: &LeafMarks<M>,
-    account: &Pubkey,
     key: &[u8],
 ) -> u32 {
     let in_vault = record
         .vector_phrase()
         .map_or(0, |phrase| phrase.recovery_spent_now());
-    marks.recovery_used(account, key).max(in_vault)
+    marks.recovery_used(key).max(in_vault)
 }
 
 /// Reserve the next leaf kept for recovery of `wallet`'s XMSS key `key`,
@@ -994,13 +1017,13 @@ pub fn reserve_recovery_leaf<V: VaultStore, M: VaultStore>(
     let (Some(account), true, true) = (record.vector_account(), restored, xmss) else {
         return Err(LeafError::NotStateful(label));
     };
-    let used = recovery_spent(record, marks, &account, key);
+    let used = recovery_spent(record, marks, key);
     if used >= XMSS_RECOVERY_LEAVES {
         return Err(LeafError::RecoverySpent(label));
     }
     let leaf = XMSS_LEAVES - 1 - used;
     // What the chain has seen, or a build before this one signed with.
-    if leaf < own_count(record, marks, &account, key) {
+    if leaf < own_count(record, marks, key) {
         return Err(LeafError::RecoverySpent(label));
     }
     // Counted in both files before anything is signed, the vault first. Not
@@ -1018,11 +1041,9 @@ pub fn reserve_recovery_leaf<V: VaultStore, M: VaultStore>(
     }
     vault.save().map_err(LeafError::Vault)?;
     // The marks may count fewer than the vault: bring them up to it.
-    while marks.recovery_used(&account, key) < used + 1 {
-        marks
-            .spend_recovery(&account, key)
-            .map_err(LeafError::Mark)?;
-    }
+    marks
+        .raise_recovery(&account, key, used + 1)
+        .map_err(LeafError::Mark)?;
     Ok(Reserved {
         leaf,
         salt: None,
@@ -1139,7 +1160,7 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
             SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::MlDsa44 | SchemeId::Mayo2 => None,
         };
         if floors == FloorsFrom::Note && key.signer.scheme() == SchemeId::Xmss && named.is_none() {
-            let own = own_count(record, marks, &key.account, &key.signer.key());
+            let own = own_count(record, marks, &key.signer.key());
             if let Some(floor) = floor.filter(|floor| *floor > own) {
                 return Err(LeafError::FloorPastOwnCount {
                     label: record.label.clone(),
@@ -1195,12 +1216,7 @@ pub fn keys_to_sign_with<V: VaultStore, M: VaultStore>(
 }
 
 /// The lowest leaf of `key` this device has not used, by its own count.
-fn own_count<M: VaultStore>(
-    record: &WalletRecord,
-    marks: &LeafMarks<M>,
-    account: &Pubkey,
-    key: &[u8],
-) -> u32 {
+fn own_count<M: VaultStore>(record: &WalletRecord, marks: &LeafMarks<M>, key: &[u8]) -> u32 {
     let counted = match &record.kind {
         WalletKind::Programmatic {
             authority: Authority::Held { next_leaf, .. },
@@ -1208,7 +1224,7 @@ fn own_count<M: VaultStore>(
         } => *next_leaf,
         _ => 0,
     };
-    counted.max(marks.next_leaf(account, key).unwrap_or(0))
+    counted.max(marks.lowest_unused(key).unwrap_or(0))
 }
 
 /// How a device learns that its account moved to its next key.
