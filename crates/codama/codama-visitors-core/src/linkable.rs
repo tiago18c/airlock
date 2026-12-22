@@ -3,16 +3,21 @@ use crate::{DynamicError as CodamaError, DynamicResult as CodamaResult};
 use codama_nodes::{
     CamelCaseString, HasKind, InstructionNode, LinkNode, Node, ProgramNode, RootNode,
 };
+use std::cell::RefCell;
+use std::sync::Arc;
 
 /// Resolves [`LinkNode`]s back to the path of their target node.
 ///
-/// Mirrors the TypeScript `LinkableDictionary`. A path owns its nodes, so a
-/// path to anything holds a copy of the whole root. Recording one for every
-/// linkable node up front copies a large IDL hundreds of times; this keeps
-/// the tree once and builds a path only for the link that is asked for.
+/// Mirrors the TypeScript `LinkableDictionary`. This keeps the tree once,
+/// shared with the paths it gives, and builds a path only for the link that
+/// is asked for.
 #[derive(Debug, Clone, Default)]
 pub struct LinkableDictionary {
-    root: Option<RootNode>,
+    /// A `Node::Root`.
+    root: Option<Arc<Node>>,
+    /// The programs of the paths given so far, by name: each is as large as
+    /// the tree.
+    programs: RefCell<Vec<(CamelCaseString, Arc<Node>)>>,
 }
 
 impl LinkableDictionary {
@@ -23,7 +28,20 @@ impl LinkableDictionary {
     /// A dictionary of every linkable node reachable from `root`.
     pub fn record_all(root: &RootNode) -> Self {
         Self {
-            root: Some(root.clone()),
+            root: Some(Arc::new(root.clone().into())),
+            ..Self::default()
+        }
+    }
+
+    /// [`record_all`](Self::record_all) of the root `path` starts at, or an
+    /// empty dictionary when it starts at none.
+    pub fn of_path(path: &NodePath) -> Self {
+        Self {
+            root: path
+                .first()
+                .filter(|node| matches!(***node, Node::Root(_)))
+                .cloned(),
+            ..Self::default()
         }
     }
 
@@ -36,20 +54,20 @@ impl LinkableDictionary {
             Node::Link(link) => link,
             _ => return None,
         };
-        let root = self.root.as_ref()?;
-        let program = self.program(root, link, link_path)?;
-        let instruction = self.instruction(program, link, link_path);
-        let in_program = |target: Option<Node>| {
-            target.map(|node| NodePath(vec![root.clone().into(), program.clone().into(), node]))
+        let root_node = self.root.as_ref()?;
+        let Node::Root(root) = &**root_node else {
+            return None;
         };
+        let program = self.program(root, link, link_path)?;
+        let ancestors = || vec![root_node.clone(), self.program_node(program)];
+        let instruction = self.instruction(program, link, link_path);
+        let in_program =
+            |target: Option<Node>| target.map(|node| NodePath(ancestors()).extended(node));
         let in_instruction = |instruction: &InstructionNode, target: Option<Node>| {
             target.map(|node| {
-                NodePath(vec![
-                    root.clone().into(),
-                    program.clone().into(),
-                    instruction.clone().into(),
-                    node,
-                ])
+                NodePath(ancestors())
+                    .extended(instruction.clone())
+                    .extended(node)
             })
         };
 
@@ -99,9 +117,7 @@ impl LinkableDictionary {
                 )
             }
             LinkNode::Instruction(_) => in_program(Some(instruction?.clone().into())),
-            LinkNode::Program(_) => {
-                Some(NodePath(vec![root.clone().into(), program.clone().into()]))
-            }
+            LinkNode::Program(_) => Some(NodePath(ancestors())),
         }
     }
 
@@ -126,6 +142,17 @@ impl LinkableDictionary {
     /// Whether the given link path resolves to a recorded node.
     pub fn has(&self, link_path: &NodePath) -> bool {
         self.get_path(link_path).is_some()
+    }
+
+    /// `program`, which [`Self::program`] found by its name, as a path holds it.
+    fn program_node(&self, program: &ProgramNode) -> Arc<Node> {
+        let mut programs = self.programs.borrow_mut();
+        if let Some((_, node)) = programs.iter().find(|(name, _)| *name == program.name) {
+            return node.clone();
+        }
+        let node: Arc<Node> = Arc::new(program.clone().into());
+        programs.push((program.name.clone(), node.clone()));
+        node
     }
 
     fn program<'a>(

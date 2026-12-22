@@ -157,7 +157,7 @@ pub fn get_instruction_display(
         Node::Instruction(ix) => ix,
         _ => return None,
     };
-    let linkables = LinkableDictionary::record_all(root);
+    let linkables = LinkableDictionary::of_path(&parsed.path);
     let provides = instruction
         .provides
         .iter()
@@ -232,7 +232,7 @@ pub fn required_accounts_for_display(root: &RootNode, parsed: &ParsedInstruction
     let Some(Node::Instruction(instruction)) = parsed.path.last() else {
         return Vec::new();
     };
-    let linkables = LinkableDictionary::record_all(root);
+    let linkables = LinkableDictionary::of_path(&parsed.path);
     let provides: HashMap<String, Node> = instruction
         .provides
         .iter()

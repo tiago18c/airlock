@@ -1,14 +1,16 @@
 use codama_nodes::{HasKind, InstructionNode, Node, ProgramNode};
 use std::ops::Deref;
+use std::sync::Arc;
 
 /// An ordered chain of nodes from an ancestor down to a target node.
 ///
 /// This is the Rust counterpart of the TypeScript `NodePath` type. Unlike the
 /// TypeScript version — which borrows nodes from a shared tree — this owns its
-/// nodes (they are cheap `Clone`s of IDL nodes) to avoid threading lifetimes
-/// through the visitor and linkable machinery.
+/// nodes, to avoid threading lifetimes through the visitor and linkable
+/// machinery. Copies of a path share them: the first two are the whole IDL,
+/// too large to copy for every argument and link.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct NodePath(pub Vec<Node>);
+pub struct NodePath(pub Vec<Arc<Node>>);
 
 impl NodePath {
     pub fn new() -> Self {
@@ -18,13 +20,13 @@ impl NodePath {
     /// Returns a new path with `node` appended at the end.
     pub fn extended(&self, node: impl Into<Node>) -> Self {
         let mut nodes = self.0.clone();
-        nodes.push(node.into());
+        nodes.push(Arc::new(node.into()));
         Self(nodes)
     }
 
     /// The target node, i.e. the last node in the path.
     pub fn last(&self) -> Option<&Node> {
-        self.0.last()
+        self.0.last().map(Arc::as_ref)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -33,12 +35,16 @@ impl NodePath {
 
     /// The first node in the path whose kind matches `kind`.
     pub fn find_first(&self, kind: &str) -> Option<&Node> {
-        self.0.iter().find(|node| node.kind() == kind)
+        self.iter()
+            .find(|node| node.kind() == kind)
+            .map(Arc::as_ref)
     }
 
     /// The last node in the path whose kind matches `kind`.
     pub fn find_last(&self, kind: &str) -> Option<&Node> {
-        self.0.iter().rfind(|node| node.kind() == kind)
+        self.iter()
+            .rfind(|node| node.kind() == kind)
+            .map(Arc::as_ref)
     }
 
     /// The closest enclosing program node, searching from the target upwards.
@@ -76,12 +82,12 @@ impl NodePath {
 
 impl From<Vec<Node>> for NodePath {
     fn from(nodes: Vec<Node>) -> Self {
-        Self(nodes)
+        Self(nodes.into_iter().map(Arc::new).collect())
     }
 }
 
 impl Deref for NodePath {
-    type Target = [Node];
+    type Target = [Arc<Node>];
 
     fn deref(&self) -> &Self::Target {
         &self.0

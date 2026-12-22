@@ -64,19 +64,28 @@ pub const JUPITER_PROGRAM_ID: Pubkey =
 pub const REALMS_GOVERNANCE_PROGRAM_ID: Pubkey =
     Pubkey::from_str_const("GovER5Lthms3bLBqWub97yVrMmEogzX7xNjdXpPPCVZw");
 
-/// Every IDL the app ships, the core and the IDL pack's, on `network`.
-pub fn shipped_catalog(
-    network: crate::IdlNetwork,
-) -> crate::IdlStore<wallet_vault::store::MemoryStore, crate::MemoryBodies> {
-    let mut store = crate::IdlStore::open_on(
-        wallet_vault::store::MemoryStore::new(),
-        crate::MemoryBodies::new(),
-        network,
-    )
-    .with_builtins();
-    let refused = store.add_embedded(crate::idl::pack::shipped_idls());
-    assert!(refused.is_empty(), "{refused:?}");
-    store
+type MemoryCatalog = crate::IdlStore<wallet_vault::store::MemoryStore, crate::MemoryBodies>;
+
+/// Every IDL the app ships, the core and the IDL pack's, on `network`. Each
+/// network's is opened once for the whole test run, and what one test
+/// parses is there for the next: hashing and reading 30 MB again for each
+/// took most of the run.
+pub fn shipped_catalog(network: crate::IdlNetwork) -> MemoryCatalog {
+    static OPENED: [std::sync::OnceLock<MemoryCatalog>; 4] =
+        [const { std::sync::OnceLock::new() }; 4];
+    OPENED[network as usize]
+        .get_or_init(|| {
+            let mut store = crate::IdlStore::open_on(
+                wallet_vault::store::MemoryStore::new(),
+                crate::MemoryBodies::new(),
+                network,
+            )
+            .with_builtins();
+            let refused = store.add_embedded(crate::idl::pack::shipped_idls());
+            assert!(refused.is_empty(), "{refused:?}");
+            store
+        })
+        .with_storage_of_its_own()
 }
 
 /// Every program the shipped IDLs describe, with its part of the document.

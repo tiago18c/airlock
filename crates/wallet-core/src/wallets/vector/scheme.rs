@@ -280,10 +280,12 @@ impl SchemeId {
             Self::Falcon512 => 182_000,
             Self::MlDsa44 => 262_000,
             Self::Xmss => 38_000,
-            // 425K to 435K for one signer and a transfer, varying with the
-            // key and the signature; three signers and a transfer took from
-            // 1,289,572 to 1,304,119 together. The top of that range, so
-            // that what lands stays under what is counted.
+            // Varies with the key and the signature: a transfer signed by
+            // one took 431,765 on average (standard deviation 2,884, at most
+            // 440,168 of 1,368), by three 1,293,157 (5,272, at most
+            // 1,308,316 of 552). Set so that a whole advance, with the
+            // 10,000 counted beside its signatures, is over four deviations
+            // under its count, whether one, two or three sign it.
             Self::Mayo2 => 436_000,
         }
     }

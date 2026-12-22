@@ -9,7 +9,7 @@ use solana_pubkey::Pubkey;
 use wallet_core::protocol::{decode_object, encode_object, QrObject};
 use wallet_core::relay::{
     authority_slots, fit_loaded_accounts, with_blockhash, with_compute_unit_limit, AuthContext,
-    PASSTHROUGH_CU,
+    ADVANCE_BASE_CU, PASSTHROUGH_CU,
 };
 use wallet_core::vector::{
     parse_passthrough, passthrough, SchemeId, VectorAccount, ADVANCE_DISCRIMINATOR, PROGRAM_ID,
@@ -596,7 +596,8 @@ fn a_mayo2_and_a_falcon_and_an_ed25519_account_sign_one_advance_together() {
 
 /// Three MAYO-2 accounts sign one advance, which lands under the cluster's
 /// maximum: the app does not refuse them, though their margined budgets
-/// (3 × 515,000) pass it. What they take is what `signature_cu` counts.
+/// (3 × 515,000) pass it. What they take is under what it counts to refuse
+/// more than fits.
 #[test]
 fn three_mayo2_accounts_sign_one_advance_that_lands() {
     let mut desk = Desk::new();
@@ -620,7 +621,7 @@ fn three_mayo2_accounts_sign_one_advance_that_lands() {
         "3 × MAYO-2 Advance: {} CU, {} bytes",
         landed.compute_units, landed.size
     );
-    let counted = 3 * SchemeId::Mayo2.signature_cu() + PASSTHROUGH_CU;
+    let counted = 3 * SchemeId::Mayo2.signature_cu() + PASSTHROUGH_CU + ADVANCE_BASE_CU;
     assert!(
         landed.compute_units < u64::from(counted),
         "{landed:?} over the {counted} counted"

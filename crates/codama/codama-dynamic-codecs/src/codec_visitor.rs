@@ -390,10 +390,7 @@ impl Visitor<Box<dyn Codec>> for CodecVisitor<'_> {
 /// nodes preceding the target seed the program/instruction context.
 pub fn get_node_codec(path: &NodePath) -> CodamaResult<Box<dyn Codec>> {
     let target = path.last().cloned().ok_or(CodamaError::NodeNotFound)?;
-    let linkables = match path.first() {
-        Some(Node::Root(root)) => LinkableDictionary::record_all(root),
-        _ => LinkableDictionary::new(),
-    };
+    let linkables = LinkableDictionary::of_path(path);
     let ancestors = NodePath(path[..path.len() - 1].to_vec());
     let mut visitor = CodecVisitor::new(&linkables, NodeStack::from_paths(vec![ancestors]));
     visit(&target, &mut visitor)

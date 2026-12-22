@@ -7,7 +7,9 @@
 //! fetches it once, after the page loads, so for a moment only the core IDLs
 //! compiled into the app are there.
 
-use crate::platform::storage::{open_idls, AppIdls};
+use std::sync::Arc;
+
+use crate::platform::storage::{open_idls_in, AppIdls, Storage};
 use dioxus::prelude::*;
 use wallet_core::{idls_from_pack, EmbeddedIdl, IdlBodies, IdlNetwork, IdlStore, VaultStore};
 
@@ -61,8 +63,8 @@ pub fn add_pack<S: VaultStore, B: IdlBodies>(
 /// on desktop. In a browser the pack comes later, from [`fetch_pack`], and
 /// on Android too: it is inside the APK, where only Android's asset manager
 /// reads it, not as a file.
-pub fn open_catalog(network: IdlNetwork) -> (AppIdls, IdlPackState) {
-    let store = open_idls(network);
+pub fn open_catalog(storage: Arc<dyn Storage>, network: IdlNetwork) -> (AppIdls, IdlPackState) {
+    let store = open_idls_in(storage, network);
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
         let mut store = store;

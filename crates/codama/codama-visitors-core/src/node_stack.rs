@@ -1,6 +1,7 @@
 use crate::NodePath;
 use crate::{DynamicError as CodamaError, DynamicResult as CodamaResult};
 use codama_nodes::Node;
+use std::sync::Arc;
 
 /// A stack of [`NodePath`]s maintained during a traversal.
 ///
@@ -14,7 +15,7 @@ use codama_nodes::Node;
 /// There is always at least one path in the stack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeStack {
-    stack: Vec<Vec<Node>>,
+    stack: Vec<Vec<Arc<Node>>>,
 }
 
 impl Default for NodeStack {
@@ -42,13 +43,13 @@ impl NodeStack {
         }
     }
 
-    fn current_mut(&mut self) -> &mut Vec<Node> {
+    fn current_mut(&mut self) -> &mut Vec<Arc<Node>> {
         self.stack
             .last_mut()
             .expect("NodeStack always has at least one path")
     }
 
-    fn current(&self) -> &Vec<Node> {
+    fn current(&self) -> &Vec<Arc<Node>> {
         self.stack
             .last()
             .expect("NodeStack always has at least one path")
@@ -56,17 +57,17 @@ impl NodeStack {
 
     /// Pushes a node onto the current path.
     pub fn push(&mut self, node: impl Into<Node>) {
-        self.current_mut().push(node.into());
+        self.current_mut().push(Arc::new(node.into()));
     }
 
     /// Pops the last node off the current path.
-    pub fn pop(&mut self) -> Option<Node> {
+    pub fn pop(&mut self) -> Option<Arc<Node>> {
         self.current_mut().pop()
     }
 
     /// The last node of the current path, if any.
     pub fn peek(&self) -> Option<&Node> {
-        self.current().last()
+        self.current().last().map(Arc::as_ref)
     }
 
     /// Starts a new current path (empty by default).
