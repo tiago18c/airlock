@@ -98,6 +98,15 @@ jobs:
       - name: Install the Dioxus CLI
         shell: bash
         run: bash scripts/install-dx.sh
+      # Maven Central turns shared runners away at times. What a nightly on
+      # main saves here, CI and the release read.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('apps/airlock-mobile/Dioxus.toml', 'scripts/install-dx.sh') }}
+          restore-keys: gradle-
       # dx builds a release APK with Gradle's assembleRelease, signed and
       # without the debuggable flag, only when Dioxus.toml has [bundle.android].
       # Without it, it assembles a debug APK. This key is made here and
