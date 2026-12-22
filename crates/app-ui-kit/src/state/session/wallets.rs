@@ -1498,19 +1498,6 @@ impl Session {
         })
     }
 
-    /// The keys the Vector wallet `wallet`'s account may be found moved to
-    /// (`VaultData::migration_landings`): those it can be moved to, and an
-    /// XMSS key an earlier version moved it to.
-    pub fn migration_landings(
-        &self,
-        wallet: WalletId,
-    ) -> Vec<wallet_core::vector::MigrationCandidate> {
-        self.core().with_wallets(|data| {
-            data.map(|data| data.migration_landings(wallet))
-                .unwrap_or_default()
-        })
-    }
-
     /// Give the Vector wallet `wallet` the key of `target`, which the chain
     /// shows its account was moved to (`VaultData::install_migration`).
     /// Made away from the window: an XMSS key takes seconds.

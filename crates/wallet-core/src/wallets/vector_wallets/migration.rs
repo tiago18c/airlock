@@ -11,19 +11,18 @@
 //! A key it can move to is one this vault holds that no Vector wallet signs
 //! with yet ([`VaultData::migration_targets`]): an Ed25519 key of a wallet
 //! here (a hot wallet, or an offline one whose key another device holds),
-//! or a post-quantum key of a number of an account whose seed is here, but
-//! never an XMSS key. An XMSS key signs once per leaf, and each it moves on
-//! to is made from the same words. Two accounts on one number's XMSS keys
-//! reach the same key, each signing from its first leaf, and two signatures
-//! with one leaf give the key away. This device's leaf marks would tell of
-//! its own, but not of another device that holds the same words.
+//! or a post-quantum key of a number of an account whose seed is here.
+//!
+//! An XMSS key signs once per leaf, and a number has one line of XMSS keys.
+//! Accounts of this device that come to the same one share its leaf marks
+//! ([`LeafMarks`](super::LeafMarks)). Another device that holds the same
+//! words does not see them, and could sign with a leaf used here, which
+//! lets others forge signatures: the app warns of it before the move.
 //!
 //! The record moves only once the chain shows the move: the Wallets list
-//! reads an account moved to a key of [`VaultData::migration_landings`], and
+//! reads an account moved to a key of [`VaultData::migration_targets`], and
 //! [`VaultData::install_migration`] gives the record that key. A move sent
-//! from another device that holds the same key is taken the same way, and so
-//! is one to an XMSS key, which earlier versions sent: refused, what the
-//! account holds would be out of reach.
+//! from another device that holds the same key is taken the same way.
 
 use crate::chain::RawAccount;
 use crate::ids::{SeedId, WalletId};
@@ -55,7 +54,7 @@ pub enum MigrationTarget {
     },
 }
 
-/// A key of [`VaultData::migration_landings`]: where it is, and the key.
+/// A key of [`VaultData::migration_targets`]: where it is, and the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MigrationCandidate {
     pub target: MigrationTarget,
@@ -66,20 +65,11 @@ pub struct MigrationCandidate {
 
 impl VaultData {
     /// The keys the account of the Vector wallet `wallet` can be moved to:
-    /// those of [`Self::migration_landings`] whose scheme keeps no state,
-    /// which leaves out XMSS (see the module's documentation).
+    /// every key this vault holds of a scheme the app offers that no Vector
+    /// wallet signs with yet. Ed25519 keys first, in the order the wallets
+    /// are listed, then each account's post-quantum keys, by number. Empty
+    /// when `wallet` is not a Vector wallet.
     pub fn migration_targets(&self, wallet: WalletId) -> Vec<MigrationCandidate> {
-        let mut out = self.migration_landings(wallet);
-        out.retain(|candidate| !candidate.scheme.is_stateful());
-        out
-    }
-
-    /// The keys the account of the Vector wallet `wallet` may be found
-    /// moved to: every key this vault holds of a scheme the app offers that
-    /// no Vector wallet signs with yet. Ed25519 keys first, in the order the
-    /// wallets are listed, then each account's post-quantum keys, by number.
-    /// Empty when `wallet` is not a Vector wallet.
-    pub fn migration_landings(&self, wallet: WalletId) -> Vec<MigrationCandidate> {
         let Some(record) = self.wallets.iter().find(|record| record.id == wallet) else {
             return Vec::new();
         };
@@ -141,7 +131,11 @@ impl VaultData {
         wallet: WalletId,
         target: MigrationTarget,
     ) -> Result<(SchemeId, Vec<u8>), RosterError> {
-        key_of(self.migration_targets(wallet), target)
+        self.migration_targets(wallet)
+            .into_iter()
+            .find(|candidate| candidate.target == target)
+            .map(|candidate| (candidate.scheme, candidate.key))
+            .ok_or(RosterError::NotMigrationTarget)
     }
 
     /// Give the Vector wallet `wallet` the key of `target`, which the chain
@@ -163,7 +157,7 @@ impl VaultData {
         wallet: WalletId,
         target: MigrationTarget,
     ) -> Result<(), RosterError> {
-        let (scheme, key) = key_of(self.migration_landings(wallet), target)?;
+        let (scheme, key) = self.migration_key(wallet, target)?;
         let record = self
             .wallets
             .iter()
@@ -269,18 +263,6 @@ impl VaultData {
         *self = next;
         Ok(())
     }
-}
-
-/// The scheme and key of `target`, while it is one of `candidates`.
-fn key_of(
-    candidates: Vec<MigrationCandidate>,
-    target: MigrationTarget,
-) -> Result<(SchemeId, Vec<u8>), RosterError> {
-    candidates
-        .into_iter()
-        .find(|candidate| candidate.target == target)
-        .map(|candidate| (candidate.scheme, candidate.key))
-        .ok_or(RosterError::NotMigrationTarget)
 }
 
 /// Which of `candidates` the Vector account `account` holds now, or is

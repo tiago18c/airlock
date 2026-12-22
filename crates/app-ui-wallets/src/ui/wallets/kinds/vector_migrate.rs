@@ -49,10 +49,16 @@ fn target_value(target: MigrationTarget) -> String {
 }
 
 /// What is said of a move to `scheme` before it is signed, beyond that the
-/// key it has now no longer acts: what is still to send for a key that takes
-/// several transactions.
+/// key it has now no longer acts: how the new key comes in, and what is
+/// still to send for a key that takes several transactions.
 pub(in crate::ui) fn move_notes(scheme: SchemeId) -> Vec<String> {
     let mut notes = Vec::new();
+    if scheme == SchemeId::Xmss {
+        notes.push(
+            "After the move, press Rotate key in Settings before it can sign anything else."
+                .to_string(),
+        );
+    }
     let later = scheme.initialize_count().saturating_sub(1);
     if later > 0 {
         let transactions = later.div_ceil(scheme.initializes_per_transaction());
@@ -66,6 +72,17 @@ pub(in crate::ui) fn move_notes(scheme: SchemeId) -> Vec<String> {
         ));
     }
     notes
+}
+
+/// What is warned of before a move to `scheme`. An XMSS key signs once per
+/// leaf, and a number of an account has one line of XMSS keys: another
+/// device with the same words may sign with the same key from its first
+/// leaf, and this device's leaf marks (`LeafMarks`) do not tell it which
+/// are used. Two signatures with one leaf let others forge more.
+pub(in crate::ui) fn move_warning(scheme: SchemeId) -> Option<&'static str> {
+    scheme.is_stateful().then_some(
+        "Do this only if the key's recovery phrase is on no other device, now or later. Two devices can sign with the same part of an XMSS key, which lets others take the funds.",
+    )
 }
 
 /// Move to another key, in a Vector wallet's Settings. Shown online only;
@@ -158,7 +175,7 @@ pub(in crate::ui) fn VectorMigrateSection(
                     if locked {
                         "No wallet's Ed25519 key here can take it. Unlock the vault to see the post-quantum keys of your accounts too."
                     } else {
-                        "No key here can take it. Add a key other than XMSS to an account with its +, or add an Ed25519 wallet, first."
+                        "No key here can take it: each key of this device that can sign for a Vector wallet signs for one already. Add a key to an account with its +, or add an Ed25519 wallet, first."
                     }
                 }
             } else {
@@ -206,6 +223,9 @@ pub(in crate::ui) fn VectorMigrateSection(
                                 )),
                             )
                         }
+                    }
+                    if let Some(warning) = move_warning(picked.scheme) {
+                        p { class: "warn", "{warning}" }
                     }
                     for note in move_notes(picked.scheme) {
                         p { class: "hint", key: "{note}", "{note}" }

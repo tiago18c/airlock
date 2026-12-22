@@ -278,7 +278,7 @@ pub fn use_vector_reads(wallets: &[WalletSummary]) {
                 return;
             }
             for (id, account) in moved {
-                let targets = session.migration_landings(id);
+                let targets = session.migration_targets(id);
                 if targets.is_empty() {
                     continue;
                 }
