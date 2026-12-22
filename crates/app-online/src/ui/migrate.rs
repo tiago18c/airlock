@@ -122,7 +122,7 @@ fn MigrateModal(from: Option<WalletId>) -> Element {
     let wallets: Vec<_> = session
         .wallet_summaries()
         .into_iter()
-        .filter(|wallet| wallet.address.is_some())
+        .filter(|wallet| wallet.address.is_some() && !wallet.wrong_key)
         .collect();
     let source_summary =
         source().and_then(|id| wallets.iter().find(|wallet| wallet.id == id).cloned());

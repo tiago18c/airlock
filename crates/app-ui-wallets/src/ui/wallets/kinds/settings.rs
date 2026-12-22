@@ -467,7 +467,7 @@ pub(in crate::ui) fn WalletSettingsDialog(
                         h4 { class: "eyebrow", "Account on chain" }
                         VectorFacts { id, address, scheme, shown_key: key, held_by, held_here, state_only: true }
                     }
-                    if is_squads {
+                    if is_squads && pubkey.is_some() {
                         ChangeSection { id, on_done: move |_| on_close.call(()) }
                     }
                     if is_vector && !offline_app && !vector_closed() {
@@ -957,7 +957,9 @@ pub(in crate::ui) fn WalletDetailsDialog(
         .route_of(wallet.id)
         .ok()
         .and_then(|route| route.fee_payer)
-        .map(|(payer, _)| payer);
+        .map(|(payer, _)| payer)
+        // One with no address here has no route, and keeps its payer.
+        .or(wallet.fee_payer);
     let kind = wallet.contract.clone();
     let vector = vector_facts(&wallet, &wallets);
     // The wallet that signs for a Vector account, where it is one of this
@@ -1034,8 +1036,17 @@ pub(in crate::ui) fn WalletDetailsDialog(
                                 approval_nonce,
                                 ..
                             }) => rsx! {
-                                Fact { name: "Vault", AddressRow { pubkey: vault, full: !phone } }
-                                Fact { name: "Multisig account", AddressRow { pubkey: multisig, full: !phone } }
+                                // Not on this network, or not created yet: what is at
+                                // its addresses may be someone else's.
+                                if let Some(absent) = kind.as_ref().and_then(super::contract_row::NotSetUp::of_absent_squad) {
+                                    Fact { name: "Vault", span { class: "muted", "{absent.label()}" } }
+                                    if let Some(network) = kind.as_ref().and_then(WalletKind::squad_network).and_then(SquadNetwork::key) {
+                                        Fact { name: "Network", span { "{wallet_core::Cluster::network_words(network)}" } }
+                                    }
+                                } else {
+                                    Fact { name: "Vault", AddressRow { pubkey: vault, full: !phone } }
+                                    Fact { name: "Multisig account", AddressRow { pubkey: multisig, full: !phone } }
+                                }
                                 Fact { name: "Program", AddressRow { pubkey: program.program_id(), full: !phone } }
                                 FactGroup { name: "Who is in it" }
                                 Fact { name: "Threshold",

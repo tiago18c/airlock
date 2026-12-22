@@ -4,11 +4,13 @@
 use crate::ids::WalletId;
 use crate::wallets::hardware::{DeviceSeen, HardwareVendor};
 use crate::wallets::record::{
-    KeyPhrase, OfflinePath, Protocol, VectorSettings, WalletClass, WalletKind, WalletRecord,
+    KeyPhrase, OfflinePath, Protocol, SquadAbsence, VectorSettings, WalletClass, WalletKind,
+    WalletRecord,
 };
 use crate::wallets::seeds::SeedKind;
 use crate::wallets::squads::{
-    Squad, SquadChanges, SquadConfig, SquadState, SquadsMember, PERMISSION_ALL,
+    Squad, SquadChanges, SquadConfig, SquadNetwork, SquadState, SquadsMember, SquadsProgram,
+    PERMISSION_ALL,
 };
 use solana_pubkey::Pubkey;
 
@@ -42,7 +44,18 @@ impl WalletRecord {
 impl WalletKind {
     /// The vault holds a key that signs for this wallet's own address.
     pub fn can_sign(&self) -> bool {
-        matches!(self, Self::Keypair { .. } | Self::Seed { .. })
+        matches!(self, Self::Keypair { .. } | Self::Seed { .. }) && !self.wrong_key()
+    }
+
+    /// The key kept for this wallet is not the one of its address.
+    pub fn wrong_key(&self) -> bool {
+        matches!(
+            self,
+            Self::Seed {
+                wrong_key: true,
+                ..
+            }
+        )
     }
 
     /// Whether this wallet can pay fees for another: it is a key, here, on
@@ -202,11 +215,14 @@ impl WalletKind {
         }
     }
 
-    /// The network its durable nonce was made on, when the record says.
-    pub fn nonce_network(&self) -> Option<&str> {
+    /// The network its durable nonce was made on, when the record says, as
+    /// [`Cluster::network_key`](crate::Cluster::network_key) names it now.
+    pub fn nonce_network(&self) -> Option<String> {
         match self {
             Self::Offline { nonce_network, .. } | Self::Hardware { nonce_network, .. } => {
-                nonce_network.as_deref()
+                nonce_network
+                    .as_deref()
+                    .map(crate::Cluster::stored_network_key)
             }
             _ => None,
         }
@@ -489,6 +505,119 @@ impl WalletKind {
             config_authority: *config_authority,
             rent_collector: *rent_collector,
         })
+    }
+
+    /// Why a smart account has no address here. `None` for one that is
+    /// here, and for any other wallet.
+    pub fn squad_absence(&self) -> Option<SquadAbsence> {
+        match self {
+            Self::Squads {
+                pending: Some(_), ..
+            } => Some(SquadAbsence::Pending),
+            Self::Squads {
+                elsewhere: true, ..
+            } => Some(SquadAbsence::Elsewhere),
+            _ => None,
+        }
+    }
+
+    /// The address of a smart account that has none here: a stranger's, for
+    /// all this device knows.
+    pub fn absent_vault(&self) -> Option<Pubkey> {
+        match self {
+            Self::Squads { vault, .. } => self.squad_absence().is_some().then_some(*vault),
+            _ => None,
+        }
+    }
+
+    /// The network a smart account is on, when its record says.
+    pub fn squad_network(&self) -> Option<&SquadNetwork> {
+        match self {
+            Self::Squads { network, .. } => network.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Mark a smart account as not on the network the app is on.
+    pub(crate) fn set_squad_elsewhere(&mut self) {
+        if let Self::Squads { elsewhere, .. } = self {
+            *elsewhere = true;
+        }
+    }
+
+    /// Record the network a smart account is on. Does nothing for any other
+    /// wallet, a v4 multisig included.
+    pub fn set_squad_network(&mut self, on: SquadNetwork) {
+        if let Self::Squads {
+            program: SquadsProgram::SmartAccount,
+            network,
+            ..
+        } = self
+        {
+            *network = Some(on);
+        }
+    }
+
+    /// The key that signs the creation of a smart account that was not seen
+    /// on chain yet.
+    pub fn squad_creator(&self) -> Option<Pubkey> {
+        match self {
+            Self::Squads { pending, .. } => *pending,
+            _ => None,
+        }
+    }
+
+    /// Wait for the creation of a smart account `creator` signs, or with
+    /// `None`, wait no longer. Does nothing for any other wallet.
+    pub fn set_squad_creator(&mut self, creator: Option<Pubkey>) {
+        if let Self::Squads {
+            program: SquadsProgram::SmartAccount,
+            pending,
+            ..
+        } = self
+        {
+            *pending = creator;
+        }
+    }
+
+    /// Whether to ask the node of `here` about a multisig: a smart account
+    /// known to be on another network is not asked for, since what is at its
+    /// address there is someone else's.
+    pub fn squad_may_be_on(&self, here: &SquadNetwork) -> bool {
+        self.squad().is_some()
+            && self
+                .squad_network()
+                .is_none_or(|network| network.is(here) || network.may_be(here))
+    }
+
+    /// Whether `read`, found at the multisig's address on `here`, is this
+    /// multisig, so that its record may follow it. On the network the record
+    /// names it is, whoever the members are now. Where the record names none,
+    /// or another RPC of the same public network, it is when nothing about it
+    /// changed. When the person `asked` for the reading, and is told what
+    /// changed, one member of before is enough, or none when the record's
+    /// were never read.
+    pub fn is_squad_read(&self, here: &SquadNetwork, read: &SquadConfig, asked: bool) -> bool {
+        let Self::Squads {
+            program, members, ..
+        } = self
+        else {
+            return false;
+        };
+        if *program == SquadsProgram::V4 || self.squad_network().is_some_and(|on| on.is(here)) {
+            return true;
+        }
+        if !self.squad_may_be_on(here) {
+            return false;
+        }
+        let shares = members.is_empty()
+            || read
+                .members
+                .iter()
+                .any(|member| members.contains(&member.key));
+        let mut taken = self.clone();
+        taken.set_squad_config(read);
+        taken == *self || (asked && shares)
     }
 
     pub fn squad(&self) -> Option<Squad> {

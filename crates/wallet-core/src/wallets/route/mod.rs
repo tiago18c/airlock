@@ -17,7 +17,7 @@
 use crate::ids::WalletId;
 use crate::wallets::hardware::HardwareVendor;
 use crate::wallets::programmatic::programmatic_signer_address;
-use crate::wallets::record::{Authority, Protocol, WalletKind, WalletRecord};
+use crate::wallets::record::{Authority, Protocol, SquadAbsence, WalletKind, WalletRecord};
 use crate::wallets::squads::Squad;
 use crate::wallets::vector::SchemeId;
 use solana_pubkey::Pubkey;
@@ -117,6 +117,12 @@ pub enum RouteError {
     NestedSquads,
     #[error("{0} is set as a fee payer but is not a key. Pick a hot, hardware or offline wallet.")]
     FeePayerNotAKey(String),
+    #[error("{0} cannot sign: the passphrase kept with it does not make its address.")]
+    WrongKey(String),
+    #[error("{0} is not created yet: its transaction was not seen on chain.")]
+    NotCreated(String),
+    #[error("{0} is not on this network.")]
+    NotHere(String),
     #[error("These wallets refer to each other in a loop.")]
     Loop,
     #[error("{0} keeps its authority key in its own record, which only a Vector wallet can.")]
@@ -136,6 +142,11 @@ pub fn signing_route(wallets: &[WalletRecord], id: WalletId) -> Result<SigningRo
     };
 
     let first = find(id)?;
+    match first.kind.squad_absence() {
+        Some(SquadAbsence::Pending) => return Err(RouteError::NotCreated(first.label.clone())),
+        Some(SquadAbsence::Elsewhere) => return Err(RouteError::NotHere(first.label.clone())),
+        None => {}
+    }
     let address = first.address().ok_or(RouteError::UnknownWallet)?;
     let mut steps = Vec::new();
     let mut chosen_payer = None;
@@ -148,6 +159,9 @@ pub fn signing_route(wallets: &[WalletRecord], id: WalletId) -> Result<SigningRo
             chosen_payer = current.kind.fee_payer();
         }
         match &current.kind {
+            kind if kind.wrong_key() => {
+                return Err(RouteError::WrongKey(current.label.clone()));
+            }
             WalletKind::Keypair { .. } | WalletKind::Seed { .. } => {
                 let pubkey = current.address().ok_or(RouteError::UnknownWallet)?;
                 steps.push(RouteStep::Key {

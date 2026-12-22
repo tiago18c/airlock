@@ -343,7 +343,7 @@ impl Backend {
         self.client
             .get_signatures_for_address_with_config(address, config)
             .await
-            .map_err(rpc_error)?
+            .map_err(client_error)?
             .into_iter()
             .map(|entry| {
                 entry.signature.parse().map_err(|_| {
@@ -564,6 +564,21 @@ mod tests {
     }
 
     const LONG: Duration = Duration::from_secs(20);
+
+    #[tokio::test]
+    async fn no_read_that_fails_names_the_node() {
+        let url = answering("403 Forbidden", "{}");
+        let node = Backend::new(&format!("{url}/v2/SMOKE-KEY"), LONG);
+        let key = KeypairSigner::new_random().pubkey();
+        let errors = [
+            node.signatures_for_address(&key, 1).await.unwrap_err(),
+            node.address_history(&key, 1, None).await.unwrap_err(),
+            node.balance(&key).await.unwrap_err(),
+        ];
+        for err in errors {
+            assert!(!err.to_string().contains("SMOKE-KEY"), "{err}");
+        }
+    }
 
     /// Reads one HTTP request, and gives its body.
     fn read_body(stream: &mut TcpStream) -> String {

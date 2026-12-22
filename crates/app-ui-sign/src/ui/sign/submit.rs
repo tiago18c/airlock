@@ -133,7 +133,10 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
         let keys: Vec<solana_pubkey::Pubkey> = wallet_core::decode_transaction(&wire, &tables)
             .map(|tx| tx.accounts.iter().map(|account| account.pubkey).collect())
             .unwrap_or_default();
-        spawn(crate::actions::squads::refresh_after_landing(session, keys));
+        // It may read a new smart account a few times, whatever screen is open.
+        crate::actions::spawn_app_task(crate::actions::squads::refresh_after_landing(
+            session, keys,
+        ));
     }));
     let next_step = move |_| {
         let Some((_, run)) = run_step else {

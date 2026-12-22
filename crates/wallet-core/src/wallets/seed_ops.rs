@@ -410,12 +410,7 @@ impl VaultData {
         label: &str,
     ) -> Result<WalletId, RosterError> {
         if let Some(standalone) = self.wallets.iter_mut().find(|wallet| {
-            wallet.address() == Some(pubkey)
-                && wallet.source.is_none()
-                && matches!(
-                    wallet.kind,
-                    WalletKind::Keypair { .. } | WalletKind::Seed { .. }
-                )
+            wallet.address() == Some(pubkey) && wallet.source.is_none() && wallet.kind.can_sign()
         }) {
             standalone.source = Some(source.clone());
             return Ok(standalone.id);

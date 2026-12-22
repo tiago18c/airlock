@@ -88,6 +88,7 @@ pub fn chosen_members(
     let chosen = |id: WalletId| {
         let wallet = wallets.iter().find(|wallet| wallet.id == id)?;
         let kind = match &wallet.kind {
+            kind if kind.wrong_key() => return None,
             WalletKind::Keypair { .. } | WalletKind::Seed { .. } => MemberKind::HotKey,
             WalletKind::Offline { .. } => MemberKind::Offline,
             WalletKind::Hardware { vendor, .. } => MemberKind::of_device(*vendor),

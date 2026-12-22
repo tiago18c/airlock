@@ -262,9 +262,17 @@ pub fn PortfolioPanel() -> Element {
 /// The wallets of this device with an address, then every watched account
 /// in the address book that is not one of them.
 fn portfolio_owners(session: Session) -> Vec<Owner> {
-    let mut owners: Vec<Owner> = session
-        .wallet_summaries()
-        .into_iter()
+    let wallets = session.wallet_summaries();
+    let works = |address| {
+        wallets
+            .iter()
+            .any(|wallet| wallet.address == address && !wallet.wrong_key)
+    };
+    let mut owners: Vec<Owner> = wallets
+        .iter()
+        // An address is counted once, with the wallet that signs for it.
+        .filter(|wallet| !(wallet.wrong_key && works(wallet.address)))
+        .cloned()
         .filter_map(|wallet| {
             Some(Owner {
                 address: wallet.address?,
@@ -299,7 +307,7 @@ fn wallet_at(session: Session, address: Pubkey) -> Option<WalletId> {
     session
         .wallet_summaries()
         .into_iter()
-        .find(|wallet| wallet.address == Some(address))
+        .find(|wallet| wallet.address == Some(address) && !wallet.wrong_key)
         .map(|wallet| wallet.id)
 }
 

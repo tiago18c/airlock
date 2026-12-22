@@ -3,7 +3,7 @@
 use crate::state::forms::{SendAsset, SignLoad, TxSource};
 use crate::state::session::{Session, WalletSummary};
 use solana_pubkey::Pubkey;
-use wallet_core::squads::{Squad, SquadConfig, SquadsProgram};
+use wallet_core::squads::{Squad, SquadConfig, SquadNetwork, SquadsProgram};
 use wallet_core::{SeedId, WalletClass, WalletId, WalletRecord};
 use wallet_flows::squads::Lookup;
 
@@ -11,6 +11,7 @@ use wallet_flows::squads::Lookup;
 pub fn member_candidates(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
     wallets
         .iter()
+        .filter(|wallet| !wallet.wrong_key)
         .filter(|wallet| {
             matches!(wallet.class, WalletClass::Hot | WalletClass::Offline)
                 || wallet.contract.as_ref().is_some_and(|kind| {
@@ -135,6 +136,7 @@ pub async fn add_existing_squad(
     squad: Squad,
     fee_payer: Option<WalletId>,
 ) -> Result<(), String> {
+    let here = SquadNetwork::of(&session.cluster());
     let rpc = session.rpc().ok();
     let found = wallet_flows::squads::look_up(rpc.as_deref(), &squad).await;
     let read = match found {
@@ -144,7 +146,11 @@ pub async fn add_existing_squad(
         }
         Lookup::Unreadable | Lookup::Unreachable => None,
     };
-    let wallet = squads_record(session, label, squad, read.as_ref(), fee_payer);
+    let mut wallet = squads_record(session, label, squad, read.as_ref(), fee_payer);
+    // The app with no node says nothing of where the account is.
+    if rpc.is_some() {
+        wallet.kind.set_squad_network(here);
+    }
     let id = wallet.id;
     session
         .add_contract_wallet(wallet)
@@ -158,11 +164,14 @@ pub async fn add_existing_squad(
 /// device's export without it, and choose the first local member to act. A
 /// multisig the chain does not answer for keeps none.
 pub async fn read_added_squads(session: Session, ids: Vec<WalletId>) {
-    super::squads::refresh_quietly(session, Some(ids)).await;
+    super::squads::refresh_added(session, &ids).await;
 }
 
 /// Create a multisig: store its wallet, and open the transaction that
-/// creates it in Sign. `creator` is the hot wallet that pays.
+/// creates it in Sign. `creator` is the hot wallet that pays. A smart
+/// account's address comes from the next number of its program, which anyone
+/// may take first, so its wallet waits without an address until its creation
+/// landed (`squads::refresh_after_landing`).
 pub async fn create_squad(
     session: Session,
     program: SquadsProgram,
@@ -171,16 +180,25 @@ pub async fn create_squad(
     threshold: u16,
     creator: (WalletId, Pubkey),
 ) -> Result<(), String> {
+    let here = SquadNetwork::of(&session.cluster());
     let rpc = session.rpc().map_err(|err| err.to_string())?;
     let made = wallet_flows::squads::create(rpc.as_ref(), program, &members, threshold, creator.1)
         .await
         .map_err(|err| err.to_string())?;
     // What it is made with, as the chain will hold it once it lands.
     let read = SquadConfig::from(&made.setup);
-    let wallet = squads_record(session, label, made.squad, Some(&read), Some(creator.0));
-    session
-        .add_contract_wallet(wallet)
-        .map_err(|err| err.to_string())?;
+    let mut wallet = squads_record(session, label, made.squad, Some(&read), Some(creator.0));
+    match program {
+        SquadsProgram::V4 => session
+            .add_contract_wallet(wallet)
+            .map_err(|err| err.to_string())?,
+        SquadsProgram::SmartAccount => {
+            wallet.kind.set_squad_network(here);
+            session
+                .add_pending_squad(wallet, creator.1)
+                .map_err(|err| err.to_string())?;
+        }
+    }
     session.open_in_sign(
         SignLoad::new(made.wire, TxSource::Wallets)
             .with_note("This creates the multisig. Sign and send it, then the wallet is ready."),
@@ -1064,6 +1082,7 @@ mod tests {
             class,
             summary: String::new(),
             address: Some(pk(n)),
+            wrong_key: false,
             contract,
             fee_payer: None,
             source: None,
@@ -1867,6 +1886,34 @@ mod close_tests {
             &before,
             &screen.act(|session| session.wallets.peek().clone())
         ));
+    }
+
+    #[tokio::test]
+    async fn a_nonce_account_the_vault_could_not_record_is_not_opened_to_sign() {
+        let mut screen = Screen::new(|_| FakeRpc::default()).await;
+        let (signer, cold) = screen.act(|session| {
+            let payer = session.wallet_at(&screen.payer).unwrap().id;
+            let mut signer = WalletRecord::programmatic("Signer", pk(3), None);
+            signer.kind.set_fee_payer(Some(payer));
+            let mut cold = WalletRecord::offline("Cold", pk(4));
+            cold.kind.set_fee_payer(Some(payer));
+            let ids = (signer.id, cold.id);
+            session.add_contract_wallet(signer).unwrap();
+            session.add_contract_wallet(cold).unwrap();
+            ids
+        });
+        // The app locks itself while the node answers.
+        screen.act(|session| session.lock());
+        let made = screen
+            .run(|session| async move { create_nonce(session, signer).await })
+            .await;
+        assert!(made.is_err());
+        assert_eq!(screen.on_sign(), None);
+        let made = screen
+            .run(|session| async move { create_durable_nonce(session, cold).await })
+            .await;
+        assert!(made.is_err());
+        assert_eq!(screen.on_sign(), None);
     }
 
     /// The XMSS account of `key` before its first key signed, at `nonce`.

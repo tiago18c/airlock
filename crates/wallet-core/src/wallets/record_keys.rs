@@ -38,14 +38,35 @@ impl WalletRecord {
         }
     }
 
+    /// Note on a wallet that keeps its words whether they make its address:
+    /// see [`WalletKind::Seed`]'s `wrong_key`. Its key is derived, which
+    /// takes a few milliseconds; any other wallet costs nothing.
+    pub(crate) fn check_key(&mut self) {
+        if !matches!(self.kind, WalletKind::Seed { .. }) {
+            return;
+        }
+        let made = self.signer().ok().map(|signer| signer.pubkey());
+        if let WalletKind::Seed {
+            pubkey: Some(pubkey),
+            wrong_key,
+            ..
+        } = &mut self.kind
+        {
+            *wrong_key = made != Some(*pubkey);
+        }
+    }
+
     /// The address this wallet is known by: where its funds are and what a
-    /// program sees acting.
+    /// program sees acting. A smart account that is not on this network, or
+    /// was not seen created yet, has none.
     pub fn address(&self) -> Option<Pubkey> {
         match &self.kind {
             WalletKind::Offline { pubkey, .. } | WalletKind::Hardware { pubkey, .. } => {
                 Some(*pubkey)
             }
-            WalletKind::Squads { vault, .. } => Some(*vault),
+            WalletKind::Squads { vault, .. } => {
+                self.kind.squad_absence().is_none().then_some(*vault)
+            }
             WalletKind::Programmatic { protocol, .. } => match protocol {
                 Protocol::Ed25519Signer { authority, .. } => {
                     Some(programmatic_signer_address(authority))
@@ -102,6 +123,7 @@ impl WalletRecord {
                 passphrase,
                 path: _,
                 pubkey,
+                wrong_key: _,
             } => {
                 *mnemonic = SecretString(String::new());
                 *passphrase = None;
@@ -155,7 +177,7 @@ impl WalletRecord {
                 pubkey: _,
                 fee_payer: _,
                 durable_nonce: _,
-                nonce_network: _,
+                nonce_network,
                 default_path: _,
             }
             | WalletKind::Hardware {
@@ -166,10 +188,15 @@ impl WalletRecord {
                 seen: _,
                 fee_payer: _,
                 durable_nonce: _,
-                nonce_network: _,
+                nonce_network,
                 default_path: _,
+            } => {
+                // An old one has its RPC's path, where an API key can be.
+                *nonce_network = nonce_network
+                    .as_deref()
+                    .map(crate::Cluster::stored_network_key);
             }
-            | WalletKind::Squads {
+            WalletKind::Squads {
                 program: _,
                 multisig: _,
                 vault: _,
@@ -183,6 +210,9 @@ impl WalletRecord {
                 approves_with: _,
                 approval_nonce: _,
                 fee_payer: _,
+                network: _,
+                pending: _,
+                elsewhere: _,
             } => {}
         }
         copy

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::state::forms::{GeneratedKey, MadeHere};
+use wallet_core::squads::{SquadConfig, SquadNetwork};
 use wallet_core::vector::RotationError;
 use wallet_core::{Bip39Seed, SeedId, SeedKind, SeedWallets};
 
@@ -545,7 +546,10 @@ impl Session {
     ) -> Result<T, RotationError> {
         let mut answer = None;
         self.mutate_vault(name, |data| answer = Some(f(data)))
-            .map_err(|err| RotationError::Save(err.to_string()))?;
+            .map_err(|err| match err {
+                VaultError::Locked => RotationError::Locked,
+                err => RotationError::Save(err.to_string()),
+            })?;
         answer.unwrap_or(Err(RotationError::Locked))
     }
 
@@ -777,6 +781,44 @@ impl Session {
         .map(|_| ())
     }
 
+    /// Store a smart account whose creation, signed by `creator`, is about to
+    /// be sent. It is named in the address book once it lands.
+    pub fn add_pending_squad(
+        &self,
+        wallet: WalletRecord,
+        creator: Pubkey,
+    ) -> Result<(), VaultError> {
+        self.mutate_vault("add_pending_squad", |data| {
+            data.add_pending_squad(wallet, creator);
+        })
+    }
+
+    /// The smart account of wallet `id` was created on `network`: it is a
+    /// wallet like any other from now on.
+    pub fn land_squad(
+        &self,
+        id: WalletId,
+        network: SquadNetwork,
+        read: &SquadConfig,
+    ) -> Result<(), EnrollError> {
+        self.enroll(
+            "land_squad",
+            |data| {
+                let address = data.land_squad(id, network, read)?;
+                let label = (data.wallets.iter())
+                    .find(|wallet| wallet.id == id)
+                    .map(|wallet| wallet.label.clone());
+                Ok(address.zip(label))
+            },
+            |book, landed| {
+                if let Some((address, label)) = landed {
+                    book.insert_contact(*address, label.clone());
+                }
+            },
+        )
+        .map(|_| ())
+    }
+
     /// Store an offline wallet: an address whose key is kept on another
     /// device. A programmatic signer already here for that key is tied to it.
     pub fn add_offline_wallet(
@@ -864,13 +906,28 @@ impl Session {
         })
     }
 
-    /// The wallet that acts as `pubkey`, when one of this device does.
+    /// The wallet that acts as `pubkey`, when one of this device does. One
+    /// that keeps the wrong key for its address only when no other is there.
     pub fn wallet_at(&self, pubkey: &Pubkey) -> Option<WalletSummary> {
         (self.wallets)()
             .summaries
             .iter()
-            .find(|wallet| wallet.address == Some(*pubkey))
+            .filter(|wallet| wallet.address == Some(*pubkey))
+            .min_by_key(|wallet| wallet.wrong_key)
             .cloned()
+    }
+
+    /// Whether `pubkey` is a wallet here that cannot act for what it would
+    /// receive, so no list offers it as a destination. Its address typed in
+    /// full is still taken.
+    pub fn cannot_receive(&self, pubkey: &Pubkey) -> bool {
+        if let Some(wallet) = self.wallet_at(pubkey) {
+            return wallet.wrong_key;
+        }
+        (self.wallets)().summaries.iter().any(|wallet| {
+            let absent = wallet.contract.as_ref().and_then(WalletKind::absent_vault);
+            absent == Some(*pubkey)
+        })
     }
 
     /// Rename a wallet. Its address in the book takes the same name, so the

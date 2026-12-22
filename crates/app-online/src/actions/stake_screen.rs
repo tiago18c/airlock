@@ -12,7 +12,7 @@ pub fn owners(session: Session) -> Vec<WalletSummary> {
     session
         .wallet_summaries()
         .into_iter()
-        .filter(|wallet| wallet.address.is_some())
+        .filter(|wallet| wallet.address.is_some() && !wallet.wrong_key)
         .collect()
 }
 

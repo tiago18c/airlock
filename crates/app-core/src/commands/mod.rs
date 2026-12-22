@@ -130,7 +130,7 @@ impl Core {
         let settings = settings_from(&workspace);
         let slices = Slices {
             wallets: Slice::new(wallets_view_from(
-                shown_wallets(&vault, &wallet_list),
+                shown_wallets(&vault, &wallet_list, &workspace).as_deref(),
                 &leaf_marks,
             )),
             book: Slice::new(book_from(&workspace)),

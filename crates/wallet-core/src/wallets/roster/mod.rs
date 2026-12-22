@@ -4,6 +4,7 @@
 use crate::book::address_book::{AddressBook, AddressKind, Origin, LOCAL_GROUP_ID};
 use crate::book::workspace::Workspace;
 use crate::ids::WalletId;
+use crate::keys::signer::WalletSigner;
 use crate::wallets::hardware::HardwareVendor;
 use crate::wallets::import::NewSigner;
 use crate::wallets::offered::first_offered;
@@ -11,6 +12,7 @@ use crate::wallets::record::{
     Authority, OfflinePath, Protocol, WalletClass, WalletKind, WalletRecord,
 };
 use crate::wallets::seeds::{SeedKind, SeedSource};
+use crate::wallets::squads::{SquadConfig, SquadNetwork};
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::SchemeId;
 use solana_pubkey::Pubkey;
@@ -53,6 +55,9 @@ pub struct WalletSummary {
     /// When it pays the fee of another wallet's transaction, that wallet
     /// sends the fee back in the same transaction (D29).
     pub refill_fees: bool,
+    /// The key kept for it is not the one of its address, so it cannot sign:
+    /// see [`WalletKind::Seed`].
+    pub wrong_key: bool,
 }
 
 /// An account a site can be shown.
@@ -81,6 +86,8 @@ pub enum RosterError {
     Duplicate(Pubkey),
     #[error("{0} is already a wallet on this device.")]
     DuplicateWallet(Pubkey),
+    #[error("The key made here does not sign for {0}, so it was not added.")]
+    WrongKey(Pubkey),
     #[error("Only a Vector wallet keeps its authority key in its own record.")]
     KeyInRecord,
     #[error("Every wallet needs a label.")]
@@ -116,10 +123,12 @@ pub enum RosterError {
 }
 
 impl VaultData {
+    /// Whether a wallet here is at `address`. One that keeps the wrong key
+    /// for it does not count, so that it can be added again beside it.
     fn holds(&self, address: &Pubkey) -> bool {
         self.wallets
             .iter()
-            .any(|wallet| wallet.address() == Some(*address))
+            .any(|wallet| wallet.address() == Some(*address) && !wallet.kind.wrong_key())
     }
 
     /// The wallet that was chosen, while it is still here.
@@ -231,18 +240,20 @@ impl VaultData {
                     _ => None,
                 },
                 durable_nonce: wallet.kind.durable_nonce(),
-                nonce_network: wallet.kind.nonce_network().map(str::to_string),
+                nonce_network: wallet.kind.nonce_network(),
                 default_path: wallet.kind.default_path(),
                 on_device: wallet.kind.hardware_vendor(),
                 device: wallet.kind.hardware_device().map(str::to_string),
                 offered: wallet.offered,
                 refill_fees: wallet.refill_fees,
+                wrong_key: wallet.kind.wrong_key(),
             })
             .collect()
     }
 
-    /// Store several signers. None is stored when one of them is already a
-    /// wallet here, or is listed twice.
+    /// Store several signers, as every wallet with a key of its own is. None
+    /// is stored when one of them is already a wallet here, is listed twice,
+    /// or keeps a key that does not sign for its address.
     pub fn add_signers(&mut self, signers: &[NewSigner]) -> Result<(), RosterError> {
         for (i, signer) in signers.iter().enumerate() {
             let repeated = signers[..i]
@@ -250,6 +261,10 @@ impl VaultData {
                 .any(|other| other.pubkey == signer.pubkey);
             if repeated || self.holds(&signer.pubkey) {
                 return Err(RosterError::Duplicate(signer.pubkey));
+            }
+            let signs = signer.wallet.signer().ok().map(|key| key.pubkey());
+            if signs != Some(signer.pubkey) || signer.wallet.address() != signs {
+                return Err(RosterError::WrongKey(signer.pubkey));
             }
         }
         self.wallets
@@ -281,6 +296,59 @@ impl VaultData {
         }
         self.wallets.push(wallet);
         Ok(Some(address))
+    }
+
+    /// Store a smart account whose creation, signed by `creator`, is about
+    /// to be sent on the network of the record. It has no address until
+    /// [`land_squad`](Self::land_squad). Creating the same number again with
+    /// the same key before one landed takes the place of the last try.
+    pub fn add_pending_squad(&mut self, mut wallet: WalletRecord, creator: Pubkey) -> WalletId {
+        wallet.kind.set_squad_creator(Some(creator));
+        let again = self.wallets.iter_mut().find(|other| {
+            other.kind.squad_creator() == Some(creator)
+                && other.kind.squad() == wallet.kind.squad()
+                && other.kind.squad_network() == wallet.kind.squad_network()
+        });
+        match again {
+            Some(other) => {
+                other.label = wallet.label;
+                other.kind = wallet.kind;
+                other.id
+            }
+            None => {
+                let id = wallet.id;
+                self.wallets.push(wallet);
+                id
+            }
+        }
+    }
+
+    /// The smart account of wallet `id` was created on `network`, and reads
+    /// as `read`: from now on it has its address, which this answers. `None`
+    /// when it was not waiting for that.
+    pub fn land_squad(
+        &mut self,
+        id: WalletId,
+        network: SquadNetwork,
+        read: &SquadConfig,
+    ) -> Result<Option<Pubkey>, RosterError> {
+        let Some(mut landed) = (self.wallets.iter())
+            .find(|wallet| wallet.id == id && wallet.kind.squad_creator().is_some())
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        landed.kind.set_squad_creator(None);
+        landed.kind.set_squad_network(network);
+        landed.kind.set_squad_config(read);
+        let address = landed.address();
+        if let Some(address) = address.filter(|address| self.holds(address)) {
+            return Err(RosterError::DuplicateWallet(address));
+        }
+        if let Some(wallet) = self.wallets.iter_mut().find(|wallet| wallet.id == id) {
+            *wallet = landed;
+        }
+        Ok(address)
     }
 
     /// Store an offline wallet: an address whose key is kept on another
@@ -463,6 +531,7 @@ pub fn shareable_accounts(
     {
         let contract = wallet.kind.class() == WalletClass::SmartContract;
         let on_device = wallet.kind.hardware_vendor();
+        // `can_sign` is false of a wallet that keeps the wrong key, too.
         if !wallet.kind.can_sign() && !contract && on_device.is_none() {
             continue;
         }
@@ -483,9 +552,14 @@ pub fn shareable_accounts(
         let Some(wallet_id) = row.entry.wallet_id else {
             continue;
         };
-        // An entry left tied to a wallet that is no longer listed names a
-        // key this device does not hold.
-        if vault.is_some_and(|data| !data.wallets.iter().any(|wallet| wallet.id == wallet_id)) {
+        // An entry left tied to a wallet that is no longer listed, or that
+        // keeps the wrong key, names a key this device does not hold.
+        if vault.is_some_and(|data| {
+            !data
+                .wallets
+                .iter()
+                .any(|wallet| wallet.id == wallet_id && !wallet.kind.wrong_key())
+        }) {
             continue;
         }
         if !out.iter().any(|known| known.pubkey == row.entry.pubkey) {
