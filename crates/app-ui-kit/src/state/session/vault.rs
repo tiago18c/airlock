@@ -3,13 +3,13 @@
 
 use super::*;
 use crate::rt::off_the_window;
-use std::cell::RefCell;
-use std::rc::Rc;
+use dioxus::core::Runtime;
 use wallet_core::SealKey;
 use zeroize::Zeroizing;
 
-/// Run once, after the vault is unlocked.
-type Then = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+/// Run once, after the vault is unlocked. It belongs to the pane or dialog that
+/// asked, and goes with it.
+type Then = CopyValue<Option<Box<dyn FnOnce()>>>;
 
 /// What waits for the vault to be unlocked.
 #[derive(Clone)]
@@ -98,7 +98,9 @@ impl Session {
 
     /// Run `then` now when the vault is unlocked. Otherwise ask for the
     /// password, saying it is needed `why`, and run `then` once the vault is
-    /// unlocked; nothing runs if the user cancels.
+    /// unlocked; nothing runs if the user cancels. `then` runs in the scope of
+    /// the pane or dialog that asked, as it does when the vault is open: what it
+    /// spawns ends with that, and it does not run once that is gone.
     pub fn when_unlocked(&self, why: &'static str, then: impl FnOnce() + 'static) {
         if self.is_unlocked() {
             then();
@@ -107,7 +109,7 @@ impl Session {
         let mut prompt = self.unlock_prompt;
         prompt.set(Some(UnlockRequest {
             why,
-            then: Rc::new(RefCell::new(Some(Box::new(then)))),
+            then: CopyValue::new(Some(Box::new(then))),
         }));
     }
 
@@ -117,10 +119,13 @@ impl Session {
         let Some(request) = prompt.take() else {
             return;
         };
-        let then = request.then.borrow_mut().take();
-        if let Some(then) = then {
-            then();
-        }
+        let mut asked = request.then;
+        Runtime::current().in_scope(asked.origin_scope(), || {
+            let then = asked.try_write().ok().and_then(|mut then| then.take());
+            if let Some(then) = then {
+                then();
+            }
+        });
     }
 
     /// The user closed the prompt: what waited for it does not run.
@@ -146,7 +151,8 @@ pub(super) mod tests {
     use app_core::testing::{kit, Kit};
     use dioxus::dioxus_core::{NoOpMutations, ScopeId, VirtualDom};
     use dioxus::prelude::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
     use std::time::Duration;
 
     #[derive(Clone)]
