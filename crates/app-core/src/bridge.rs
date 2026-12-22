@@ -79,7 +79,7 @@ impl BridgeAnswer {
                 // unless one may still land, which a site must hear about.
                 let failures = || results.iter().filter_map(|one| one.as_ref().err());
                 let why = failures()
-                    .find(|why| matches!(why, SendError::Unknown(_)))
+                    .find(|why| matches!(why, SendError::Unknown { .. }))
                     .or_else(|| failures().next());
                 let frame = match why {
                     Some(why) => bridge_protocol::reply::send_error(id, why),

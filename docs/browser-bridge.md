@@ -139,7 +139,7 @@ JSON objects, one per frame. A frame is a 32-bit little-endian length, then the 
 | `disconnect` | `{ "accounts": ["<base58>", …] }` | `{}` |
 | `signTransaction` | `{ "transactions": [ { "account", "transaction", "chain"? }, … ] }`, one to 16 | `{ "signedTransactions": ["<base64>", …] }`, one for each, in the same order |
 | `signAndSendTransaction` | As `signTransaction`, with `chain` required and `options.commitment` read | `{ "signatures": ["<base64>", …] }`, one for each, or `send_failed` or `send_unknown` |
-| `signAndSendAllTransactions` | The same, with `"mode"?: "parallel" \| "serial"` | `{ "results": [ { "signature": "<base64>" } or { "error": { "code", "message" } }, … ] }`, one for each |
+| `signAndSendAllTransactions` | The same, with `"mode"?: "parallel" \| "serial"` | `{ "results": [ { "signature": "<base64>" } or { "error": { "code", "message", "signature"? } }, … ] }`, one for each |
 | `signMessage` | `{ "account": "<base58>", "message": "<base64>" }` | `{ "signedMessage": "<base64>", "signature": "<base64>" }` |
 | `signIn` | The Wallet Standard's `SolanaSignInInput`, all of it optional | `{ "account": "<base64>", "accounts": [ … ], "signedMessage": "<base64>", "signature": "<base64>" }`, `account` first in `accounts` |
 | `pages` | `{ "origins": ["<origin>", …] }`, every origin with a page open in this browser. From the service worker, whenever that changes and when the host starts | `{}` |
@@ -158,7 +158,7 @@ A reply repeats `id` and has either `result` or `error`, with `error.code` one o
 | `too_many_requests` | The site asks too often, or too many requests are waiting ([limits](#limits)) |
 | `no_user_gesture` | A `connect` that is not silent, or a `signIn`, from a page nobody has used yet (set by the extension) |
 | `send_failed` | The user approved a send, and it did not go out, the node refused it, or it landed and failed |
-| `send_unknown` | The user approved a send, and it may still land: the node gave no answer and the transaction has not been seen since, or it did not reach the commitment asked for in time. Sending it again as a new transaction could do the same thing twice. Airlock goes on following it, and its toast says what became of it |
+| `send_unknown` | The user approved a send, and it may still land: the node gave no answer and the transaction has not been seen since, or it did not reach the commitment asked for in time. Sending it again as a new transaction could do the same thing twice. Airlock goes on following it, and its toast says what became of it. The error has the transaction's `signature` as well, in base64, to look for it by. The extension gives a page only the code and the message; a Mobile Wallet Adapter app gets the signature as that of a sent transaction |
 | `busy` | The app is still starting |
 | `app_not_running` | `bridge-host` found no app on the socket |
 | `host_not_found` | The browser could not start `bridge-host` (set by the extension) |

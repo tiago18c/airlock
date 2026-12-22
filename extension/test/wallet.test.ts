@@ -187,6 +187,18 @@ test("a send that may still land is not reported as a plain failure", async () =
   );
 });
 
+test("one of several that may still land says so in its result", async () => {
+  const error = { code: "send_unknown", message: "It may still land.", signature: bytesToBase64(new Uint8Array(64)) };
+  const { wallet } = walletWith((method) =>
+    method === "connect" ? { accounts: [{ publicKey: KEY }] } : { results: [{ error }] },
+  );
+  await connect(wallet);
+  const input = { account: wallet.accounts[0], transaction: new Uint8Array([1]), chain: "solana:devnet" };
+  const [only] = await sendAll(wallet, [input]);
+  assert.equal(only.status, "rejected");
+  assert.equal((only as PromiseRejectedResult).reason.code, "send_unknown");
+});
+
 test("a key that is not 32 bytes is refused", async () => {
   const { wallet } = walletWith(() => ({ accounts: [{ publicKey: bytesToBase64(new Uint8Array(31)) }] }));
   await assert.rejects(connect(wallet), /32 bytes/);

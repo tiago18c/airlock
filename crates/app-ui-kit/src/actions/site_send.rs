@@ -50,7 +50,10 @@ fn site_result(result: Result<Signature, SendFailure>) -> Result<[u8; 64], SendE
     match result {
         Ok(signature) => Ok(signature.into()),
         Err(why @ SendFailure::Failed(_)) => Err(SendError::Failed(sentence(why))),
-        Err(why @ SendFailure::Unknown { .. }) => Err(SendError::Unknown(sentence(why))),
+        Err(SendFailure::Unknown { signature, why }) => Err(SendError::Unknown {
+            signature: signature.into(),
+            why: sentence(why),
+        }),
     }
 }
 
@@ -157,7 +160,10 @@ mod tests {
                 signature,
                 why: "it may still land".into(),
             })),
-            Err(SendError::Unknown("It may still land.".into()))
+            Err(SendError::Unknown {
+                signature: [1; 64],
+                why: "It may still land.".into(),
+            })
         );
     }
 

@@ -47,6 +47,8 @@ export type BridgeMethod = (typeof METHODS)[number];
 export interface BridgeErrorBody {
   code: string;
   message: string;
+  /** With `send_unknown`: the transaction that may still land, in base64. */
+  signature?: string;
 }
 
 export interface NativeRequest {

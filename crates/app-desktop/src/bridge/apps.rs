@@ -145,7 +145,8 @@ pub enum AppAnswer {
     /// its signature after it.
     Signed(Vec<String>),
     Sent(Vec<String>),
-    /// What was sent, by signature, and an empty string for what was not.
+    /// What was sent, or may have been, by signature, and an empty string for
+    /// what was not.
     NotSubmitted(Vec<String>),
     /// Which payloads could be read.
     InvalidPayloads(Vec<bool>),
@@ -580,13 +581,16 @@ fn readable(payloads: &[String]) -> Vec<bool> {
 }
 
 /// A `signAndSendAllTransactions` result, as MWA answers it: every
-/// signature, or what went out when something did not.
+/// signature, or what went out when something did not. One that may still land
+/// counts as sent: the app has its signature to look for, and one told it was
+/// not submitted would make it again.
 fn sent(results: &Value) -> AppAnswer {
     let results = results.as_array().map_or(&[][..], Vec::as_slice);
     let signatures: Vec<Option<String>> = results
         .iter()
         .map(|one| {
             one.get("signature")
+                .or_else(|| one["error"].get("signature"))
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         })

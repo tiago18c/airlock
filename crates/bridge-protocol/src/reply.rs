@@ -68,22 +68,32 @@ pub enum SendError {
     /// It did not go out, the node refused it, or it landed and failed.
     Failed(String),
     /// It may still land, so sending it again as a new transaction could do the
-    /// same thing twice.
-    Unknown(String),
+    /// same thing twice. `signature` is what to look for.
+    Unknown { signature: [u8; 64], why: String },
 }
 
 impl SendError {
     fn code(&self) -> &'static str {
         match self {
             Self::Failed(_) => "send_failed",
-            Self::Unknown(_) => "send_unknown",
+            Self::Unknown { .. } => "send_unknown",
         }
     }
 
     fn message(&self) -> &str {
         match self {
-            Self::Failed(message) | Self::Unknown(message) => message,
+            Self::Failed(message) | Self::Unknown { why: message, .. } => message,
         }
+    }
+
+    /// The `error` of a reply or of one result, with the signature of one that
+    /// may still land.
+    fn body(&self) -> Value {
+        let mut body = json!({ "code": self.code(), "message": self.message() });
+        if let Self::Unknown { signature, .. } = self {
+            body["signature"] = json!(base64(signature));
+        }
+        body
     }
 }
 
@@ -94,7 +104,7 @@ pub fn sent_each(id: &str, results: &[Result<[u8; 64], SendError>]) -> Vec<u8> {
         .iter()
         .map(|one| match one {
             Ok(signature) => json!({ "signature": base64(signature) }),
-            Err(why) => json!({ "error": { "code": why.code(), "message": why.message() } }),
+            Err(why) => json!({ "error": why.body() }),
         })
         .collect();
     result(id, json!({ "results": results }))
@@ -102,7 +112,7 @@ pub fn sent_each(id: &str, results: &[Result<[u8; 64], SendError>]) -> Vec<u8> {
 
 /// The user approved sending, and there is no signature to give back.
 pub fn send_error(id: &str, why: &SendError) -> Vec<u8> {
-    error(id, why.code(), why.message())
+    encode(&json!({ "v": 1, "id": id, "error": why.body() }))
 }
 
 /// A `signMessage` answered: the bytes signed, and the signature over them.
@@ -173,7 +183,10 @@ mod tests {
     #[test]
     fn a_send_that_may_still_land_is_told_from_one_that_failed() {
         let failed = SendError::Failed("no".into());
-        let unknown = SendError::Unknown("perhaps".into());
+        let unknown = SendError::Unknown {
+            signature: [2; 64],
+            why: "perhaps".into(),
+        };
         assert_eq!(
             read(&send_error("a", &failed))["error"]["code"],
             "send_failed"
@@ -181,10 +194,18 @@ mod tests {
         let reply = read(&send_error("a", &unknown));
         assert_eq!(reply["error"]["code"], "send_unknown");
         assert_eq!(reply["error"]["message"], "perhaps");
+        assert_eq!(reply["error"]["signature"], base64(&[2; 64]));
 
         let each = read(&sent_each("a", &[Ok([1; 64]), Err(failed), Err(unknown)]));
         assert!(each["result"]["results"][0]["signature"].is_string());
         assert_eq!(each["result"]["results"][1]["error"]["code"], "send_failed");
+        assert!(each["result"]["results"][1]["error"]
+            .get("signature")
+            .is_none());
+        assert_eq!(
+            each["result"]["results"][2]["error"]["signature"],
+            base64(&[2; 64])
+        );
         assert_eq!(
             each["result"]["results"][2]["error"]["code"],
             "send_unknown"
