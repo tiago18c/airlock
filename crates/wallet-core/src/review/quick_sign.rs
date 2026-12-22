@@ -12,7 +12,7 @@
 //! two, as long as it says the summary cannot be trusted.
 
 use crate::idl::catalog::IdlOrigin;
-use crate::review::carriers::carries_unopened;
+use crate::review::carriers::Carried;
 use crate::review::explain::{ExplainedIx, ExplainedTx};
 use crate::review::risk::risks_in;
 use crate::review::signing::{signing_status_in, LocalKeys};
@@ -128,23 +128,25 @@ struct Reading {
 
 impl Reading {
     fn count(&mut self, instruction: &ExplainedIx, vetted: &impl Fn(&Pubkey) -> bool) {
-        match (&instruction.inner, &instruction.idl) {
+        match (&instruction.carried, &instruction.idl) {
             // An instruction this app opened is read by what it carries.
-            (Some(inner), _) => {
+            (Carried::Opened(inner), _) => {
                 for instruction in &inner.instructions {
                     self.count(instruction, vetted);
                 }
             }
             // Its words are about the outside alone.
-            (None, _) if carries_unopened(instruction) => self.unread += 1,
+            (Carried::Unreadable, _) => self.unread += 1,
             // Extra accounts mean the program may read a layout the IDL does
             // not describe, and extra bytes an argument it does not show.
-            (None, Some(idl)) if idl.unnamed_accounts == 0 && idl.undescribed_bytes.is_empty() => {
+            (Carried::NotACarrier | Carried::StoredChange(_), Some(idl))
+                if idl.unnamed_accounts == 0 && idl.undescribed_bytes.is_empty() =>
+            {
                 if !vetted(&instruction.program_id) {
                     self.unvetted += 1;
                 }
             }
-            _ => self.unread += 1,
+            (Carried::NotACarrier | Carried::StoredChange(_), _) => self.unread += 1,
         }
     }
 }
@@ -588,7 +590,7 @@ mod tests {
         // The payload of instructions, sized: the first of two.
         let payload = |runs: &[u8]| [&[0][..], &(runs.len() as u32).to_le_bytes(), runs].concat();
         let (explained, verdict) = shipped(me, vec![sync_v2(&squad, me, &payload(&runs))]);
-        let inner = explained.instructions[0].inner.as_ref().expect("opened");
+        let inner = explained.instructions[0].inner().expect("opened");
         assert_eq!(inner.instructions.len(), 1);
         assert_eq!(
             inner.instructions[0]
@@ -610,7 +612,7 @@ mod tests {
         for closed in [payload(&runs[..runs.len() - 1]), payload(&elsewhere), limit] {
             let (explained, verdict) = shipped(me, vec![sync_v2(&squad, me, &closed)]);
             assert!(explained.instructions[0].idl.is_some());
-            assert!(explained.instructions[0].inner.is_none());
+            assert!(explained.instructions[0].inner().is_none());
             assert_eq!(verdict.unread, 1);
             assert!(!verdict.allowed());
         }
@@ -684,7 +686,7 @@ mod tests {
         ] {
             let (explained, verdict) = shipped(me, vec![instruction]);
             assert!(explained.instructions[0].idl.is_some(), "{what}");
-            assert!(explained.instructions[0].inner.is_none(), "{what}");
+            assert!(explained.instructions[0].inner().is_none(), "{what}");
             assert_eq!(verdict.unread, 1, "{what}");
             assert!(!verdict.allowed(), "{what}");
         }
@@ -735,14 +737,14 @@ mod tests {
                 shipped(me, vec![token_batch(program, accounts.to_vec(), runs)])
             };
             let (explained, verdict) = judge(&payment, &[(4, &pay)]);
-            let inner = explained.instructions[0].inner.as_ref().expect("opened");
+            let inner = explained.instructions[0].inner().expect("opened");
             assert_eq!(inner.instructions[0].program_id, program);
             assert_eq!((verdict.unread, verdict.risky), (0, 0));
 
             // Behind a payment, with the accounts each one takes.
             let both = [&payment[..], &handed].concat();
             let (explained, verdict) = judge(&both, &[(4, &pay), (2, &hand_over)]);
-            let inner = explained.instructions[0].inner.as_ref().expect("opened");
+            let inner = explained.instructions[0].inner().expect("opened");
             assert_eq!(inner.instructions[1].accounts, [pk(3), me]);
             assert_eq!((verdict.unread, verdict.risky), (0, 1));
 
@@ -760,13 +762,13 @@ mod tests {
                 ("too few accounts", &handed, &[(3, &hand_over)]),
             ] {
                 let (explained, verdict) = judge(accounts, runs);
-                assert!(explained.instructions[0].inner.is_none(), "{what}");
+                assert!(explained.instructions[0].inner().is_none(), "{what}");
                 assert_eq!(verdict.unread, 1, "{what}");
             }
             let mut cut = token_batch(program, handed.to_vec(), &[(2, &hand_over)]);
             cut.data.pop();
             let (explained, verdict) = shipped(me, vec![cut]);
-            assert!(explained.instructions[0].inner.is_none());
+            assert!(explained.instructions[0].inner().is_none());
             assert_eq!(verdict.unread, 1);
         }
     }

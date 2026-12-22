@@ -248,7 +248,10 @@ fn stored_of(node: &Node, squad: &Squad, index: u64) -> VaultTransaction {
 fn runs_in(wire: &[u8], at: usize) -> Vec<ExplainedIx> {
     let tx = decode_v1_transaction(wire).unwrap();
     let explained = explain_transaction(&NoIdls, &tx);
-    let inner = explained.instructions[at].inner.clone().expect("a carrier");
+    let inner = explained.instructions[at]
+        .inner()
+        .cloned()
+        .expect("a carrier");
     match inner.kind {
         InnerKind::Passthrough { .. } | InnerKind::Authorization { .. } => inner.instructions,
         other => panic!("{other:?}"),

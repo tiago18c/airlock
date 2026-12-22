@@ -1,14 +1,11 @@
 //! Instructions that carry other instructions in their data, opened so what
 //! they carry can be edited, and written again around the edit.
 
-use crate::wallets::programmatic::{
-    Authorization, SignerNonce, Submission, ED25519_SIGNER_PROGRAM_ID,
-};
+use crate::review::carriers::{carried, Carried};
+use crate::review::{InnerKind, InnerMessage};
+use crate::wallets::programmatic::{Authorization, SignerNonce};
 use crate::wallets::squads::{StoredTransaction, SyncExecution};
-use crate::wallets::vector::{
-    parse_passthrough, rewrite_passthrough, PassthroughSigner, PASSTHROUGH_DISCRIMINATOR,
-    PROGRAM_ID as VECTOR_PROGRAM_ID,
-};
+use crate::wallets::vector::{rewrite_passthrough, PassthroughSigner};
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 use std::collections::BTreeMap;
@@ -51,47 +48,65 @@ pub struct Carrier {
 
 impl Carrier {
     /// `instruction` and what it carries, when it is one of the kinds this
-    /// app writes again.
+    /// app writes again. One that did not open is edited as its own form or
+    /// bytes.
     pub fn open(instruction: &Instruction) -> Option<(Self, Vec<Instruction>)> {
-        let carrier = if instruction.program_id == ED25519_SIGNER_PROGRAM_ID {
-            open_submit(instruction)?
-        } else if instruction.program_id == VECTOR_PROGRAM_ID
-            && instruction.data.first() == Some(&PASSTHROUGH_DISCRIMINATOR)
-        {
-            let parsed = parse_passthrough(instruction).ok()?;
-            Self {
-                kind: CarrierKind::Passthrough {
-                    signers: parsed.signers,
-                },
-                instruction: instruction.clone(),
-                inner: parsed.instructions,
-                nonce: None,
-            }
-        } else if let Some(sync) = SyncExecution::parse(instruction) {
-            Self {
-                kind: CarrierKind::SquadsSync {
-                    vault: sync.vault,
-                    vault_index: sync.vault_index,
-                    signers: sync.signers,
-                },
-                instruction: instruction.clone(),
-                inner: sync.instructions,
-                nonce: None,
-            }
-        } else {
-            let stored = StoredTransaction::parse(instruction)?;
-            Self {
-                kind: CarrierKind::Squads {
-                    vault: stored.vault,
-                    vault_index: stored.vault_index,
-                },
-                instruction: instruction.clone(),
-                inner: stored.instructions,
-                nonce: None,
-            }
+        let Carried::Opened(InnerMessage { kind, instructions }) = carried(instruction) else {
+            return None;
         };
-        let inner = carrier.inner.clone();
-        Some((carrier, inner))
+        let mut nonce = None;
+        let kind = match kind {
+            InnerKind::SquadsTransaction { vault, vault_index } => {
+                CarrierKind::Squads { vault, vault_index }
+            }
+            InnerKind::SquadsSync {
+                vault,
+                vault_index,
+                signers,
+            } => CarrierKind::SquadsSync {
+                vault,
+                vault_index,
+                signers,
+            },
+            InnerKind::Passthrough { signers } => CarrierKind::Passthrough {
+                signers: signers
+                    .iter()
+                    .map(|signer| PassthroughSigner {
+                        account: signer.account,
+                        system: signer.system.is_some(),
+                    })
+                    .collect(),
+            },
+            InnerKind::Authorization {
+                authorities,
+                nonce_account,
+                nonce_authority,
+                nonce_value,
+                ..
+            } => {
+                nonce = Some(SignerNonce {
+                    account: nonce_account,
+                    authority: nonce_authority,
+                    value: nonce_value,
+                });
+                CarrierKind::Programmatic {
+                    authorities: authorities.iter().map(|key| key.authority).collect(),
+                    nonce_account,
+                }
+            }
+            // What a check carries has to stay what the proposal stores. The
+            // other two this app only reads.
+            InnerKind::SquadsCheck { .. }
+            | InnerKind::ProposalTransaction { .. }
+            | InnerKind::TokenBatch => return None,
+        };
+        let carrier = Self {
+            kind,
+            instruction: instruction.clone(),
+            inner: instructions.clone(),
+            nonce,
+        };
+        Some((carrier, instructions))
     }
 
     pub fn label(&self) -> &'static str {
@@ -147,21 +162,4 @@ impl Carrier {
             }
         }
     }
-}
-
-/// A programmatic signer's `Execute`, opened to what it runs after
-/// `ConsumeNonce`.
-fn open_submit(instruction: &Instruction) -> Option<Carrier> {
-    let submission = Submission::parse(instruction)?;
-    let nonce = submission.nonce();
-    let authorities: Vec<Pubkey> = submission.authorities().map(|(key, _)| key).collect();
-    Some(Carrier {
-        kind: CarrierKind::Programmatic {
-            authorities,
-            nonce_account: nonce.account,
-        },
-        instruction: instruction.clone(),
-        inner: submission.instructions(),
-        nonce: Some(nonce),
-    })
 }

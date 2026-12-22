@@ -13,14 +13,12 @@
 //! not read here.
 
 use super::blind::{squads_call, SquadsCall};
-use crate::edit::{Carrier, CarrierKind};
+use super::carriers::{carried, Carried, MAX_DEPTH};
+use super::explain::{InnerKind, InnerMessage};
 use crate::tx::decode::DecodedTx;
-use crate::wallets::squads::{SquadsProgram, StoredTransaction};
+use crate::wallets::squads::{Squad, SquadsProgram, StoredTransaction};
 use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
-
-/// How many levels of wrapping are looked through.
-const MAX_DEPTH: usize = 4;
 
 /// Each vault transaction `tx` stores and does not execute, first stored
 /// first.
@@ -44,33 +42,42 @@ fn walk(
     executed: &mut Vec<Pubkey>,
 ) {
     for instruction in list {
-        if let Some(program) = SquadsProgram::from_program_id(&instruction.program_id) {
-            let account = |at: usize| instruction.accounts.get(at).map(|meta| meta.pubkey);
-            match squads_call(program, &instruction.data) {
-                Some(SquadsCall::Stores) => {
-                    if let (Some(transaction), Some(account)) =
-                        (StoredTransaction::parse(instruction), account(1))
-                    {
-                        stored.push((account, transaction));
-                    }
-                }
-                Some(SquadsCall::Runs {
-                    transaction: Some(at),
-                    ..
-                }) => executed.extend(account(at)),
-                _ => {}
-            }
+        let account = |at: usize| instruction.accounts.get(at).map(|meta| meta.pubkey);
+        let program = SquadsProgram::from_program_id(&instruction.program_id);
+        if let Some(SquadsCall::Runs {
+            transaction: Some(at),
+            ..
+        }) = program.and_then(|program| squads_call(program, &instruction.data))
+        {
+            executed.extend(account(at));
         }
-        if depth >= MAX_DEPTH {
+        // What did not open cannot be simulated, and counts as unread.
+        let Carried::Opened(InnerMessage { kind, instructions }) = carried(instruction) else {
             continue;
-        }
-        if let Some((carrier, inner)) = Carrier::open(instruction) {
-            if matches!(
-                carrier.kind,
-                CarrierKind::Programmatic { .. } | CarrierKind::Passthrough { .. }
-            ) {
-                walk(&inner, depth + 1, stored, executed);
+        };
+        match kind {
+            InnerKind::SquadsTransaction { vault, vault_index } => {
+                if let (Some(program), Some(address), Some(at)) = (program, account(0), account(1))
+                {
+                    let transaction = StoredTransaction {
+                        squad: Squad { program, address },
+                        vault_index,
+                        vault,
+                        instructions,
+                    };
+                    stored.push((at, transaction));
+                }
             }
+            InnerKind::Authorization { .. } | InnerKind::Passthrough { .. } => {
+                if depth < MAX_DEPTH {
+                    walk(&instructions, depth + 1, stored, executed);
+                }
+            }
+            // Runs at once, or at some other time, and stores nothing here.
+            InnerKind::SquadsSync { .. }
+            | InnerKind::SquadsCheck { .. }
+            | InnerKind::ProposalTransaction { .. }
+            | InnerKind::TokenBatch => {}
         }
     }
 }

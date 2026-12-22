@@ -7,7 +7,7 @@ use crate::fixtures::shipped_programs;
 use crate::ids::{
     ASSOCIATED_TOKEN_PROGRAM_ID, SQUADS_SMART_ACCOUNT_PROGRAM_ID, SQUADS_V4_PROGRAM_ID,
 };
-use crate::review::carriers::carries;
+use crate::review::carriers::{carries, Carried};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,7 +428,7 @@ fn every_instruction_of_these_programs_is_judged_as_was_decided() {
                             accounts: Vec::new(),
                             data: data.clone(),
                             idl: None,
-                            inner: None,
+                            carried: Carried::NotACarrier,
                         }],
                     })
                     .is_empty(),

@@ -280,7 +280,7 @@ impl Squad {
 /// from its own bytes with the IDL the app ships, so Review and Sign can say
 /// them in words. `None` for any other instruction, and for one holding an
 /// action this app cannot read.
-pub fn stored_change_actions(program_id: &Pubkey, data: &[u8]) -> Option<Vec<ConfigAction>> {
+pub(crate) fn stored_change_actions(program_id: &Pubkey, data: &[u8]) -> Option<Vec<ConfigAction>> {
     let program = SquadsProgram::from_program_id(program_id)?;
     let parsed = program.client().parse_instruction_data(data).ok()??;
     let name = match parsed.path.last()? {

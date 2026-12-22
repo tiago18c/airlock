@@ -18,6 +18,7 @@
 
 use super::instructions::{check_inner, signer_indices, MAX_PASSTHROUGH_SIGNERS};
 use super::{VectorError, PROGRAM_ID};
+use crate::reader::Reader;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
 
@@ -75,12 +76,13 @@ pub fn parse_passthrough(instruction: &Instruction) -> Result<Passthrough, Vecto
     let [_sysvar, accounts @ ..] = instruction.accounts.as_slice() else {
         return Err(malformed("it lists no accounts"));
     };
-    let mut data = Bytes(data);
-    let count = usize::from(data.take(1)?[0]);
+    let early = || malformed("it ends early");
+    let mut data = Reader(data);
+    let count = usize::from(data.u8().ok_or_else(early)?);
     if count == 0 {
         return Err(malformed("it names no account to run as"));
     }
-    let flags = data.take(count)?;
+    let flags = data.take(count).ok_or_else(early)?;
     let (listed, mut accounts) = accounts
         .split_at_checked(count)
         .ok_or(malformed("it lists fewer accounts than it runs as"))?;
@@ -99,10 +101,10 @@ pub fn parse_passthrough(instruction: &Instruction) -> Result<Passthrough, Vecto
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut instructions = Vec::new();
-    for _ in 0..data.take(1)?[0] {
-        let count = usize::from(data.take(1)?[0]);
-        let signs = usize::from(data.take(1)?[0]);
-        let indices = data.take(signs)?;
+    for _ in 0..data.u8().ok_or_else(early)? {
+        let count = usize::from(data.u8().ok_or_else(early)?);
+        let signs = usize::from(data.u8().ok_or_else(early)?);
+        let indices = data.take(signs).ok_or_else(early)?;
         // The program takes each index once, in increasing order, and only
         // an account's: so the data has one reading.
         if indices.windows(2).any(|pair| pair[0] >= pair[1])
@@ -110,9 +112,8 @@ pub fn parse_passthrough(instruction: &Instruction) -> Result<Passthrough, Vecto
         {
             return Err(malformed("its signers are not accounts in order"));
         }
-        let len = data.take(2)?;
-        let len = usize::from(u16::from_le_bytes([len[0], len[1]]));
-        let body = data.take(len)?;
+        let len = usize::from(u16::from_le_bytes(data.array().ok_or_else(early)?));
+        let body = data.take(len).ok_or_else(early)?;
         let ([program, metas @ ..], rest) = accounts.split_at_checked(1 + count).ok_or(
             malformed("it lists fewer accounts than its instructions use"),
         )?
@@ -195,17 +196,4 @@ pub fn rewrite_passthrough(
         accounts,
         data,
     })
-}
-
-struct Bytes<'a>(&'a [u8]);
-
-impl<'a> Bytes<'a> {
-    fn take(&mut self, len: usize) -> Result<&'a [u8], VectorError> {
-        let (taken, rest) = self
-            .0
-            .split_at_checked(len)
-            .ok_or(VectorError::MalformedPassthrough("it ends early"))?;
-        self.0 = rest;
-        Ok(taken)
-    }
 }

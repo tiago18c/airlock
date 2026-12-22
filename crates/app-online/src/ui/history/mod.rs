@@ -396,8 +396,7 @@ fn read_rows(view: &CatalogView, txs: &Vec<(Signature, DecodedTx)>) -> Vec<(Sign
                 .collect();
             // An envelope says what it carries: a proposal, an authorization.
             let first = doing.first().map(|ix| {
-                ix.inner
-                    .as_ref()
+                ix.inner()
                     .and_then(|inner| {
                         inner
                             .instructions

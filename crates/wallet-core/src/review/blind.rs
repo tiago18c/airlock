@@ -34,7 +34,7 @@
 //! holds exactly that. Each is judged on its own, so a transaction can hold
 //! votes that are pinned and votes that are not.
 
-use super::carriers;
+use super::carriers::Carried;
 use super::checked::{pinned_places, IxPlace};
 use crate::ids::REALMS_GOVERNANCE_PROGRAM_ID;
 use crate::review::explain::{ExplainedIx, ExplainedTx};
@@ -206,7 +206,7 @@ fn walk(
                 found.push(approval);
             }
         }
-        if let Some(inner) = &instruction.inner {
+        if let Some(inner) = instruction.inner() {
             walk(&inner.instructions, Some(&place), pinned, found);
         }
     }
@@ -237,8 +237,9 @@ fn blind_one(
     };
     let (what, proposal, target) = match squads_call(program, &instruction.data)? {
         SquadsCall::Stores => {
-            if carriers::opened(instruction) {
-                stored.extend(account(1));
+            match instruction.carried {
+                Carried::Opened(_) | Carried::StoredChange(_) => stored.extend(account(1)),
+                Carried::NotACarrier | Carried::Unreadable => {}
             }
             return None;
         }
@@ -384,7 +385,7 @@ mod tests {
             accounts,
             data,
             idl: None,
-            inner: None,
+            carried: Carried::NotACarrier,
         }
     }
 

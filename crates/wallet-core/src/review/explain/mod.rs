@@ -12,15 +12,11 @@
 //! key is read from the `Verify` of each account, which its verifier names.
 
 use crate::idl::catalog::{IdlCatalog, IdlCheck, IdlOrigin};
+use crate::review::carriers::{carried, Carried, MAX_DEPTH};
 use crate::tx::decode::DecodedTx;
 use crate::units::group_thousands;
-use crate::wallets::programmatic::{
-    programmatic_signer_address, Submission, SubmitRole, ED25519_SIGNER_PROGRAM_ID,
-};
-use crate::wallets::squads::{ProposalCheck, StoredTransaction, SyncExecution};
 use crate::wallets::vector::{
-    advance_valid_until, parse_passthrough, INITIALIZE_DISCRIMINATOR, MIGRATE_DISCRIMINATOR,
-    NEVER_EXPIRES, PASSTHROUGH_DISCRIMINATOR, PROGRAM_ID,
+    advance_valid_until, INITIALIZE_DISCRIMINATOR, MIGRATE_DISCRIMINATOR, NEVER_EXPIRES, PROGRAM_ID,
 };
 use codama_dynamic_client::{
     get_instruction_display, required_accounts_for_display, IntentBody, IntentSpan, ProgramClient,
@@ -31,8 +27,8 @@ use solana_pubkey::Pubkey;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-mod realms;
-mod token_batch;
+pub(super) mod realms;
+pub(super) mod token_batch;
 mod types;
 
 pub use types::*;
@@ -43,14 +39,6 @@ mod tests;
 /// One parsed client and its checksum per program, for the length of one explanation.
 type Clients = HashMap<Pubkey, Option<(Arc<ProgramClient>, [u8; 32], IdlOrigin)>>;
 
-/// How many levels of instructions inside instructions are opened.
-const MAX_DEPTH: usize = 4;
-
-fn is_vector_passthrough(instruction: &Instruction) -> bool {
-    instruction.program_id == PROGRAM_ID
-        && instruction.data.first() == Some(&PASSTHROUGH_DISCRIMINATOR)
-}
-
 /// What the transaction does to the key of each Vector account it runs as:
 /// a `Migrate` that a `Passthrough` runs as the account itself names
 /// another key for it, which takes the account over once its `Initialize`
@@ -59,14 +47,15 @@ fn is_vector_passthrough(instruction: &Instruction) -> bool {
 fn key_changes(tx: &DecodedTx) -> HashMap<Pubkey, NextKey> {
     let mut changes = HashMap::new();
     for instruction in tx.native_instructions() {
-        if !is_vector_passthrough(&instruction) {
-            continue;
-        }
-        let Ok(passthrough) = parse_passthrough(&instruction) else {
+        let Carried::Opened(InnerMessage {
+            kind: InnerKind::Passthrough { signers },
+            instructions,
+        }) = carried(&instruction)
+        else {
             continue;
         };
-        for signer in passthrough.signers.iter().filter(|signer| !signer.system) {
-            for inner in &passthrough.instructions {
+        for signer in signers.iter().filter(|signer| signer.system.is_none()) {
+            for inner in &instructions {
                 let migrates = inner.program_id == PROGRAM_ID
                     && inner.data.first() == Some(&MIGRATE_DISCRIMINATOR)
                     && inner.accounts.first().map(|meta| meta.pubkey) == Some(signer.account);
@@ -79,101 +68,6 @@ fn key_changes(tx: &DecodedTx) -> HashMap<Pubkey, NextKey> {
     changes
 }
 
-/// The instructions `instruction` carries in its data, if it is one of the
-/// kinds this app can open. `changes` are what the transaction's `Advance`
-/// does to the keys of the accounts a `Passthrough` runs as.
-fn open_instruction(
-    instruction: &Instruction,
-    changes: &HashMap<Pubkey, NextKey>,
-) -> Option<(InnerKind, Vec<Instruction>)> {
-    if instruction.program_id == ED25519_SIGNER_PROGRAM_ID {
-        let submission = Submission::parse(instruction)?;
-        let nonce = submission.nonce();
-        let mut authorities = Vec::new();
-        let mut forwarded = Vec::new();
-        for signer in &submission.signers {
-            match signer.role {
-                SubmitRole::Authority { signed, .. } => authorities.push(AuthorizingKey {
-                    authority: signer.pubkey,
-                    address: programmatic_signer_address(&signer.pubkey),
-                    signed,
-                }),
-                SubmitRole::Forwarded => forwarded.push(signer.pubkey),
-            }
-        }
-        return Some((
-            InnerKind::Authorization {
-                authorities,
-                forwarded,
-                nonce_account: nonce.account,
-                nonce_authority: nonce.authority,
-                nonce_value: nonce.value,
-            },
-            submission.instructions(),
-        ));
-    }
-    if let Some(stored) = StoredTransaction::parse(instruction) {
-        return Some((
-            InnerKind::SquadsTransaction {
-                vault: stored.vault,
-                vault_index: stored.vault_index,
-            },
-            stored.instructions,
-        ));
-    }
-    if let Some(sync) = SyncExecution::parse(instruction) {
-        return Some((
-            InnerKind::SquadsSync {
-                vault: sync.vault,
-                vault_index: sync.vault_index,
-                signers: sync.signers,
-            },
-            sync.instructions,
-        ));
-    }
-    if let Some(check) = ProposalCheck::parse(instruction) {
-        return Some((
-            InnerKind::SquadsCheck {
-                multisig: check.squad.address,
-                transaction_index: check.transaction_index,
-                vault: check.vault,
-                vault_index: check.vault_index,
-                member: check.member,
-                action: check.action,
-            },
-            check.instructions,
-        ));
-    }
-    if let Some(added) = realms::ProposalTransaction::parse(instruction) {
-        return Some((
-            InnerKind::ProposalTransaction {
-                governance: added.governance,
-                proposal: added.proposal,
-                option_index: added.option_index,
-                transaction_index: added.transaction_index,
-            },
-            added.instructions,
-        ));
-    }
-    if let Some(batch) = token_batch::parse(instruction) {
-        return Some((InnerKind::TokenBatch, batch));
-    }
-    if is_vector_passthrough(instruction) {
-        let parsed = parse_passthrough(instruction).ok()?;
-        let signers = parsed
-            .signers
-            .iter()
-            .map(|signer| RunsAs {
-                account: signer.account,
-                system: signer.system.then(|| signer.address()),
-                next_key: changes.get(&signer.account).cloned(),
-            })
-            .collect();
-        return Some((InnerKind::Passthrough { signers }, parsed.instructions));
-    }
-    None
-}
-
 /// Every program `instructions` call, at any depth, first seen first.
 fn programs_called(instructions: &[Instruction], depth: usize, out: &mut Vec<Pubkey>) {
     for instruction in instructions {
@@ -181,8 +75,8 @@ fn programs_called(instructions: &[Instruction], depth: usize, out: &mut Vec<Pub
             out.push(instruction.program_id);
         }
         if depth < MAX_DEPTH {
-            if let Some((_, inner)) = open_instruction(instruction, &HashMap::new()) {
-                programs_called(&inner, depth + 1, out);
+            if let Carried::Opened(inner) = carried(instruction) {
+                programs_called(&inner.instructions, depth + 1, out);
             }
         }
     }
@@ -259,28 +153,42 @@ fn explain_nested(
     changes: &HashMap<Pubkey, NextKey>,
     depth: usize,
 ) -> ExplainedIx {
-    let opened = (depth < MAX_DEPTH)
-        .then(|| open_instruction(instruction, changes))
-        .flatten();
-    let inner = opened.as_ref().map(|(kind, instructions)| InnerMessage {
-        kind: kind.clone(),
-        instructions: instructions
-            .iter()
-            .map(|inner| explain_nested(store, clients, inner, note, changes, depth + 1))
-            .collect(),
-    });
+    let mut carried = match carried(instruction) {
+        Carried::Opened(_) if depth == MAX_DEPTH => Carried::Unreadable,
+        Carried::Opened(inner) => Carried::Opened(InnerMessage {
+            kind: inner.kind,
+            instructions: inner
+                .instructions
+                .iter()
+                .map(|inner| explain_nested(store, clients, inner, note, changes, depth + 1))
+                .collect(),
+        }),
+        Carried::NotACarrier => Carried::NotACarrier,
+        Carried::StoredChange(actions) => Carried::StoredChange(actions),
+        Carried::Unreadable => Carried::Unreadable,
+    };
     // A Passthrough that cannot be read must not be worded by the IDL alone:
-    // that would hide what it carries from quick_sign and Summary.
-    let mut idl = if is_vector_passthrough(instruction) && opened.is_none() {
+    // that would hide what it carries from Summary.
+    let mut idl = if instruction.program_id == PROGRAM_ID && carried == Carried::Unreadable {
         None
     } else {
         explain_one(store, clients, instruction, note)
     };
-    // A batch's IDL describes none of its accounts. The instructions in it
-    // name them.
-    if let (Some(idl), Some((InnerKind::TokenBatch, instructions))) = (&mut idl, &opened) {
-        let named: usize = instructions.iter().map(|inner| inner.accounts.len()).sum();
-        idl.unnamed_accounts = instruction.accounts.len().saturating_sub(named);
+    if let Carried::Opened(inner) = &mut carried {
+        match (&mut inner.kind, &mut idl) {
+            (InnerKind::Passthrough { signers }, _) => {
+                for signer in signers {
+                    signer.next_key = changes.get(&signer.account).cloned();
+                }
+            }
+            // A batch's IDL describes none of its accounts. The instructions
+            // in it name them.
+            (InnerKind::TokenBatch, Some(idl)) => {
+                let named: usize = inner.instructions.iter().map(|ix| ix.accounts.len()).sum();
+                idl.unnamed_accounts = instruction.accounts.len().saturating_sub(named);
+            }
+            _ => {}
+        }
     }
     ExplainedIx {
         program_id: instruction.program_id,
@@ -291,7 +199,7 @@ fn explain_nested(
             .collect(),
         data: instruction.data.clone(),
         idl,
-        inner,
+        carried,
     }
 }
 
