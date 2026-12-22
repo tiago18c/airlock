@@ -404,7 +404,6 @@ ${table(pack)}
 
 ## Other code in this repository
 
-- \`vendor/solana-client-wasm\` is a vendored copy of the WebAssembly RPC client from regolith-labs/solana-playground, under Apache-2.0. Its origin and changes are in [\`vendor/ORIGIN.md\`](vendor/ORIGIN.md).
 - The Rust crates and npm packages the apps are built from are under their own licences, which their packages declare. They are not listed here.
 `;
 }

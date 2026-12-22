@@ -62,7 +62,9 @@ impl Drop for Socket {
 
 impl Socket {
     fn open(url: &str) -> Result<(Self, mpsc::UnboundedReceiver<Wire>), RpcError> {
-        let ws = WebSocket::new(url).map_err(|err| RpcError::Unreachable(format!("{err:?}")))?;
+        // The browser's text can hold the URL, and that an API key.
+        let ws = WebSocket::new(url)
+            .map_err(|_| RpcError::Unreachable("the WebSocket could not be opened".into()))?;
         let (tx, wire) = mpsc::unbounded();
         let on_open = {
             let tx = tx.clone();

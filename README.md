@@ -141,8 +141,8 @@ Output is under `target/dx/<app>/bundle/`. `--features bundle` hides the console
 ### Tests
 
 ```bash
-# every crate except flow-tests and the vendored RPC client
-cargo test --workspace --exclude flow-tests --exclude solana-client-wasm
+# every crate except flow-tests
+cargo test --workspace --exclude flow-tests
 
 # flow-tests: built transactions against the real programs in an in-process VM (LiteSVM).
 # The program binaries are downloaded from devnet, or from mainnet for a program whose devnet
@@ -189,7 +189,6 @@ flowchart TD
   Flows --> Core["wallet-core<br/>domain, SolanaRpc port"]
   AppCore --> Core
   RPCc --> Core
-  RPCc --> WasmClient["vendor/solana-client-wasm<br/>(browser only)"]
   Core --> Vault["wallet-vault"]
   Core --> QR["qr-protocol"]
   Core --> Codama["crates/codama"]
@@ -205,7 +204,7 @@ A screen collects input and shows state. To do something, it calls an action in 
 
 - `wallet-core` is the domain: address book, keys, transactions, IDLs, wallet kinds, and the review of a transaction before it is signed. It defines the `SolanaRpc` port and opens no socket.
 - `wallet-flows` holds the use cases. Each takes a `SolanaRpc` and plain data, and returns plain data, so it runs the same behind a screen and against the fake node in its tests.
-- `wallet-rpc` implements `SolanaRpc` and is the only crate that talks to a node: Agave's `solana-client` on desktop, the vendored `solana-client-wasm` in a browser.
+- `wallet-rpc` implements `SolanaRpc` and is the only crate that talks to a node: Agave's `solana-client` on desktop, a small JSON-RPC client of its own in a browser.
 - `wallet-vault` seals whatever document it is given (Argon2id at 256 MiB and three passes, then XChaCha20-Poly1305) and wipes secrets. It does not know what a wallet is. A document names its format, and may read one older format and bring it up as it is unlocked (`Document::READS` and `upgrade`): the vault is at format 4, and reads format 3 to group the wallets of one recovery phrase into an account.
 - `qr-protocol` is the QRS1 format. It knows bytes, not Solana.
 - `qr-codec` draws and reads QR codes, with no dependencies. `qr-codec-wasm` builds its scanner into the WebAssembly module the camera loop runs.
@@ -249,7 +248,6 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 | `resources/program-builds.toml` | Which build of each program its shipped IDL was reviewed against |
 | `resources/linux` | udev rules for hardware wallets on Linux |
 | `scripts` | Bundling, release, dependency-age and notices scripts |
-| `vendor/solana-client-wasm` | The browser RPC client |
 
 ## Documentation
 
@@ -271,8 +269,6 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-The vendored RPC client under `vendor/solana-client-wasm` is Apache-2.0; see `vendor/ORIGIN.md`.
 
 The IDL files under `crates/wallet-core/idls` and `resources/idls` are not under the MIT licence. They are other projects' interface descriptions, taken from their repositories or from the chain, or written by hand from their source, and then modified. Each keeps its source's terms. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists every one with its source and that source's licence, and ships with each release.
 

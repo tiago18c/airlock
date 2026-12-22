@@ -36,7 +36,6 @@ members = [
   "crates/codama/codama-dynamic-parsers",
   "crates/codama/codama-dynamic-client",
   "crates/codama/codama-nodes-from-anchor",
-  "vendor/solana-client-wasm",
 ]
 # Nightly-only, with its own lock file.
 exclude = ["crates/qr-codec/fuzz"]
@@ -102,7 +101,7 @@ web-sys = "0.3"
 wincode = "0.6"
 zeroize = "1"
 
-# The vendored codama crates and solana-client-wasm keep their own settings.
+# The vendored codama crates keep their own settings.
 [workspace.lints.rust]
 # Each crate that needs unsafe code allows it where it is, with the reason.
 unsafe_code = "deny"
