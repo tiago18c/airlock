@@ -7,7 +7,7 @@
 //! copy that holds it and has not signed yet leaves nothing on chain, and
 //! signs from the same first leaf.
 //!
-//! **Yes, or not sure** is the primary and has the focus: the wallet comes
+//! **Yes, or not sure** is the primary: the wallet comes
 //! in restored and moves to its next key before it signs. **No** adds it
 //! fresh, and is offered only when the chain was read, or on a device with
 //! no node at all: a device with a node that did not answer adds it
@@ -53,7 +53,7 @@ pub(in crate::ui) struct XmssQuestion {
     pub offers_no: bool,
 }
 
-/// The answer that adds the wallet restored: the primary, focused first.
+/// The answer that adds the wallet restored: the primary.
 pub(in crate::ui) const XMSS_YES: &str = "Yes, or not sure";
 /// The answer that adds it fresh.
 pub(in crate::ui) const XMSS_NO: &str = "No, only this device";

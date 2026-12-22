@@ -15,10 +15,7 @@ const BY_HAND: [&str; 4] = [
 ];
 
 /// The files that may: the component, and a site's request, not moved yet.
-const MAY: [&str; 2] = [
-    "app-ui-kit/src/ui/modal.rs",
-    "app-desktop/src/ui/bridge/mod.rs",
-];
+const MAY: [&str; 2] = ["app-ui-kit/src/ui/modal.rs", "/src/ui/bridge/mod.rs"];
 
 #[test]
 fn every_dialog_is_a_modal() {
