@@ -54,7 +54,8 @@ pub use vector_sign::{
     sign_vector_authorizations_in, to_sign_now, xmss_leaf_named, ToSign,
 };
 pub use vector_wrap::{
-    wrap_close, wrap_for_vector, wrap_migrate, xmss_keep, VectorWrap, PASSTHROUGH_CU,
+    wrap_close, wrap_for_vector, wrap_migrate, xmss_keep, VectorWrap, ADVANCE_BASE_CU,
+    PASSTHROUGH_CU,
 };
 
 /// Who signs an authorization, as far as the transaction says.

@@ -263,7 +263,7 @@ fn two_mldsa44_signatures_do_not_fit_in_a_v1_transaction() {
 /// What decides whether Vector signers fit in one transaction is what they
 /// were measured to take, with no margin, plus each `Passthrough`, the
 /// `Advance`: not the compute limit the site states, which is a ceiling.
-/// Three MAYO-2 signers (up to 1,304,119 measured with a transfer) fit; a
+/// Three MAYO-2 signers (up to 1,308,316 measured with a transfer) fit; a
 /// Falcon-512 more does not. The refusal names the schemes, and says for a
 /// site that its transaction cannot be signed as it is.
 #[test]

@@ -50,7 +50,7 @@ pub const PASSTHROUGH_CU: u32 = 5_000;
 /// `Passthrough`s': the `Advance` itself and the compute budget
 /// instructions. Counted only to refuse what cannot fit
 /// ([`refuse_compute`]).
-const ADVANCE_BASE_CU: u32 = 5_000;
+pub const ADVANCE_BASE_CU: u32 = 5_000;
 
 /// Compute units a close asks for besides its signature's and its
 /// `Passthrough`'s: what the program's `Close` takes to empty the account
