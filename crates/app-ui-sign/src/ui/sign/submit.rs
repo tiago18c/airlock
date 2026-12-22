@@ -8,12 +8,13 @@
 
 use crate::state::forms::Submission;
 use crate::state::session::{Session, Tab};
-use crate::ui::{Glyph, Icon};
+use crate::ui::{Glyph, Icon, Modal};
 use app_core::TxStatus;
 use dioxus::prelude::*;
 use solana_signature::Signature;
 
 /// Where a submitted transaction stands, as the dialog says it.
+#[derive(Clone)]
 enum Stage {
     /// Under way, with what is happening.
     Working(&'static str),
@@ -89,6 +90,7 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
         return rsx! {};
     };
     let stage = stage(&session, &current);
+    let sent = matches!(current, Submission::Sent(_));
     // Back on the transaction, the reason stays on screen.
     let mut back = move |why: String| {
         submission.set(None);
@@ -169,10 +171,22 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
     };
 
     rsx! {
-        div { class: "modal-backdrop",
-            div { class: "modal submit-progress",
-                role: "dialog",
-                aria_label: "Submit",
+        Modal {
+            title: "Submit",
+            class: "submit-progress",
+            outside: false,
+            // The button of the stage that leaves it. One still being sent has
+            // none.
+            on_dismiss: {
+                let stage = stage.clone();
+                move |_| match &stage {
+                    Stage::Working(_) if !sent => {}
+                    Stage::Working(_) | Stage::NotKnown => submission.set(None),
+                    Stage::Landed(_) => form.clear(),
+                    Stage::FailedOnChain(_, why) => back(format!("It landed, and failed: {why}")),
+                    Stage::DidNotLand(why) => back(why.clone()),
+                }
+            },
                 match stage {
                     Stage::Working(what) => rsx! {
                         div { class: "submit-stage", role: "status",
@@ -280,7 +294,6 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
             }
         }
     }
-}
 
 #[cfg(test)]
 mod tests {

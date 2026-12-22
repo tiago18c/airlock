@@ -329,18 +329,18 @@ pub(in crate::ui) fn KeptRotations() -> Element {
             }
         }
         if let Some(object) = shown() {
-            div { class: "modal-backdrop", onclick: move |_| shown.set(None),
-                div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                    div { class: "stack",
-                        h3 { "Key rotation" }
-                        p { class: "lede",
-                            "On the online device, scan this on Review and Sign or paste the text there. It sends the move to the new key, paid by the wallet's fee payer. It carries the new public key and signatures, never a secret."
-                        }
-                        PayloadShare { objects: vec![object],
-                            button { class: "ghost",
-                                onclick: move |_| shown.set(None),
-                                "Close"
-                            }
+            Modal {
+                title: "Key rotation",
+                on_dismiss: move |_| shown.set(None),
+                div { class: "stack",
+                    h3 { "Key rotation" }
+                    p { class: "lede",
+                        "On the online device, scan this on Review and Sign or paste the text there. It sends the move to the new key, paid by the wallet's fee payer. It carries the new public key and signatures, never a secret."
+                    }
+                    PayloadShare { objects: vec![object],
+                        button { class: "ghost",
+                            onclick: move |_| shown.set(None),
+                            "Close"
                         }
                     }
                 }
