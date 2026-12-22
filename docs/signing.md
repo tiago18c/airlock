@@ -583,6 +583,7 @@ A key of these schemes made here comes from a 24-word recovery phrase too, throu
 
 - **Ed25519 and ML-DSA-44 are the draft's to the last byte.** Tests run its vectors down to the public key, so another wallet that follows the draft makes the same keys from the same words at that path.
 - **Falcon-512 is this library's.** The draft feeds key generation from a SHAKE256 stream, as Falcon's reference code does, and `falcon-rust` seeds a generator of its own. The words bring the key back in Airlock, and a known-answer test pins it. They do not make the same key in another wallet, and a change to `falcon-rust`'s key generation would change it here.
+- **A Falcon-512 key is checked each time it is read.** `falcon-rust` 0.3.1 writes about 1 key in 1,400 with a coefficient cut short, and signing with those bytes never ends. `vector/falcon.rs` writes every new key so that it fits, mends one an earlier version kept, with nothing but the key and its public key, and refuses any other that does not hold Falcon's equation. The key and its address do not change.
 - **MAYO-2 is Airlock's own.** The draft has no MAYO. The magic string, and the length 192 its seed is made at, are ours: another wallet makes the same key from the same words only if it copies them. A known-answer test pins the seed and the public key of the public test phrase.
 - **Restoring** makes the same key, which signs as it did: there are no leaves a lost copy could have spent, so nothing has to rotate first and the wallet is not marked restored.
 

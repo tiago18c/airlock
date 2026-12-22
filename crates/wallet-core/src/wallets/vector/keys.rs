@@ -9,12 +9,12 @@
 //! stream (Construction 3 Gen via `hazmat`). Changing that stream changes
 //! every key: the known-answer test in `sign_tests` pins it.
 
+use super::falcon;
 use super::scheme::SchemeId;
 use super::VectorError;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use chacha20::cipher::{KeyIvInit, StreamCipher};
 use chacha20::ChaCha20;
-use falcon_rust::falcon512;
 use fips204::ml_dsa_44;
 use fips204::traits::SerDes;
 use rand::RngCore;
@@ -32,10 +32,13 @@ pub fn new_mldsa44_authority() -> (Vec<u8>, Vec<u8>) {
 /// A new Falcon-512 key for a Held Vector authority: public key, then the
 /// secret key bytes kept in the record.
 pub fn new_falcon512_authority() -> (Vec<u8>, Vec<u8>) {
-    let mut seed = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut seed);
-    let (secret, public) = falcon512::keygen(seed);
-    (public.to_bytes(), secret.to_bytes())
+    loop {
+        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+        rand::rngs::OsRng.fill_bytes(&mut *seed);
+        if let Some((public, secret)) = falcon::from_seed(*seed) {
+            return (public, secret.to_vec());
+        }
+    }
 }
 
 /// A new XMSS key for a Held Vector authority: public key (root ‖ P), then

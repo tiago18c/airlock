@@ -65,13 +65,13 @@
 //! and a known answer for each of XMSS and Falcon-512. Changing any step changes
 //! every key made from a phrase.
 
+use super::falcon;
 use super::keys::xmss_from_seed;
 use super::scheme::SchemeId;
 use super::VectorError;
 use crate::keys::derive::Bip39Seed;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use bip39::{Language, Mnemonic};
-use falcon_rust::falcon512;
 use fips204::ml_dsa_44;
 use fips204::traits::{KeyGen, SerDes};
 use hmac::{Hmac, KeyInit, Mac};
@@ -284,8 +284,9 @@ pub fn tree_key(
         }
         SchemeId::Falcon512 => {
             let seed: [u8; 32] = seed.as_slice().try_into().map_err(|_| wrong())?;
-            let (secret, public) = falcon512::keygen(seed);
-            (public.to_bytes(), Zeroizing::new(secret.to_bytes()))
+            falcon::from_seed(seed).ok_or(VectorError::SigningFailed {
+                scheme: scheme.label(),
+            })?
         }
         SchemeId::Xmss => {
             let seed32: &[u8; 32] = seed.as_slice().try_into().map_err(|_| wrong())?;
