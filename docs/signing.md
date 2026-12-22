@@ -913,6 +913,6 @@ A summary on either device is only as good as the IDLs it was read with. IDLs fe
 | Adding what a Squads proposal holds to its approval | `crates/wallet-core/src/wallets/squads/clear_sign.rs` (the check, and what the deployed program takes: `ClearSigningAccepts`), `checked_instructions` in `crates/wallet-core/src/review/checked.rs` (the build), `crates/wallet-flows/src/proposal_checks.rs` (against the chain), `check_offer` in `crates/wallet-flows/src/offer.rs` |
 | Signature objects | `crates/wallet-core/src/transport/handoff.rs` |
 | Sign screen actions | `crates/app-ui-kit/src/actions/sign_screen.rs`, `crates/app-ui-kit/src/actions/sign.rs` |
-| Browser queue | `crates/app-core/src/bridge.rs` (`BridgeQueue`), `crates/app-desktop/src/bridge` (the socket) |
-| Sign request modal, and the batch modal | `crates/app-desktop/src/ui/bridge/sign_request.rs` |
+| Browser queue | `crates/app-core/src/bridge.rs` (`BridgeQueue`), `crates/app-requests/src/bridge` (the checks), `crates/app-desktop/src/socket.rs` (the socket) |
+| Sign request modal, and the batch modal | `crates/app-requests/src/ui/bridge/sign_request.rs` |
 | A batch on the Sign screen | `crates/app-ui-kit/src/state/forms/sign.rs` (`BrowserBatch`), `return_to_browser` in `crates/app-ui-kit/src/actions/sign_screen.rs`, `wallet_core::batch_steps` |

@@ -11,9 +11,9 @@ workspace = true
 
 [dependencies]
 app-core.workspace = true
-app-desktop = { workspace = true, features = ["bridge"] }
 app-mobile = { path = "../../crates/app-mobile" }
 app-online = { path = "../../crates/app-online", default-features = false }
+app-requests.workspace = true
 app-ui.workspace = true
 dioxus = { workspace = true, features = ["mobile"] }
 tracing.workspace = true

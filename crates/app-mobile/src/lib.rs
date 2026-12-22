@@ -226,7 +226,7 @@ pub fn ModeCard(mode: Mode) -> Element {
 pub fn AppsCard() -> Element {
     let mut on = use_signal(wallet_adapter::allowed);
     let mut error = use_signal(|| None::<String>);
-    let manage = use_context::<app_desktop::ConnectionsModal>();
+    let manage = use_context::<app_requests::ConnectionsModal>();
     let mut set = move |to: bool| match wallet_adapter::set_allowed(to) {
         Ok(()) => {
             wallet_adapter::set_listed(to);

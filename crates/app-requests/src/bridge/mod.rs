@@ -1,20 +1,18 @@
-//! Desktop side of the browser bridge: the socket the extension's native host
-//! connects to. A request the user must decide goes into the core's queue,
-//! which the window reads and answers (`Core::bridge_answer`); this module
-//! only waits for that answer and writes it back.
+//! The requests of sites and of apps on the phone, from the frame one arrives
+//! in to the reply it gets: the checks, who may ask for what, and the queue. A
+//! request the user must decide goes into the core's queue, which the window
+//! reads and answers (`Core::bridge_answer`); this module only waits for that
+//! answer.
 //!
-//! A launch that cannot bind the socket sends `show` to whatever holds it, and
-//! exits if that answers. Anything else holding it does not stop the app: what
-//! keeps two processes off one data folder is the folder's own lock
-//! (`app_core::storage::claim_data_dir`), which holds even when the socket
-//! cannot be named. The app then runs without the bridge, and says so.
+//! Nothing here opens a connection. The desktop app's socket hands each frame
+//! to a [`Peer`], and the phone's Mobile Wallet Adapter each request to an
+//! [`AppSession`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use std::{io, thread};
 
 use app_core::bridge::{
     BridgeQueue, BridgeRefused, BridgeRequest, SendPlan, SiteCall, SiteConnect, SiteSign,
@@ -22,8 +20,6 @@ use app_core::bridge::{
 };
 use app_core::PublicCore;
 use base64::Engine;
-use bridge_host::endpoint::Endpoint;
-use bridge_host::relay::{Connection, FrameSender};
 use bridge_protocol::reply::{self, Answer, Code, Reply};
 use bridge_protocol::request::is_site_origin;
 use bridge_protocol::Frame;
@@ -47,14 +43,10 @@ mod tests;
 /// How long a prompt waits for a decision in the window.
 const DECISION_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// How long a launch waits for what holds the socket to answer. An app that is
-/// running does at once, and whatever else holds it may never.
-const SHOW_TIMEOUT: Duration = Duration::from_secs(5);
-
 pub use bridge_protocol::{request_code, MAX_TRANSACTIONS};
 
-/// The bridge of this process. `main` makes it before the window, so the
-/// socket can be claimed first, and hands it to the window as context.
+/// The bridge of this process. The desktop's `main` makes it before the window,
+/// so the socket can be claimed first, and hands it to the window as context.
 #[derive(Clone)]
 pub struct Bridge {
     shared: Arc<Shared>,
@@ -80,9 +72,12 @@ struct Shared {
     claims: Mutex<BTreeMap<String, AppClaim>>,
 }
 
+/// Writes a frame of the app's own to one connection.
+pub type Push = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 /// What the app knows about one open connection.
 struct PeerLink {
-    sender: FrameSender,
+    push: Push,
     /// The origins with a page open in this browser.
     pages: BTreeSet<String>,
 }
@@ -91,17 +86,14 @@ struct PeerLink {
 /// not been replied to.
 type Waiting = Arc<Mutex<BTreeSet<String>>>;
 
-/// Result of claiming the bridge socket before the UI starts.
-pub enum Bootstrap {
-    /// This process goes on. It serves the socket, unless
-    /// [`Bridge::unavailable`] says why not.
-    Primary(Bridge),
-    /// Another instance is running; it was asked to show its window.
-    AlreadyRunning,
+impl Default for Bridge {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Bridge {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             shared: Arc::new(Shared {
                 core: OnceLock::new(),
@@ -116,59 +108,9 @@ impl Bridge {
         }
     }
 
-    /// Bind the bridge socket or ask the running instance to show. Call from
-    /// `main` before `dioxus::launch`.
-    pub fn bootstrap() -> Bootstrap {
-        let bridge = Bridge::new();
-        match bridge_host::endpoint::desktop_endpoint() {
-            Ok(endpoint) => bridge.claim(&endpoint, SHOW_TIMEOUT),
-            Err(err) => bridge.without_socket(&err, cannot_set_up(&err)),
-        }
-    }
-
-    /// Serve `endpoint`, or find out what holds it.
-    fn claim(self, endpoint: &Endpoint, show_timeout: Duration) -> Bootstrap {
-        if let Err(err) = bridge_host::endpoint::prepare_directory(endpoint) {
-            return self.without_socket(&err, cannot_set_up(&err));
-        }
-        let listener = match bridge_host::endpoint::bind_endpoint(endpoint) {
-            Ok(listener) => listener,
-            Err(bind_error) => {
-                return match ask_to_show(endpoint, show_timeout) {
-                    Ok(()) => Bootstrap::AlreadyRunning,
-                    Err(err) => {
-                        tracing::warn!(
-                            target: "airlock::bridge",
-                            error = %bind_error,
-                            "could not bind the bridge socket"
-                        );
-                        self.without_socket(&err, HELD_BY_SOMETHING_ELSE.to_owned())
-                    }
-                };
-            }
-        };
-        let serving = self.clone();
-        thread::spawn(move || {
-            let accept = move |sender: FrameSender| -> Arc<dyn Connection> {
-                Arc::new(Peer::new(serving.clone(), Some(sender)))
-            };
-            if let Err(err) = bridge_host::relay::serve_connections(listener, accept) {
-                tracing::error!(
-                    target: "airlock::bridge",
-                    error = %err,
-                    "bridge server failed"
-                );
-            }
-        });
-        tracing::info!(target: "airlock::bridge", "listening");
-        Bootstrap::Primary(self)
-    }
-
-    /// Go on with no socket, and `why` for the user.
-    fn without_socket(self, err: &io::Error, why: String) -> Bootstrap {
-        tracing::error!(target: "airlock::bridge", error = %err, "no bridge socket");
+    /// Say why this app has no socket. Call before the window opens.
+    pub fn set_unavailable(&self, why: String) {
         let _ = self.shared.unavailable.set(why);
-        Bootstrap::Primary(self)
     }
 
     /// Why sites cannot reach this app, when they cannot.
@@ -359,12 +301,6 @@ macro_rules! TRANSACTION_METHODS {
 }
 use TRANSACTION_METHODS;
 
-const HELD_BY_SOMETHING_ELSE: &str = "Something other than Airlock holds its connection to the browser, so sites cannot reach this window. Close it, then start Airlock again.";
-
-fn cannot_set_up(err: &io::Error) -> String {
-    format!("Airlock could not set up its connection to the browser: {err}.")
-}
-
 const NOT_CONNECTED: &str = "This account is not connected to the site.";
 
 /// Why a transaction that asks a wallet the site was not given is refused.
@@ -499,15 +435,15 @@ impl Shared {
     fn push(&self, frame: &[u8]) {
         // Written with the list let go: a browser that stopped reading can hold
         // up a write, and must not hold up every other connection with it.
-        let senders: Vec<FrameSender> = self
+        let pushes: Vec<Push> = self
             .peers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
-            .map(|peer| peer.sender.clone())
+            .map(|peer| peer.push.clone())
             .collect();
-        for sender in senders {
-            let _ = sender.send(frame);
+        for push in pushes {
+            push(frame);
         }
     }
 
@@ -533,7 +469,7 @@ impl Shared {
 /// One connection to the socket. It counts as an extension once it sends
 /// anything but `show`, which is a second launch knocking, and stops counting
 /// when it closes.
-struct Peer {
+pub struct Peer {
     bridge: Bridge,
     id: u64,
     counted: AtomicBool,
@@ -541,11 +477,12 @@ struct Peer {
 }
 
 impl Peer {
-    fn new(bridge: Bridge, sender: Option<FrameSender>) -> Self {
+    /// `push` is how a frame of the app's own reaches it.
+    pub fn new(bridge: Bridge, push: Option<Push>) -> Self {
         let id = bridge.shared.next_peer.fetch_add(1, Ordering::SeqCst);
-        if let Some(sender) = sender {
+        if let Some(push) = push {
             let link = PeerLink {
-                sender,
+                push,
                 pages: BTreeSet::new(),
             };
             bridge
@@ -593,10 +530,10 @@ impl Peer {
         }
         shared.report_pages();
     }
-}
 
-impl Connection for Peer {
-    fn answer(&self, message: &[u8]) -> Answer {
+    /// What becomes of one frame. Frames of one connection are taken in one at
+    /// a time, in the order they were sent.
+    pub fn answer(&self, message: &[u8]) -> Answer {
         let frame = Frame::parse(message);
         let knocking = frame.as_ref().is_some_and(|frame| frame.method == "show");
         if !knocking && !self.counted.swap(true, Ordering::SeqCst) {
@@ -619,7 +556,8 @@ impl Connection for Peer {
         answer.map(move |reply| reply.encode(&id))
     }
 
-    fn closed(&self) {
+    /// The connection is gone, after every frame it sent was taken in.
+    pub fn closed(&self) {
         let shared = &self.bridge.shared;
         // Nobody is left to hear what the user decides, so the user is not
         // asked. A send already approved left the queue, and goes on.
@@ -776,25 +714,6 @@ fn wait_for_decision(
         }
     }
     Reply::refused(Code::Expired, "No decision arrived.")
-}
-
-/// Ask what holds `endpoint` to show its window. Fine only if it answers within
-/// `timeout`, which an app that is running does. A read of a pipe cannot time out
-/// by itself, so this one runs apart, and is left behind if it never ends.
-fn ask_to_show(endpoint: &Endpoint, timeout: Duration) -> io::Result<()> {
-    use bridge_host::frame::{read_frame, write_frame};
-    let name = endpoint.name.clone();
-    let (done, finished) = mpsc::channel();
-    thread::spawn(move || {
-        let answered = bridge_host::endpoint::connect(&name).and_then(|mut stream| {
-            write_frame(&mut stream, br#"{"v":1,"id":"show","method":"show"}"#)?;
-            read_frame(&mut stream)?.ok_or_else(|| io::ErrorKind::UnexpectedEof.into())
-        });
-        let _ = done.send(answered.map(|_| ()));
-    });
-    finished
-        .recv_timeout(timeout)
-        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
 }
 
 /// The request on screen: the head of the core's queue, with what the window

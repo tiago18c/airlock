@@ -1,8 +1,8 @@
 //! Native desktop services: the window chrome both desktop builds share
 //! ([`use_desktop_window`]), and for the online build the system tray
-//! ([`use_tray`]) plus (with the `bridge` feature) OS toasts, the browser
-//! bridge socket and the request modal ([`use_online_core`],
-//! [`use_online_window`], [`BridgeRequests`]).
+//! ([`use_tray`]) plus (with the `bridge` feature) OS toasts and the browser
+//! bridge socket ([`claim_socket`], [`use_online_core`],
+//! [`use_online_window`]).
 //!
 //! The airgap shell links this crate with `desktop` only — no `bridge` — so
 //! it gets camera permission and quit-on-close, without tray, toasts or the
@@ -42,8 +42,11 @@ mod notifier;
 #[cfg(all(feature = "bridge", feature = "desktop", not(target_arch = "wasm32")))]
 mod shell;
 
-#[cfg(all(feature = "bridge", not(target_arch = "wasm32")))]
-pub mod bridge;
+#[cfg(all(feature = "bridge", feature = "desktop", not(target_arch = "wasm32")))]
+mod socket;
+
+#[cfg(all(feature = "bridge", feature = "desktop", not(target_arch = "wasm32")))]
+pub use socket::{claim_socket, Bootstrap};
 
 #[cfg(all(feature = "bridge", feature = "desktop", not(target_arch = "wasm32")))]
 mod online;
@@ -57,11 +60,8 @@ pub use window::{airgap_desktop_config, desktop_config, use_desktop_window, wind
 #[cfg(all(feature = "bridge", feature = "desktop", not(target_arch = "wasm32")))]
 pub use window::use_tray;
 
-#[cfg(all(feature = "bridge", not(target_arch = "wasm32")))]
-mod ui;
+#[cfg(all(feature = "bridge", feature = "desktop", not(target_arch = "wasm32")))]
+mod extension_chip;
 
-#[cfg(all(feature = "bridge", not(target_arch = "wasm32")))]
-pub use ui::{
-    use_request_modal, BridgeRequests, ConnectionsCard, ConnectionsHost, ConnectionsModal,
-    ExtensionChip, RequestModal, RequestToast,
-};
+#[cfg(all(feature = "bridge", feature = "desktop", not(target_arch = "wasm32")))]
+pub use extension_chip::ExtensionChip;

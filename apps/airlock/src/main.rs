@@ -5,7 +5,7 @@
 //! OS toasts.
 
 #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-use app_desktop::bridge::{Bootstrap, Bridge};
+use app_desktop::Bootstrap;
 use app_online::{
     CleanupHost, HistoryPanel, MigrateHost, NetworkChip, PortfolioPanel, ProposalsHost, SendHost,
     StakePanel,
@@ -55,7 +55,7 @@ fn main() {
     // launch only asks the running one to show.
     #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
     {
-        let bridge = match Bridge::bootstrap() {
+        let bridge = match app_desktop::claim_socket() {
             Bootstrap::AlreadyRunning => {
                 tracing::info!(target: "airlock::app", "already running, asked it to show");
                 return;
@@ -178,7 +178,7 @@ fn window_controls() -> Option<Element> {
 
 #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 fn request_toast() -> Option<Element> {
-    Some(rsx! { app_desktop::RequestToast {} })
+    Some(rsx! { app_requests::RequestToast {} })
 }
 
 #[cfg(not(all(feature = "desktop", not(target_arch = "wasm32"))))]
@@ -198,7 +198,7 @@ fn extension_chip() -> Element {
 
 #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 fn connections_card() -> Element {
-    rsx! { app_desktop::ConnectionsCard {} }
+    rsx! { app_requests::ConnectionsCard {} }
 }
 
 #[cfg(not(all(feature = "desktop", not(target_arch = "wasm32"))))]
@@ -209,8 +209,8 @@ fn connections_card() -> Element {
 #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 fn bridge_requests() -> Element {
     rsx! {
-        app_desktop::BridgeRequests {}
-        app_desktop::ConnectionsHost {}
+        app_requests::BridgeRequests {}
+        app_requests::ConnectionsHost {}
     }
 }
 

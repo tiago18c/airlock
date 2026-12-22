@@ -18,6 +18,9 @@ dioxus.workspace = true
 hw-transport.workspace = true
 tracing.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+app-requests.workspace = true
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { workspace = true, features = [
     "Window", "Storage", "Document", "Element", "Node", "console",
@@ -42,6 +45,7 @@ desktop = [
   "app-online/desktop",
   "app-desktop/desktop",
   "app-desktop/bridge",
+  "app-requests/desktop",
 ]
 bundle = []
 

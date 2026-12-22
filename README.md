@@ -172,16 +172,20 @@ flowchart TD
   Online["apps/airlock<br/>online app"] --> Shell["app-ui<br/>shell, settings"]
   Airgap["apps/airlock-offline<br/>airgap app"] --> Shell
   Online --> OnlinePieces["app-online<br/>network, sync, submit, Portfolio, History, Stake, proposals"]
-  Online --> Desktop["app-desktop<br/>tray, window, toasts, bridge"]
+  Online --> Requests["app-requests<br/>requests of sites and apps"]
+  Online --> Desktop["app-desktop<br/>tray, window, toasts, bridge socket"]
   Airgap --> Desktop
   Mobile["apps/airlock-mobile<br/>Android app"] --> Shell
   Mobile --> OnlinePieces
   Mobile --> MobileSvc["app-mobile<br/>Android services, Seed Vault, MWA"]
+  MobileSvc --> Requests
   MobileSvc --> Kit
   Shell --> Screens["app-ui-wallets, app-ui-book,<br/>app-ui-build, app-ui-sign<br/>screens"]
   Screens --> Kit["app-ui-kit<br/>actions, session, platform, widgets"]
   OnlinePieces --> Kit
+  Requests --> Kit
   Desktop --> Kit
+  Desktop --> Requests
   Desktop --> BridgeHost["bridge-host<br/>(online only)"]
   Kit --> AppCore["app-core<br/>state, saving, logging"]
   Kit --> Flows["wallet-flows<br/>use cases"]
@@ -198,7 +202,7 @@ flowchart TD
   FlowTests["flow-tests"] --> Core
 ```
 
-The apps are thin: each picks its tabs and services and hands them to the shared shell in `app-ui`. Airlock Offline does not link `app-online` or `wallet-rpc`, so it cannot talk to a node; the online app and the Android app do.
+The apps are thin: each picks its tabs and services and hands them to the shared shell in `app-ui`. Airlock Offline does not link `app-online` or `wallet-rpc`, so it cannot talk to a node, nor `app-requests`; the online app and the Android app do.
 
 A screen collects input and shows state. To do something, it calls an action in `app-ui-kit` (or in `app-online`, for Stake and proposals), which reads the session, calls one use case in `wallet-flows`, and writes the result back to the vault, a form or the Sign screen. The screen crates do not talk to a node themselves. Every transaction, whatever screen or request it came from, is signed on the Sign screen (`Session::open_in_sign`).
 
@@ -225,7 +229,8 @@ QRS1 carries a payload of one to 64 typed objects, written with wincode, as one 
 | `crates/app-ui-wallets`, `app-ui-book`, `app-ui-build`, `app-ui-sign` | Screens: wallets; address book and programs; build; sign and QR transfer |
 | `crates/app-ui-kit` | Actions, the session and each screen's form, platform glue (files, camera, QR drawing), CSS and shared widgets such as the lock dialog |
 | `crates/app-online` | The node monitor, balance sync, submitting and tracking, and the Portfolio, History, Stake and proposals screens |
-| `crates/app-desktop` | Desktop services: tray, window, OS toasts, and the browser bridge listener and request modals |
+| `crates/app-requests` | Requests from sites and from apps on the phone: the checks, the queue, the answers and the request modals |
+| `crates/app-desktop` | Desktop services: tray, window, OS toasts, and the browser bridge listener |
 | `crates/app-mobile` | Android services over JNI: the private folder, links, online or offline, the Seed Vault, USB hardware wallets and Mobile Wallet Adapter requests |
 | `crates/app-core` | The app's state, saving and logging, with no UI and no network |
 | `crates/wallet-core` | Domain. Groups: `book`, `keys`, `tx`, `idl`, `wallets` (accounts in `seeds.rs`, `seed_ops.rs`, `seed_names.rs`, `seed_adopt.rs`, `seed_status.rs` and `shared_keys.rs`), `review`, `edit` (a transaction read back into Build's blocks), `template` (Build's templates, and the ones that ship), `transport` |

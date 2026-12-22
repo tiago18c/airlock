@@ -419,7 +419,7 @@ Both shells hand in the device hub the same way ([Where the code goes](#where-th
 
 ```mermaid
 flowchart TD
-  Screens["app-ui-wallets, app-ui-sign, app-desktop modals<br/>add, rows, signer lines, device dialog"] --> Kit["app-ui-kit<br/>actions, device dialog"]
+  Screens["app-ui-wallets, app-ui-sign, app-requests modals<br/>add, rows, signer lines, device dialog"] --> Kit["app-ui-kit<br/>actions, device dialog"]
   Kit --> Core["app-core<br/>DeviceHub port, devices slice"]
   Kit --> Flows["wallet-flows::device<br/>use cases over a link"]
   Flows --> Proto["hw-protocol<br/>APDUs, Trezor messages,<br/>Keystone types, framing"]
@@ -438,7 +438,7 @@ flowchart TD
 | `wallet-core` | `wallets/hardware.rs`: `HardwareVendor`, `DeviceSeen`, the minimum versions, `expected_display`, the path presets. The record, `RouteStep::DeviceKey`, `SignerState::Device` and the step. The OCMS v1 writer beside `site_message` | no |
 | `wallet-flows` | `device.rs`: open the Solana app, check the key at a path, sign a message or an off-chain message, read keys for discovery, each over a `Link` and tested with the fake. `discover.rs`: balances and history for discovery, over `SolanaRpc` | through the link |
 | `app-core` | The `DeviceHub` port (list, watch, open), optional in `Ports`. A `devices` slice of what is connected (vendor, model, locked, open app). One exchange at a time per device. THP credentials in the vault | no |
-| `app-ui-kit`, `app-ui-wallets`, `app-ui-sign`, `app-desktop` | the dialog, the add flow, rows, signer lines, the request modal | no |
+| `app-ui-kit`, `app-ui-wallets`, `app-ui-sign`, `app-requests` | the dialog, the add flow, rows, signer lines, the request modal | no |
 
 - `hardware` goes in `layers.rs` beside `squads`, `programmatic` and `offline_nonce`, below `record`, which uses it.
 - A new rule for architecture.md's list: `app-core` and the UI crates never depend on `hw-transport`. Each shell hands its `DeviceHub` in through `Ports`, as it picks its other services: `open_core_with` takes the hub, and both shells pass `hw_transport::hub()`.

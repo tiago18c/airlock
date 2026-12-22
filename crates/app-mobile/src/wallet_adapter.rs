@@ -3,7 +3,7 @@
 //!
 //! `MwaBridge` in the app's `MainActivity.kt` holds each session with Solana
 //! Mobile's wallet library and hands its requests over as JSON. Each goes to
-//! [`Bridge`]'s app sessions (`app_desktop::bridge::AppSession`): the same
+//! [`Bridge`]'s app sessions (`app_requests::bridge::AppSession`): the same
 //! checks, queue and request modal as a browser's.
 //!
 //! Only the online app serves them, and only with "Apps on this phone" on in
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use app_desktop::bridge::{AppAnswer, AppCall, AppIdentity, AppSession, Bridge};
+use app_requests::bridge::{AppAnswer, AppCall, AppIdentity, AppSession, Bridge};
 use serde::Deserialize;
 
 const FILE: &str = "apps";

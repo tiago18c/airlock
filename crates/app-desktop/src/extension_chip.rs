@@ -5,12 +5,11 @@
 
 use std::path::PathBuf;
 
+use app_requests::bridge::Bridge;
+use app_requests::ConnectionsModal;
 use app_ui_kit::Session;
 use bridge_host::install::{self, Registration, HOST_EXE};
 use dioxus::prelude::*;
-
-use super::connections::ConnectionsModal;
-use crate::bridge::Bridge;
 
 /// Where the extension is released. It is not in a store yet, so it is
 /// loaded unpacked from the zip on the release page.

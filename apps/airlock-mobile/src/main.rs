@@ -110,12 +110,12 @@ fn Online(core: CopyValue<app_core::Core>) -> Element {
 
     // Requests from other apps: the browser bridge's queue and modal, with
     // no socket.
-    let bridge = use_context_provider(app_desktop::bridge::Bridge::for_apps);
+    let bridge = use_context_provider(app_requests::bridge::Bridge::for_apps);
     use_hook(move || {
         bridge.attach(core.peek().public());
         app_mobile::wallet_adapter::serve(bridge.clone());
     });
-    app_desktop::use_request_modal();
+    app_requests::use_request_modal();
 
     // The first launch asks how the app is to be used before its vault is
     // created.
@@ -136,9 +136,9 @@ fn Online(core: CopyValue<app_core::Core>) -> Element {
             above_panes: rsx! {
                 // A request set aside: a bar at the top of the pane, under
                 // the top bar, that moves the pane down instead of covering it.
-                app_desktop::RequestToast {}
-                app_desktop::BridgeRequests {}
-                app_desktop::ConnectionsHost {}
+                app_requests::RequestToast {}
+                app_requests::BridgeRequests {}
+                app_requests::ConnectionsHost {}
             },
             settings_extra: rsx! {
                 app_mobile::ModeCard { mode: Mode::Online }

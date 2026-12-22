@@ -3,7 +3,7 @@
 //! published [`BridgeQueue`], and the user's answer goes back through
 //! [`Core::bridge_answer`](crate::Core::bridge_answer).
 //!
-//! The transport (the socket) stays in the desktop shell.
+//! What fills it is `app-requests`, and the socket is in the desktop shell.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
