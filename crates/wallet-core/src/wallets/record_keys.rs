@@ -174,7 +174,7 @@ impl WalletRecord {
                 pubkey: _,
                 fee_payer: _,
                 durable_nonce: _,
-                nonce_network: _,
+                nonce_network,
                 default_path: _,
             }
             | WalletKind::Hardware {
@@ -185,10 +185,15 @@ impl WalletRecord {
                 seen: _,
                 fee_payer: _,
                 durable_nonce: _,
-                nonce_network: _,
+                nonce_network,
                 default_path: _,
+            } => {
+                // An old one has its RPC's path, where an API key can be.
+                *nonce_network = nonce_network
+                    .as_deref()
+                    .map(crate::Cluster::stored_network_key);
             }
-            | WalletKind::Squads {
+            WalletKind::Squads {
                 program: _,
                 multisig: _,
                 vault: _,

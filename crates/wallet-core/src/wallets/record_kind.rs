@@ -213,11 +213,14 @@ impl WalletKind {
         }
     }
 
-    /// The network its durable nonce was made on, when the record says.
-    pub fn nonce_network(&self) -> Option<&str> {
+    /// The network its durable nonce was made on, when the record says, as
+    /// [`Cluster::network_key`](crate::Cluster::network_key) names it now.
+    pub fn nonce_network(&self) -> Option<String> {
         match self {
             Self::Offline { nonce_network, .. } | Self::Hardware { nonce_network, .. } => {
-                nonce_network.as_deref()
+                nonce_network
+                    .as_deref()
+                    .map(crate::Cluster::stored_network_key)
             }
             _ => None,
         }

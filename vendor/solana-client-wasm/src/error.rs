@@ -47,7 +47,8 @@ impl From<reqwest::Error> for ClientError {
                             .unwrap(),
                     )
                     .as_u16() as i32,
-                message: error.to_string(),
+                // The URL can hold an API key, and this text is shown and logged.
+                message: error.without_url().to_string(),
             },
             ..Default::default()
         }

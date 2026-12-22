@@ -239,7 +239,7 @@ impl VaultData {
                     _ => None,
                 },
                 durable_nonce: wallet.kind.durable_nonce(),
-                nonce_network: wallet.kind.nonce_network().map(str::to_string),
+                nonce_network: wallet.kind.nonce_network(),
                 default_path: wallet.kind.default_path(),
                 on_device: wallet.kind.hardware_vendor(),
                 device: wallet.kind.hardware_device().map(str::to_string),
