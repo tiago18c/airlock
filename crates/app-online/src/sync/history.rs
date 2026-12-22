@@ -5,10 +5,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_core::PublicCore;
+use app_core::{NoticeKind, Outcome, PublicCore, TxStatus};
 use solana_pubkey::Pubkey;
 use solana_signature::Signature;
-use wallet_core::SolanaRpc;
+use wallet_core::{Cluster, SolanaRpc};
 use wallet_flows::history::{list, list_older, read, DETAILS_PER_READ, HISTORY_PAGE};
 
 use super::balances::{note_answered, note_reach, wallet_addresses, RpcFn};
@@ -56,6 +56,7 @@ pub async fn run_history(ctx: JobCtx, rpc: RpcFn) -> JobResult {
         }
         changed
     });
+    settle_notices(&ctx.core, &cluster);
 
     let wanted = ctx
         .core
@@ -105,6 +106,41 @@ pub async fn run_history(ctx: JobCtx, rpc: RpcFn) -> JobResult {
         )),
         ..JobOk::default()
     })
+}
+
+/// Correct the notices that say a transaction of `cluster` did not land, or
+/// that nobody knows, for those the history has: they landed.
+fn settle_notices(core: &PublicCore, cluster: &Cluster) {
+    let history = core.slices().history.get();
+    for notice in core.slices().notices.get().items() {
+        let NoticeKind::Transaction {
+            signature,
+            cluster: sent_on,
+            status:
+                TxStatus::Expired | TxStatus::Unknown | TxStatus::NotSent | TxStatus::Rejected { .. },
+            ..
+        } = &notice.kind
+        else {
+            continue;
+        };
+        if sent_on != cluster {
+            continue;
+        }
+        let Some(entry) = history
+            .on(cluster)
+            .find(|entry| entry.signature == *signature)
+        else {
+            continue;
+        };
+        let status = match (&entry.outcome, entry.slot) {
+            (Outcome::Succeeded, Some(slot)) => TxStatus::Confirmed { slot },
+            (Outcome::Failed { error }, _) => TxStatus::Failed {
+                error: error.clone(),
+            },
+            _ => continue,
+        };
+        core.notices_set_tx_status(*signature, status);
+    }
 }
 
 /// The page of each of `addresses` before the oldest kept, each read in full

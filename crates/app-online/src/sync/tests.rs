@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use app_core::testing::{kit, settle};
-use app_core::{notice_row_text, Clock, NoticeKind, Reach, VaultState};
+use app_core::{notice_row_text, Clock, NoticeKind, Reach, TxStatus, VaultState};
 use async_trait::async_trait;
 use solana_hash::Hash;
 use solana_pubkey::Pubkey;
@@ -1508,6 +1508,59 @@ async fn history_reads_each_transaction_in_full_once() {
         *rpc.landed_asked.lock().unwrap(),
         vec![Signature::from([1; 64])]
     );
+}
+
+#[tokio::test]
+async fn a_listing_settles_the_notice_of_one_nobody_could_find() {
+    let kit = kit();
+    kit.core.create_vault("pw").unwrap();
+    add_wallet(&kit, pk(1));
+    let mut fake = FakeRpc::default();
+    let failed = wallet_core::AddressSignature {
+        err: Some("boom".into()),
+        ..listed(3, 30)
+    };
+    fake.history
+        .insert(pk(1), vec![failed, listed(2, 20), listed(1, 10)]);
+    let sig = |byte: u8| Signature::from([byte; 64]);
+    let notice = |byte: u8, cluster: Cluster, status: TxStatus| {
+        kit.core.notices_push(NoticeKind::Transaction {
+            flow: 1,
+            signature: sig(byte),
+            cluster,
+            label: "Sign".into(),
+            status,
+        })
+    };
+    notice(1, Cluster::Devnet, TxStatus::Expired);
+    notice(2, Cluster::Testnet, TxStatus::Unknown);
+    notice(3, Cluster::Devnet, TxStatus::Unknown);
+    notice(4, Cluster::Devnet, TxStatus::Expired);
+    let scheduler = history_scheduler(&kit, Arc::new(fake));
+    settle().await;
+    scheduler.run_now(super::HISTORY_JOB).await.unwrap();
+
+    let notices = kit.core.slices().notices.get();
+    let status = |byte: u8| {
+        notices
+            .items()
+            .iter()
+            .find_map(|notice| match &notice.kind {
+                NoticeKind::Transaction {
+                    signature, status, ..
+                } if *signature == sig(byte) => Some(status.clone()),
+                _ => None,
+            })
+    };
+    assert_eq!(status(1), Some(TxStatus::Confirmed { slot: 10 }));
+    assert_eq!(status(2), Some(TxStatus::Unknown), "of another network");
+    assert_eq!(
+        status(3),
+        Some(TxStatus::Failed {
+            error: "boom".into()
+        })
+    );
+    assert_eq!(status(4), Some(TxStatus::Expired), "not listed");
 }
 
 #[tokio::test]

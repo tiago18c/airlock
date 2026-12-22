@@ -134,6 +134,9 @@ pub(in crate::ui) fn SignRequest(current: BridgePrompt, on_close: EventHandler<(
                 disabled: !armed || busy(),
                 title: sign_title,
                 onclick: move |_| {
+                    if *busy.peek() {
+                        return;
+                    }
                     let Some(sign) = for_sign.clone() else {
                         return;
                     };
@@ -662,6 +665,9 @@ pub(in crate::ui) fn SignBatch(current: BridgePrompt, on_close: EventHandler<()>
                     ""
                 },
                 onclick: move |_| {
+                    if *busy.peek() {
+                        return;
+                    }
                     let Some(reports) = for_sign.clone() else {
                         return;
                     };

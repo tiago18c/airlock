@@ -1,6 +1,7 @@
 use super::*;
 use app_core::bridge::BridgeAnswer;
 use app_core::testing::{kit, Kit};
+use bridge_protocol::reply::SendError;
 use std::time::Duration;
 
 const SITE: &str = "https://dapp.example";
@@ -161,6 +162,34 @@ fn a_send_answers_every_signature_or_says_what_went_out() {
         AppAnswer::NotSubmitted(vec!["YQ==".into(), String::new()])
     );
     assert_eq!(sent(&json!([])), AppAnswer::Declined);
+}
+
+/// One the node has not confirmed went out as far as anyone knows: the app is
+/// given its signature to look for, and not told to send it again.
+#[test]
+fn a_send_that_may_still_land_answers_with_its_signature() {
+    let answer = |results: &[Result<[u8; 64], SendError>]| {
+        let frame = bridge_protocol::reply::sent_each("a", results);
+        let value: Value = serde_json::from_slice(&frame).unwrap();
+        sent(&value["result"]["results"])
+    };
+    let unknown = || {
+        Err(SendError::Unknown {
+            signature: [2; 64],
+            why: "it may still land".into(),
+        })
+    };
+    let failed = || Err(SendError::Failed("no".into()));
+    let (one, two) = (b64(&[1; 64]), b64(&[2; 64]));
+    assert_eq!(answer(&[unknown()]), AppAnswer::Sent(vec![two.clone()]));
+    assert_eq!(
+        answer(&[Ok([1; 64]), unknown()]),
+        AppAnswer::Sent(vec![one, two.clone()])
+    );
+    assert_eq!(
+        answer(&[unknown(), failed()]),
+        AppAnswer::NotSubmitted(vec![two, String::new()])
+    );
 }
 
 #[test]

@@ -137,6 +137,7 @@ mod tests {
                 epoch: 20,
                 slot_index: 0,
                 slots_in_epoch: 432_000,
+                ..EpochInfo::default()
             },
             &StakeHistory::default(),
             Some(STAKE_RENT_LAMPORTS),

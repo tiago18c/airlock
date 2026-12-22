@@ -262,6 +262,7 @@ fn program_accounts_are_read_once_each_and_sorted() {
         epoch: 20,
         slot_index: 108_000,
         slots_in_epoch: 432_000,
+        ..EpochInfo::default()
     };
     let snapshot = StakeSnapshot::new(epoch, &history, Some(3_000_000), found.clone());
     assert_eq!(snapshot.addresses(), vec![pk(31), pk(30)]);

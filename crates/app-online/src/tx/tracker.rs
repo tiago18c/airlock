@@ -2,7 +2,7 @@
 //!
 //! Every signature sent to the same node is polled together: one status
 //! request per poll for all of them, and one block height when one of them
-//! can expire.
+//! can expire. One given up on is looked for in the node's history first.
 //!
 //! The shell passes `rpc_for` when resuming (it alone connects via `wallet-rpc`).
 
@@ -66,14 +66,14 @@ impl Tracker {
     }
 
     /// Re-track every notice still in [`TxStatus::Sent`], using the remaining
-    /// time until the five-minute unknown deadline. Notices on the same
-    /// cluster share one client, so they are polled together.
+    /// time until the five-minute unknown deadline, or for a single look once
+    /// that has passed. Notices on the same cluster share one client, so they
+    /// are polled together.
     pub fn resume(
         &self,
         rpc_for: impl Fn(&Cluster) -> Option<Arc<dyn SolanaRpc>> + Send + Sync + 'static,
     ) {
         let notices = self.core.slices().notices.get();
-        let now_ms = self.core.ports().clock.now_ms();
         let mut clients: Vec<(Cluster, Arc<dyn SolanaRpc>)> = Vec::new();
         for notice in notices.items() {
             let NoticeKind::Transaction {
@@ -87,15 +87,14 @@ impl Tracker {
             };
             let created_ms = (notice.created as u64).saturating_mul(1000);
             let deadline_ms = created_ms.saturating_add(TRACK_TIMEOUT.as_millis() as u64);
-            if now_ms >= deadline_ms {
-                self.core
-                    .notices_set_tx_status(*signature, TxStatus::Unknown);
-                continue;
-            }
             let rpc = match clients.iter().find(|(known, _)| known == cluster) {
                 Some((_, rpc)) => rpc.clone(),
                 None => {
                     let Some(rpc) = rpc_for(cluster) else {
+                        if self.core.ports().clock.now_ms() >= deadline_ms {
+                            self.core
+                                .notices_set_tx_status(*signature, TxStatus::Unknown);
+                        }
                         continue;
                     };
                     clients.push((cluster.clone(), rpc.clone()));
@@ -161,9 +160,10 @@ impl Tracker {
     async fn poll_node(&self, key: usize) {
         let clock = self.core.ports().clock.clone();
         loop {
-            let Some((rpc, watched)) = self.due(key, clock.now_ms()) else {
+            let Some((rpc, watched)) = self.due(key) else {
                 return;
             };
+            let now_ms = clock.now_ms();
             if let Ok(results) = track::poll_many(rpc.as_ref(), &watched).await {
                 let done: Vec<(Signature, TrackResult)> = watched
                     .iter()
@@ -174,6 +174,13 @@ impl Tracker {
                     self.finish(key, signature, status_of(result));
                 }
             }
+            let late = self.late(key, now_ms);
+            if !late.is_empty() {
+                let found = track::last_look(rpc.as_ref(), &late).await;
+                for (signature, result) in late.into_iter().zip(found) {
+                    self.finish(key, signature, status_of(result));
+                }
+            }
             if self.is_idle(key) {
                 return;
             }
@@ -181,44 +188,31 @@ impl Tracker {
         }
     }
 
-    /// What to poll on the node at `key` now. Each signature past its
-    /// deadline is unknown from here. `None` once nothing is left, which
-    /// ends the node's loop.
+    /// What to poll on the node at `key` now.
     #[allow(clippy::type_complexity)]
-    fn due(
-        &self,
-        key: usize,
-        now_ms: u64,
-    ) -> Option<(Arc<dyn SolanaRpc>, Vec<(Signature, Option<u64>)>)> {
-        let mut expired = Vec::new();
-        let due = {
-            let mut nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
-            let node = nodes.get_mut(&key)?;
-            node.followed.retain(|f| {
-                let live = now_ms < f.deadline_ms;
-                if !live {
-                    expired.push(f.signature);
-                }
-                live
-            });
-            if node.followed.is_empty() {
-                nodes.remove(&key);
-                None
-            } else {
-                Some((
-                    node.rpc.clone(),
-                    node.followed
-                        .iter()
-                        .map(|f| (f.signature, f.last_valid_height))
-                        .collect(),
-                ))
-            }
-        };
-        for signature in expired {
-            self.core
-                .notices_set_tx_status(signature, TxStatus::Unknown);
-        }
-        due
+    fn due(&self, key: usize) -> Option<(Arc<dyn SolanaRpc>, Vec<(Signature, Option<u64>)>)> {
+        let nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
+        let node = nodes.get(&key)?;
+        Some((
+            node.rpc.clone(),
+            node.followed
+                .iter()
+                .map(|f| (f.signature, f.last_valid_height))
+                .collect(),
+        ))
+    }
+
+    /// What is followed on the node at `key` and was past its deadline at
+    /// `now_ms`, so it is given up on.
+    fn late(&self, key: usize, now_ms: u64) -> Vec<Signature> {
+        let nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
+        nodes.get(&key).map_or_else(Vec::new, |node| {
+            node.followed
+                .iter()
+                .filter(|f| now_ms >= f.deadline_ms)
+                .map(|f| f.signature)
+                .collect()
+        })
     }
 
     /// Whether the node at `key` has nothing left to poll. Ends its loop

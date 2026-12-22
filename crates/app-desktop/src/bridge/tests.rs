@@ -970,7 +970,10 @@ async fn a_send_that_may_still_land_is_not_called_a_failure() {
     let sending = kit.core.bridge_begin_send("send", 1).unwrap();
     kit.core.bridge_send_finished(
         sending,
-        vec![Err(SendError::Unknown("it may still land".into()))],
+        vec![Err(SendError::Unknown {
+            signature: [1; 64],
+            why: "it may still land".into(),
+        })],
     );
     let value = asking.join().unwrap();
     assert_eq!(value["error"]["code"], "send_unknown");

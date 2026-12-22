@@ -178,6 +178,9 @@ fn MigrateModal(from: Option<WalletId>) -> Element {
 
     let close = move || session.close_migrate();
     let begin = move |_| {
+        if *busy.peek() {
+            return;
+        }
         let (Some(from), Some(dest)) = (source(), to()) else {
             return;
         };

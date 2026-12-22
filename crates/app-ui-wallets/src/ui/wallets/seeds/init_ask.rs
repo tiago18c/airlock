@@ -255,6 +255,9 @@ pub(in crate::ui) fn InitAskModal(ask: InitAsk) -> Element {
     };
     let close = move || work.ask_init(None);
     let act = move |_| {
+        if *busy.peek() {
+            return;
+        }
         error.set(None);
         match kind {
             SeedKind::Signer => {

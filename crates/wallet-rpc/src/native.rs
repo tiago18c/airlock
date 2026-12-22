@@ -21,7 +21,7 @@ use solana_pubkey::Pubkey;
 use solana_signature::Signature;
 use solana_transaction::versioned::VersionedTransaction;
 use solana_transaction_status_client_types::{
-    EncodedConfirmedTransactionWithStatusMeta, UiTransactionEncoding,
+    EncodedConfirmedTransactionWithStatusMeta, TransactionStatus, UiTransactionEncoding,
 };
 use std::time::Duration;
 use wallet_core::simulate::{SimulationReply, SimulationRequest};
@@ -316,19 +316,19 @@ impl Backend {
             .await
             .map_err(client_error)?
             .value;
-        Ok(answered
-            .into_iter()
-            .map(|status| {
-                status.map(|s| {
-                    signature_status(
-                        s.slot,
-                        s.confirmations.map(|c| c as u64),
-                        s.err.as_ref().map(|err| err.to_string()),
-                        s.confirmation_status.as_ref(),
-                    )
-                })
-            })
-            .collect())
+        Ok(statuses(answered))
+    }
+
+    pub async fn search_signature_statuses(
+        &self,
+        signatures: &[Signature],
+    ) -> Result<(u64, Vec<Option<SignatureStatus>>), RpcError> {
+        let answered = self
+            .client
+            .get_signature_statuses_with_history(signatures)
+            .await
+            .map_err(client_error)?;
+        Ok((answered.context.slot, statuses(answered.value)))
     }
 
     pub async fn signatures_for_address(
@@ -444,6 +444,8 @@ impl Backend {
                 epoch: info.epoch,
                 slot_index: info.slot_index,
                 slots_in_epoch: info.slots_in_epoch,
+                slot: info.absolute_slot,
+                block_height: info.block_height,
             })
             .map_err(client_error)
     }
@@ -487,6 +489,22 @@ impl Backend {
             })
             .collect())
     }
+}
+
+fn statuses(answered: Vec<Option<TransactionStatus>>) -> Vec<Option<SignatureStatus>> {
+    answered
+        .into_iter()
+        .map(|status| {
+            status.map(|s| {
+                signature_status(
+                    s.slot,
+                    s.confirmations.map(|c| c as u64),
+                    s.err.as_ref().map(|err| err.to_string()),
+                    s.confirmation_status.as_ref(),
+                )
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -699,6 +717,31 @@ mod tests {
         assert!(!err.may_have_gone_out());
         assert!(!err.is_down());
         assert!(err.stops_a_read());
+    }
+
+    #[tokio::test]
+    async fn a_search_answers_with_its_slot_and_a_node_without_history_refuses() {
+        let found = answering(
+            "200 OK",
+            r#"{"jsonrpc":"2.0","id":0,"result":{"context":{"slot":120},"value":[{"slot":72,"confirmations":null,"err":null,"status":{"Ok":null},"confirmationStatus":"finalized"},null]}}"#,
+        );
+        let asked = [Signature::from([1; 64]), Signature::from([2; 64])];
+        let (slot, statuses) = Backend::new(&found, LONG)
+            .search_signature_statuses(&asked)
+            .await
+            .unwrap();
+        assert_eq!(slot, 120);
+        assert_eq!(statuses[0].as_ref().unwrap().slot, 72);
+        assert!(statuses[1].is_none());
+
+        let refuses = answering(
+            "200 OK",
+            r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32011,"message":"Transaction history is not available from this node"}}"#,
+        );
+        assert!(Backend::new(&refuses, LONG)
+            .search_signature_statuses(&asked)
+            .await
+            .is_err());
     }
 
     #[tokio::test]

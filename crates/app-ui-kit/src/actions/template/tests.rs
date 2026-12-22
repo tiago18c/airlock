@@ -453,6 +453,27 @@ async fn a_reply_for_a_template_closed_meanwhile_is_dropped() {
 }
 
 #[tokio::test]
+async fn what_the_network_left_behind_said_is_read_again_from_the_new_one() {
+    let mut screen = Screen::online(FakeRpc::default()).await;
+    screen.open(TOKEN_2022);
+    let needs = screen.expansion().needs;
+    screen.act(|| request_facts(screen.session, needs.clone()));
+    screen.wait_out_the_delay().await;
+    assert!(screen.expansion().needs.is_empty());
+
+    screen.act(|| {
+        crate::actions::network::use_cluster(screen.session, wallet_core::Cluster::MainnetBeta)
+    });
+    assert_eq!(screen.expansion().needs, needs);
+    assert_eq!(
+        screen.act(|| screen.form().fact_read.peek().state.clone()),
+        FactReadState::Reading
+    );
+    screen.wait_out_the_delay().await;
+    assert!(screen.expansion().needs.is_empty());
+}
+
+#[tokio::test]
 async fn show_as_blocks_leaves_the_template_with_the_same_drafts() {
     let screen = Screen::offline().await;
     fill_token_2022(&screen);

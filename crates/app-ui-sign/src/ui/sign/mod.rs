@@ -27,6 +27,7 @@ use crate::ui::tx_view::{
 };
 use crate::ui::{Address, AddressRow, CopyButton, Glyph, Icon};
 use app_core::bridge::BridgeAnswer;
+use app_core::TxStatus;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use dioxus::prelude::*;
@@ -172,7 +173,7 @@ pub fn SignPanel() -> Element {
             }
             return;
         };
-        if *marked.peek() == Some(sha256_bytes(&tx.message)) {
+        if *marked.peek() == Some(form.simulation_key(&tx.message)) {
             return;
         }
         start_simulation(session, tx.as_ref().clone());
@@ -421,7 +422,19 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
     } else {
         0
     };
-    let blockhash = blockhash_plan(BlockhashFacts {
+    // One that went out and may land, or has, is not made again on a fresh
+    // blockhash: that could do the same thing twice.
+    let went_out = wallet_core::parse_wire(&tx.wire)
+        .ok()
+        .and_then(|view| view.signature())
+        .and_then(|signature| session.tx_status(&signature))
+        .filter(|status| {
+            matches!(
+                status,
+                TxStatus::Sent | TxStatus::Unknown | TxStatus::Confirmed { .. }
+            )
+        });
+    let mut blockhash = blockhash_plan(BlockhashFacts {
         online,
         uses_nonce,
         refreshes_on_sign,
@@ -433,11 +446,12 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
         from_browser,
         app_built,
     });
+    blockhash.offer_refresh &= went_out.is_none();
     let expired = blockhash.expired;
     let site_blockhash = from_browser && !exact;
     // The node has answered for this very message: after an authorization,
     // the transaction is signed only once its simulation is on screen.
-    let simulated = (form.simulated_for)() == Some(sha256_bytes(&tx.message))
+    let simulated = (form.simulated_for)() == Some(form.simulation_key(&tx.message))
         && matches!(
             &*form.simulation.read(),
             SimState::Done(_) | SimState::Failed(_)
@@ -545,6 +559,7 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
         site_signs,
         site_send: site_send_for_hint,
         shareable,
+        went_out,
     });
     // What is still needed of others is said under the signatures; what
     // holds the buttons back, under them.
@@ -997,6 +1012,8 @@ fn SignActions(
 enum SignHint {
     /// What came of it since it went back to the site, and the site.
     SiteSend(SiteSend, String),
+    /// It went out, and nobody can say what became of it.
+    NotKnown,
     /// The blockhash expired, and nothing here moves it: the site's, or not.
     Expired {
         site: bool,
@@ -1034,6 +1051,8 @@ struct HintFacts<'a> {
     site_send: Option<(SiteSend, String)>,
     /// It can be handed to another device.
     shareable: bool,
+    /// Where it stands, once it went out and may land or has.
+    went_out: Option<TxStatus>,
 }
 
 /// The sentence that applies, the first of them in this order. Nothing is
@@ -1044,6 +1063,9 @@ fn sign_hint(facts: HintFacts) -> Option<SignHint> {
     let elsewhere = status.missing_elsewhere();
     if let Some((send, origin)) = facts.site_send.filter(|_| status.complete()) {
         return Some(SignHint::SiteSend(send, origin));
+    }
+    if let Some(went_out) = facts.went_out {
+        return (went_out == TxStatus::Unknown).then_some(SignHint::NotKnown);
     }
     if facts.blockhash.expired
         && !facts.refreshes_on_sign
@@ -1087,6 +1109,9 @@ fn SignHintText(hint: SignHint, class: &'static str) -> Element {
                     SiteSend::Watching => rsx! { "Waiting for {origin} to send it." },
                     SiteSend::Landed => rsx! { "{origin} sent it, and it landed." },
                     SiteSend::NotSent => rsx! { "{origin} did not send it." },
+                },
+                SignHint::NotKnown => rsx! {
+                    "It may have landed. Check History before you make it again."
                 },
                 SignHint::Expired { site: true } => rsx! {
                     "The site's blockhash has expired. Ask the site to send the transaction again."

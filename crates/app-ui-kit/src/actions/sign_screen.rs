@@ -1,10 +1,12 @@
 //! What the Sign screen does with the transaction on it: take in what arrives,
 //! simulate, sign and submit.
 
-use crate::actions::sentence;
 use crate::actions::sign::{prepare_request, rebuild_for_wallets, ReceivedMeta, ONTO_NONCE_NOTE};
+use crate::actions::{sentence, spawn_app_task};
 use crate::diagnostics::{next_flow_id, source_name, TxLog};
-use crate::state::forms::{BlockhashExpiry, SignLoad, SimState, SiteSend, Submission, TxSource};
+use crate::state::forms::{
+    Asked, BlockhashExpiry, SignLoad, SimState, SiteSend, Submission, TxSource,
+};
 use crate::state::session::Session;
 use app_core::bridge::BridgeAnswer;
 use dioxus::prelude::*;
@@ -18,7 +20,7 @@ use wallet_core::vector::FloorsFrom;
 use wallet_core::{
     decode_transaction, decode_v1_transaction, parse_wire, renew, sha256_bytes, signing_status_in,
     Converted, DecodeError, DecodedTx, HardwareVendor, KeypairSigner, LocalKeys, LookupTables,
-    Phrase, SignerRole, SignerState, TxFormat, WalletSigner,
+    Phrase, SignerRole, SignerState, TxFormat, WalletSigner, SIGNATURE_BYTES,
 };
 use wallet_flows::adapt::rebuilt_note;
 pub use wallet_flows::offer::BlockhashOnSign;
@@ -34,7 +36,9 @@ mod tests;
 
 /// Rebuild the transaction on Sign for the keyless wallet it asks to sign:
 /// inside a Squads proposal, or behind a signer's authorization. A
-/// transaction loaded in its place meanwhile is left alone.
+/// transaction loaded in its place meanwhile is left alone. Like every
+/// rebuild here, it goes on when the screen is left, so what it made is
+/// there on the way back.
 pub fn rebuild_loaded(session: Session) {
     let form = session.forms.sign;
     let (mut error, mut note, mut wire) = (form.error, form.note, form.wire);
@@ -45,13 +49,16 @@ pub fn rebuild_loaded(session: Session) {
     if *rebuilding.peek() {
         return;
     }
-    let generation = form.generation();
+    let asked = form.asked();
     error.set(None);
     rebuilding.set(true);
-    spawn(async move {
+    spawn_app_task(async move {
         let result = rebuild_for_wallets(session, loaded.clone()).await;
+        if !form.still_asked(asked) {
+            return;
+        }
         rebuilding.set(false);
-        if !form.still_on_screen(generation) || form.wire.peek().as_ref() != Some(&loaded) {
+        if form.wire.peek().as_ref() != Some(&loaded) {
             return;
         }
         match result {
@@ -86,13 +93,13 @@ pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
     if *rebuilding.peek() {
         return;
     }
-    let generation = form.generation();
+    let asked = form.asked();
     let known = form.vector.peek().clone();
     let tables = form.tables.peek().clone();
     let flow = form.flow.peek().unwrap_or_else(next_flow_id);
     error.set(None);
     rebuilding.set(true);
-    spawn(async move {
+    spawn_app_task(async move {
         let result = async {
             let rpc = session.rpc().map_err(sentence)?;
             let tx = decode_on_sign(&loaded, &tables).map_err(sentence)?;
@@ -101,8 +108,11 @@ pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
                 .map_err(sentence)
         }
         .await;
+        if !form.still_asked(asked) {
+            return;
+        }
         rebuilding.set(false);
-        if !form.still_on_screen(generation) || form.wire.peek().as_ref() != Some(&loaded) {
+        if form.wire.peek().as_ref() != Some(&loaded) {
             return;
         }
         match result {
@@ -153,13 +163,16 @@ pub fn add_checks_loaded(session: Session, shown: wallet_core::squads::VaultTran
     if *rebuilding.peek() {
         return;
     }
-    let generation = form.generation();
+    let asked = form.asked();
     refused.set(None);
     rebuilding.set(true);
-    spawn(async move {
+    spawn_app_task(async move {
         let result = with_checks(session, &loaded, shown).await;
+        if !form.still_asked(asked) {
+            return;
+        }
         rebuilding.set(false);
-        if !form.still_on_screen(generation) || form.wire.peek().as_ref() != Some(&loaded) {
+        if form.wire.peek().as_ref() != Some(&loaded) {
             return;
         }
         match result {
@@ -311,22 +324,28 @@ pub async fn refresh_blockhash(session: Session, wire: &[u8]) -> Result<Refreshe
 
 /// Move the transaction on screen to a fresh blockhash, with nothing else to do:
 /// one this device has nothing left to sign. Every other move happens on the
-/// Sign press.
+/// Sign press. One submitted meanwhile stays on screen as it was sent.
 pub fn refresh_loaded(session: Session, mut busy: Signal<bool>) {
     let form = session.forms.sign;
+    if *busy.peek() || form.is_sending() {
+        return;
+    }
     let mut error = form.error;
     let mut note = form.note;
     let mut stored = form.wire;
     let Some(wire) = form.wire.peek().clone() else {
         return;
     };
-    let generation = form.generation();
+    let asked = form.asked();
     error.set(None);
     busy.set(true);
     spawn(async move {
         let refreshed = refresh_blockhash(session, &wire).await;
         busy.set(false);
-        if !form.still_on_screen(generation) {
+        if !form.still_asked(asked)
+            || form.submission.peek().is_some()
+            || form.wire.peek().as_ref() != Some(&wire)
+        {
             return;
         }
         match refreshed {
@@ -453,13 +472,104 @@ fn holds_signature(session: Session, signed: &Signed) -> bool {
         .any(|held| held.signed == *signed)
 }
 
-/// Take in whatever arrived: a transaction replaces the one on screen, a
-/// signature or a context note is added to it.
+/// Take the signatures of `bytes` when it is the transaction on screen come
+/// back, as another device shows it once it signed: the same message. What the
+/// screen knows of it stays, with the request it answers and its place in a
+/// batch. A slot signed here already keeps its signature, and one that does
+/// not verify is left out. Answers whether it was that transaction.
+fn add_signatures_of(session: Session, bytes: &[u8]) -> bool {
+    let form = session.forms.sign;
+    let (mut wire, mut import, mut note) = (form.wire, form.import, form.note);
+    let Some(mut next) = form.wire.peek().clone() else {
+        return false;
+    };
+    let (Ok(open), Ok(arrived)) = (parse_wire(&next), parse_wire(bytes)) else {
+        return false;
+    };
+    if open.message != arrived.message {
+        return false;
+    }
+    let mut added = Vec::new();
+    for slot in 0..arrived.num_required_signatures {
+        if open.slot_valid(slot) || !arrived.slot_valid(slot) {
+            continue;
+        }
+        let at = arrived.signature_offsets[slot];
+        let Ok(signature) = arrived.wire[at..at + SIGNATURE_BYTES].try_into() else {
+            continue;
+        };
+        let pubkey = arrived.static_keys[slot];
+        let signed = Signed::Transaction {
+            pubkey: pubkey.to_bytes(),
+            signature,
+        };
+        if let Ok((with, _)) = accept_signature_in(&next, &signed, &AuthContext::default()) {
+            next = with;
+            added.push(pubkey);
+        }
+    }
+    let Some((first, others)) = added.split_first() else {
+        // Set all the same, so the inbox closes on what was read.
+        wire.set(Some(next));
+        import.set(String::new());
+        note.set(Some("Already open. It brought no new signatures.".into()));
+        return true;
+    };
+    let mut said = Phrase::default()
+        .t(if others.is_empty() {
+            "Added the signature of "
+        } else {
+            "Added the signatures of "
+        })
+        .a(*first);
+    for other in others {
+        said = said.t(", ").a(*other);
+    }
+    signatures_added(session, next, said.t("."));
+    true
+}
+
+/// Put `next`, the transaction on screen with signatures from another device
+/// added, in its place, and say `said`. The signature that completes a site's
+/// transaction sends it back, however it arrived.
+fn signatures_added(session: Session, next: Vec<u8>, mut said: Phrase) {
+    let form = session.forms.sign;
+    let (mut wire, mut import, mut note) = (form.wire, form.import, form.note);
+    let known = form.vector.peek().clone();
+    let ctx = AuthContext { vector: &known };
+    let flow = form.flow.peek().unwrap_or_else(next_flow_id);
+    let cluster = session.cluster();
+    TxLog {
+        flow,
+        wire: &next,
+        cluster: Some(&cluster),
+    }
+    .log_signed("imported");
+    wire.set(Some(next.clone()));
+    import.set(String::new());
+    let tables = form.tables.peek().clone();
+    let complete = decode_on_sign(&next, &tables).is_ok_and(|tx| {
+        tx.signers.iter().all(|slot| slot.valid)
+            && authority_slots_in(&tx, &ctx).iter().all(|slot| slot.signed)
+    });
+    let handed = if complete {
+        return_to_browser(&session, &next)
+    } else {
+        HandBack::Nothing
+    };
+    if let Some(text) = handed.note() {
+        said = said.t(format!(" {text}"));
+    }
+    note.set(Some(said));
+}
+
+/// Take in whatever arrived: a transaction replaces the one on screen, unless
+/// it is that one with more signatures, and a signature or a context note is
+/// added to it.
 pub fn accept(session: Session, object: QrObject, from: TxSource) {
     let form = session.forms.sign;
     let mut error = form.error;
     let mut note = form.note;
-    let mut wire = form.wire;
     let mut import = form.import;
     error.set(None);
     match object {
@@ -471,6 +581,10 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                     return;
                 }
             };
+            // A site's request is always one of its own.
+            if !matches!(from, TxSource::Browser { .. }) && add_signatures_of(session, &bytes) {
+                return;
+            }
             if from == TxSource::Scanned && format != TxFormat::V1 {
                 error.set(Some(
                     "Scanning legacy and v0 transactions is not supported. Paste them instead, or use a v1 QR."
@@ -537,28 +651,7 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                         Signed::Authorization { authority, .. } => authority,
                         Signed::AccountAuthorization { account, .. } => account,
                     });
-                    let flow = form.flow.peek().unwrap_or_else(next_flow_id);
-                    let cluster = session.cluster();
-                    TxLog {
-                        flow,
-                        wire: &next,
-                        cluster: Some(&cluster),
-                    }
-                    .log_signed("imported");
-                    wire.set(Some(next.clone()));
-                    import.set(String::new());
-                    // The signature that completes a site's transaction sends
-                    // it back, however it arrived.
-                    let complete = decode_v1_transaction(&next).is_ok_and(|tx| {
-                        tx.signers.iter().all(|slot| slot.valid)
-                            && authority_slots_in(&tx, &ctx).iter().all(|slot| slot.signed)
-                    });
-                    let handed = if complete {
-                        return_to_browser(&session, &next)
-                    } else {
-                        HandBack::Nothing
-                    };
-                    let mut said = match used {
+                    let said = match used {
                         SignatureUse::Transaction => {
                             Phrase::default().t("Added the signature of ").a(who).t(".")
                         }
@@ -573,10 +666,7 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                                 ". That changed the transaction, so {dropped} signature(s) made over it earlier were removed and have to be made again."
                             )),
                     };
-                    if let Some(text) = handed.note() {
-                        said = said.t(format!(" {text}"));
-                    }
-                    note.set(Some(said));
+                    signatures_added(session, next, said);
                 }
                 Err(err) => error.set(Some(sentence(err))),
             }
@@ -649,15 +739,15 @@ pub fn decode_on_sign(wire: &[u8], tables: &LookupTables) -> Result<DecodedTx, D
 }
 
 /// Ask the node what is stored behind `targets`. The answer is dropped if another
-/// transaction is on screen by the time it arrives. A node that cannot be asked
-/// has said nothing, which leaves it to the user.
+/// transaction is on screen, or another network in use, by the time it arrives.
+/// A node that cannot be asked has said nothing, which leaves it to the user.
 pub fn read_stored_behind(
     session: Session,
     targets: Vec<wallet_core::StoredTarget>,
     mut reading: Signal<bool>,
 ) {
     let form = session.forms.sign;
-    let generation = form.generation();
+    let asked = form.asked();
     reading.set(true);
     spawn(async move {
         let found = match session.rpc() {
@@ -667,7 +757,7 @@ pub fn read_stored_behind(
             Err(_) => Default::default(),
         };
         reading.set(false);
-        if form.still_on_screen(generation) {
+        if form.still_asked(asked) {
             let mut behind = form.stored_behind;
             behind.set(Some(found));
         }
@@ -727,9 +817,9 @@ pub fn attach_context(session: Session, context: TxContext) {
 }
 
 /// Ask the node what `tx` would do. The answer is dropped if another
-/// transaction is on screen by the time it arrives. A failure of a
-/// transaction a key made here signs in place of a site's one-time key says
-/// that reshaping it is not supported.
+/// transaction is on screen, or another network in use, by the time it
+/// arrives. A failure of a transaction a key made here signs in place of a
+/// site's one-time key says that reshaping it is not supported.
 ///
 /// The probe runs at the highest compute limit so a rebuild's earlier
 /// estimate cannot cut it short, then both limits are written back from what
@@ -745,9 +835,9 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
     let mut wire_signal = form.wire;
     let replaced = form.made_here_in(&tx);
     let mut marked = form.simulated_for;
-    let digest = sha256_bytes(&tx.message);
-    let generation = form.generation();
-    marked.set(Some(digest));
+    let key = form.simulation_key(&tx.message);
+    let asked = form.asked();
+    marked.set(Some(key));
 
     let mut proposal = form.proposal_simulation;
     if !matches!(session.plan_adaptation(&tx), Ok(None)) {
@@ -771,7 +861,7 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
         return;
     }
     state.set(SimState::Running);
-    start_proposal_simulation(session, &tx, generation);
+    start_proposal_simulation(session, &tx, asked);
     let rpc = session.rpc();
     // Only v1 states its limits in a header that fitting can rewrite. Legacy
     // and v0 are signed as they came, and a v0 wire needs the tables the
@@ -781,16 +871,16 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
         .clone()
         .filter(|_| tx.format == TxFormat::V1);
     spawn(async move {
-        let mut answer_for = digest;
+        let mut answer_for = key;
         let result = match (rpc, current_wire) {
             (Ok(rpc), Some(wire)) => {
                 match wallet_flows::adapt::simulate_fitting(rpc.as_ref(), &wire).await {
                     Ok((fitted, simulation)) => {
-                        let still_this_one = form.still_on_screen(generation)
-                            && wire_signal.peek().as_ref() == Some(&wire);
+                        let still_this_one =
+                            form.still_asked(asked) && wire_signal.peek().as_ref() == Some(&wire);
                         if fitted != wire && still_this_one {
                             if let Ok(fitted_tx) = decode_v1_transaction(&fitted) {
-                                answer_for = sha256_bytes(&fitted_tx.message);
+                                answer_for = form.simulation_key(&fitted_tx.message);
                                 marked.set(Some(answer_for));
                             }
                             wire_signal.set(Some(fitted));
@@ -843,7 +933,7 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
 /// (`wallet_core::stored_for_later`): the stored instructions run as the
 /// vault, the transaction's fee payer paying (`wallet_core::squads::VaultRun`).
 /// Idle for any other transaction, and for one that stores more than one.
-fn start_proposal_simulation(session: Session, tx: &DecodedTx, generation: u64) {
+fn start_proposal_simulation(session: Session, tx: &DecodedTx, asked: Asked) {
     let form = session.forms.sign;
     let mut state = form.proposal_simulation;
     let stored = wallet_core::stored_for_later(tx);
@@ -868,7 +958,7 @@ fn start_proposal_simulation(session: Session, tx: &DecodedTx, generation: u64) 
     state.set(SimState::Running);
     spawn(async move {
         let result = wallet_flows::simulate::simulate_vault_run(rpc.as_ref(), &run).await;
-        if form.still_on_screen(generation) {
+        if form.still_asked(asked) {
             state.set(match result {
                 Ok(simulation) => SimState::Done(simulation),
                 Err(err) => SimState::Failed(err.to_string()),
@@ -1213,6 +1303,11 @@ fn needs_vault_keys(session: Session) -> bool {
 /// instead, which sends it, or has this app send it, as it asked.
 fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: BlockhashOnSign) {
     let form = session.forms.sign;
+    // A second press before the button is drawn disabled, or one that waited
+    // for the vault behind another.
+    if *busy.peek() || form.is_sending() {
+        return;
+    }
     let mut error = form.error;
     let mut note = form.note;
     let mut stored = form.wire;
@@ -1220,6 +1315,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         return;
     };
     let generation = form.generation();
+    let asked = form.asked();
     error.set(None);
     busy.set(true);
     // Without a network, the transaction is signed on the blockhash it has.
@@ -1258,7 +1354,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         let known_is_current = read.current;
         let known = read.known.clone();
         // Before a hash-based key spends a leaf on what is no longer on screen.
-        if !form.still_on_screen(generation) {
+        if !form.still_asked(asked) {
             busy.set(false);
             return;
         }
@@ -1328,7 +1424,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                 let mut device_error = None;
                 // The authorities whose keys are on a device, when no vault
                 // key authorized on this press.
-                if done.authorizations == 0 && form.still_on_screen(generation) {
+                if done.authorizations == 0 && form.still_asked(asked) {
                     match authorize_on_devices(session, &done.wire, &tables, &known, &devices).await
                     {
                         Ok((wire, count)) if count > 0 => {
@@ -1349,10 +1445,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                         Err(why) => device_error = Some(why),
                     }
                 }
-                if !done.transaction_next
-                    && device_error.is_none()
-                    && form.still_on_screen(generation)
-                {
+                if !done.transaction_next && device_error.is_none() && form.still_asked(asked) {
                     match sign_on_devices(session, &done.wire, &tables, &known, &devices).await {
                         Ok((wire, count)) => {
                             done.wire = wire;
@@ -1375,11 +1468,11 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                     cluster: Some(&cluster),
                 }
                 .log_signed(by);
-                if !form.still_on_screen(generation) {
+                if !form.still_asked(asked) {
                     tracing::info!(
                         target: "airlock::tx",
                         flow,
-                        "signed, but another transaction is on screen: not used"
+                        "signed, but another transaction or network is in use: not used"
                     );
                     busy.set(false);
                     return;
@@ -1630,9 +1723,13 @@ pub fn device_lines(
 /// Send what is on screen. The toast follows it from then on, whatever the screen
 /// does. The screen says what became of it ([`Submission`]) and keeps the
 /// transaction until the user moves on: to History, to a clear screen, or
-/// back to it when it did not land.
+/// back to it when it did not land. That is said even when the screen was left
+/// meanwhile. One already on its way is not sent again.
 pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
     let form = session.forms.sign;
+    if *busy.peek() || form.is_sending() {
+        return;
+    }
     let mut error = form.error;
     let mut last = form.last_signature;
     let mut submission = form.submission;
@@ -1661,14 +1758,20 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
     let rpc = session.rpc();
     let submitter = session.submitter();
     let built = form.vector.peek().clone();
-    spawn(async move {
+    // The button goes with the screen, which may have been left.
+    let mut free = move || {
+        if let Ok(mut busy) = busy.try_write() {
+            *busy = false;
+        }
+    };
+    spawn_app_task(async move {
         // A Vector account moved since the transaction was built: a device
         // that signed it with no node could not tell, and it cannot land.
         if let (Ok(rpc), Ok(tx)) = (&rpc, decode_v1_transaction(&wire)) {
             if let Err(moved) =
                 wallet_flows::vector::refuse_moved_signers(rpc.as_ref(), &tx, &built).await
             {
-                busy.set(false);
+                free();
                 if form.still_on_screen(generation) {
                     submission.set(Some(Submission::Refused(moved)));
                 }
@@ -1683,7 +1786,7 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
             }
             Err(err) => Err(SendFailure::Failed(err.to_string())),
         };
-        busy.set(false);
+        free();
         if !form.still_on_screen(generation) {
             return;
         }

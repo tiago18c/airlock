@@ -168,10 +168,66 @@ async fn expires_past_last_valid_height() {
     let deadline = tracker.fresh_deadline();
     tracker.follow(rpc.clone(), &Cluster::Devnet, signature, Some(50), deadline);
     settle().await;
-    rpc.set_block_height(51);
+    rpc.set_block_height(83);
     advance_polls(&kit.clock, 2).await;
 
     assert_eq!(status_of(&kit, signature), Some(TxStatus::Expired));
+}
+
+/// A notice of a transaction sent when `kit`'s clock stood where it does.
+fn push_sent(kit: &app_core::testing::Kit, signature: Signature) {
+    kit.core.notices_push(NoticeKind::Transaction {
+        flow: 1,
+        signature,
+        cluster: Cluster::Devnet,
+        label: "Transfer".into(),
+        status: TxStatus::Sent,
+    });
+}
+
+/// The computer slept or was offline past the deadline: the node's recent
+/// statuses no longer have the transaction, and its history does.
+#[tokio::test]
+async fn one_that_landed_while_nobody_watched_is_found_before_giving_up() {
+    for resumed in [false, true] {
+        let kit = kit();
+        let rpc = Arc::new(FakeRpc::default());
+        let tracker = Tracker::new(kit.core.public());
+        push_sent(&kit, sig(1));
+        push_sent(&kit, sig(2));
+        if !resumed {
+            for signature in [sig(1), sig(2)] {
+                let deadline = tracker.fresh_deadline();
+                tracker.follow(rpc.clone(), &Cluster::Devnet, signature, None, deadline);
+            }
+            settle().await;
+        }
+        rpc.keep_signature_status(
+            sig(1),
+            SignatureStatus {
+                slot: 42,
+                err: None,
+                confirmation: Some(ConfirmationLevel::Finalized),
+            },
+        );
+        kit.clock.advance(TRACK_TIMEOUT + Duration::from_secs(1));
+        if resumed {
+            let node = rpc.clone();
+            tracker.resume(move |_| Some(node.clone()));
+        }
+        settle().await;
+        advance_polls(&kit.clock, 1).await;
+
+        assert_eq!(
+            status_of(&kit, sig(1)),
+            Some(TxStatus::Confirmed { slot: 42 }),
+            "resumed: {resumed}"
+        );
+        assert_eq!(status_of(&kit, sig(2)), Some(TxStatus::Unknown));
+        let asked = rpc.asked();
+        advance_polls(&kit.clock, 2).await;
+        assert_eq!(rpc.asked(), asked, "nothing left to follow");
+    }
 }
 
 #[tokio::test]
@@ -412,13 +468,40 @@ async fn sending_again_after_no_answer_keeps_one_notice_that_can_still_end() {
     rpc.set_send_fails(Some(RpcError::Message(
         "This transaction has already been processed".into(),
     )));
-    assert!(matches!(send().await, Err(SendFailure::Failed(_))));
+    assert_eq!(send().await, Ok(signature));
     settle().await;
     assert_eq!(transaction_notices(&kit), 1);
     assert_eq!(status_of(&kit, signature), Some(TxStatus::Sent));
 
     rpc.set_signature_status(signature, confirmed());
     advance_polls(&kit.clock, 2).await;
+    assert_eq!(
+        status_of(&kit, signature),
+        Some(TxStatus::Confirmed { slot: 9 })
+    );
+}
+
+/// Sent again once nobody could say what became of it, and refused for its
+/// blockhash: that is not what became of the first try, which is looked for
+/// again.
+#[tokio::test]
+async fn a_refusal_says_nothing_of_a_first_try_that_may_have_landed() {
+    let kit = kit();
+    let rpc = Arc::new(FakeRpc::default());
+    let (wire, signature) = signed_legacy(&KeypairSigner::new_random());
+    push_sent(&kit, signature);
+    kit.core.notices_set_tx_status(signature, TxStatus::Unknown);
+    let submitter = Submitter::new(kit.core.public(), Tracker::new(kit.core.public()));
+
+    rpc.set_send_fails(Some(RpcError::Message("Blockhash not found".into())));
+    let refused = submitter
+        .send(rpc.clone(), &wire, 7, "Sign", &Cluster::Devnet, None)
+        .await;
+    assert!(matches!(refused, Err(SendFailure::Unknown { .. })));
+    assert_eq!(status_of(&kit, signature), Some(TxStatus::Sent));
+    rpc.keep_signature_status(signature, confirmed().unwrap());
+    kit.clock.advance(TRACK_TIMEOUT);
+    settle().await;
     assert_eq!(
         status_of(&kit, signature),
         Some(TxStatus::Confirmed { slot: 9 })

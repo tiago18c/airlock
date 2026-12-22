@@ -61,6 +61,42 @@ async fn notice_status_moves_forward() {
     assert!(events.try_recv().is_err());
 }
 
+/// What is on chain is the last word. What this app only failed to find is
+/// not, also once it was saved: it can turn up later.
+#[tokio::test]
+async fn one_said_not_to_have_landed_can_still_turn_out_to_have() {
+    let storage = MemoryStorage::default();
+    let failed = || TxStatus::Failed {
+        error: "boom".into(),
+    };
+    let gone = [
+        TxStatus::Expired,
+        TxStatus::Unknown,
+        TxStatus::NotSent,
+        TxStatus::Rejected { error: "no".into() },
+    ];
+    {
+        let kit = kit_on(storage.clone());
+        for (n, status) in gone.iter().enumerate() {
+            kit.core.notices_push(tx_kind(sig(n), status.clone()));
+        }
+        kit.core.flush();
+    }
+    let kit = kit_on(storage);
+    for (n, status) in gone.into_iter().enumerate() {
+        let landed = TxStatus::Confirmed { slot: 7 };
+        assert!(!kit.core.notices_set_tx_status(sig(n), TxStatus::Sent));
+        assert!(!kit.core.notices_set_tx_status(sig(n), TxStatus::Expired));
+        assert!(
+            kit.core.notices_set_tx_status(sig(n), landed.clone()),
+            "{status:?}"
+        );
+        for later in [failed(), TxStatus::Expired, landed.clone()] {
+            assert!(!kit.core.notices_set_tx_status(sig(n), later));
+        }
+    }
+}
+
 fn browser_request(id: usize) -> NoticeKind {
     NoticeKind::BridgeRequest {
         id: format!("req-{id}"),

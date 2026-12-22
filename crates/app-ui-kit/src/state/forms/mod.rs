@@ -151,6 +151,7 @@ pub fn use_forms() -> Forms {
         sign: SignForm {
             wire: use_signal(|| None::<Vec<u8>>),
             generation: use_signal(|| 0u64),
+            network: use_signal(|| 0u64),
             source: use_signal(|| None::<TxSource>),
             flow: use_signal(|| None::<u64>),
             context: use_signal(|| None),
@@ -163,7 +164,7 @@ pub fn use_forms() -> Forms {
             view: use_signal(|| SignView::Summary),
             share: use_signal(|| ShareTab::Everything),
             simulation: use_signal(|| SimState::Idle),
-            simulated_for: use_signal(|| None::<[u8; 32]>),
+            simulated_for: use_signal(|| None),
             proposal_simulation: use_signal(|| SimState::Idle),
             tables: use_signal(wallet_core::LookupTables::new),
             clock: use_blockhash_clock_state(),

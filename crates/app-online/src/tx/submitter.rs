@@ -62,7 +62,11 @@ impl Submitter {
         };
         let text = err.to_string();
         let signature = first_signature(wire);
-        if let (true, Some(signature)) = (err.may_have_gone_out(), signature) {
+        // A node that refuses one sent before, for a blockhash it has lost,
+        // says nothing of the first try.
+        let may_land = err.may_have_gone_out()
+            || signature.is_some_and(|signature| self.may_have_landed(&signature));
+        if let (true, Some(signature)) = (may_land, signature) {
             log.log_unanswered(&signature.to_string(), &text);
             self.follow_sent(
                 rpc,
@@ -79,9 +83,7 @@ impl Submitter {
             });
         }
         log.log_rejected(&text);
-        // One already followed stays so: a node that refuses it now, as already
-        // processed or for a blockhash it has lost, says nothing of the first try.
-        if let Some(signature) = signature.filter(|signature| !self.is_followed(signature)) {
+        if let Some(signature) = signature {
             self.core.notices_push(NoticeKind::Transaction {
                 flow,
                 signature,
@@ -95,21 +97,33 @@ impl Submitter {
         Err(SendFailure::Failed(text))
     }
 
-    /// Whether a notice is waiting for what becomes of `signature`.
-    fn is_followed(&self, signature: &Signature) -> bool {
-        self.core
-            .slices()
-            .notices
-            .get()
+    /// What the newest notice of `signature` says became of it.
+    fn noticed(&self, signature: &Signature) -> Option<TxStatus> {
+        let notices = self.core.slices().notices.get();
+        notices
             .items()
             .iter()
-            .any(|notice| {
-                matches!(
-                    &notice.kind,
-                    NoticeKind::Transaction { signature: known, status: TxStatus::Sent, .. }
-                        if known == signature
-                )
+            .find_map(|notice| match &notice.kind {
+                NoticeKind::Transaction {
+                    signature: known,
+                    status,
+                    ..
+                } if known == signature => Some(status.clone()),
+                _ => None,
             })
+    }
+
+    /// Whether a notice is waiting for what becomes of `signature`.
+    fn is_followed(&self, signature: &Signature) -> bool {
+        self.noticed(signature) == Some(TxStatus::Sent)
+    }
+
+    /// Whether `signature` went out before, and what became of it is not known.
+    fn may_have_landed(&self, signature: &Signature) -> bool {
+        matches!(
+            self.noticed(signature),
+            Some(TxStatus::Sent | TxStatus::Unknown)
+        )
     }
 
     /// A notice for `signature`, unless this is the same one sent again, its

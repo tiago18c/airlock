@@ -551,6 +551,9 @@ pub(super) fn VectorFacts(
         });
     });
     let initialize = move |_| {
+        if *busy.peek() {
+            return;
+        }
         error.set(None);
         busy.set(true);
         spawn(async move {
@@ -977,6 +980,9 @@ fn rotate_online(
     reads: VectorReads,
 ) {
     use crate::actions::wallets::RotateOnline;
+    if *rotating.peek() {
+        return;
+    }
     rotating.set(true);
     another.set(None);
     let asked = confirmed.is_some();

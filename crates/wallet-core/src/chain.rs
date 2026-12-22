@@ -73,6 +73,9 @@ pub struct EpochInfo {
     pub epoch: u64,
     pub slot_index: u64,
     pub slots_in_epoch: u64,
+    /// The slot this is the state at, and how many blocks came before it.
+    pub slot: u64,
+    pub block_height: u64,
 }
 
 impl EpochInfo {
@@ -328,6 +331,17 @@ pub trait SolanaRpc: Send + Sync {
         &self,
         signatures: &[Signature],
     ) -> Result<Vec<Option<SignatureStatus>>, RpcError>;
+    /// [`get_signature_statuses`](Self::get_signature_statuses) from all the
+    /// node keeps, not only the last minutes, with the slot it answered at.
+    /// An error for a node that keeps no history.
+    async fn search_signature_statuses(
+        &self,
+        _signatures: &[Signature],
+    ) -> Result<(u64, Vec<Option<SignatureStatus>>), RpcError> {
+        Err(RpcError::Message(
+            "This node cannot look a transaction up in its history.".into(),
+        ))
+    }
     /// Up to `limit` of the latest transactions that named `address`, newest
     /// first. Empty for an address the chain has never seen.
     async fn get_signatures_for_address(

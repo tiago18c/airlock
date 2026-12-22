@@ -26,6 +26,22 @@ struct Held {
     rpc: Arc<FakeRpc>,
     submit: SubmitHandle,
     session: Rc<Cell<Option<Session>>>,
+    pane: Rc<Cell<PaneState>>,
+}
+
+/// Whether the pane is open, and its scope.
+type PaneState = Option<(Signal<bool>, Option<ScopeId>)>;
+
+/// The Sign screen's own scope, which goes when another pane is opened.
+#[component]
+fn Pane() -> Element {
+    let state = use_context::<Rc<Cell<PaneState>>>();
+    use_hook(|| {
+        if let Some((open, _)) = state.get() {
+            state.set(Some((open, Some(dioxus::core::current_scope_id()))));
+        }
+    });
+    rsx! {}
 }
 
 fn app(held: Held) -> Element {
@@ -39,7 +55,16 @@ fn app(held: Held) -> Element {
     );
     let session = use_session(core, hooks, held.submit.clone());
     held.session.set(Some(session));
-    rsx! {}
+    let open = use_signal(|| true);
+    use_hook(|| {
+        held.pane.set(Some((open, None)));
+        provide_context(held.pane.clone());
+    });
+    rsx! {
+        if open() {
+            Pane {}
+        }
+    }
 }
 
 /// A running window, with a vault that holds one hot key.
@@ -49,6 +74,7 @@ struct Screen {
     session: Session,
     rpc: Arc<FakeRpc>,
     key: Pubkey,
+    pane: Rc<Cell<PaneState>>,
 }
 
 const SEED: [u8; 32] = [7; 32];
@@ -98,6 +124,7 @@ impl Screen {
             .unwrap();
         let rpc = Arc::new(rpc);
         let session = Rc::new(Cell::new(None));
+        let pane = Rc::new(Cell::new(None));
         let mut dom = VirtualDom::new_with_props(
             app,
             Held {
@@ -105,6 +132,7 @@ impl Screen {
                 rpc: rpc.clone(),
                 submit,
                 session: session.clone(),
+                pane: pane.clone(),
             },
         );
         dom.rebuild_in_place();
@@ -115,6 +143,7 @@ impl Screen {
             session,
             rpc,
             key,
+            pane,
         };
         screen.settle().await;
         screen
@@ -127,6 +156,20 @@ impl Screen {
     /// Run `then` as the window would, in its scope.
     fn act<R>(&self, then: impl FnOnce() -> R) -> R {
         self.dom.in_scope(ScopeId::ROOT, then)
+    }
+
+    /// Run `then` as a button of the Sign screen would, in the pane's scope.
+    fn in_pane<R>(&self, then: impl FnOnce() -> R) -> R {
+        let (_, scope) = self.pane.get().unwrap();
+        self.dom.in_scope(scope.unwrap(), then)
+    }
+
+    /// Go to another pane.
+    async fn close_pane(&mut self) {
+        let (mut open, _) = self.pane.get().unwrap();
+        self.act(|| open.set(false));
+        self.dom.render_immediate(&mut NoOpMutations);
+        self.settle().await;
     }
 
     /// Let what is under way go as far as it can.
@@ -456,8 +499,11 @@ async fn a_simulation_fits_the_limits_of_the_transaction_it_asked_about() {
             .unwrap()
             .plain()
             .contains("compute limits"));
-        let digest = sha256_bytes(&decode_v1_transaction(&fitted).unwrap().message);
-        assert_eq!(*form.simulated_for.peek(), Some(digest));
+        let fitted = decode_v1_transaction(&fitted).unwrap();
+        assert_eq!(
+            *form.simulated_for.peek(),
+            Some(form.simulation_key(&fitted.message))
+        );
     });
 }
 
@@ -859,6 +905,365 @@ async fn a_late_submit_does_not_clear_what_took_its_place() {
     screen.act(|| assert!(!*busy.peek()));
 }
 
+/// Keeps each wire it is asked to send, and answers once the gate is open.
+#[derive(Clone, Default)]
+struct KeptSubmits {
+    gate: Arc<Gate>,
+    wires: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+}
+
+impl KeptSubmits {
+    fn count(&self) -> usize {
+        self.wires.lock().unwrap().len()
+    }
+}
+
+impl TxSubmit for KeptSubmits {
+    fn submit(
+        &self,
+        _rpc: Arc<dyn SolanaRpc>,
+        wire: Vec<u8>,
+        _flow: FlowId,
+        _label: String,
+        _cluster: Cluster,
+        _last_valid_height: Option<u64>,
+    ) -> SubmitFut {
+        self.wires.lock().unwrap().push(wire);
+        let gate = self.gate.clone();
+        Box::pin(async move {
+            gate.pass().await;
+            Ok(Signature::from([1; 64]))
+        })
+    }
+
+    fn watch_site_send(
+        &self,
+        _rpc: Arc<dyn SolanaRpc>,
+        _returned: Vec<(Vec<u8>, FlowId)>,
+        _origin: String,
+        _cluster: Cluster,
+    ) -> SiteSendFut {
+        Box::pin(async { Vec::new() })
+    }
+}
+
+#[tokio::test]
+async fn a_second_press_of_sign_before_the_first_is_done_does_nothing() {
+    let submits = KeptSubmits::default();
+    let mut screen = Screen::submitting(SubmitHandle::new(submits.clone())).await;
+    screen.load(&screen.transfer(1), TxSource::Pasted);
+    let busy = screen.busy();
+    // Both land before the button is drawn disabled.
+    screen.act(|| {
+        sign_loaded(screen.session, busy, BlockhashOnSign::Fresh);
+        sign_loaded(screen.session, busy, BlockhashOnSign::Fresh);
+    });
+    screen.settle().await;
+    assert_eq!(submits.count(), 1);
+    screen.act(|| assert!(!*busy.peek()));
+}
+
+#[tokio::test]
+async fn a_press_waiting_for_the_vault_does_nothing_once_another_is_signing() {
+    let submits = KeptSubmits::default();
+    let mut screen = Screen::submitting(SubmitHandle::new(submits.clone())).await;
+    screen.load(&screen.transfer(1), TxSource::Pasted);
+    screen.kit.core.lock();
+    screen.settle().await;
+    let busy = screen.busy();
+    screen.act(|| sign_loaded(screen.session, busy, BlockhashOnSign::Fresh));
+    screen.kit.core.unlock("pw").unwrap();
+    screen.settle().await;
+    screen.act(|| {
+        sign_loaded(screen.session, busy, BlockhashOnSign::Fresh);
+        screen.session.unlock_prompt_done();
+    });
+    screen.settle().await;
+    assert_eq!(submits.count(), 1);
+}
+
+#[tokio::test]
+async fn a_transaction_being_sent_is_not_sent_or_signed_again() {
+    let submits = KeptSubmits::default();
+    let mut screen = Screen::submitting(SubmitHandle::new(submits.clone())).await;
+    let wire = signed_by_seed(&screen.transfer(1));
+    screen.load(&wire, TxSource::Pasted);
+    submits.gate.hold();
+    let busy = screen.busy();
+    screen.act(|| {
+        submit_loaded(screen.session, busy);
+        submit_loaded(screen.session, busy);
+    });
+    screen.settle().await;
+    assert_eq!(submits.count(), 1);
+
+    // The screen was left and opened again: its buttons are new ones.
+    let again = screen.busy();
+    screen.act(|| {
+        submit_loaded(screen.session, again);
+        sign_loaded(screen.session, again, BlockhashOnSign::Fresh);
+        refresh_loaded(screen.session, again);
+    });
+    screen.settle().await;
+    submits.gate.open();
+    screen.settle().await;
+    assert_eq!(submits.count(), 1);
+    assert_eq!(screen.wire(), Some(wire));
+}
+
+#[tokio::test]
+async fn a_new_blockhash_does_not_replace_what_was_submitted_meanwhile() {
+    let submits = KeptSubmits::default();
+    let mut screen = Screen::submitting(SubmitHandle::new(submits.clone())).await;
+    let wire = signed_by_seed(&screen.transfer(1));
+    screen.load(&wire, TxSource::Pasted);
+    screen.settle().await;
+    screen.rpc.gate.hold();
+    // Two buttons, each with its own flag.
+    let (moving, sending) = (screen.busy(), screen.busy());
+    screen.act(|| refresh_loaded(screen.session, moving));
+    screen.settle().await;
+    screen.act(|| submit_loaded(screen.session, sending));
+    screen.rpc.gate.open();
+    screen.settle().await;
+    assert_eq!(submits.count(), 1);
+    assert_eq!(screen.wire(), Some(wire));
+}
+
+#[tokio::test]
+async fn what_came_of_a_submit_is_said_after_the_screen_was_left() {
+    let submits = KeptSubmits::default();
+    let mut screen = Screen::submitting(SubmitHandle::new(submits.clone())).await;
+    screen.load(&signed_by_seed(&screen.transfer(1)), TxSource::Pasted);
+    submits.gate.hold();
+    screen.in_pane(|| submit_loaded(screen.session, Signal::new(false)));
+    screen.settle().await;
+    screen.close_pane().await;
+    submits.gate.open();
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| {
+        assert_eq!(
+            *form.submission.peek(),
+            Some(Submission::Sent(Signature::from([1; 64])))
+        )
+    });
+}
+
+// ---- A rebuild.
+
+#[tokio::test]
+async fn a_rebuild_goes_on_when_the_screen_is_left() {
+    let mut screen = Screen::new().await;
+    let (squad, stored) = stored_squad();
+    let approval = compile_v1(
+        screen.key,
+        vec![squad.approve(1, &pk(9))],
+        None,
+        Some(solana_hash::Hash::new_from_array([3; 32])),
+    )
+    .unwrap()
+    .wire;
+    screen.load(&approval, TxSource::Pasted);
+    screen.settle().await;
+    let form = screen.form();
+
+    screen.in_pane(|| add_checks_loaded(screen.session, stored));
+    screen.act(|| assert!(*form.rebuilding.peek()));
+    screen.close_pane().await;
+    screen.act(|| {
+        assert!(!*form.rebuilding.peek());
+        // What came of it is there on the way back.
+        assert!(form.checks_refused.peek().is_some());
+    });
+}
+
+#[tokio::test]
+async fn a_rebuild_ends_only_its_own_flag() {
+    let mut screen = Screen::new().await;
+    screen.load(&screen.transfer(1), TxSource::Pasted);
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| rebuild_loaded(screen.session));
+    // Another transaction takes its place, and is being rebuilt itself.
+    screen.load(&screen.transfer(2), TxSource::Pasted);
+    screen.act(|| assert!(!*form.rebuilding.peek()));
+    screen.act(|| {
+        let mut rebuilding = form.rebuilding;
+        rebuilding.set(true);
+    });
+    screen.settle().await;
+    screen.act(|| assert!(*form.rebuilding.peek()));
+}
+
+// ---- Another network.
+
+/// Choose another network in Settings.
+fn change_network(screen: &Screen) {
+    screen.act(|| crate::actions::network::use_cluster(screen.session, Cluster::MainnetBeta));
+}
+
+#[tokio::test]
+async fn what_one_network_said_is_not_shown_on_another() {
+    use wallet_core::relay::VectorContext;
+    let mut screen = Screen::new().await;
+    let wire = signed_by_seed(&screen.transfer(1));
+    let told = VectorContext {
+        account: pk(60),
+        scheme: wallet_core::vector::SchemeId::Falcon512,
+        nonce: Some([4; 32]),
+        key: Some(vec![5; 3]),
+        leaf_floor: 0,
+        cannot_sign: Some(wallet_core::relay::CannotSign::Unfinished),
+    };
+    screen.act(|| {
+        screen.form().load(
+            SignLoad::new(wire.clone(), TxSource::Pasted)
+                .with_note("a note")
+                .with_vector(vec![told.clone()])
+                .expiring_at(Some(9)),
+        )
+    });
+    let tx = decode_v1_transaction(&wire).unwrap();
+    screen.act(|| start_simulation(screen.session, tx));
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| {
+        assert!(matches!(*form.simulation.peek(), SimState::Done(_)));
+        let (mut behind, mut checked) = (form.stored_behind, form.blind_checked);
+        let (mut height, mut refused) = (form.clock.height, form.checks_refused);
+        behind.set(Some(Default::default()));
+        checked.set(Some([1; 32]));
+        height.set(Some((5, 0)));
+        refused.set(Some(([1; 32], "no".into())));
+    });
+
+    change_network(&screen);
+    screen.act(|| {
+        assert!(*form.simulation.peek() == SimState::Idle);
+        assert_eq!(*form.simulated_for.peek(), None);
+        assert_eq!(*form.stored_behind.peek(), None);
+        assert_eq!(*form.blind_checked.peek(), None);
+        assert_eq!(*form.checks_refused.peek(), None);
+        assert_eq!(*form.clock.expiry.peek(), None);
+        assert_eq!(*form.clock.height.peek(), None);
+        // Which key an account signs with is no answer of the chain's.
+        assert_eq!(
+            *form.vector.peek(),
+            [VectorContext {
+                nonce: None,
+                cannot_sign: None,
+                ..told
+            }]
+        );
+        // The transaction stays, as it was signed.
+        assert_eq!(form.wire.peek().as_ref(), Some(&wire));
+        assert_eq!(*form.source.peek(), Some(TxSource::Pasted));
+        assert!(form.note.peek().is_some());
+    });
+}
+
+#[tokio::test]
+async fn an_answer_from_the_network_left_behind_is_dropped() {
+    let mut screen = Screen::new().await;
+    let wire = screen.transfer(1);
+    screen.load(&wire, TxSource::Pasted);
+    screen.settle().await;
+    let form = screen.form();
+    let (reading, busy) = (screen.busy(), screen.busy());
+    screen.rpc.gate.hold();
+    screen.act(|| {
+        start_simulation(screen.session, decode_v1_transaction(&wire).unwrap());
+        read_stored_behind(screen.session, vec![some_target()], reading);
+        refresh_loaded(screen.session, busy);
+    });
+    screen.settle().await;
+
+    change_network(&screen);
+    screen.rpc.gate.open();
+    screen.settle().await;
+    screen.act(|| {
+        assert!(*form.simulation.peek() == SimState::Idle);
+        assert_eq!(*form.stored_behind.peek(), None);
+        assert!(!*reading.peek());
+        assert!(!*busy.peek());
+    });
+    // Neither its limits nor its blockhash are the old network's.
+    assert_eq!(screen.wire(), Some(wire));
+}
+
+#[tokio::test]
+async fn a_rebuild_from_the_network_left_behind_is_dropped() {
+    let mut screen = Screen::new().await;
+    let (squad, stored) = stored_squad();
+    let approval = compile_v1(
+        screen.key,
+        vec![squad.approve(1, &pk(9))],
+        None,
+        Some(solana_hash::Hash::new_from_array([3; 32])),
+    )
+    .unwrap()
+    .wire;
+    screen.load(&approval, TxSource::Pasted);
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| add_checks_loaded(screen.session, stored));
+    change_network(&screen);
+    screen.act(|| assert!(!*form.rebuilding.peek()));
+    screen.settle().await;
+    screen.act(|| assert_eq!(*form.checks_refused.peek(), None));
+}
+
+#[tokio::test]
+async fn a_batch_and_a_request_set_aside_keep_nothing_of_the_network_left_behind() {
+    let screen = Screen::new().await;
+    let form = screen.form();
+    let known = vec![wallet_core::relay::VectorContext {
+        account: pk(60),
+        scheme: wallet_core::vector::SchemeId::Ed25519,
+        nonce: Some([4; 32]),
+        key: None,
+        leaf_floor: 0,
+        cannot_sign: None,
+    }];
+    let item = |to: u8| crate::state::forms::BatchItem {
+        wire: screen.transfer(to),
+        tables: LookupTables::new(),
+        vector: known.clone(),
+        expiry: Some(BlockhashExpiry::exact(9)),
+        flow: 1,
+        note: None,
+        signed: false,
+    };
+    let batch = |id: &str| crate::state::forms::BrowserBatch {
+        id: id.into(),
+        origin: SITE.into(),
+        items: vec![item(1), item(2)],
+        current: 0,
+    };
+    screen.act(|| {
+        // The second takes the screen from the first, which is set aside.
+        form.load_batch(batch("first"));
+        form.load_batch(batch("second"));
+    });
+    change_network(&screen);
+    screen.act(|| {
+        let aside = form.set_aside.peek().clone();
+        assert_eq!(aside[0].expiry, None);
+        assert_eq!(aside[0].vector[0].nonce, None);
+        let on_screen = form.batch.peek().clone().unwrap();
+        for item in aside[0]
+            .batch
+            .iter()
+            .chain([&on_screen])
+            .flat_map(|batch| &batch.items)
+        {
+            assert_eq!(item.expiry, None);
+            assert_eq!(item.vector[0].nonce, None);
+        }
+    });
+}
+
 // ---- Arrivals.
 
 /// A legacy transaction asking a signer unknown here to sign, which makes
@@ -869,6 +1274,153 @@ fn slow_arrival(signer: u8, to: u8) -> Vec<u8> {
 
 fn names(wire: &[u8], key: Pubkey) -> bool {
     parse_wire(wire).unwrap().static_keys.contains(&key)
+}
+
+/// A transaction this window's key and `other` both sign.
+fn two_signers(screen: &Screen, other: &KeypairSigner) -> Vec<u8> {
+    compile_v1(
+        screen.key,
+        vec![
+            transfer_instruction(screen.key, pk(1)),
+            transfer_instruction(other.pubkey(), pk(1)),
+        ],
+        None,
+        Some(solana_hash::Hash::new_from_array([3; 32])),
+    )
+    .unwrap()
+    .wire
+}
+
+fn signed_by(wire: &[u8], key: &KeypairSigner) -> Vec<u8> {
+    let signers: [&dyn WalletSigner; 1] = [key];
+    apply_local_signatures(wire, &signers).unwrap()
+}
+
+#[tokio::test]
+async fn a_sites_transaction_signed_elsewhere_goes_back_to_the_site() {
+    let mut screen = Screen::new().await;
+    let wire = screen.transfer(1);
+    let reply = screen.request("round", SITE, &wire);
+    screen.settle().await;
+    screen.act(|| {
+        screen.form().load(
+            SignLoad::new(wire.clone(), browser("round", SITE))
+                .with_note("a note")
+                .expiring_at(Some(9)),
+        )
+    });
+    let tx = decode_v1_transaction(&wire).unwrap();
+    let form = screen.form();
+    let key = screen.act(|| form.simulation_key(&tx.message));
+    screen.act(|| {
+        let (mut state, mut marked) = (form.simulation, form.simulated_for);
+        state.set(SimState::Waiting("said".into()));
+        marked.set(Some(key));
+    });
+
+    // Another device signs it, and shows the whole transaction.
+    let signed = signed_by_seed(&wire);
+    screen.act(|| {
+        accept_all(
+            screen.session,
+            vec![QrObject::Transaction(signed.clone())],
+            TxSource::Scanned,
+        )
+    });
+    screen.settle().await;
+    let answer: Value = serde_json::from_slice(&reply.try_recv().unwrap()).unwrap();
+    assert!(answer["result"]["signedTransactions"].is_array());
+    assert_eq!(screen.wire(), Some(signed));
+    screen.act(|| {
+        assert_eq!(*form.source.peek(), Some(browser("round", SITE)));
+        assert!(*form.returned.peek());
+        assert_eq!(form.clock.expiry.peek().unwrap().last_valid_height, 9);
+        assert!(*form.simulation.peek() == SimState::Waiting("said".into()));
+        assert_eq!(*form.simulated_for.peek(), Some(key));
+        let note = form.note.peek().clone().unwrap().plain();
+        assert!(note.contains("Added the signature of"), "{note}");
+    });
+}
+
+#[tokio::test]
+async fn the_same_transaction_adds_its_signatures_and_takes_none_away() {
+    let screen = Screen::new().await;
+    let other = KeypairSigner::from_seed(&[8; 32]).unwrap();
+    let wire = two_signers(&screen, &other);
+    let (ours, theirs) = (signed_by_seed(&wire), signed_by(&wire, &other));
+    let both = signed_by(&ours, &other);
+    let paste = |wire: &[u8]| {
+        screen.act(|| {
+            accept(
+                screen.session,
+                QrObject::Transaction(wire.to_vec()),
+                TxSource::Pasted,
+            )
+        })
+    };
+    screen.load(&ours, TxSource::Build { template: None });
+
+    // One with nothing on it, then one whose signature does not match.
+    paste(&wire);
+    assert_eq!(screen.wire(), Some(ours.clone()));
+    let mut wrong = theirs.clone();
+    *wrong.last_mut().unwrap() ^= 1;
+    paste(&wrong);
+    assert_eq!(screen.wire(), Some(ours));
+
+    paste(&theirs);
+    assert_eq!(screen.wire(), Some(both));
+    screen.act(|| {
+        assert_eq!(
+            *screen.form().source.peek(),
+            Some(TxSource::Build { template: None })
+        )
+    });
+
+    // Another transaction takes its place, as before.
+    let next = screen.transfer(2);
+    paste(&next);
+    assert_eq!(screen.wire(), Some(next));
+    screen.act(|| assert_eq!(*screen.form().source.peek(), Some(TxSource::Pasted)));
+}
+
+#[tokio::test]
+async fn a_batch_keeps_its_place_when_one_of_it_comes_back_signed() {
+    let mut screen = Screen::new().await;
+    let item = |to: u8| crate::state::forms::BatchItem {
+        wire: screen.transfer(to),
+        tables: LookupTables::new(),
+        vector: Vec::new(),
+        expiry: None,
+        flow: 1,
+        note: None,
+        signed: false,
+    };
+    let batch = crate::state::forms::BrowserBatch {
+        id: "batch".into(),
+        origin: SITE.into(),
+        items: vec![item(1), item(2)],
+        current: 0,
+    };
+    let _reply = screen.request("batch", SITE, &screen.transfer(1));
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| form.load_batch(batch));
+    let signed = signed_by_seed(&screen.transfer(1));
+    screen.act(|| {
+        accept(
+            screen.session,
+            QrObject::Transaction(signed.clone()),
+            TxSource::Scanned,
+        )
+    });
+    screen.act(|| {
+        let batch = form.batch.peek().clone().unwrap();
+        assert_eq!(batch.items[0].wire, signed);
+        assert!(batch.items[0].signed);
+        assert_eq!(batch.current, 1);
+    });
+    assert_eq!(screen.wire(), Some(screen.transfer(2)));
 }
 
 #[tokio::test]
@@ -975,7 +1527,7 @@ async fn loading_or_clearing_leaves_nothing_of_the_last_transaction() {
         error.set(Some("wrong".into()));
         rebuilt.set(true);
         returned.set(true);
-        marked.set(Some([1; 32]));
+        marked.set(Some((0, [1; 32])));
         state.set(SimState::Running);
     });
     let settled = |wire_expected: Option<&[u8]>, note: bool, expiry: Option<u64>| {
@@ -1174,6 +1726,7 @@ async fn ledger_screen(reject: bool) -> (Screen, Arc<soft_ledger::SoftHub>) {
         .unwrap();
     let rpc = Arc::new(good_node());
     let session = Rc::new(Cell::new(None));
+    let pane = Rc::new(Cell::new(None));
     let mut dom = VirtualDom::new_with_props(
         app,
         Held {
@@ -1181,6 +1734,7 @@ async fn ledger_screen(reject: bool) -> (Screen, Arc<soft_ledger::SoftHub>) {
             rpc: rpc.clone(),
             submit: SubmitHandle::none(),
             session: session.clone(),
+            pane: pane.clone(),
         },
     );
     dom.rebuild_in_place();
@@ -1191,6 +1745,7 @@ async fn ledger_screen(reject: bool) -> (Screen, Arc<soft_ledger::SoftHub>) {
         session,
         rpc,
         key,
+        pane,
     };
     screen.settle().await;
     (screen, hub)
@@ -1256,6 +1811,7 @@ async fn closing_the_dialog_stops_waiting_for_a_ledger_and_says_nothing() {
         .unwrap();
     let rpc = Arc::new(good_node());
     let session = Rc::new(Cell::new(None));
+    let pane = Rc::new(Cell::new(None));
     let mut dom = VirtualDom::new_with_props(
         app,
         Held {
@@ -1263,6 +1819,7 @@ async fn closing_the_dialog_stops_waiting_for_a_ledger_and_says_nothing() {
             rpc: rpc.clone(),
             submit: SubmitHandle::none(),
             session: session.clone(),
+            pane: pane.clone(),
         },
     );
     dom.rebuild_in_place();
@@ -1273,6 +1830,7 @@ async fn closing_the_dialog_stops_waiting_for_a_ledger_and_says_nothing() {
         session,
         rpc,
         key,
+        pane,
     };
     screen.settle().await;
     let wire = screen.transfer(1);
@@ -1406,6 +1964,7 @@ async fn keystone_screen() -> Screen {
         .unwrap();
     let rpc = Arc::new(good_node());
     let session = Rc::new(Cell::new(None));
+    let pane = Rc::new(Cell::new(None));
     let mut dom = VirtualDom::new_with_props(
         app,
         Held {
@@ -1413,6 +1972,7 @@ async fn keystone_screen() -> Screen {
             rpc: rpc.clone(),
             submit: SubmitHandle::none(),
             session: session.clone(),
+            pane: pane.clone(),
         },
     );
     dom.rebuild_in_place();
@@ -1423,6 +1983,7 @@ async fn keystone_screen() -> Screen {
         session,
         rpc,
         key,
+        pane,
     };
     screen.settle().await;
     screen
@@ -1679,6 +2240,7 @@ async fn sign_asks_the_trezor_answers_its_button_and_writes_in_its_signature() {
         .unwrap();
     let rpc = Arc::new(good_node());
     let session = Rc::new(Cell::new(None));
+    let pane = Rc::new(Cell::new(None));
     let mut dom = VirtualDom::new_with_props(
         app,
         Held {
@@ -1686,6 +2248,7 @@ async fn sign_asks_the_trezor_answers_its_button_and_writes_in_its_signature() {
             rpc: rpc.clone(),
             submit: SubmitHandle::none(),
             session: session.clone(),
+            pane: pane.clone(),
         },
     );
     dom.rebuild_in_place();
@@ -1696,6 +2259,7 @@ async fn sign_asks_the_trezor_answers_its_button_and_writes_in_its_signature() {
         session,
         rpc,
         key,
+        pane,
     };
     screen.settle().await;
     let wire = screen.transfer(1);

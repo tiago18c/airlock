@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use solana_signature::Signature;
-use wallet_core::{RpcError, SolanaRpc};
+use wallet_core::{RpcError, SignatureStatus, SolanaRpc};
 
 /// Sleep future: `Send` on native (tokio), not on wasm.
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,6 +35,20 @@ pub enum TrackResult {
 
 /// A node answers for at most this many signatures in one request.
 const SIGNATURES_PER_REQUEST: usize = 256;
+/// Confirmed blocks on top of the last one that could have taken a
+/// transaction before it can be called expired: by then no fork is left
+/// that may have it.
+const SETTLED_BLOCKS: u64 = 32;
+
+/// What `status` says for good. A processed transaction, failed or not, is on
+/// a fork that may yet be dropped, so it says nothing.
+fn settled(status: Option<SignatureStatus>) -> Option<TrackResult> {
+    let status = status.filter(|s| s.confirmation.is_some_and(|c| c.at_least_confirmed()))?;
+    Some(match status.err {
+        Some(error) => TrackResult::Failed { error },
+        None => TrackResult::Confirmed { slot: status.slot },
+    })
+}
 
 /// One poll of status (and block height when a last-valid height is known).
 /// Returns `Ok(None)` when the signature is still pending.
@@ -49,8 +63,13 @@ pub async fn poll_once(
 
 /// One poll of every signature in `watched`, each with the height its
 /// blockhash expires at when that is known: one status request per 256
-/// signatures, and one block height for all of them when one still pending
-/// can expire. Answers in the order asked, `None` for one still pending.
+/// signatures, and one block height for all of them when one the node has not
+/// seen can expire. Answers in the order asked, `None` for one still pending.
+///
+/// The statuses are the node's recent ones, so one missing from them may have
+/// landed all the same. It is expired only once the chain is past its
+/// blockhash and a node that has seen as much has nothing of it in its
+/// history. One whose node cannot tell stays pending.
 pub async fn poll_many(
     rpc: &dyn SolanaRpc,
     watched: &[(Signature, Option<u64>)],
@@ -62,30 +81,60 @@ pub async fn poll_many(
         answered.resize(batch.len(), None);
         statuses.extend(answered);
     }
-    let mut height = None;
-    let mut out = Vec::with_capacity(watched.len());
-    for ((_, last_valid_height), status) in watched.iter().zip(statuses) {
-        let result = match status {
-            Some(s) if s.err.is_some() => Some(TrackResult::Failed {
-                error: s.err.unwrap_or_default(),
-            }),
-            Some(s) if s.confirmation.is_some_and(|c| c.at_least_confirmed()) => {
-                Some(TrackResult::Confirmed { slot: s.slot })
-            }
-            Some(_) | None => match last_valid_height {
-                Some(limit) => {
-                    let now = match height {
-                        Some(now) => now,
-                        None => *height.insert(rpc.get_block_height().await?),
-                    };
-                    (now > *limit).then_some(TrackResult::Expired)
-                }
-                None => None,
-            },
+    let unseen: Vec<(usize, u64)> = watched
+        .iter()
+        .zip(&statuses)
+        .enumerate()
+        .filter(|(_, (_, status))| status.is_none())
+        .filter_map(|(index, ((_, last_valid_height), _))| Some((index, (*last_valid_height)?)))
+        .collect();
+    let mut out: Vec<Option<TrackResult>> = statuses.into_iter().map(settled).collect();
+    if unseen.is_empty() {
+        return Ok(out);
+    }
+    let Ok(tip) = rpc.get_epoch_info().await else {
+        return Ok(out);
+    };
+    let past: Vec<usize> = unseen
+        .into_iter()
+        .filter(|(_, limit)| tip.block_height > limit.saturating_add(SETTLED_BLOCKS))
+        .map(|(index, _)| index)
+        .collect();
+    for batch in past.chunks(SIGNATURES_PER_REQUEST) {
+        let signatures: Vec<Signature> = batch.iter().map(|&index| watched[index].0).collect();
+        let Ok((slot, found)) = rpc.search_signature_statuses(&signatures).await else {
+            continue;
         };
-        out.push(result);
+        if found.len() != batch.len() {
+            continue;
+        }
+        for (&index, status) in batch.iter().zip(found) {
+            out[index] = match status {
+                None if slot >= tip.slot => Some(TrackResult::Expired),
+                other => settled(other),
+            };
+        }
     }
     Ok(out)
+}
+
+/// What the node's history has of each of `signatures`, which are not
+/// followed any longer: how it ended, or [`TrackResult::Unknown`].
+pub async fn last_look(rpc: &dyn SolanaRpc, signatures: &[Signature]) -> Vec<TrackResult> {
+    let mut out = Vec::with_capacity(signatures.len());
+    for batch in signatures.chunks(SIGNATURES_PER_REQUEST) {
+        let mut found = match rpc.search_signature_statuses(batch).await {
+            Ok((_, found)) => found,
+            Err(_) => Vec::new(),
+        };
+        found.resize(batch.len(), None);
+        out.extend(
+            found
+                .into_iter()
+                .map(|status| settled(status).unwrap_or(TrackResult::Unknown)),
+        );
+    }
+    out
 }
 
 /// Poll every [`POLL_INTERVAL`] until a terminal result or `deadline_ms`.
@@ -150,7 +199,7 @@ mod tests {
     use super::*;
     use crate::testing::FakeRpc;
     use std::sync::{Arc, Mutex};
-    use wallet_core::{ConfirmationLevel, SignatureStatus};
+    use wallet_core::ConfirmationLevel;
 
     fn sig(n: u8) -> Signature {
         Signature::from([n; 64])
@@ -234,7 +283,8 @@ mod tests {
                 None
             ]
         );
-        assert_eq!(rpc.asked(), 2);
+        // The statuses, the height, and a search for the one past it.
+        assert_eq!(rpc.asked(), 3);
     }
 
     #[test]
@@ -242,6 +292,93 @@ mod tests {
         let rpc = FakeRpc::default().with_block_height(100);
         let done = pollster::block_on(poll_once(&rpc, &sig(3), Some(50))).unwrap();
         assert_eq!(done, Some(TrackResult::Expired));
+        // Only once the blocks that could have it are settled.
+        rpc.set_block_height(82);
+        let done = pollster::block_on(poll_once(&rpc, &sig(3), Some(50))).unwrap();
+        assert_eq!(done, None);
+    }
+
+    #[test]
+    fn a_last_look_says_how_it_ended_or_that_nobody_knows() {
+        let rpc = FakeRpc::default();
+        rpc.keep_signature_status(sig(1), status(None, ConfirmationLevel::Finalized));
+        let look = |rpc: &FakeRpc| pollster::block_on(last_look(rpc, &[sig(1), sig(2)]));
+        assert_eq!(
+            look(&rpc),
+            [TrackResult::Confirmed { slot: 9 }, TrackResult::Unknown]
+        );
+        rpc.set_search_fails(Some(RpcError::Timeout));
+        assert_eq!(look(&rpc), [TrackResult::Unknown, TrackResult::Unknown]);
+    }
+
+    fn status(err: Option<&str>, at: ConfirmationLevel) -> SignatureStatus {
+        SignatureStatus {
+            slot: 9,
+            err: err.map(str::to_owned),
+            confirmation: Some(at),
+        }
+    }
+
+    /// One poll of a signature whose blockhash expired at height 50.
+    fn poll_expired(rpc: &FakeRpc) -> Option<TrackResult> {
+        pollster::block_on(poll_once(rpc, &sig(1), Some(50))).unwrap()
+    }
+
+    #[test]
+    fn one_a_node_has_seen_is_not_expired_however_high_the_chain_is() {
+        let rpc = FakeRpc::default()
+            .with_block_height(1_000)
+            .with_signature_status(sig(1), status(None, ConfirmationLevel::Processed));
+        assert_eq!(poll_expired(&rpc), None);
+        // Its fork died, and the node has nothing of it any more.
+        rpc.set_signature_status(sig(1), None);
+        assert_eq!(poll_expired(&rpc), Some(TrackResult::Expired));
+    }
+
+    #[test]
+    fn one_out_of_the_recent_statuses_is_found_in_the_history() {
+        for (err, found) in [
+            (None, TrackResult::Confirmed { slot: 9 }),
+            (
+                Some("boom"),
+                TrackResult::Failed {
+                    error: "boom".into(),
+                },
+            ),
+        ] {
+            let rpc = FakeRpc::default().with_block_height(1_000);
+            rpc.keep_signature_status(sig(1), status(err, ConfirmationLevel::Finalized));
+            assert_eq!(poll_expired(&rpc), Some(found));
+        }
+    }
+
+    #[test]
+    fn a_node_that_cannot_tell_does_not_make_it_expired() {
+        let rpc = FakeRpc::default().with_block_height(1_000);
+        rpc.set_search_fails(Some(RpcError::Message("no history here".into())));
+        assert_eq!(poll_expired(&rpc), None);
+        // The height came from a node ahead of the one that has not seen it.
+        rpc.set_search_fails(None);
+        rpc.slot.store(100, std::sync::atomic::Ordering::SeqCst);
+        rpc.tip_slot.store(120, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(poll_expired(&rpc), None);
+        rpc.slot.store(120, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(poll_expired(&rpc), Some(TrackResult::Expired));
+    }
+
+    #[test]
+    fn a_failure_on_a_fork_that_may_yet_die_is_not_the_end() {
+        let rpc = FakeRpc::default()
+            .with_signature_status(sig(1), status(Some("boom"), ConfirmationLevel::Processed));
+        assert_eq!(poll_expired(&rpc), None);
+        rpc.set_signature_status(
+            sig(1),
+            Some(status(Some("boom"), ConfirmationLevel::Confirmed)),
+        );
+        assert!(matches!(
+            poll_expired(&rpc),
+            Some(TrackResult::Failed { .. })
+        ));
     }
 
     #[test]

@@ -136,6 +136,9 @@ fn CleanupModal(wallet: WalletId) -> Element {
 
     let close = move || session.close_cleanup();
     let start = move |_| {
+        if *busy.peek() {
+            return;
+        }
         error.set(None);
         busy.set(true);
         let picks = chosen();
