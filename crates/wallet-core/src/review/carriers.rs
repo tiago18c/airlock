@@ -194,6 +194,10 @@ pub fn carries_unopened(instruction: &ExplainedIx) -> bool {
 }
 
 #[cfg(test)]
+#[path = "carried_tests.rs"]
+mod record_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::fixtures::shipped_programs;
