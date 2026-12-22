@@ -509,8 +509,8 @@ pub(crate) fn moves_sent_here(
         .filter(|entry| entry.label.is_some())
         .filter(|entry| !matches!(entry.outcome, app_core::Outcome::Failed { .. }))
         .filter(|entry| {
-            entry.wire().is_some_and(|wire| {
-                wallet_core::vector::move_signature_sha256(wire, &account, &state.key).is_some()
+            history.wire(entry).is_some_and(|wire| {
+                wallet_core::vector::move_signature_sha256(&wire, &account, &state.key).is_some()
             })
         })
         .map(|entry| entry.signature)
@@ -790,7 +790,7 @@ pub fn set_up_from_here(
         .on(cluster)
         .filter(|entry| entry.label.is_some())
         .filter(|entry| entry.outcome == app_core::Outcome::Succeeded)
-        .any(|entry| entry.wire().is_some_and(sets_up))
+        .any(|entry| history.wire(entry).is_some_and(|wire| sets_up(&wire)))
 }
 
 /// What came of adding an account's XMSS wallet once the person answered.
@@ -916,7 +916,7 @@ pub fn closed_from_here(
         // Sent from here: the screen that sent it named it.
         .filter(|entry| entry.label.is_some())
         .filter(|entry| entry.outcome == app_core::Outcome::Succeeded)
-        .find(|entry| entry.wire().is_some_and(closes))
+        .find(|entry| history.wire(entry).is_some_and(|wire| closes(&wire)))
         .map(|entry| entry.signature)
 }
 
@@ -2419,12 +2419,8 @@ mod close_tests {
             [sent]
         );
         let the_move = screen.act(|session| {
-            session
-                .history
-                .peek()
-                .get(&sent)
-                .and_then(|entry| entry.wire().map(<[u8]>::to_vec))
-                .unwrap()
+            let history = session.history.peek();
+            history.wire(history.get(&sent).unwrap()).unwrap()
         });
         // The same move, recorded four other ways.
         let (failed, listed, elsewhere, other_key) = (

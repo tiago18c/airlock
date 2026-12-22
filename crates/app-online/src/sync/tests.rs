@@ -1439,10 +1439,15 @@ async fn refresh_says_which_addresses_it_could_not_read_and_reads_the_rest() {
 // ---- History.
 
 fn history_scheduler(kit: &app_core::testing::Kit, rpc: Arc<FakeRpc>) -> Scheduler {
+    history_scheduler_on(kit, Arc::new(Mutex::new(rpc)))
+}
+
+/// One whose node a test can swap for another between runs.
+fn history_scheduler_on(kit: &app_core::testing::Kit, node: Arc<Mutex<Arc<FakeRpc>>>) -> Scheduler {
     let scheduler = Scheduler::new(kit.core.public());
     super::register_history(
         &scheduler,
-        Arc::new(move || Ok(rpc.clone() as Arc<dyn SolanaRpc>)),
+        Arc::new(move || Ok(node.lock().unwrap().clone() as Arc<dyn SolanaRpc>)),
     );
     scheduler.start();
     scheduler
@@ -1495,11 +1500,8 @@ async fn history_reads_each_transaction_in_full_once() {
         shown,
         vec![Signature::from([2; 64]), Signature::from([1; 64])]
     );
-    assert!(history
-        .get(&Signature::from([2; 64]))
-        .unwrap()
-        .landed
-        .is_some());
+    let entry = history.get(&Signature::from([2; 64])).unwrap();
+    assert_eq!(history.landed(entry).unwrap().fee, 5_000);
 
     // Again: the one kept is not asked for; the one the node lacked is.
     rpc.landed_asked.lock().unwrap().clear();
@@ -1607,4 +1609,121 @@ async fn older_transactions_load_a_page_at_a_time_until_the_first() {
     let asked = rpc.asked();
     assert_eq!(super::load_older(&core, node, &[pk(1)]).await, Ok(0));
     assert_eq!(rpc.asked(), asked);
+}
+
+/// A node that lists the transactions `slots` of wallet 1, one a slot.
+fn node_with(slots: std::ops::RangeInclusive<u8>) -> FakeRpc {
+    let mut fake = FakeRpc::default();
+    fake.history.insert(
+        pk(1),
+        slots.rev().map(|n| listed(n, u64::from(n))).collect(),
+    );
+    fake
+}
+
+/// A wallet whose first ten transactions are kept, on a node that a test swaps.
+async fn ten_kept() -> (app_core::testing::Kit, Scheduler, Arc<Mutex<Arc<FakeRpc>>>) {
+    let kit = kit();
+    kit.core.create_vault("pw").unwrap();
+    add_wallet(&kit, pk(1));
+    let node = Arc::new(Mutex::new(Arc::new(node_with(1..=10))));
+    let scheduler = history_scheduler_on(&kit, node.clone());
+    settle().await;
+    scheduler.run_now(super::HISTORY_JOB).await.unwrap();
+    assert_eq!(kept(&kit), 10);
+    assert!(says_all_kept(&kit));
+    (kit, scheduler, node)
+}
+
+fn kept(kit: &app_core::testing::Kit) -> usize {
+    kit.core.slices().history.get().on(&Cluster::Devnet).count()
+}
+
+/// Whether the pane would say there is nothing more than it shows.
+fn says_all_kept(kit: &app_core::testing::Kit) -> bool {
+    let history = kit.core.slices().history.get();
+    history.reached_start(&Cluster::Devnet, &pk(1))
+        && history.gaps(&Cluster::Devnet, &[pk(1)]).is_empty()
+}
+
+/// The slots after which the pane says some may be missing.
+fn gaps(kit: &app_core::testing::Kit) -> Vec<u64> {
+    let history = kit.core.slices().history.get();
+    let after = history.gaps(&Cluster::Devnet, &[pk(1)]);
+    after
+        .iter()
+        .map(|signature| history.get(signature).unwrap().slot.unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn more_new_transactions_than_a_page_are_all_listed() {
+    let (kit, scheduler, node) = ten_kept().await;
+    *node.lock().unwrap() = Arc::new(node_with(1..=70));
+    scheduler.run_now(super::HISTORY_JOB).await.unwrap();
+    assert_eq!(kept(&kit), 70);
+    assert!(says_all_kept(&kit));
+}
+
+#[tokio::test]
+async fn a_failure_half_way_leaves_a_gap_that_is_said_and_filled_later() {
+    let (kit, scheduler, node) = ten_kept().await;
+    *node.lock().unwrap() = Arc::new(FakeRpc {
+        history_stop_after: Some((1, RpcError::Timeout)),
+        ..node_with(1..=70)
+    });
+    let _ = scheduler.run_now(super::HISTORY_JOB).await;
+    assert_eq!(kept(&kit), 35);
+    assert!(!says_all_kept(&kit));
+    assert_eq!(gaps(&kit), [46]);
+
+    *node.lock().unwrap() = Arc::new(node_with(1..=70));
+    scheduler.run_now(super::HISTORY_JOB).await.unwrap();
+    assert_eq!(kept(&kit), 70);
+    assert!(says_all_kept(&kit));
+}
+
+#[tokio::test]
+async fn what_a_node_forgot_stays_a_gap() {
+    let (kit, scheduler, node) = ten_kept().await;
+    // It keeps the newest 30 of 70, and this device the first 10.
+    let forgetful = Arc::new(node_with(41..=70));
+    *node.lock().unwrap() = forgetful.clone();
+    scheduler.run_now(super::HISTORY_JOB).await.unwrap();
+    assert_eq!(kept(&kit), 40);
+    assert!(!says_all_kept(&kit));
+    assert_eq!(gaps(&kit), [41]);
+
+    // The node has no more of it, so a run on its own does not ask again.
+    let asked = || forgetful.history_asked.load(Ordering::Relaxed);
+    let before = asked();
+    scheduler.kick(super::HISTORY_JOB);
+    settle().await;
+    assert_eq!(asked(), before + 1);
+
+    // One that kept them all fills it when the user refreshes.
+    *node.lock().unwrap() = Arc::new(node_with(1..=70));
+    scheduler.run_now(super::HISTORY_JOB).await.unwrap();
+    assert_eq!(kept(&kit), 70);
+    assert!(says_all_kept(&kit));
+}
+
+#[tokio::test]
+async fn an_older_page_a_node_forgot_is_not_asked_for_again() {
+    let (kit, _, _) = ten_kept().await;
+    let core = kit.core.public();
+    // A listing as an old version left it, whose oldest this node forgot.
+    let full: Vec<_> = (100..125u8)
+        .rev()
+        .map(|n| listed(n, u64::from(n)))
+        .collect();
+    core.history_deferred("test", |history| {
+        history.merge_page(&Cluster::Devnet, pk(2), None, &full, 25, 1)
+    });
+    let node: Arc<FakeRpc> = Arc::new(FakeRpc::default());
+    let rpc: Arc<dyn SolanaRpc> = node.clone();
+    assert_eq!(super::load_older(&core, rpc.clone(), &[pk(2)]).await, Ok(0));
+    assert_eq!(node.asked(), 1);
+    assert_eq!(super::load_older(&core, rpc, &[pk(2)]).await, Ok(0));
+    assert_eq!(node.asked(), 1);
 }

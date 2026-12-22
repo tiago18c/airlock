@@ -159,9 +159,9 @@ fn creations_sent_here(session: &Session, squad: &Squad, creator: &Pubkey) -> Ve
         .on(&cluster)
         .filter(|entry| entry.label.is_some())
         .filter(|entry| {
-            entry
-                .wire()
-                .is_some_and(|wire| squad.is_created_by(wire, creator))
+            history
+                .wire(entry)
+                .is_some_and(|wire| squad.is_created_by(&wire, creator))
         })
         .map(|entry| entry.signature)
         .take(CREATIONS_READ)

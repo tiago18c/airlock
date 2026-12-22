@@ -3,7 +3,10 @@
 //! the IDLs on this device. Opening one shows it as Review and Sign does, with
 //! what it did to each balance.
 
-use app_core::{HistoryEntry, Outcome};
+use std::sync::Arc;
+
+use app_core::history::Details;
+use app_core::{History, HistoryEntry, Outcome};
 use app_ui_kit::ui::address::name_or_short;
 use app_ui_kit::ui::local_time;
 use app_ui_kit::ui::tx_view::{use_worked_out, Worked, READING_DEADLINE};
@@ -16,7 +19,7 @@ use solana_signature::Signature;
 use wallet_core::{
     change_for, decode_landed, decode_transaction, explain_with_note, format_sol,
     format_token_amount, CatalogView, DecodedTx, DisplayNote, ExplainedIx, IntentBody, IntentSpan,
-    IntentValue, LookupTables, Phrase, COMPUTE_BUDGET_PROGRAM_ID,
+    IntentValue, LandedChange, LandedTx, LookupTables, Phrase, COMPUTE_BUDGET_PROGRAM_ID,
 };
 
 use crate::sync::HISTORY_JOB;
@@ -60,13 +63,13 @@ pub fn HistoryPanel() -> Element {
         }
     }
 
-    let entries: Vec<HistoryEntry> = history
-        .on(&cluster)
-        .filter(|entry| only.is_none_or(|only| entry.addresses.contains(&only)))
-        .cloned()
-        .collect();
-    let total = entries.len();
-    let page: Vec<HistoryEntry> = entries.into_iter().take(shown()).collect();
+    let of_wallet = || {
+        history
+            .on(&cluster)
+            .filter(|entry| only.is_none_or(|only| entry.addresses.contains(&only)))
+    };
+    let total = of_wallet().count();
+    let page: Vec<Arc<HistoryEntry>> = of_wallet().take(shown()).cloned().collect();
     // The wallets shown, and whether a node may have older transactions of
     // them than are kept.
     let whose: Vec<Pubkey> = match only {
@@ -75,13 +78,13 @@ pub fn HistoryPanel() -> Element {
     };
     let more_kept = total > shown();
     let more_on_chain = jobs.is_some()
-        && whose.iter().any(|address| {
-            !history.reached_start(&cluster, address)
-                && history.oldest_listed(&cluster, address).is_some()
-        });
+        && whose
+            .iter()
+            .any(|address| history.older_from(&cluster, address).is_some());
     let every_one_kept = whose
         .iter()
         .all(|address| history.reached_start(&cluster, address));
+    let gaps = history.gaps(&cluster, &whose);
     let show_older = {
         let jobs = jobs.clone();
         move |_| {
@@ -179,7 +182,9 @@ pub fn HistoryPanel() -> Element {
                     }
                 } else {
                     HistoryList {
+                        history: history.clone(),
                         entries: page,
+                        gaps,
                         only,
                         onopen: move |signature| selected.set(Some(signature)),
                     }
@@ -195,7 +200,9 @@ pub fn HistoryPanel() -> Element {
                             }
                         }
                     } else if every_one_kept {
-                        p { class: "hint", "No older transactions." }
+                        p { class: "hint", "This node has no older transactions." }
+                    } else if history.is_full() {
+                        p { class: "hint", "Older transactions are not kept." }
                     }
                 }
             }
@@ -218,36 +225,83 @@ struct RowWords {
 
 /// The transaction of `entry`, read from the node's copy or from what was
 /// sent. `None` until there are bytes to read.
-pub(super) fn decoded(entry: &HistoryEntry) -> Option<DecodedTx> {
-    match (&entry.landed, &entry.sent_wire) {
+pub(super) fn decoded(entry: &HistoryEntry, landed: Option<&LandedTx>) -> Option<DecodedTx> {
+    match (landed, &entry.sent_wire) {
         (Some(landed), _) => decode_landed(landed).ok(),
         (None, Some(wire)) => decode_transaction(wire, &LookupTables::new()).ok(),
         (None, None) => None,
     }
 }
 
-/// The rows, each with its sentence, read away from the window together.
+/// The rows to read, and the history their transactions are read from.
+#[derive(Clone)]
+struct Rows {
+    history: Arc<History>,
+    entries: Vec<Arc<HistoryEntry>>,
+}
+
+impl PartialEq for Rows {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
+}
+
+/// What a row's transaction says.
+#[derive(Clone)]
+struct RowRead {
+    signature: Signature,
+    /// `None` when it does not read as a transaction.
+    words: Option<RowWords>,
+    /// What it did to the balances of each wallet it names. Fees count.
+    changes: Vec<(Pubkey, LandedChange)>,
+    /// It was kept, and its file is missing or damaged.
+    lost: bool,
+}
+
+/// The rows, each with its sentence, read away from the window together. A
+/// row in `gaps` may have others missing after it.
 #[component]
 fn HistoryList(
-    entries: Vec<HistoryEntry>,
+    history: Arc<History>,
+    entries: Vec<Arc<HistoryEntry>>,
+    gaps: Vec<Signature>,
     only: Option<Pubkey>,
     onopen: EventHandler<Signature>,
 ) -> Element {
     let session = use_context::<Session>();
-    let txs: Vec<(Signature, DecodedTx)> = entries
-        .iter()
-        .filter_map(|entry| Some((entry.signature, decoded(entry)?)))
-        .collect();
-    let answer = use_worked_out::<Vec<(Signature, DecodedTx)>, Vec<(Signature, RowWords)>>(
-        txs,
+    let answer = use_worked_out::<Rows, Vec<RowRead>>(
+        Rows {
+            history,
+            entries: entries.clone(),
+        },
         READING_DEADLINE,
-        |asked, now| asked == now,
+        // Each is found by its signature, so those read before stay as they
+        // are while a new one is read.
+        |_, _| true,
         read_rows,
     );
-    let words: Vec<(Signature, RowWords)> = match answer.worked {
-        Worked::Done(words) => words,
+    let read: Vec<RowRead> = match answer.worked {
+        Worked::Done(read) => read,
         Worked::Waiting | Worked::GaveUp => Vec::new(),
     };
+    let lost: Vec<Signature> = read
+        .iter()
+        .filter(|row| row.lost)
+        .map(|row| row.signature)
+        .collect();
+    use_effect(use_reactive!(|(lost)| {
+        if lost.is_empty() {
+            return;
+        }
+        let cluster = session.cluster();
+        session.history_deferred("history_lost", |history| {
+            let mut changed = false;
+            for signature in &lost {
+                changed |= history.lost(signature, &cluster);
+            }
+            changed
+        });
+    }));
     let now = app_ui_kit::actions::unix_now();
     let mut last_day = None;
     let rows: Vec<Row> = entries
@@ -257,10 +311,7 @@ fn HistoryList(
             let day = day_label(when, now);
             let head = (last_day.as_ref() != Some(&day)).then(|| day.clone());
             last_day = Some(day);
-            let row_words = words
-                .iter()
-                .find(|(signature, _)| *signature == entry.signature)
-                .map(|(_, words)| words.clone());
+            let read = read.iter().find(|row| row.signature == entry.signature);
             // A wallet with a name is its name; one without is drawn as
             // the address it is, as the title's addresses are, never a bare
             // short key.
@@ -273,11 +324,12 @@ fn HistoryList(
             Row {
                 head,
                 signature: entry.signature,
-                text: row_text(&entry, row_words.as_ref()),
+                gap: gaps.contains(&entry.signature),
+                text: row_text(&entry, read.and_then(|read| read.words.as_ref())),
                 time: local_time::clock_text(when),
                 wallets,
-                changes: change_lines(&session, &entry, only),
-                outcome: entry.outcome,
+                changes: change_lines(&session, read, only),
+                outcome: entry.outcome.clone(),
             }
         })
         .collect();
@@ -328,6 +380,9 @@ fn HistoryList(
                         OutcomeChip { outcome: row.outcome.clone() }
                     }
                 }
+                if row.gap {
+                    p { class: "hint", "Some may be missing here." }
+                }
                 }
             }
         }
@@ -346,6 +401,8 @@ struct Row {
     wallets: Vec<(Pubkey, Option<String>)>,
     changes: Vec<String>,
     outcome: Outcome,
+    /// Whether others may be missing after it.
+    gap: bool,
 }
 
 #[component]
@@ -375,57 +432,73 @@ fn day_label(secs: i64, now: i64) -> String {
     }
 }
 
-/// Each row's words, with the catalog as it is. Away from the window.
-// `use_worked_out` hands its key back as it was given: a `Vec`.
-#[allow(clippy::ptr_arg)]
-fn read_rows(view: &CatalogView, txs: &Vec<(Signature, DecodedTx)>) -> Vec<(Signature, RowWords)> {
-    txs.iter()
-        .map(|(signature, tx)| {
-            let explained = explain_with_note(view, tx, &DisplayNote::default());
-            let name_of = |program: &Pubkey| {
-                explained
-                    .programs
-                    .iter()
-                    .find(|line| line.program_id == *program)
-                    .and_then(|line| line.name.clone())
-            };
-            let doing: Vec<&ExplainedIx> = explained
-                .instructions
-                .iter()
-                .filter(|ix| ix.program_id != COMPUTE_BUDGET_PROGRAM_ID)
-                .collect();
-            // An envelope says what it carries: a proposal, an authorization.
-            let first = doing.first().map(|ix| {
-                ix.inner()
-                    .and_then(|inner| {
-                        inner
-                            .instructions
-                            .iter()
-                            .find(|inner| inner.program_id != COMPUTE_BUDGET_PROGRAM_ID)
-                    })
-                    .filter(|_| ix.idl.as_ref().and_then(|idl| idl.spans.as_ref()).is_none())
-                    .unwrap_or(ix)
+/// Each row's transaction, with the catalog as it is. Away from the window.
+fn read_rows(view: &CatalogView, rows: &Rows) -> Vec<RowRead> {
+    rows.entries
+        .iter()
+        .map(|entry| {
+            let landed = rows.history.landed(entry);
+            let changes = landed.iter().flat_map(|landed| {
+                let addresses = entry.addresses.iter();
+                addresses.map(|owner| (*owner, change_for(landed, owner)))
             });
-            let words = RowWords {
-                sentence: first.and_then(|ix| ix.idl.as_ref()?.spans.clone()),
-                title: first.and_then(|ix| Some(ix.idl.as_ref()?.intent.clone())),
-                program: first.map(|ix| (ix.program_id, name_of(&ix.program_id))),
-                more: doing.len().saturating_sub(1),
-            };
-            (*signature, words)
+            RowRead {
+                signature: entry.signature,
+                words: decoded(entry, landed.as_ref()).map(|tx| row_words(view, &tx)),
+                changes: changes.collect(),
+                lost: landed.is_none() && matches!(entry.details, Details::Kept(_)),
+            }
         })
         .collect()
+}
+
+fn row_words(view: &CatalogView, tx: &DecodedTx) -> RowWords {
+    let explained = explain_with_note(view, tx, &DisplayNote::default());
+    let name_of = |program: &Pubkey| {
+        explained
+            .programs
+            .iter()
+            .find(|line| line.program_id == *program)
+            .and_then(|line| line.name.clone())
+    };
+    let doing: Vec<&ExplainedIx> = explained
+        .instructions
+        .iter()
+        .filter(|ix| ix.program_id != COMPUTE_BUDGET_PROGRAM_ID)
+        .collect();
+    // An envelope says what it carries: a proposal, an authorization.
+    let first = doing.first().map(|ix| {
+        ix.inner()
+            .and_then(|inner| {
+                inner
+                    .instructions
+                    .iter()
+                    .find(|inner| inner.program_id != COMPUTE_BUDGET_PROGRAM_ID)
+            })
+            .filter(|_| ix.idl.as_ref().and_then(|idl| idl.spans.as_ref()).is_none())
+            .unwrap_or(ix)
+    });
+    RowWords {
+        sentence: first.and_then(|ix| ix.idl.as_ref()?.spans.clone()),
+        title: first.and_then(|ix| Some(ix.idl.as_ref()?.intent.clone())),
+        program: first.map(|ix| (ix.program_id, name_of(&ix.program_id))),
+        more: doing.len().saturating_sub(1),
+    }
 }
 
 /// One line for a row: what it did, in words when they are known, each
 /// address in it an address, as in every other sentence of the app.
 fn row_text(entry: &HistoryEntry, words: Option<&RowWords>) -> Phrase {
     let Some(words) = words else {
+        let here = entry.sent_wire.is_some() || matches!(entry.details, Details::Kept(_));
         // The node said it does not have it, so often it is not asked again.
-        if decoded(entry).is_none() && entry.misses >= app_core::history::MAX_MISSES {
+        if !here && entry.misses >= app_core::history::MAX_MISSES {
             return Phrase::text("The node did not return it in full");
         }
-        return Phrase::text(match (&entry.label, decoded(entry).is_some()) {
+        if !here && entry.details == Details::Dropped {
+            return Phrase::text("Open to read it again");
+        }
+        return Phrase::text(match (&entry.label, here) {
             (_, true) => "Reading it…".into(),
             (Some(label), false) => format!("{label} · reading it from the node…"),
             (None, false) => "Reading it from the node…".into(),
@@ -462,17 +535,10 @@ fn sentence_phrase(spans: &[IntentSpan]) -> Phrase {
 
 /// What it did to the balances of the wallet shown, or of each wallet it
 /// names: "−0.001 SOL", "+2.5 USDC". Fees count.
-fn change_lines(session: &Session, entry: &HistoryEntry, only: Option<Pubkey>) -> Vec<String> {
-    let Some(landed) = &entry.landed else {
-        return Vec::new();
-    };
+fn change_lines(session: &Session, read: Option<&RowRead>, only: Option<Pubkey>) -> Vec<String> {
     let mut lines = Vec::new();
-    for owner in entry
-        .addresses
-        .iter()
-        .filter(|address| only.is_none_or(|only| only == **address))
-    {
-        let change = change_for(landed, owner);
+    let changes = read.iter().flat_map(|read| &read.changes);
+    for (_, change) in changes.filter(|(owner, _)| only.is_none_or(|only| only == *owner)) {
         if change.lamports != 0 {
             lines.push(format!(
                 "{}{}",

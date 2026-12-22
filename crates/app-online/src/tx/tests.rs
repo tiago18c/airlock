@@ -407,7 +407,7 @@ async fn a_send_with_no_answer_is_followed_and_can_still_land() {
         let history = kit.core.slices().history.get();
         let entry = history.get(&signature).unwrap();
         assert_eq!(entry.outcome, app_core::Outcome::Pending);
-        assert_eq!(entry.wire(), Some(wire.as_slice()));
+        assert_eq!(history.wire(entry), Some(wire.clone()));
 
         rpc.set_signature_status(signature, confirmed());
         advance_polls(&kit.clock, 2).await;
