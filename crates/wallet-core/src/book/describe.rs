@@ -219,9 +219,12 @@ impl Directory {
                 by_address.insert(address, (index, Role::Own));
             }
             if let Some(WalletKind::Squads { multisig, .. }) = &wallet.contract {
-                by_address
-                    .entry(*multisig)
-                    .or_insert((index, Role::Multisig));
+                // One with no address here: this may be someone else's.
+                if wallet.address.is_some() {
+                    by_address
+                        .entry(*multisig)
+                        .or_insert((index, Role::Multisig));
+                }
             }
             if let Some(account) = vector_account(wallet) {
                 by_address

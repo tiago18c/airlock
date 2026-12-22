@@ -2,7 +2,7 @@ use crate::ids::WalletId;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use crate::wallets::hardware::{DeviceSeen, HardwareVendor};
 use crate::wallets::seeds::SeedSource;
-use crate::wallets::squads::{Squad, SquadsProgram};
+use crate::wallets::squads::{Squad, SquadNetwork, SquadsProgram};
 use crate::wallets::vector::{Origin, SchemeId};
 use base64::Engine;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -179,6 +179,21 @@ pub enum WalletKind {
         approval_nonce: Option<Pubkey>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fee_payer: Option<WalletId>,
+        /// Smart account: the network it is on. `None` in a record from
+        /// before it was kept, until it is read again, and for a v4
+        /// multisig, whose address is its own on every network.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        network: Option<SquadNetwork>,
+        /// Smart account: it was created from this device and its creation
+        /// was not seen on chain yet, so its number may still go to someone
+        /// else. The key that pays for and signs the creation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending: Option<Pubkey>,
+        /// Smart account: the app is on another network than `network`. Set
+        /// as the wallets are shown ([`VaultData::on`](crate::VaultData::on))
+        /// and never saved.
+        #[serde(skip)]
+        elsewhere: bool,
     },
 }
 
@@ -338,6 +353,15 @@ pub enum OfflinePath {
     /// The key itself acts, on its durable nonce. Deprecated once the
     /// programmatic signer or Vector is on mainnet.
     DurableNonce,
+}
+
+/// Why a smart account has no address on this device for now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SquadAbsence {
+    /// It was created here, and its creation was not seen on chain yet.
+    Pending,
+    /// The app is on another network than it is, or cannot tell where it is.
+    Elsewhere,
 }
 
 /// Where the key that signs a programmatic signer's authorizations is.
@@ -617,6 +641,9 @@ impl WalletRecord {
                 approves_with: Vec::new(),
                 approval_nonce: None,
                 fee_payer: None,
+                network: None,
+                pending: None,
+                elsewhere: false,
             },
         }
     }

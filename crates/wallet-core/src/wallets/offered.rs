@@ -12,7 +12,7 @@
 //! the tick off does not take back.
 
 use crate::ids::WalletId;
-use crate::wallets::record::WalletRecord;
+use crate::wallets::record::{WalletKind, WalletRecord};
 use crate::wallets::roster::{ShareableAccount, WalletSummary};
 use crate::wallets::vault::VaultData;
 
@@ -24,13 +24,14 @@ pub trait Offered {
 
 impl Offered for WalletRecord {
     fn is_offered(&self) -> bool {
-        self.offered && !self.kind.wrong_key()
+        self.offered && !self.kind.wrong_key() && self.kind.squad_absence().is_none()
     }
 }
 
 impl Offered for WalletSummary {
     fn is_offered(&self) -> bool {
-        self.offered && !self.wrong_key
+        let absent = self.contract.as_ref().and_then(WalletKind::squad_absence);
+        self.offered && !self.wrong_key && absent.is_none()
     }
 }
 

@@ -13,10 +13,10 @@ use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
 use std::str::FromStr;
 use wallet_core::programmatic::programmatic_signer_address;
-use wallet_core::squads::{Squad, SquadsProgram};
+use wallet_core::squads::{Squad, SquadNetwork, SquadsProgram};
 use wallet_core::{
-    Authority, Category, KeypairSigner, NewSigner, Origin, WalletClass, WalletId, WalletKind,
-    WalletRecord, WalletSigner,
+    Authority, Category, KeypairSigner, NewSigner, Origin, SquadAbsence, WalletClass, WalletId,
+    WalletKind, WalletRecord, WalletSigner,
 };
 
 mod account_source;

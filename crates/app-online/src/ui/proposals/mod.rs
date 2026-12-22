@@ -30,6 +30,7 @@
 //! around the authorization its authority signs.
 
 use crate::actions::proposals::{load_page, open_request};
+use app_ui_kit::actions::squads::keep_reading;
 use app_ui_kit::actions::unix_now;
 use app_ui_kit::state::ProposalsOpen;
 use app_ui_kit::ui::tx_view::ReadInstructions;
@@ -42,7 +43,9 @@ use wallet_core::proposals::{
     MemberKind, NoAction, ProposalAction, ProposalEntry, ProposalRequest, Stored,
     CLOSES_PER_TRANSACTION,
 };
-use wallet_core::squads::{time_lock_words, ProposalStatus, Squad, SquadState, TableProblem};
+use wallet_core::squads::{
+    time_lock_words, ProposalStatus, Squad, SquadNetwork, SquadState, TableProblem,
+};
 use wallet_core::{RouteStep, WalletId};
 
 mod host;
@@ -145,11 +148,16 @@ pub fn ProposalsModal(
         loading.set(true);
         error.set(None);
         spawn(async move {
+            let here = SquadNetwork::of(&session.cluster());
             let page = load_page(session, &squad, from).await;
             match page {
+                // The wallet's record follows what was just read. A smart
+                // account's number may be another's here: not one to act on.
+                Ok((state, _)) if keep_reading(session, wallet, &state, &here, false).is_none() => {
+                    loaded.set(None);
+                    error.set(Some("This multisig is not on this network.".into()));
+                }
                 Ok((state, entries)) => {
-                    // The wallet's record follows what was just read.
-                    app_ui_kit::actions::squads::keep_reading(session, wallet, &state);
                     let mut all = match (from, loaded.peek().clone()) {
                         (Some(_), Some(before)) => before.entries,
                         _ => Vec::new(),

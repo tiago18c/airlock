@@ -12,6 +12,7 @@ use crate::wallets::record::{
     Authority, OfflinePath, Protocol, WalletClass, WalletKind, WalletRecord,
 };
 use crate::wallets::seeds::{SeedKind, SeedSource};
+use crate::wallets::squads::{SquadConfig, SquadNetwork};
 use crate::wallets::vault::VaultData;
 use crate::wallets::vector::SchemeId;
 use solana_pubkey::Pubkey;
@@ -295,6 +296,59 @@ impl VaultData {
         }
         self.wallets.push(wallet);
         Ok(Some(address))
+    }
+
+    /// Store a smart account whose creation, signed by `creator`, is about
+    /// to be sent on the network of the record. It has no address until
+    /// [`land_squad`](Self::land_squad). Creating the same number again with
+    /// the same key before one landed takes the place of the last try.
+    pub fn add_pending_squad(&mut self, mut wallet: WalletRecord, creator: Pubkey) -> WalletId {
+        wallet.kind.set_squad_creator(Some(creator));
+        let again = self.wallets.iter_mut().find(|other| {
+            other.kind.squad_creator() == Some(creator)
+                && other.kind.squad() == wallet.kind.squad()
+                && other.kind.squad_network() == wallet.kind.squad_network()
+        });
+        match again {
+            Some(other) => {
+                other.label = wallet.label;
+                other.kind = wallet.kind;
+                other.id
+            }
+            None => {
+                let id = wallet.id;
+                self.wallets.push(wallet);
+                id
+            }
+        }
+    }
+
+    /// The smart account of wallet `id` was created on `network`, and reads
+    /// as `read`: from now on it has its address, which this answers. `None`
+    /// when it was not waiting for that.
+    pub fn land_squad(
+        &mut self,
+        id: WalletId,
+        network: SquadNetwork,
+        read: &SquadConfig,
+    ) -> Result<Option<Pubkey>, RosterError> {
+        let Some(mut landed) = (self.wallets.iter())
+            .find(|wallet| wallet.id == id && wallet.kind.squad_creator().is_some())
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        landed.kind.set_squad_creator(None);
+        landed.kind.set_squad_network(network);
+        landed.kind.set_squad_config(read);
+        let address = landed.address();
+        if let Some(address) = address.filter(|address| self.holds(address)) {
+            return Err(RosterError::DuplicateWallet(address));
+        }
+        if let Some(wallet) = self.wallets.iter_mut().find(|wallet| wallet.id == id) {
+            *wallet = landed;
+        }
+        Ok(address)
     }
 
     /// Store an offline wallet: an address whose key is kept on another

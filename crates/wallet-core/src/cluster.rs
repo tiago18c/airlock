@@ -96,6 +96,16 @@ impl Cluster {
         })
     }
 
+    /// The public network this is, or that a custom RPC says it serves.
+    pub fn known(&self) -> Option<KnownCluster> {
+        match self {
+            Self::MainnetBeta => Some(KnownCluster::MainnetBeta),
+            Self::Devnet => Some(KnownCluster::Devnet),
+            Self::Testnet => Some(KnownCluster::Testnet),
+            Self::Custom { known, .. } => *known,
+        }
+    }
+
     pub fn is_custom(&self) -> bool {
         matches!(self, Self::Custom { .. })
     }

@@ -109,8 +109,9 @@ pub use wallets::{
     offline_nonce, programmatic, proposals, refill, refresh_targets, relay, shareable_accounts,
     shared_keys, signer_of, signing_route, squads, stake, vector, Authority, DeviceSeen,
     EnrollError, HardwareVendor, KeyPhrase, NewSigner, OfflinePath, Protocol, PublicBytes,
-    RosterError, RouteError, RouteStep, ShareableAccount, SigningRoute, Vault, VaultData,
-    VectorSettings, WalletClass, WalletKind, WalletListStore, WalletRecord, WalletSummary,
+    RosterError, RouteError, RouteStep, ShareableAccount, SigningRoute, SquadAbsence, Vault,
+    VaultData, VectorSettings, WalletClass, WalletKind, WalletListStore, WalletRecord,
+    WalletSummary,
 };
 pub use wallets::{
     default_label, follow_in_book, key_kinds, key_order, number_label, of_no_number, sub_label,

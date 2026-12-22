@@ -57,13 +57,16 @@ impl WalletRecord {
     }
 
     /// The address this wallet is known by: where its funds are and what a
-    /// program sees acting.
+    /// program sees acting. A smart account that is not on this network, or
+    /// was not seen created yet, has none.
     pub fn address(&self) -> Option<Pubkey> {
         match &self.kind {
             WalletKind::Offline { pubkey, .. } | WalletKind::Hardware { pubkey, .. } => {
                 Some(*pubkey)
             }
-            WalletKind::Squads { vault, .. } => Some(*vault),
+            WalletKind::Squads { vault, .. } => {
+                self.kind.squad_absence().is_none().then_some(*vault)
+            }
             WalletKind::Programmatic { protocol, .. } => match protocol {
                 Protocol::Ed25519Signer { authority, .. } => {
                     Some(programmatic_signer_address(authority))
@@ -207,6 +210,9 @@ impl WalletRecord {
                 approves_with: _,
                 approval_nonce: _,
                 fee_payer: _,
+                network: _,
+                pending: _,
+                elsewhere: _,
             } => {}
         }
         copy

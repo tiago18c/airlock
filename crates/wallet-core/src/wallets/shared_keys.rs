@@ -73,6 +73,8 @@ fn exportable_one(wallet: &WalletSummary) -> Option<Exportable> {
                     authority.to_bytes().to_vec(),
                     "Programmatic signer".to_string(),
                 )
+            } else if kind.squad_absence().is_some() {
+                return None;
             } else if let WalletKind::Squads { vault, .. } = kind {
                 let squad = kind.squad()?;
                 let index = (0..=u8::MAX).find(|index| squad.vault(*index) == *vault)?;

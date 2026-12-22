@@ -1,6 +1,7 @@
 //! The state the core publishes. Each slice has one owner, and goes out as a
 //! `watch` of `Arc<T>`: readers get the latest value and never block it.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -229,13 +230,20 @@ pub fn settings_from(workspace: &AppWorkspace) -> Arc<Settings> {
 }
 
 /// The wallets the screens show: the vault's while it is unlocked, the copy
-/// kept without secrets while it is locked, none before it exists.
-pub fn shown_wallets<'a>(vault: &'a AppVault, list: &'a AppWalletList) -> Option<&'a VaultData> {
-    match vault_state_from(vault) {
+/// kept without secrets while it is locked, none before it exists. They are
+/// as they are on the network of `workspace`.
+pub fn shown_wallets<'a>(
+    vault: &'a AppVault,
+    list: &'a AppWalletList,
+    workspace: &AppWorkspace,
+) -> Option<Cow<'a, VaultData>> {
+    let data = match vault_state_from(vault) {
         VaultState::Unlocked => Vault::data(vault).ok(),
         VaultState::Locked | VaultState::Unreadable => list.data(),
         VaultState::Uninitialized => None,
-    }
+    };
+    let cluster = &wallet_core::WorkspaceStore::data(workspace).cluster;
+    data.map(|data| data.on(cluster))
 }
 
 pub fn wallets_view_from(data: Option<&VaultData>, marks: &AppLeafMarks) -> Arc<WalletsView> {

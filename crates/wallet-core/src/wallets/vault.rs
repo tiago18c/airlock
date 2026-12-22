@@ -1,10 +1,13 @@
 //! What the vault holds: the wallets of this device, which one is in use,
 //! and the accounts they are made from.
 
+use crate::cluster::Cluster;
 use crate::ids::WalletId;
 use crate::wallets::record::WalletRecord;
 use crate::wallets::seeds::SeedRecord;
+use crate::wallets::squads::SquadNetwork;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::borrow::Cow;
 use zeroize::Zeroize;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -20,6 +23,29 @@ pub struct VaultData {
 }
 
 impl VaultData {
+    /// The wallets as they are on `cluster`: a smart account that is on
+    /// another network has no address there. For showing them only: what
+    /// this answers is never saved.
+    pub fn on(&self, cluster: &Cluster) -> Cow<'_, VaultData> {
+        let here = SquadNetwork::of(cluster);
+        let away = |wallet: &WalletRecord| {
+            wallet
+                .kind
+                .squad_network()
+                .is_some_and(|network| !network.is(&here))
+        };
+        if !self.wallets.iter().any(away) {
+            return Cow::Borrowed(self);
+        }
+        let mut data = self.clone();
+        for wallet in &mut data.wallets {
+            if away(wallet) {
+                wallet.kind.set_squad_elsewhere();
+            }
+        }
+        Cow::Owned(data)
+    }
+
     /// Every wallet and account with no secret in it, and the one chosen.
     pub fn without_secrets(&self) -> VaultData {
         // Every field is named, with no `..`: a field added here has to be

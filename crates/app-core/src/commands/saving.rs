@@ -77,9 +77,11 @@ impl Inner {
         f: impl FnOnce(&mut Workspace),
     ) -> Result<(), VaultError> {
         let _span = debug_span!(target: CORE, "command", name).entered();
+        let cluster = self.cluster();
         let saved = self
             .workspace
             .checked(self, |workspace| workspace.change(f));
+        self.follow_network(&cluster);
         report_checked(self.workspace.name(), &saved);
         saved
     }
@@ -100,10 +102,12 @@ impl Inner {
         name: &'static str,
         f: impl FnOnce(&mut Workspace),
     ) {
+        let cluster = self.cluster();
         let Ok(()) = self.workspace.change(self, name, |workspace| {
             f(workspace);
             Ok::<_, Infallible>(())
         });
+        self.follow_network(&cluster);
     }
 
     pub(crate) fn holdings_deferred(

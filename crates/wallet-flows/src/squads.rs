@@ -5,6 +5,7 @@ use crate::compile::{compile_fresh, compile_on_nonce};
 use crate::error::FlowError;
 use crate::offline_nonce::move_onto;
 use solana_pubkey::Pubkey;
+use solana_signature::Signature;
 use std::collections::HashMap;
 use wallet_core::proposals::{
     page_accounts, page_indexes, page_tables, read_page, ChangeProposal, ProposalEntry,
@@ -134,6 +135,23 @@ pub async fn create(
             Ok(NewSquad { squad, wire, setup })
         }
     }
+}
+
+/// Whether the smart account `squad` is the one `creator` made: the
+/// transaction that created it is on chain and `creator` signed it. The
+/// transactions sent from here that may be it (`sent_here`) are read first.
+/// A node that cannot list or read them is an error, and says nothing.
+pub async fn was_created_by(
+    rpc: &dyn SolanaRpc,
+    squad: &Squad,
+    creator: &Pubkey,
+    sent_here: &[Signature],
+) -> Result<bool, FlowError> {
+    crate::vector::find_landed(rpc, &squad.address, sent_here, |landed| {
+        squad.is_created_by(&landed.wire, creator).then_some(())
+    })
+    .await
+    .map(|found| found.is_some())
 }
 
 /// Read the multisig, and one page of its transactions starting at `from`,
