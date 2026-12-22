@@ -155,6 +155,11 @@ fn decode_short_u16(input: &mut &[u8]) -> CodamaResult<u16> {
         let byte = take(input, 1)?[0];
         value |= ((byte & 0x7f) as u32) << (i * 7);
         if byte & 0x80 == 0 {
+            // A last byte of zero adds nothing: the value fits in fewer
+            // bytes, and Agave refuses the longer spelling.
+            if i > 0 && byte == 0 {
+                return Err(err("shortU16 is longer than its value needs"));
+            }
             break;
         }
         i += 1;
@@ -162,7 +167,7 @@ fn decode_short_u16(input: &mut &[u8]) -> CodamaResult<u16> {
             return Err(err("invalid shortU16 encoding"));
         }
     }
-    Ok(value as u16)
+    u16::try_from(value).map_err(|_| err("shortU16 is over 65535"))
 }
 
 // --------------------------------------------------------------------------
@@ -747,14 +752,24 @@ impl Codec for DataEnumCodec {
 
 pub struct SentinelCodec {
     pub inner: Box<dyn Codec>,
-    /// Pre-computed bytes that terminate the encoded value.
+    /// Pre-computed bytes that terminate the encoded value. Never empty.
     pub sentinel: Vec<u8>,
 }
 
 impl Codec for SentinelCodec {
     fn encode(&self, value: &Value, out: &mut Vec<u8>) -> CodamaResult<()> {
+        let start = out.len();
         self.inner.encode(value, out)?;
+        let end = out.len();
         out.extend_from_slice(&self.sentinel);
+        // The decoder stops at the first sentinel it meets, which may be
+        // inside the value or begin in its last bytes.
+        let first = out[start..]
+            .windows(self.sentinel.len())
+            .position(|w| w == self.sentinel.as_slice());
+        if first != Some(end - start) {
+            return Err(err("the value holds the sentinel that ends it"));
+        }
         Ok(())
     }
 
@@ -1193,6 +1208,24 @@ mod tests {
     }
 
     #[test]
+    fn short_u16_refuses_what_agave_refuses() {
+        let c = num(ShortU16, Endianness::Le);
+        for bytes in [
+            // Longer than the value needs.
+            &[0x80, 0x00][..],
+            &[0xff, 0x00],
+            &[0x80, 0x80, 0x00],
+            // More than a u16 holds.
+            &[0x80, 0x80, 0x04],
+            // A fourth byte.
+            &[0x80, 0x80, 0x80, 0x01],
+        ] {
+            assert!(c.decode(&mut &bytes[..]).is_err(), "{bytes:02x?}");
+        }
+        check(&*c, u16::MAX.into(), &[0xff, 0xff, 0x03], u16::MAX.into());
+    }
+
+    #[test]
     fn boolean_and_public_key_and_bytes_and_string() {
         let b = BoolCodec { size: u8c() };
         check(&b, true.into(), &[1], true.into());
@@ -1393,6 +1426,28 @@ mod tests {
         let decoded = c.decode(&mut buf).unwrap();
         assert_eq!(decoded, Value::Bytes(vec![1, 2, 3]));
         assert!(buf.is_empty());
+    }
+
+    /// Bytes the decoder would cut short are not written.
+    #[test]
+    fn a_value_that_would_end_early_at_its_sentinel_is_refused() {
+        let codec = |sentinel: &[u8]| SentinelCodec {
+            inner: Box::new(BytesCodec),
+            sentinel: sentinel.to_vec(),
+        };
+        let encode = |sentinel: &[u8], value: &[u8]| {
+            codec(sentinel).encode_to_vec(&Value::Bytes(value.to_vec()))
+        };
+        // The value holds the sentinel.
+        assert!(encode(&[0xff, 0xfe], &[1, 0xff, 0xfe, 2]).is_err());
+        // The value ends with the start of it: [1, 0, 0, 0] reads as [1].
+        assert!(encode(&[0, 0], &[1, 0]).is_err());
+        // The start of a sentinel that does not overlap itself is safe.
+        assert_eq!(
+            encode(&[0xff, 0xfe], &[1, 0xff]).unwrap(),
+            [1, 0xff, 0xff, 0xfe]
+        );
+        assert_eq!(encode(&[0, 0], &[]).unwrap(), [0, 0]);
     }
 
     #[test]

@@ -40,6 +40,9 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Android apps are no longer told that a transaction which may still land was not submitted.** When the node gave no answer, or the transaction was not confirmed in time, an app connected through Mobile Wallet Adapter heard "not submitted" and could send it again, paying twice. It now gets the transaction's signature.
 - **A transaction the node refused is no longer said to maybe land because of a program's logs.** When its simulation failed and a program had logged a word like "timeout", Airlock waited for it instead of saying it was refused.
 - **Every Falcon-512 wallet can sign.** About 1 in 1,400 Falcon-512 keys was saved in a form that could not sign: the wallet could be created and funded, but signing never finished, or the wallet was left out as if its key were not here. New keys are saved correctly, and a wallet that has one of these keys signs again after the update, at the same address, with nothing to do.
+- **Anchor IDLs with a type alias load.** An IDL whose program declares one, such as `pub type Amount = u64`, was refused whole, so its instructions read as raw data.
+- **A value that its own end marker would cut short is refused.** Build wrote text or bytes holding the marker that ends them in an instruction, and the program would have read only the part before it.
+- **A `shortU16` number spelled in more bytes than it needs, or over 65535, is not read.** Solana refuses that spelling, so an instruction with one now shows as raw data.
 
 ### Security
 
@@ -51,6 +54,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **A token program's Batch is opened.** Review and Sign lists the token instructions inside it, each in its own words, and warns of an approval or a change of authority among them. Before, the whole batch read as one instruction that could not be explained, with no warning of what it hid.
 - **Changing a Squads multisig directly is warned of.** Where a multisig has an authority that can change it with no proposal, adding or removing a member, changing the threshold, time lock or that authority, and adding a spending limit now get a warning, and no Sign in the request window. So does a smart account's change that its members sign at once, and handing over who can update a Token-2022 mint's metadata or group.
 - **An API key in the path of a custom RPC URL stays out of the logs.** Providers such as Alchemy and QuickNode put the key there, and Airlock wrote the path of the URL to its log, and to the list of wallets it keeps readable while locked, where an offline wallet's durable nonce was made on that RPC. Only the scheme, host and port are written now. If you shared a log while using such an RPC, change its key.
+- **An IDL can no longer crash the app with an empty end marker.** A program's author could publish one on chain, and the app stopped when a transaction called that program. Such an instruction is now left unread.
 
 ## [0.6.1] - 2026-12-21
 
