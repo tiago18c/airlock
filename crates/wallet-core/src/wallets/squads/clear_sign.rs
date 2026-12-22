@@ -57,6 +57,7 @@ use crate::error::BuildError;
 use crate::idl::builtin::BUILTIN_IDLS;
 use crate::ids::SQUADS_CLEAR_SIGNING_PROGRAM_ID;
 use crate::program_code::BPF_LOADER_UPGRADEABLE_ID;
+use crate::reader::Reader;
 use crate::tx::builder::{compile_message, MAX_CU_LIMIT};
 use crate::tx::decode::TxBudget;
 use solana_hash::Hash;
@@ -219,26 +220,7 @@ impl ProposalCheck {
         let ephemeral_signers = data.u8()?;
         let member = data.pubkey()?;
         let action = VoteAction::from_byte(data.u8()?)?;
-        let count = data.count(MAX_INSTRUCTIONS)?;
-        let mut instructions = Vec::new();
-        for _ in 0..count {
-            let program_id = data.pubkey()?;
-            let metas = data.count(MAX_ACCOUNTS)?;
-            let mut accounts = Vec::new();
-            for _ in 0..metas {
-                accounts.push(AccountMeta {
-                    pubkey: data.pubkey()?,
-                    is_signer: data.bool()?,
-                    is_writable: data.bool()?,
-                });
-            }
-            let length = data.count(MAX_DATA)?;
-            instructions.push(Instruction {
-                program_id,
-                accounts,
-                data: data.take(length)?.to_vec(),
-            });
-        }
+        let instructions = data.instructions(MAX_INSTRUCTIONS, MAX_ACCOUNTS, MAX_DATA)?;
         if !data.0.is_empty() {
             return None;
         }
@@ -592,47 +574,6 @@ impl BufferHashCheck {
             accounts: vec![AccountMeta::new_readonly(self.buffer, false)],
             data: self.to_data(),
         }
-    }
-}
-
-/// Borsh, as far as these checks need it.
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        if self.0.len() < n {
-            return None;
-        }
-        let (head, rest) = self.0.split_at(n);
-        self.0 = rest;
-        Some(head)
-    }
-
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
-        self.take(N)?.try_into().ok()
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-
-    fn bool(&mut self) -> Option<bool> {
-        match self.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
-    }
-
-    fn pubkey(&mut self) -> Option<Pubkey> {
-        Some(Pubkey::new_from_array(self.array()?))
-    }
-
-    /// A `u32` count, no more than `max` and no more than the bytes left:
-    /// every item it counts takes at least one.
-    fn count(&mut self, max: usize) -> Option<usize> {
-        let n = usize::try_from(u32::from_le_bytes(self.array()?)).ok()?;
-        (n <= max && n <= self.0.len()).then_some(n)
     }
 }
 

@@ -4,7 +4,8 @@
 //! so it does not wait on the IDL pack.
 
 use crate::ids::REALMS_GOVERNANCE_PROGRAM_ID;
-use solana_instruction::{AccountMeta, Instruction};
+use crate::reader::Reader;
+use solana_instruction::Instruction;
 use solana_pubkey::Pubkey;
 
 const INSERT_TRANSACTION: u8 = 9;
@@ -34,26 +35,7 @@ impl ProposalTransaction {
         let transaction_index = u16::from_le_bytes(data.array()?);
         // The legacy hold-up time, which the program ignores.
         data.array::<4>()?;
-        let count = data.count()?;
-        let mut instructions = Vec::new();
-        for _ in 0..count {
-            let program_id = data.pubkey()?;
-            let accounts = (0..data.count()?)
-                .map(|_| {
-                    Some(AccountMeta {
-                        pubkey: data.pubkey()?,
-                        is_signer: data.bool()?,
-                        is_writable: data.bool()?,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let length = data.count()?;
-            instructions.push(Instruction {
-                program_id,
-                accounts,
-                data: data.take(length)?.to_vec(),
-            });
-        }
+        let instructions = data.instructions(usize::MAX, usize::MAX, usize::MAX)?;
         if !data.0.is_empty() {
             return None;
         }
@@ -64,46 +46,5 @@ impl ProposalTransaction {
             transaction_index,
             instructions,
         })
-    }
-}
-
-/// Borsh, as far as these instructions need it.
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        if self.0.len() < n {
-            return None;
-        }
-        let (head, rest) = self.0.split_at(n);
-        self.0 = rest;
-        Some(head)
-    }
-
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
-        self.take(N)?.try_into().ok()
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-
-    fn bool(&mut self) -> Option<bool> {
-        match self.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
-    }
-
-    fn pubkey(&mut self) -> Option<Pubkey> {
-        Some(Pubkey::new_from_array(self.array()?))
-    }
-
-    /// A `u32` length prefix, which can be no more than the bytes left: every
-    /// item it counts takes at least one.
-    fn count(&mut self) -> Option<usize> {
-        let n = u32::from_le_bytes(self.array()?) as usize;
-        (n <= self.0.len()).then_some(n)
     }
 }

@@ -1,6 +1,7 @@
 //! Reading an `Execute` instruction back: who signs it and what it runs.
 
 use super::*;
+use crate::reader::Reader;
 
 /// One signer of an `Execute`, as its data states it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,18 +51,17 @@ impl Submission {
 
     /// [`Self::parse`], from the instruction's account keys and its data.
     pub fn parse_parts(keys: &[Pubkey], data: &[u8]) -> Option<Self> {
-        let mut read = Reader { data, at: 0 };
-        if read.byte()? != EXECUTE_TAG {
+        let mut read = Reader(data);
+        if read.u8()? != EXECUTE_TAG {
             return None;
         }
         let mut places = Vec::new();
-        for _ in 0..read.byte()? {
-            let index = read.byte()?;
-            let offset = read.at;
-            let signature = <[u8; SIGNATURE_BYTES]>::try_from(read.take(SIGNATURE_BYTES)?).ok()?;
-            places.push((index, offset, signature));
+        for _ in 0..read.u8()? {
+            let index = read.u8()?;
+            let offset = data.len() - read.0.len();
+            places.push((index, offset, read.array::<SIGNATURE_BYTES>()?));
         }
-        let count = usize::from(read.byte()?);
+        let count = usize::from(read.u8()?);
         let relay = read.take(count)?.to_vec();
         let header = read.take(3)?;
         let header = MessageHeader {
@@ -69,10 +69,10 @@ impl Submission {
             num_readonly_signed_accounts: header[1],
             num_readonly_unsigned_accounts: header[2],
         };
-        let nonce = Hash::new_from_array(read.take(32)?.try_into().ok()?);
+        let nonce = Hash::new_from_array(read.array()?);
         let mut instructions = Vec::new();
-        for _ in 0..read.byte()? {
-            let program_id_index = read.byte()?;
+        for _ in 0..read.u8()? {
+            let program_id_index = read.u8()?;
             let len = read.short_len()?;
             let accounts = read.take(len)?.to_vec();
             let len = read.short_len()?;
@@ -195,37 +195,6 @@ impl Submission {
             meta.is_signer &= !message_only.contains(&meta.pubkey);
         }
         instructions
-    }
-}
-
-struct Reader<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
-        let bytes = self.data.get(self.at..self.at.checked_add(len)?)?;
-        self.at += len;
-        Some(bytes)
-    }
-
-    fn byte(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-
-    /// A compact u16 length. One written in more bytes than it needs is
-    /// refused later, when the data is written again and compared.
-    fn short_len(&mut self) -> Option<usize> {
-        let mut len = 0usize;
-        for shift in [0, 7, 14] {
-            let byte = self.byte()?;
-            len |= usize::from(byte & 0x7f) << shift;
-            if byte & 0x80 == 0 {
-                return Some(len);
-            }
-        }
-        None
     }
 }
 

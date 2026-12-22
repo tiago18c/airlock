@@ -18,6 +18,7 @@ pub mod migrate;
 mod phrase;
 pub mod portfolio;
 pub mod program_code;
+mod reader;
 pub mod review;
 pub mod spl;
 pub mod template;
