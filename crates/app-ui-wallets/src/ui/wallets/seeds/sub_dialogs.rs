@@ -3,6 +3,7 @@
 //! these ask, and show its answer.
 
 use super::*;
+use crate::actions::job::Job;
 
 /// "Add sub-account 3": a name, which may be left empty, then Cancel or
 /// Add. `number` is the number it adds, and `None` closes it. A refusal is
@@ -14,14 +15,13 @@ pub(in crate::ui) fn AddSubModal(seed: SeedId, number: Signal<Option<u32>>) -> E
     let mut number = number;
     let mut text = use_signal(String::new);
     let mut error = use_signal(|| None::<String>);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     // Each time it opens, the field starts empty.
     let shown = number();
     use_effect(use_reactive!(|(shown)| {
         if shown.is_some() {
             text.set(String::new());
             error.set(None);
-            busy.set(false);
         }
     }));
     let Some(index) = shown else {
@@ -33,17 +33,16 @@ pub(in crate::ui) fn AddSubModal(seed: SeedId, number: Signal<Option<u32>>) -> E
         }
     };
     let mut add = move || {
-        if *busy.peek() {
+        let Some(job) = Job::start(session, busy) else {
             return;
-        }
+        };
         let name = Some(text.peek().clone()).filter(|name| !name.trim().is_empty());
-        busy.set(true);
         error.set(None);
         work.set_adding((seed, 0), Some(Adding::Sub));
         crate::actions::spawn_app_task(async move {
             let added = session.add_sub(seed, index, name).await;
             work.set_adding((seed, 0), None);
-            busy.set(false);
+            let here = job.finish();
             match added {
                 Ok(()) => {
                     // A card folded at this number before it was removed
@@ -52,9 +51,12 @@ pub(in crate::ui) fn AddSubModal(seed: SeedId, number: Signal<Option<u32>>) -> E
                     if is_collapsed(&fold) {
                         toggle_collapsed(&fold);
                     }
-                    number.set(None);
+                    if here {
+                        number.set(None);
+                    }
                 }
-                Err(err) => error.set(Some(crate::actions::sentence(err))),
+                Err(err) if here => error.set(Some(crate::actions::sentence(err))),
+                Err(_) => {}
             }
         });
     };

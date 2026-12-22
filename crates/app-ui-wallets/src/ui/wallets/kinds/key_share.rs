@@ -4,6 +4,7 @@
 //! keys, so the other device groups them under the same account.
 
 use super::*;
+use crate::actions::job::Job;
 use crate::ui::transfer::receive::QrScanner;
 use crate::ui::transfer::send::PayloadShare;
 use crate::ui::{ActionSheet, Glyph, Icon, PaneMenu};
@@ -695,7 +696,7 @@ pub fn KeyImportForm(on_done: EventHandler<()>) -> Element {
     let mut scanning = use_signal(|| false);
     let mut fee_payer = use_signal(|| None::<WalletId>);
     let mut error = use_signal(|| None::<String>);
-    let mut adding = use_signal(|| false);
+    let adding = use_signal(|| false);
 
     let keys: Vec<WalletKey> = rows().iter().map(|row| row.key.clone()).collect();
     let seen = arriving(&wallets, &keys);
@@ -802,27 +803,26 @@ pub fn KeyImportForm(on_done: EventHandler<()>) -> Element {
         let Some(import) = account() else {
             return;
         };
+        let Some(job) = Job::start(session, adding) else {
+            return;
+        };
         error.set(None);
-        adding.set(true);
         let payer = fee_payer();
         crate::actions::spawn_app_task(async move {
             let added = session
                 .add_seed_keys(import.keys, import.labels, payer)
                 .await;
-            // The form may be gone by now: then nothing is kept.
-            if let Ok(mut adding) = adding.try_write() {
-                *adding = false;
-            }
+            // The form may be gone by now: then nobody is told.
+            let here = job.finish();
             match added {
                 Ok(_) => {
                     crate::actions::network::start_refresh(session);
-                    on_done.call(());
-                }
-                Err(err) => {
-                    if let Ok(mut error) = error.try_write() {
-                        *error = Some(crate::actions::sentence(err));
+                    if here {
+                        on_done.call(());
                     }
                 }
+                Err(err) if here => error.set(Some(crate::actions::sentence(err))),
+                Err(_) => {}
             }
         });
     };
