@@ -342,6 +342,49 @@ const mintTo = () => {
   return legacy([mint, token, token2022], 1, [[3, [1, 2, 0], data]]);
 };
 
+/** A smart account's `executeTransactionSyncV2`: its vault sends 5 SOL, with
+ * the payer signing as its one member. */
+const syncV2 = () => {
+  const settings = Buffer.alloc(32, 50);
+  const vault = b58decode("4THLLkUU1txcreNwWi8sm81eVxNYUGQ9iX4NSCFRDd8z");
+  const smartAccount = b58decode("SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG");
+  // One instruction. Its accounts are numbered after the member: the vault,
+  // the recipient, the System program.
+  const runs = Buffer.concat([Buffer.from([1, 2, 2, 0, 1, 12, 0]), transferData(5_000_000_000)]);
+  // The tag, account 0, one signer, and a payload of instructions.
+  const data = Buffer.concat([Buffer.from("5a51bb512746804e00010013000000", "hex"), runs]);
+  return legacy([settings, vault, recipient, systemProgram, smartAccount], 2, [[5, [1, 5, 0, 2, 3, 4], data]]);
+};
+
+/** A token program `Batch`: a payment of 1 token, then the token account's
+ * owner set to another key. */
+const tokenBatch = () => {
+  const mint = b58decode("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+  const pay = Buffer.from([12, 0x40, 0x42, 0x0f, 0, 0, 0, 0, 0, 6]);
+  const handOver = Buffer.concat([Buffer.from([6, 2, 1]), Buffer.alloc(32, 66)]);
+  const data = Buffer.concat([
+    Buffer.from([255, 4, pay.length]), pay, Buffer.from([2, handOver.length]), handOver,
+  ]);
+  const tokenProgram = b58decode("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+  return legacy([Buffer.alloc(32, 3), Buffer.alloc(32, 4), mint, tokenProgram], 2, [[4, [1, 3, 2, 0, 1, 0], data]]);
+};
+
+/** The first bytes of a Squads transaction, sent through a buffer. */
+const squadsBuffer = () => {
+  const squads = b58decode("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
+  // The tag, buffer 0, vault 0, a hash, 600 bytes in all, and four of them.
+  const data = Buffer.concat([
+    Buffer.from("f5c9716c253f1d590000", "hex"), Buffer.alloc(32, 7), Buffer.from("58020400000001010103", "hex"),
+  ]);
+  return legacy([Buffer.alloc(32, 60), Buffer.alloc(32, 50), systemProgram, squads], 3, [[4, [2, 1, 0, 0, 3], data]]);
+};
+
+/** The payer's own wallet given to a program, as an account to create. */
+const prefund = () => {
+  const data = Buffer.concat([Buffer.from([13, 0, 0, 0]), Buffer.alloc(16), Buffer.alloc(32, 66)]);
+  return legacy([systemProgram], 1, [[1, [0], data]]);
+};
+
 /** A Jupiter `route_v2` on mainnet: the payer swaps 25 USDC for a quoted
  * 0.162 wrapped SOL in one Whirlpool step, accepting up to 0.5% less. The
  * amounts read the real mints' decimals from mainnet. */
@@ -570,6 +613,10 @@ const scenarios = {
   vectorCloseNonce: () => [vectorCloseNonce()],
   vectorMigrate: () => [vectorMigrate()],
   subscriptions: () => [recurringDelegation()],
+  syncV2: () => [syncV2()],
+  tokenBatch: () => [tokenBatch()],
+  squadsBuffer: () => [squadsBuffer()],
+  prefund: () => [prefund()],
 };
 // Scenarios on mainnet. The app is switched to it before each, and stays
 // there for the rest of the run.
