@@ -1,6 +1,8 @@
 //! What the Sign screen does with the transaction on it: take in what arrives,
 //! simulate, sign and submit.
 
+use crate::actions::idl_check::fetch_missing_idls;
+use crate::actions::job::Job;
 use crate::actions::sign::{prepare_request, rebuild_for_wallets, ReceivedMeta, ONTO_NONCE_NOTE};
 use crate::actions::{sentence, spawn_app_task};
 use crate::diagnostics::{next_flow_id, source_name, TxLog};
@@ -42,23 +44,16 @@ mod tests;
 pub fn rebuild_loaded(session: Session) {
     let form = session.forms.sign;
     let (mut error, mut note, mut wire) = (form.error, form.note, form.wire);
-    let mut rebuilding = form.rebuilding;
     let Some(loaded) = form.wire.peek().clone() else {
         return;
     };
-    if *rebuilding.peek() {
+    let Some(job) = Job::start(session, form.rebuilding) else {
         return;
-    }
-    let asked = form.asked();
+    };
     error.set(None);
-    rebuilding.set(true);
     spawn_app_task(async move {
-        let result = rebuild_for_wallets(session, loaded.clone()).await;
-        if !form.still_asked(asked) {
-            return;
-        }
-        rebuilding.set(false);
-        if form.wire.peek().as_ref() != Some(&loaded) {
+        let result = rebuild_for_wallets(session, loaded).await;
+        if !job.unchanged() {
             return;
         }
         match result {
@@ -86,19 +81,16 @@ pub fn rebuild_loaded(session: Session) {
 pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
     let form = session.forms.sign;
     let (mut error, mut note, mut wire) = (form.error, form.note, form.wire);
-    let mut rebuilding = form.rebuilding;
     let Some(loaded) = form.wire.peek().clone() else {
         return;
     };
-    if *rebuilding.peek() {
+    let Some(job) = Job::start(session, form.rebuilding) else {
         return;
-    }
-    let asked = form.asked();
+    };
     let known = form.vector.peek().clone();
     let tables = form.tables.peek().clone();
     let flow = form.flow.peek().unwrap_or_else(next_flow_id);
     error.set(None);
-    rebuilding.set(true);
     spawn_app_task(async move {
         let result = async {
             let rpc = session.rpc().map_err(sentence)?;
@@ -108,11 +100,7 @@ pub fn build_for_leaf(session: Session, account: Pubkey, leaf: u32) {
                 .map_err(sentence)
         }
         .await;
-        if !form.still_asked(asked) {
-            return;
-        }
-        rebuilding.set(false);
-        if form.wire.peek().as_ref() != Some(&loaded) {
+        if !job.unchanged() {
             return;
         }
         match result {
@@ -156,23 +144,17 @@ fn message_hex(wire: &[u8]) -> String {
 pub fn add_checks_loaded(session: Session, shown: wallet_core::squads::VaultTransaction) {
     let form = session.forms.sign;
     let (mut note, mut wire) = (form.note, form.wire);
-    let (mut rebuilding, mut refused) = (form.rebuilding, form.checks_refused);
+    let mut refused = form.checks_refused;
     let Some(loaded) = form.wire.peek().clone() else {
         return;
     };
-    if *rebuilding.peek() {
+    let Some(job) = Job::start(session, form.rebuilding) else {
         return;
-    }
-    let asked = form.asked();
+    };
     refused.set(None);
-    rebuilding.set(true);
     spawn_app_task(async move {
         let result = with_checks(session, &loaded, shown).await;
-        if !form.still_asked(asked) {
-            return;
-        }
-        rebuilding.set(false);
-        if form.wire.peek().as_ref() != Some(&loaded) {
+        if !job.unchanged() {
             return;
         }
         match result {
@@ -325,9 +307,9 @@ pub async fn refresh_blockhash(session: Session, wire: &[u8]) -> Result<Refreshe
 /// Move the transaction on screen to a fresh blockhash, with nothing else to do:
 /// one this device has nothing left to sign. Every other move happens on the
 /// Sign press. One submitted meanwhile stays on screen as it was sent.
-pub fn refresh_loaded(session: Session, mut busy: Signal<bool>) {
+pub fn refresh_loaded(session: Session, busy: Signal<bool>) {
     let form = session.forms.sign;
-    if *busy.peek() || form.is_sending() {
+    if form.is_sending() {
         return;
     }
     let mut error = form.error;
@@ -336,16 +318,13 @@ pub fn refresh_loaded(session: Session, mut busy: Signal<bool>) {
     let Some(wire) = form.wire.peek().clone() else {
         return;
     };
-    let asked = form.asked();
+    let Some(job) = Job::start(session, busy) else {
+        return;
+    };
     error.set(None);
-    busy.set(true);
     spawn(async move {
         let refreshed = refresh_blockhash(session, &wire).await;
-        busy.set(false);
-        if !form.still_asked(asked)
-            || form.submission.peek().is_some()
-            || form.wire.peek().as_ref() != Some(&wire)
-        {
+        if !job.unchanged() || form.submission.peek().is_some() {
             return;
         }
         match refreshed {
@@ -472,6 +451,21 @@ fn holds_signature(session: Session, signed: &Signed) -> bool {
         .any(|held| held.signed == *signed)
 }
 
+/// Whether this device is signing the transaction on screen. What it is about to
+/// put there would replace a signature added meanwhile, so none is taken, and
+/// that is said.
+fn waits_for_signing(session: Session) -> bool {
+    let form = session.forms.sign;
+    let signing = *form.signing.peek();
+    if signing {
+        let mut error = form.error;
+        error.set(Some(
+            "Not added while this device signs. Add it once that is done.".into(),
+        ));
+    }
+    signing
+}
+
 /// Take the signatures of `bytes` when it is the transaction on screen come
 /// back, as another device shows it once it signed: the same message. What the
 /// screen knows of it stays, with the request it answers and its place in a
@@ -488,6 +482,9 @@ fn add_signatures_of(session: Session, bytes: &[u8]) -> bool {
     };
     if open.message != arrived.message {
         return false;
+    }
+    if waits_for_signing(session) {
+        return true;
     }
     let mut added = Vec::new();
     for slot in 0..arrived.num_required_signatures {
@@ -642,6 +639,9 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                 ));
                 return;
             };
+            if waits_for_signing(session) {
+                return;
+            }
             let known = form.vector.peek().clone();
             let ctx = AuthContext { vector: &known };
             match accept_signature_in(&current, &signed, &ctx) {
@@ -689,9 +689,10 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
         )),
         QrObject::KeyRotation(rotation) => {
             import.set(String::new());
+            let mine = form.generation();
             spawn(async move {
                 if let Err(err) = crate::actions::wallets::send_rotation(session, rotation).await {
-                    error.set(Some(err));
+                    form.report(mine, err);
                 }
             });
         }
@@ -733,6 +734,51 @@ fn loaded_note(format: TxFormat, converted: Option<&Converted>) -> String {
     text
 }
 
+/// Fetch the IDLs of `missing`, programs of the transaction on screen, and add
+/// what came of it to its note.
+pub fn fetch_idls(session: Session, missing: Vec<Pubkey>, fetching: Signal<bool>) {
+    let mut note = session.forms.sign.note;
+    let Some(job) = Job::start(session, fetching) else {
+        return;
+    };
+    spawn(async move {
+        let report = fetch_missing_idls(&session, &missing).await;
+        if !job.still_asked() {
+            return;
+        }
+        let mut extra = Vec::new();
+        if !report.imported.is_empty() {
+            extra.push(format!("Fetched {}.", report.imported.join(", ")));
+        }
+        match report.missing {
+            0 => {}
+            1 => extra.push("No on-chain IDL for 1 program.".into()),
+            count => extra.push(format!("No on-chain IDL for {count} programs.")),
+        }
+        if let Some(err) = report.errors.first() {
+            extra.push(err.clone());
+        }
+        if extra.is_empty() {
+            return;
+        }
+        let line = extra.join(" ");
+        // The screen can be left and opened again on the same
+        // transaction, which asks again. Say it once.
+        if note
+            .peek()
+            .as_ref()
+            .is_some_and(|existing| existing.plain().contains(&line))
+        {
+            return;
+        }
+        let next = match note.peek().clone() {
+            Some(existing) if !existing.0.is_empty() => existing.t(format!(" {line}")),
+            _ => line.into(),
+        };
+        note.set(Some(next));
+    });
+}
+
 /// Decode the wire on the Sign screen with its stored lookup tables.
 pub fn decode_on_sign(wire: &[u8], tables: &LookupTables) -> Result<DecodedTx, DecodeError> {
     decode_transaction(wire, tables)
@@ -744,11 +790,12 @@ pub fn decode_on_sign(wire: &[u8], tables: &LookupTables) -> Result<DecodedTx, D
 pub fn read_stored_behind(
     session: Session,
     targets: Vec<wallet_core::StoredTarget>,
-    mut reading: Signal<bool>,
+    reading: Signal<bool>,
 ) {
     let form = session.forms.sign;
-    let asked = form.asked();
-    reading.set(true);
+    let Some(job) = Job::start(session, reading) else {
+        return;
+    };
     spawn(async move {
         let found = match session.rpc() {
             Ok(rpc) => wallet_flows::squads::read_stored(rpc.as_ref(), &targets)
@@ -756,8 +803,7 @@ pub fn read_stored_behind(
                 .unwrap_or_default(),
             Err(_) => Default::default(),
         };
-        reading.set(false);
-        if form.still_asked(asked) {
+        if job.still_asked() {
             let mut behind = form.stored_behind;
             behind.set(Some(found));
         }
@@ -1256,9 +1302,9 @@ pub async fn read_known(
 pub fn sign_loaded(session: Session, busy: Signal<bool>, blockhash: BlockhashOnSign) {
     if session.is_initialized() && !session.is_unlocked() && needs_vault_keys(session) {
         let form = session.forms.sign;
-        let generation = form.generation();
+        let asked = form.asked();
         session.when_unlocked("Unlock the vault to sign with its keys.", move || {
-            if form.still_on_screen(generation) {
+            if form.still_asked(asked) {
                 sign_unlocked(session, busy, blockhash);
             }
         });
@@ -1301,11 +1347,12 @@ fn needs_vault_keys(session: Session) -> bool {
 /// The press that signs the transaction and leaves nothing missing submits it
 /// straight away, online ([`submits_on_sign`]). A site's goes back to the site
 /// instead, which sends it, or has this app send it, as it asked.
-fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: BlockhashOnSign) {
+///
+/// Leaving the screen stops none of it: a hash-based key may have spent a leaf
+/// by then, and what the press made is there on the way back.
+fn sign_unlocked(mut session: Session, busy: Signal<bool>, blockhash: BlockhashOnSign) {
     let form = session.forms.sign;
-    // A second press before the button is drawn disabled, or one that waited
-    // for the vault behind another.
-    if *busy.peek() || form.is_sending() {
+    if form.is_sending() {
         return;
     }
     let mut error = form.error;
@@ -1314,17 +1361,17 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
     let Some(loaded) = form.wire.peek().clone() else {
         return;
     };
-    let generation = form.generation();
-    let asked = form.asked();
+    let Some(job) = Job::start(session, busy) else {
+        return;
+    };
     error.set(None);
-    busy.set(true);
     // Without a network, the transaction is signed on the blockhash it has.
     let rpc = session.rpc().ok();
     let told = form.vector.peek().clone();
     let tables = form.tables.peek().clone();
     let flow = form.flow.peek().unwrap_or_else(next_flow_id);
     let from_site = matches!(*form.source.peek(), Some(TxSource::Browser { .. }));
-    spawn(async move {
+    spawn_app_task(async move {
         // The move is kept only with the signatures made on it, so a
         // simulation started in between cannot write over them.
         let mut moved = None;
@@ -1339,8 +1386,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                     refreshed.wire
                 }
                 Err(err) if blockhash == BlockhashOnSign::Required => {
-                    form.report(generation, err);
-                    busy.set(false);
+                    job.report(err);
                     return;
                 }
                 Err(_) => loaded,
@@ -1354,8 +1400,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
         let known_is_current = read.current;
         let known = read.known.clone();
         // Before a hash-based key spends a leaf on what is no longer on screen.
-        if !form.still_asked(asked) {
-            busy.set(false);
+        if !job.still_asked() {
             return;
         }
         let signers = session.local_signers_for(&wire);
@@ -1375,8 +1420,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
             match session.vector_keys_for_sign(&wire, &signers, &known, floors) {
                 Ok(keys) => keys,
                 Err(err) => {
-                    form.report(generation, sentence(read.refusal(err.to_string())));
-                    busy.set(false);
+                    job.report(sentence(read.refusal(err.to_string())));
                     return;
                 }
             }
@@ -1424,7 +1468,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                 let mut device_error = None;
                 // The authorities whose keys are on a device, when no vault
                 // key authorized on this press.
-                if done.authorizations == 0 && form.still_asked(asked) {
+                if done.authorizations == 0 && job.still_asked() {
                     match authorize_on_devices(session, &done.wire, &tables, &known, &devices).await
                     {
                         Ok((wire, count)) if count > 0 => {
@@ -1445,7 +1489,7 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                         Err(why) => device_error = Some(why),
                     }
                 }
-                if !done.transaction_next && device_error.is_none() && form.still_asked(asked) {
+                if !done.transaction_next && device_error.is_none() && job.still_asked() {
                     match sign_on_devices(session, &done.wire, &tables, &known, &devices).await {
                         Ok((wire, count)) => {
                             done.wire = wire;
@@ -1468,13 +1512,12 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                     cluster: Some(&cluster),
                 }
                 .log_signed(by);
-                if !form.still_asked(asked) {
+                if !job.still_asked() {
                     tracing::info!(
                         target: "airlock::tx",
                         flow,
                         "signed, but another transaction or network is in use: not used"
                     );
-                    busy.set(false);
                     return;
                 }
                 // Nothing was signed: the device said no, or was not ready.
@@ -1484,9 +1527,8 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                 {
                     // Closed by the user: nothing to say.
                     if why != crate::actions::device::CANCELLED {
-                        form.report(generation, why.clone());
+                        job.report(why.clone());
                     }
-                    busy.set(false);
                     return;
                 }
                 let mut text = done.note();
@@ -1557,14 +1599,12 @@ fn sign_unlocked(mut session: Session, mut busy: Signal<bool>, blockhash: Blockh
                 }
                 if submit {
                     // Submit takes `busy` from here, and says how it goes.
-                    busy.set(false);
+                    drop(job);
                     submit_loaded(session, busy);
-                    return;
                 }
             }
-            Err(err) => form.report(generation, sentence(err)),
+            Err(err) => job.report(sentence(err)),
         }
-        busy.set(false);
     });
 }
 
@@ -1725,9 +1765,9 @@ pub fn device_lines(
 /// transaction until the user moves on: to History, to a clear screen, or
 /// back to it when it did not land. That is said even when the screen was left
 /// meanwhile. One already on its way is not sent again.
-pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
+pub fn submit_loaded(session: Session, busy: Signal<bool>) {
     let form = session.forms.sign;
-    if *busy.peek() || form.is_sending() {
+    if form.is_sending() {
         return;
     }
     let mut error = form.error;
@@ -1743,7 +1783,9 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
     ) {
         return;
     }
-    let generation = form.generation();
+    let Some(job) = Job::start(session, busy) else {
+        return;
+    };
     let flow = form.flow.peek().unwrap_or_else(next_flow_id);
     let cluster = session.cluster();
     let last_valid_height = form
@@ -1753,17 +1795,10 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
         .as_ref()
         .map(|expiry| expiry.last_valid_height);
     error.set(None);
-    busy.set(true);
     submission.set(Some(Submission::Sending));
     let rpc = session.rpc();
     let submitter = session.submitter();
     let built = form.vector.peek().clone();
-    // The button goes with the screen, which may have been left.
-    let mut free = move || {
-        if let Ok(mut busy) = busy.try_write() {
-            *busy = false;
-        }
-    };
     spawn_app_task(async move {
         // A Vector account moved since the transaction was built: a device
         // that signed it with no node could not tell, and it cannot land.
@@ -1771,8 +1806,7 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
             if let Err(moved) =
                 wallet_flows::vector::refuse_moved_signers(rpc.as_ref(), &tx, &built).await
             {
-                free();
-                if form.still_on_screen(generation) {
+                if job.still_on_screen() {
                     submission.set(Some(Submission::Refused(moved)));
                 }
                 return;
@@ -1786,8 +1820,7 @@ pub fn submit_loaded(session: Session, mut busy: Signal<bool>) {
             }
             Err(err) => Err(SendFailure::Failed(err.to_string())),
         };
-        free();
-        if !form.still_on_screen(generation) {
+        if !job.still_on_screen() {
             return;
         }
         match submitted {

@@ -1265,6 +1265,227 @@ async fn a_batch_and_a_request_set_aside_keep_nothing_of_the_network_left_behind
     });
 }
 
+// ---- The pane or dialog that started a job goes away.
+
+#[tokio::test]
+async fn a_signature_goes_on_when_the_screen_is_left() {
+    let submits = KeptSubmits::default();
+    let mut screen = Screen::submitting(SubmitHandle::new(submits.clone())).await;
+    screen.load(&screen.transfer(1), TxSource::Pasted);
+    screen.settle().await;
+    let busy = screen.form().signing;
+    screen.rpc.gate.hold();
+    screen.in_pane(|| sign_loaded(screen.session, busy, BlockhashOnSign::Fresh));
+    screen.settle().await;
+    screen.close_pane().await;
+    // Opened again, the button is still busy: a press does nothing.
+    screen.act(|| sign_loaded(screen.session, busy, BlockhashOnSign::Fresh));
+    screen.rpc.gate.open();
+    screen.settle().await;
+    assert!(is_signed(&screen.wire().unwrap()));
+    // The press asked for it to be sent too.
+    assert_eq!(submits.count(), 1);
+}
+
+#[tokio::test]
+async fn a_signature_brought_in_while_this_device_signs_is_not_lost() {
+    let mut screen = Screen::new().await;
+    let other = KeypairSigner::new_random();
+    let wire = two_signers(&screen, &other);
+    let form = screen.form();
+    // By itself, and as the transaction come back with it.
+    let signature = |wire: &[u8]| {
+        let tx = decode_v1_transaction(&signed_by(wire, &other)).unwrap();
+        let theirs = wallet_core::signature_objects(&tx).pop().unwrap();
+        QrObject::Signature(theirs.signed)
+    };
+    let whole = |wire: &[u8]| QrObject::Transaction(signed_by(wire, &other));
+    for bring in [&signature as &dyn Fn(&[u8]) -> QrObject, &whole] {
+        screen.load(&wire, TxSource::Pasted);
+        screen.settle().await;
+        screen.rpc.gate.hold();
+        screen.act(|| sign_loaded(screen.session, form.signing, BlockhashOnSign::Fresh));
+        screen.settle().await;
+        // Refused and said, not taken and then written over.
+        screen.act(|| accept(screen.session, bring(&wire), TxSource::Pasted));
+        screen.act(|| assert!(form.error.peek().is_some()));
+        assert_eq!(screen.wire(), Some(wire.clone()));
+        screen.rpc.gate.open();
+        screen.settle().await;
+
+        let ours = screen.wire().unwrap();
+        assert_ne!(ours, wire);
+        assert!(!is_signed(&ours));
+        screen.act(|| accept(screen.session, bring(&ours), TxSource::Pasted));
+        assert!(is_signed(&screen.wire().unwrap()));
+    }
+}
+
+/// A run ends its own hold on the form's flag, not that of the run that took
+/// it since.
+#[tokio::test]
+async fn a_job_frees_only_what_it_holds() {
+    let mut screen = Screen::new().await;
+    let (session, form) = (screen.session, screen.form());
+    let held = |busy: Signal<bool>| screen.act(|| *busy.peek());
+    let (signing, own) = (form.signing, screen.busy());
+    screen.load(&screen.transfer(1), TxSource::Pasted);
+    let start = |busy| screen.act(|| Job::start(session, busy));
+
+    let first = start(signing).unwrap();
+    assert!(start(signing).is_none(), "started twice");
+    let button = start(own).unwrap();
+    for leave in [
+        (|screen: &Screen| screen.load(&screen.transfer(2), TxSource::Pasted)) as fn(&Screen),
+        change_network,
+    ] {
+        leave(&screen);
+        assert!(!held(signing));
+        let next = start(signing).unwrap();
+        screen.act(|| assert!(!first.still_asked() && next.unchanged()));
+        assert!(held(signing));
+        screen.act(|| drop(next));
+        assert!(!held(signing));
+    }
+    let next = start(signing).unwrap();
+    screen.act(|| drop(first));
+    assert!(held(signing), "freed another's");
+    // A button's own flag has nobody else to free it.
+    screen.act(|| drop(button));
+    assert!(!held(own));
+    screen.act(|| drop(next));
+
+    // The transaction is the one it was for, and no longer what it was.
+    let job = start(signing).unwrap();
+    let (mut wire, signed) = (form.wire, signed_by_seed(&screen.transfer(2)));
+    screen.act(|| {
+        wire.set(Some(signed));
+        assert!(job.still_asked() && !job.unchanged());
+        assert!(job.finish());
+    });
+
+    let pane = screen.in_pane(|| Signal::new(false));
+    let job = start(pane).unwrap();
+    screen.close_pane().await;
+    screen.act(|| assert!(!job.finish(), "its pane is gone"));
+    assert!(screen.act(|| Job::start(session, pane)).is_none());
+}
+
+#[tokio::test]
+async fn a_late_idl_note_stays_off_what_took_its_place() {
+    let mut screen = Screen::new().await;
+    let form = screen.form();
+    for stays in [true, false] {
+        screen.load(&screen.transfer(1), TxSource::Pasted);
+        screen.settle().await;
+        let fetching = screen.busy();
+        screen.rpc.gate.hold();
+        // A program each time: one that published nothing is not asked again.
+        let program = pk(70 + u8::from(stays));
+        screen.act(|| fetch_idls(screen.session, vec![program], fetching));
+        screen.settle().await;
+        if !stays {
+            screen.load(&screen.transfer(2), TxSource::Pasted);
+        }
+        screen.rpc.gate.open();
+        screen.settle().await;
+        screen.act(|| {
+            assert!(!*fetching.peek());
+            assert_eq!(form.note.peek().is_some(), stays);
+        });
+    }
+}
+
+#[tokio::test]
+async fn a_signature_that_waited_for_the_vault_goes_on_when_the_screen_is_left() {
+    let mut screen = Screen::new().await;
+    screen.load(&screen.transfer(1), TxSource::Pasted);
+    screen.kit.core.lock();
+    screen.settle().await;
+    screen.in_pane(|| sign_loaded(screen.session, Signal::new(false), BlockhashOnSign::Fresh));
+    screen.kit.core.unlock("pw").unwrap();
+    screen.settle().await;
+    screen.rpc.gate.hold();
+    screen.act(|| screen.session.unlock_prompt_done());
+    screen.settle().await;
+    screen.close_pane().await;
+    screen.rpc.gate.open();
+    screen.settle().await;
+    assert!(is_signed(&screen.wire().unwrap()));
+}
+
+/// What a dialog's job does after the unlock prompt: `opened` once the node
+/// answered.
+fn ask_from_a_dialog(screen: &Screen, opened: Rc<Cell<bool>>) {
+    let (session, rpc) = (screen.session, screen.rpc.clone());
+    screen.in_pane(|| {
+        let mut busy = Signal::new(false);
+        session.when_unlocked("Unlock.", move || {
+            busy.set(true);
+            spawn(async move {
+                let _ = rpc.get_latest_blockhash_with_height().await;
+                busy.set(false);
+                opened.set(true);
+            });
+        })
+    });
+}
+
+#[tokio::test]
+async fn a_dialog_closed_after_the_unlock_takes_its_job_with_it() {
+    let mut screen = Screen::new().await;
+    for leaves in [false, true] {
+        screen.kit.core.lock();
+        screen.settle().await;
+        let opened = Rc::new(Cell::new(false));
+        ask_from_a_dialog(&screen, opened.clone());
+        screen.kit.core.unlock("pw").unwrap();
+        screen.settle().await;
+        screen.rpc.gate.hold();
+        screen.act(|| screen.session.unlock_prompt_done());
+        screen.settle().await;
+        if leaves {
+            screen.close_pane().await;
+        }
+        screen.rpc.gate.open();
+        screen.settle().await;
+        assert_eq!(opened.get(), !leaves);
+    }
+}
+
+#[tokio::test]
+async fn nothing_starts_for_a_screen_left_before_the_unlock() {
+    let mut screen = Screen::new().await;
+    let wire = screen.transfer(1);
+    screen.load(&wire, TxSource::Pasted);
+    screen.kit.core.lock();
+    screen.settle().await;
+    screen.in_pane(|| sign_loaded(screen.session, Signal::new(false), BlockhashOnSign::Keep));
+    screen.close_pane().await;
+    screen.kit.core.unlock("pw").unwrap();
+    screen.settle().await;
+    screen.act(|| screen.session.unlock_prompt_done());
+    screen.settle().await;
+    assert_eq!(screen.wire(), Some(wire));
+}
+
+#[tokio::test]
+async fn a_press_that_waited_for_the_vault_signs_nothing_for_another_network() {
+    let mut screen = Screen::new().await;
+    let wire = screen.transfer(1);
+    screen.load(&wire, TxSource::Pasted);
+    screen.kit.core.lock();
+    screen.settle().await;
+    let busy = screen.busy();
+    screen.act(|| sign_loaded(screen.session, busy, BlockhashOnSign::Keep));
+    change_network(&screen);
+    screen.kit.core.unlock("pw").unwrap();
+    screen.settle().await;
+    screen.act(|| screen.session.unlock_prompt_done());
+    screen.settle().await;
+    assert_eq!(screen.wire(), Some(wire));
+}
+
 // ---- Arrivals.
 
 /// A legacy transaction asking a signer unknown here to sign, which makes
