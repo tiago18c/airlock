@@ -94,14 +94,13 @@ pub fn encode_instruction_arguments(
     injected: &HashMap<String, Value>,
 ) -> CodamaResult<Vec<u8>> {
     let mut out = Vec::new();
+    let ix_path = NodePath::new()
+        .extended(root.clone())
+        .extended(root.program.clone())
+        .extended(ix.clone());
 
     for arg in &ix.arguments {
-        let path = NodePath::new()
-            .extended(root.clone())
-            .extended(root.program.clone())
-            .extended(ix.clone())
-            .extended(arg.clone());
-        let codec = get_node_codec(&path)?;
+        let codec = get_node_codec(&ix_path.extended(arg.clone()))?;
         let input = arguments.get(arg.name.as_str());
 
         let chunk = if is_omitted(arg) {
