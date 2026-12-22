@@ -33,6 +33,10 @@ impl Storage for FileStorage {
         Box::new(FileStore::without_backup(self.dir.join(name)))
     }
 
+    fn open_cache(&self, name: &str) -> Box<dyn VaultStore> {
+        Box::new(FileStore::cache(self.dir.join(name)))
+    }
+
     fn list(&self, prefix: &str) -> Result<Vec<String>, VaultError> {
         let (folder, start) = match prefix.rsplit_once('/') {
             Some((folder, start)) => (Some(folder), start),

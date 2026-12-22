@@ -42,6 +42,12 @@ pub trait Storage: Send + Sync {
         self.open(name)
     }
 
+    /// [`open`](Self::open), for something that can be had again: a crash
+    /// can lose or damage it, and saving it is quick.
+    fn open_cache(&self, name: &str) -> Box<dyn VaultStore> {
+        self.open(name)
+    }
+
     /// The names [`open`](Self::open) takes that start with `prefix`, in no
     /// order. A prefix with a `/` names a folder: `templates/` lists the
     /// files in it, not those in folders under it. A folder that is not
