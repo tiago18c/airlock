@@ -689,4 +689,85 @@ mod tests {
             assert!(!verdict.allowed(), "{what}");
         }
     }
+
+    /// Token's `Batch`: 255, then for each instruction how many accounts it
+    /// takes, how long its data is, and the data.
+    fn token_batch(
+        program: Pubkey,
+        accounts: Vec<AccountMeta>,
+        runs: &[(u8, &[u8])],
+    ) -> Instruction {
+        let mut data = vec![255];
+        for (count, instruction) in runs {
+            data.extend([*count, instruction.len() as u8]);
+            data.extend(*instruction);
+        }
+        Instruction {
+            program_id: program,
+            accounts,
+            data,
+        }
+    }
+
+    #[test]
+    fn a_token_batch_is_judged_by_what_it_carries() {
+        let me = pk(1);
+        // The token account's owner becomes key 66.
+        let hand_over = [&[6u8, 2, 1][..], &[66; 32]].concat();
+        let mut pay = vec![12u8];
+        pay.extend(1_000u64.to_le_bytes());
+        pay.push(6);
+        let payment = [
+            AccountMeta::new(pk(3), false),
+            AccountMeta::new_readonly(pk(5), false),
+            AccountMeta::new(pk(4), false),
+            AccountMeta::new_readonly(me, true),
+        ];
+        let handed = [
+            AccountMeta::new(pk(3), false),
+            AccountMeta::new_readonly(me, true),
+        ];
+        for program in [
+            crate::ids::TOKEN_PROGRAM_ID,
+            crate::ids::TOKEN_2022_PROGRAM_ID,
+        ] {
+            let judge = |accounts: &[AccountMeta], runs: &[(u8, &[u8])]| {
+                shipped(me, vec![token_batch(program, accounts.to_vec(), runs)])
+            };
+            let (explained, verdict) = judge(&payment, &[(4, &pay)]);
+            let inner = explained.instructions[0].inner.as_ref().expect("opened");
+            assert_eq!(inner.instructions[0].program_id, program);
+            assert_eq!((verdict.unread, verdict.risky), (0, 0));
+
+            // Behind a payment, with the accounts each one takes.
+            let both = [&payment[..], &handed].concat();
+            let (explained, verdict) = judge(&both, &[(4, &pay), (2, &hand_over)]);
+            let inner = explained.instructions[0].inner.as_ref().expect("opened");
+            assert_eq!(inner.instructions[1].accounts, [pk(3), me]);
+            assert_eq!((verdict.unread, verdict.risky), (0, 1));
+
+            // An account no instruction takes changes nothing for the program,
+            // which runs the batch as it is: the hand-over is still told.
+            let more = [&handed[..], &[AccountMeta::new_readonly(pk(9), false)]].concat();
+            assert_eq!(judge(&more, &[(2, &hand_over)]).1.risky, 1);
+
+            // None of these runs, and none is opened.
+            let nested = [&[255u8, 2, 35][..], &hand_over].concat();
+            for (what, accounts, runs) in [
+                ("nested", &handed[..], &[(2, &nested[..])][..]),
+                ("empty", &handed, &[]),
+                ("no data", &handed, &[(2, &[][..])]),
+                ("too few accounts", &handed, &[(3, &hand_over)]),
+            ] {
+                let (explained, verdict) = judge(accounts, runs);
+                assert!(explained.instructions[0].inner.is_none(), "{what}");
+                assert_eq!(verdict.unread, 1, "{what}");
+            }
+            let mut cut = token_batch(program, handed.to_vec(), &[(2, &hand_over)]);
+            cut.data.pop();
+            let (explained, verdict) = shipped(me, vec![cut]);
+            assert!(explained.instructions[0].inner.is_none());
+            assert_eq!(verdict.unread, 1);
+        }
+    }
 }
