@@ -55,6 +55,7 @@ Each app is a thin `main.rs`: it picks its tabs and services and hands them to `
 | `vault` | Uninitialized, locked, unlocked, or unreadable, never secrets |
 | `settings` | The auto-lock timeout, close-to-tray, the tokens API key |
 | `bridge` | Pending browser requests (`BridgeQueue`) |
+| `sites` | Sites connected, remembered and blocked |
 | `notices` | What happened, newest first. Saved deferred to `notices.json` |
 | `history` | The wallets' transactions, newest first, and where a node's listing of each wallet has gaps. Saved deferred to `history.json`, with each transaction read in full in a file of its own |
 | `sync` | Each background job's last success, error and next retry |
@@ -163,7 +164,7 @@ The Android services, for `apps/airlock-mobile`. [android.md](android.md) has th
 
 ## Logging
 
-1. **One facade.** Every crate logs through `tracing`. `eprintln!` is left only in `bridge-host`'s `main.rs`, for text a person reads in a terminal.
+1. **One facade.** Every crate logs through `tracing`. `eprintln!` is left only for text a person reads in a terminal: in `bridge-host`'s `main.rs` and `install.rs`, and where the app refuses to start on Linux and macOS (`app-desktop`'s `refuse.rs`).
 2. **Libraries emit, apps subscribe.** The subscriber is installed by each app's `main` through `app_core::diagnostics::init(LogConfig)`, before `dioxus::launch`.
 3. **Targets name the area.**
 

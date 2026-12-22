@@ -1,54 +1,61 @@
 #!/usr/bin/env bash
-# Fail if the airgap shell's normal dependency tree pulls in network or bridge crates.
+# Fail if the airgap app depends on a crate that talks to a network or a bridge.
 #
-# dioxus-desktop / dioxus-devtools pull tungstenite + native-tls for hot-reload
-# websockets. Those are allowed when they appear only under dioxus*. Everything
-# else on the phase-2 forbidden list must not appear at all.
+# Its dependency tree differs by system, so each one it is built for is read.
+# dioxus brings a websocket and a TLS crate (dioxus-desktop and
+# dioxus-devtools, for the page's own loopback socket and hot reload). Those
+# may be there only because dioxus asks for them, never because of our code.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Ensure cargo is on PATH when this runs under Git Bash on Windows.
-if ! command -v cargo >/dev/null 2>&1; then
-  if [ -n "${CARGO_HOME:-}" ] && [ -x "${CARGO_HOME}/bin/cargo" ]; then
-    export PATH="${CARGO_HOME}/bin:${PATH}"
-  elif [ -x "${HOME}/.cargo/bin/cargo" ]; then
-    export PATH="${HOME}/.cargo/bin:${PATH}"
-  elif [ -x /c/Users/*/.cargo/bin/cargo ]; then
-    # shellcheck disable=SC2086
-    export PATH="$(echo /c/Users/*/.cargo/bin | awk '{print $1}'):${PATH}"
-  fi
-fi
+TARGETS='x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-apple-darwin'
 
-ALWAYS='reqwest|hyper|solana-client|solana-rpc-client|interprocess|wallet-rpc|bridge-host|app-requests'
-# Plan also lists these; they may appear only via dioxus*.
-VIA_DIOXUS='tokio-tungstenite tungstenite rustls native-tls'
+# Whole crate names. No crate of these may be in the tree, whoever wants it.
+FORBIDDEN='reqwest|ureq|curl|curl-sys|isahc|surf|attohttpc|minreq|hyper|hyper-util|h2|h3|quinn|quinn-proto'
+FORBIDDEN="$FORBIDDEN|tokio-tungstenite|async-tungstenite|tokio-rustls|rustls|tokio-native-tls"
+FORBIDDEN="$FORBIDDEN|hickory-resolver|trust-dns-resolver|socket2|libp2p|warp|axum|tiny_http"
+FORBIDDEN="$FORBIDDEN|solana-client|solana-rpc-client|solana-pubsub-client"
+FORBIDDEN="$FORBIDDEN|interprocess|wallet-rpc|tokens-api|bridge-host|app-online|app-requests"
 
-tree="$(cargo tree --locked -p airlock-offline -e normal)"
+# Only dioxus, or a crate of this list, may depend on these directly.
+ONLY_DIOXUS='tungstenite native-tls openssl'
 
-if echo "$tree" | grep -E "$ALWAYS"; then
-  echo "::error::airlock-offline depends on a forbidden network or bridge crate"
-  exit 1
-fi
+failed=0
 
-for pkg in $VIA_DIOXUS; do
-  inv="$(cargo tree --locked -p airlock-offline -e normal -i "$pkg" 2>/dev/null || true)"
-  if [ -z "$inv" ]; then
-    continue
-  fi
-  # Any path that names our online/network crates is a failure.
-  if echo "$inv" | grep -E 'wallet-rpc|bridge-host|interprocess|app-online|reqwest|hyper|solana-client|solana-rpc-client'; then
-    echo "::error::${pkg} is reachable outside dioxus in airlock-offline"
-    echo "$inv"
+for target in $TARGETS; do
+  names="$(cargo tree --locked -p airlock-offline -e normal --target "$target" --prefix none --format '{p}' |
+    cut -d' ' -f1 | sort -u)"
+  # A tree that could not be read would hold nothing forbidden either.
+  if ! grep -qx airlock-offline <<<"$names"; then
+    echo "::error::No dependency tree for $target"
     exit 1
   fi
+
+  if found="$(grep -xE "$FORBIDDEN" <<<"$names")"; then
+    echo "::error::airlock-offline depends on a network or bridge crate on $target: $(tr '\n' ' ' <<<"$found")"
+    failed=1
+  fi
+
+  for pkg in $ONLY_DIOXUS; do
+    grep -qx "$pkg" <<<"$names" || continue
+    # The first line is the package itself; the rest depend on it directly.
+    parents="$(cargo tree --locked -p airlock-offline -e normal --target "$target" -i "$pkg" --depth 1 --prefix none --format '{p}' |
+      tail -n +2 | cut -d' ' -f1 | sort -u)"
+    if others="$(grep -vxE "dioxus(-[a-z-]+)?|${ONLY_DIOXUS// /|}" <<<"$parents")"; then
+      echo "::error::$pkg is a dependency of more than dioxus on $target: $(tr '\n' ' ' <<<"$others")"
+      failed=1
+    fi
+  done
 done
 
 # Hardware wallets are opened through hw-transport, which is no network code.
 # Its scripted fake is for tests: a release must never turn it on.
-if cargo tree --locked -p airlock-offline -e features -i hw-transport 2>/dev/null | grep -E 'hw-transport feature "fake"'; then
+features="$(cargo tree --locked -p airlock-offline -e features -i hw-transport)"
+if grep -F 'hw-transport feature "fake"' <<<"$features"; then
   echo "::error::airlock-offline turns on hw-transport's fake device"
-  exit 1
+  failed=1
 fi
 
-echo "airlock-offline normal deps are clean of network and bridge crates."
+[ "$failed" -eq 0 ] || exit 1
+echo "airlock-offline has no network or bridge crate on: $TARGETS"

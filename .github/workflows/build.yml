@@ -16,6 +16,8 @@ on:
         description: Days to keep the uploaded files. 0 is the repository's setting (90 days by default).
         type: number
         default: 0
+    # Used by android-sign only, whose environment's own secrets of these
+    # names go before the ones a caller passes.
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -31,8 +33,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Must match the dioxus version in Cargo.lock, and linux-bundle.yml's.
-  DX_VERSION: 0.7.10
 
 jobs:
   desktop:
@@ -42,9 +42,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: cargo-bins/cargo-binstall@851112458b5f28a29e5bc14a690c3f283d9dcc6f # v1.26.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the Dioxus CLI
-        run: cargo binstall -y dioxus-cli@${{ env.DX_VERSION }}
+        shell: bash
+        run: bash scripts/install-dx.sh
       # The full installer, the small one and the portable zip. It builds
       # the native messaging host first, and puts it in all three.
       - name: Bundle the app
@@ -67,9 +69,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: cargo-bins/cargo-binstall@851112458b5f28a29e5bc14a690c3f283d9dcc6f # v1.26.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the Dioxus CLI
-        run: cargo binstall -y dioxus-cli@${{ env.DX_VERSION }}
+        shell: bash
+        run: bash scripts/install-dx.sh
       # Its machine may never be online, so the small installer cannot fetch
       # WebView2: it assumes Windows has it, as Windows 11 does.
       - name: Bundle the airgap app
@@ -89,41 +93,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show && rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: cargo-bins/cargo-binstall@851112458b5f28a29e5bc14a690c3f283d9dcc6f # v1.26.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the Dioxus CLI
-        run: cargo binstall -y dioxus-cli@${{ env.DX_VERSION }}
+        shell: bash
+        run: bash scripts/install-dx.sh
       # dx builds a release APK with Gradle's assembleRelease, signed and
       # without the debuggable flag, only when Dioxus.toml has [bundle.android].
-      # Without it, it assembles a debug APK. The keystore and its passwords
-      # are written for this run only and never committed.
-      - name: Signing key
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # Without it, it assembles a debug APK. This key is made here and
+      # forgotten with the runner: everything a dependency brings, from build
+      # scripts to Gradle plugins, runs in this job and could read it. The
+      # real key signs in android-sign, where none of that code runs.
+      - name: Throwaway signing key
         run: |
-          if [ -z "$KEYSTORE" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Set the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD secrets. See docs/releasing.md."
-            exit 1
-          fi
-          # dx writes these into Kotlin and TOML strings as they are.
-          for value in "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD"; do
-            case "$value" in *[\"\\\$]*)
-              echo "::error::The signing passwords and alias cannot hold \", \\ or \$."
-              exit 1 ;;
-            esac
-          done
           mkdir -p target
-          echo "$KEYSTORE" | base64 -d > target/release.jks
+          keytool -genkeypair -keystore target/throwaway.jks -alias throwaway \
+            -storepass throwaway -keypass throwaway \
+            -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Airlock throwaway"
           cat >> apps/airlock-mobile/Dioxus.toml <<EOF
 
           [bundle.android]
           # dx resolves this from the workspace root.
-          jks_file = "target/release.jks"
-          jks_password = "$STORE_PASSWORD"
-          key_alias = "$KEY_ALIAS"
-          key_password = "$KEY_PASSWORD"
+          jks_file = "target/throwaway.jks"
+          jks_password = "throwaway"
+          key_alias = "throwaway"
+          key_password = "throwaway"
           EOF
       # The runner image has the SDK, an NDK and JDK 17; dx reads these two.
       - name: Bundle the APK
@@ -132,28 +126,97 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           dx bundle -p airlock-mobile --release --android --target aarch64-linux-android --package-types apk
           # dx gives the APK a placeholder icon. This puts Airlock's in and
-          # runs assembleRelease again, signed with the key above.
+          # runs assembleRelease again, signed as before.
           scripts/android-icon.sh release
       - name: Collect files
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           mkdir out
-          version="${{ inputs.version }}"
           apk="$(find target/dx/airlock-mobile -path '*outputs/apk/release*' -name 'app-release.apk' | head -n 1 || true)"
           if [ -z "$apk" ]; then
             echo "::error::No signed release APK was produced."
             find target/dx -name '*.apk' 2>/dev/null || true
             exit 1
           fi
+          cp "$apk" "out/airlock-mobile-$VERSION-android-arm64-throwaway-key.apk"
+      # Not published: `android`, below, is.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-throwaway-key
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Signs the APK again, with the release key. This job checks nothing out and
+  # runs only GitHub's download and upload actions and the runner's own
+  # Android build tools, so the key is never on a machine that ran code from
+  # this repository or its dependencies.
+  android-sign:
+    name: Android app, release key
+    needs: android
+    # The environment lets no other ref in either. A nightly run by hand from
+    # another branch leaves the APK with the throwaway key.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions: {}
+    env:
+      VERSION: ${{ inputs.version }}
+      # The certificate of every release so far. Android installs an update
+      # only when it has the same one, so another key here is a mistake.
+      CERTIFICATE_SHA256: a6c6adc3f91b8a7af585844ef15a7a1c73a8d8e647ad0379a20d710a25102b5a
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-throwaway-key
+          path: in
+      - name: Check the APK
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)"
+          echo "TOOLS=$tools" >> "$GITHUB_ENV"
+          badging="$("$tools/aapt2" dump badging in/*.apk)"
           # A debug APK would be debuggable and leave WebView debugging on.
-          aapt="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
-          if "$aapt" dump badging "$apk" | grep -q "application-debuggable"; then
+          if grep -q "application-debuggable" <<<"$badging"; then
             echo "::error::The APK is debuggable."
             exit 1
           fi
-          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
-          "$apksigner" verify --print-certs "$apk"
-          cp "$apk" "out/airlock-mobile-${version}-android-arm64.apk"
-          rm -f target/release.jks
+          if ! grep -q "^package: name='dev.airlock.mobile' " <<<"$badging"; then
+            echo "::error::The APK is not dev.airlock.mobile."
+            exit 1
+          fi
+      - name: Sign with the release key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Set the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD secrets of the release-signing environment. See docs/releasing.md."
+            exit 1
+          fi
+          umask 077
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          base64 -d <<<"$KEYSTORE" > "$keystore"
+          mkdir out
+          # The scheme Gradle signs with for this app's oldest Android: v2.
+          "$TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled false --v2-signing-enabled true \
+            --v3-signing-enabled false --v4-signing-enabled false \
+            --out "out/airlock-mobile-$VERSION-android-arm64.apk" in/*.apk
+      - name: Check the signature
+        run: |
+          "$TOOLS/zipalign" -c -P 16 4 out/*.apk
+          certs="$("$TOOLS/apksigner" verify --print-certs out/*.apk)"
+          echo "$certs"
+          if [ "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<<"$certs")" != "$CERTIFICATE_SHA256" ]; then
+            echo "::error::The APK is not signed with the certificate of the releases before it, so it could not update them."
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
@@ -169,9 +232,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: cargo-bins/cargo-binstall@851112458b5f28a29e5bc14a690c3f283d9dcc6f # v1.26.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the Dioxus CLI
-        run: cargo binstall -y dioxus-cli@${{ env.DX_VERSION }}
+        shell: bash
+        run: bash scripts/install-dx.sh
       - name: Bundle the apps
         run: |
           scripts/bundle-macos.sh airlock "${{ inputs.version }}" out
