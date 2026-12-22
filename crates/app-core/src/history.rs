@@ -415,13 +415,14 @@ impl History {
             .collect()
     }
 
-    /// Try again to fill the gaps on `cluster` its node had no more of.
-    /// Returns whether there are any.
+    /// Ask again for what the node of `cluster` had no more of: another node
+    /// may. That is its gaps, and what is older than all that is kept.
+    /// Returns whether there is any.
     pub fn retry_gaps(&mut self, cluster: &Cluster) -> bool {
         let mut any = false;
         for listing in &mut self.listings {
             for gap in &mut listing.gaps {
-                if listing.cluster == *cluster && gap.to.is_some() && gap.spent {
+                if listing.cluster == *cluster && gap.spent {
                     gap.spent = false;
                     any = true;
                 }
@@ -481,11 +482,13 @@ impl History {
     /// The file of a transaction read in full is missing or damaged: it is
     /// read from a node again. Returns whether anything changed.
     pub fn lost(&mut self, signature: &Signature, cluster: &Cluster) -> bool {
-        let Some(entry) = self.find_mut(signature, cluster) else {
-            return false;
-        };
-        entry.details = Details::Unread;
-        true
+        match self.find_mut(signature, cluster) {
+            Some(entry) if matches!(entry.details, Details::Kept(_)) => {
+                entry.details = Details::Unread;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn find_mut(&mut self, signature: &Signature, cluster: &Cluster) -> Option<&mut HistoryEntry> {
@@ -1086,6 +1089,17 @@ mod tests {
     }
 
     #[test]
+    fn another_node_can_be_asked_for_older_ones() {
+        let devnet = Cluster::Devnet;
+        let mut history = History::default();
+        take(&mut history, None, &page(8..=9));
+        assert_eq!(history.older_from(&devnet, &key(1)), None);
+        assert!(history.retry_gaps(&devnet));
+        assert_eq!(history.older_from(&devnet, &key(1)), Some(place(8)));
+        assert!(!history.reached_start(&devnet, &key(1)));
+    }
+
+    #[test]
     fn a_node_that_is_behind_changes_nothing() {
         let mut history = History::default();
         take(&mut history, None, &page(1..=2));
@@ -1241,6 +1255,7 @@ mod tests {
         assert!(history.wanting_details(&Cluster::Devnet, 9).is_empty());
         assert!(history.lost(&sig(2), &Cluster::Devnet));
         assert_eq!(history.wanting_details(&Cluster::Devnet, 9), [sig(2)]);
+        assert!(!history.lost(&sig(2), &Cluster::Devnet));
     }
 
     #[test]
