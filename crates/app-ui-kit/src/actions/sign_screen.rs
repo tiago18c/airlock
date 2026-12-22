@@ -739,8 +739,8 @@ pub fn decode_on_sign(wire: &[u8], tables: &LookupTables) -> Result<DecodedTx, D
 }
 
 /// Ask the node what is stored behind `targets`. The answer is dropped if another
-/// transaction is on screen, or another network in use, by the time it arrives. A node that cannot be asked
-/// has said nothing, which leaves it to the user.
+/// transaction is on screen, or another network in use, by the time it arrives.
+/// A node that cannot be asked has said nothing, which leaves it to the user.
 pub fn read_stored_behind(
     session: Session,
     targets: Vec<wallet_core::StoredTarget>,
@@ -818,9 +818,8 @@ pub fn attach_context(session: Session, context: TxContext) {
 
 /// Ask the node what `tx` would do. The answer is dropped if another
 /// transaction is on screen, or another network in use, by the time it
-/// arrives. A failure of a
-/// transaction a key made here signs in place of a site's one-time key says
-/// that reshaping it is not supported.
+/// arrives. A failure of a transaction a key made here signs in place of a
+/// site's one-time key says that reshaping it is not supported.
 ///
 /// The probe runs at the highest compute limit so a rebuild's earlier
 /// estimate cannot cut it short, then both limits are written back from what
