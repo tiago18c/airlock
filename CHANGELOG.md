@@ -18,6 +18,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Portfolio, History, Proposals, Stake, Send, Migrate wallet, Manage tokens and the QR scanner and codes say less.** Empty lists, dialog ledes and notes that repeated what a chip, a button or the title already showed are gone or shortened, and the codes no longer carry their version, size and transfer id on screen.
 - **A long History no longer slows Airlock down.** A new transaction used to write every transaction kept again, and all of them were read at start and held in memory. Each now has its own file, read when History shows it. The first start after the update moves what you have, which can take a few seconds in the background.
 - **Less text on each kind of wallet.** The rows, forms, Settings and Details of Vector, multisig, programmatic signer and hardware wallets say what a wallet can do once instead of in several places, and drop tooltips that repeated their button.
+- **Every dialog can be used from the keyboard.** Escape does what its Cancel or Close does, Tab stays inside it, and closing it puts you back on the button that opened it. Screen readers say its name. The unlock prompt opens in its password field.
 
 ### Fixed
 
