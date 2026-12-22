@@ -1276,6 +1276,153 @@ fn names(wire: &[u8], key: Pubkey) -> bool {
     parse_wire(wire).unwrap().static_keys.contains(&key)
 }
 
+/// A transaction this window's key and `other` both sign.
+fn two_signers(screen: &Screen, other: &KeypairSigner) -> Vec<u8> {
+    compile_v1(
+        screen.key,
+        vec![
+            transfer_instruction(screen.key, pk(1)),
+            transfer_instruction(other.pubkey(), pk(1)),
+        ],
+        None,
+        Some(solana_hash::Hash::new_from_array([3; 32])),
+    )
+    .unwrap()
+    .wire
+}
+
+fn signed_by(wire: &[u8], key: &KeypairSigner) -> Vec<u8> {
+    let signers: [&dyn WalletSigner; 1] = [key];
+    apply_local_signatures(wire, &signers).unwrap()
+}
+
+#[tokio::test]
+async fn a_sites_transaction_signed_elsewhere_goes_back_to_the_site() {
+    let mut screen = Screen::new().await;
+    let wire = screen.transfer(1);
+    let reply = screen.request("round", SITE, &wire);
+    screen.settle().await;
+    screen.act(|| {
+        screen.form().load(
+            SignLoad::new(wire.clone(), browser("round", SITE))
+                .with_note("a note")
+                .expiring_at(Some(9)),
+        )
+    });
+    let tx = decode_v1_transaction(&wire).unwrap();
+    let form = screen.form();
+    let key = screen.act(|| form.simulation_key(&tx.message));
+    screen.act(|| {
+        let (mut state, mut marked) = (form.simulation, form.simulated_for);
+        state.set(SimState::Waiting("said".into()));
+        marked.set(Some(key));
+    });
+
+    // Another device signs it, and shows the whole transaction.
+    let signed = signed_by_seed(&wire);
+    screen.act(|| {
+        accept_all(
+            screen.session,
+            vec![QrObject::Transaction(signed.clone())],
+            TxSource::Scanned,
+        )
+    });
+    screen.settle().await;
+    let answer: Value = serde_json::from_slice(&reply.try_recv().unwrap()).unwrap();
+    assert!(answer["result"]["signedTransactions"].is_array());
+    assert_eq!(screen.wire(), Some(signed));
+    screen.act(|| {
+        assert_eq!(*form.source.peek(), Some(browser("round", SITE)));
+        assert!(*form.returned.peek());
+        assert_eq!(form.clock.expiry.peek().unwrap().last_valid_height, 9);
+        assert!(*form.simulation.peek() == SimState::Waiting("said".into()));
+        assert_eq!(*form.simulated_for.peek(), Some(key));
+        let note = form.note.peek().clone().unwrap().plain();
+        assert!(note.contains("Added the signature of"), "{note}");
+    });
+}
+
+#[tokio::test]
+async fn the_same_transaction_adds_its_signatures_and_takes_none_away() {
+    let screen = Screen::new().await;
+    let other = KeypairSigner::from_seed(&[8; 32]).unwrap();
+    let wire = two_signers(&screen, &other);
+    let (ours, theirs) = (signed_by_seed(&wire), signed_by(&wire, &other));
+    let both = signed_by(&ours, &other);
+    let paste = |wire: &[u8]| {
+        screen.act(|| {
+            accept(
+                screen.session,
+                QrObject::Transaction(wire.to_vec()),
+                TxSource::Pasted,
+            )
+        })
+    };
+    screen.load(&ours, TxSource::Build { template: None });
+
+    // One with nothing on it, then one whose signature does not match.
+    paste(&wire);
+    assert_eq!(screen.wire(), Some(ours.clone()));
+    let mut wrong = theirs.clone();
+    *wrong.last_mut().unwrap() ^= 1;
+    paste(&wrong);
+    assert_eq!(screen.wire(), Some(ours));
+
+    paste(&theirs);
+    assert_eq!(screen.wire(), Some(both));
+    screen.act(|| {
+        assert_eq!(
+            *screen.form().source.peek(),
+            Some(TxSource::Build { template: None })
+        )
+    });
+
+    // Another transaction takes its place, as before.
+    let next = screen.transfer(2);
+    paste(&next);
+    assert_eq!(screen.wire(), Some(next));
+    screen.act(|| assert_eq!(*screen.form().source.peek(), Some(TxSource::Pasted)));
+}
+
+#[tokio::test]
+async fn a_batch_keeps_its_place_when_one_of_it_comes_back_signed() {
+    let mut screen = Screen::new().await;
+    let item = |to: u8| crate::state::forms::BatchItem {
+        wire: screen.transfer(to),
+        tables: LookupTables::new(),
+        vector: Vec::new(),
+        expiry: None,
+        flow: 1,
+        note: None,
+        signed: false,
+    };
+    let batch = crate::state::forms::BrowserBatch {
+        id: "batch".into(),
+        origin: SITE.into(),
+        items: vec![item(1), item(2)],
+        current: 0,
+    };
+    let _reply = screen.request("batch", SITE, &screen.transfer(1));
+    screen.settle().await;
+    let form = screen.form();
+    screen.act(|| form.load_batch(batch));
+    let signed = signed_by_seed(&screen.transfer(1));
+    screen.act(|| {
+        accept(
+            screen.session,
+            QrObject::Transaction(signed.clone()),
+            TxSource::Scanned,
+        )
+    });
+    screen.act(|| {
+        let batch = form.batch.peek().clone().unwrap();
+        assert_eq!(batch.items[0].wire, signed);
+        assert!(batch.items[0].signed);
+        assert_eq!(batch.current, 1);
+    });
+    assert_eq!(screen.wire(), Some(screen.transfer(2)));
+}
+
 #[tokio::test]
 async fn a_slow_arrival_lands_when_nothing_overtakes_it() {
     let mut screen = Screen::new().await;

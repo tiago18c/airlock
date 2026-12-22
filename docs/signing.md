@@ -164,7 +164,7 @@ The browser request modal shows how long the blockhash has left. The Sign screen
 
 Every flow ends on the Sign screen. Other screens and the browser modal hand a transaction in through `Session::open_in_sign`, and the Sign screen's inbox takes pasted or scanned objects.
 
-The screen holds one transaction, and much of what it does waits on the node, during which another can take its place. So each task notes `SignForm::generation` when it starts, and does nothing to the screen afterwards if it has changed. A signature made for a transaction no longer on screen is not used, and no site is told about it, since the request answered is always the one on screen. A request that loses a signature this way stays waiting.
+The screen holds one transaction, and much of what it does waits on the node, during which another can take its place. So each task notes `SignForm::generation` when it starts, and does nothing to the screen afterwards if it has changed. A signature made for a transaction no longer on screen is not used, and no site is told about it, since the request answered is always the one on screen. A request that loses a signature this way stays waiting. Changing network keeps the transaction and forgets what the chain said of it (`SignForm::leave_network`); a task that asked the old node goes by `SignForm::asked` and drops its answer.
 
 ```mermaid
 flowchart TD
@@ -759,7 +759,7 @@ sequenceDiagram
 
 This flow is not finished:
 
-- The transaction goes back to the site once it is complete, whichever signature completes it: a local Sign, or a signature from the offline device, scanned or pasted on Sign.
+- The transaction goes back to the site once it is complete, whichever signature completes it: a local Sign, or a signature from the offline device, scanned or pasted on Sign, alone or in the signed transaction. An arriving transaction with the message of the one on screen only adds its signatures to it (`add_signatures_of`); one with another message, such as one whose authorization was signed elsewhere, takes its place.
 - The site's blockhash usually expires before a QR round trip completes. When the offline key is the only signer missing, nothing has signed yet, and its wallet has a durable nonce, the request is moved onto that nonce before review (`onto_nonce`): `AdvanceNonce` first, the same instructions, limits and fees, with room for the advance. Otherwise it stays on the site's blockhash. There is one nonce per key, not a pool, so of two requests moved onto the same nonce only the first to land is valid.
 
 ### Programmatic signer

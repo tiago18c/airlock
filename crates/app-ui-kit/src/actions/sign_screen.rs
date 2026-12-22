@@ -20,7 +20,7 @@ use wallet_core::vector::FloorsFrom;
 use wallet_core::{
     decode_transaction, decode_v1_transaction, parse_wire, renew, sha256_bytes, signing_status_in,
     Converted, DecodeError, DecodedTx, HardwareVendor, KeypairSigner, LocalKeys, LookupTables,
-    Phrase, SignerRole, SignerState, TxFormat, WalletSigner,
+    Phrase, SignerRole, SignerState, TxFormat, WalletSigner, SIGNATURE_BYTES,
 };
 use wallet_flows::adapt::rebuilt_note;
 pub use wallet_flows::offer::BlockhashOnSign;
@@ -472,13 +472,104 @@ fn holds_signature(session: Session, signed: &Signed) -> bool {
         .any(|held| held.signed == *signed)
 }
 
-/// Take in whatever arrived: a transaction replaces the one on screen, a
-/// signature or a context note is added to it.
+/// Take the signatures of `bytes` when it is the transaction on screen come
+/// back, as another device shows it once it signed: the same message. What the
+/// screen knows of it stays, with the request it answers and its place in a
+/// batch. A slot signed here already keeps its signature, and one that does
+/// not verify is left out. Answers whether it was that transaction.
+fn add_signatures_of(session: Session, bytes: &[u8]) -> bool {
+    let form = session.forms.sign;
+    let (mut wire, mut import, mut note) = (form.wire, form.import, form.note);
+    let Some(mut next) = form.wire.peek().clone() else {
+        return false;
+    };
+    let (Ok(open), Ok(arrived)) = (parse_wire(&next), parse_wire(bytes)) else {
+        return false;
+    };
+    if open.message != arrived.message {
+        return false;
+    }
+    let mut added = Vec::new();
+    for slot in 0..arrived.num_required_signatures {
+        if open.slot_valid(slot) || !arrived.slot_valid(slot) {
+            continue;
+        }
+        let at = arrived.signature_offsets[slot];
+        let Ok(signature) = arrived.wire[at..at + SIGNATURE_BYTES].try_into() else {
+            continue;
+        };
+        let pubkey = arrived.static_keys[slot];
+        let signed = Signed::Transaction {
+            pubkey: pubkey.to_bytes(),
+            signature,
+        };
+        if let Ok((with, _)) = accept_signature_in(&next, &signed, &AuthContext::default()) {
+            next = with;
+            added.push(pubkey);
+        }
+    }
+    let Some((first, others)) = added.split_first() else {
+        // Set all the same, so the inbox closes on what was read.
+        wire.set(Some(next));
+        import.set(String::new());
+        note.set(Some("Already open. It brought no new signatures.".into()));
+        return true;
+    };
+    let mut said = Phrase::default()
+        .t(if others.is_empty() {
+            "Added the signature of "
+        } else {
+            "Added the signatures of "
+        })
+        .a(*first);
+    for other in others {
+        said = said.t(", ").a(*other);
+    }
+    signatures_added(session, next, said.t("."));
+    true
+}
+
+/// Put `next`, the transaction on screen with signatures from another device
+/// added, in its place, and say `said`. The signature that completes a site's
+/// transaction sends it back, however it arrived.
+fn signatures_added(session: Session, next: Vec<u8>, mut said: Phrase) {
+    let form = session.forms.sign;
+    let (mut wire, mut import, mut note) = (form.wire, form.import, form.note);
+    let known = form.vector.peek().clone();
+    let ctx = AuthContext { vector: &known };
+    let flow = form.flow.peek().unwrap_or_else(next_flow_id);
+    let cluster = session.cluster();
+    TxLog {
+        flow,
+        wire: &next,
+        cluster: Some(&cluster),
+    }
+    .log_signed("imported");
+    wire.set(Some(next.clone()));
+    import.set(String::new());
+    let tables = form.tables.peek().clone();
+    let complete = decode_on_sign(&next, &tables).is_ok_and(|tx| {
+        tx.signers.iter().all(|slot| slot.valid)
+            && authority_slots_in(&tx, &ctx).iter().all(|slot| slot.signed)
+    });
+    let handed = if complete {
+        return_to_browser(&session, &next)
+    } else {
+        HandBack::Nothing
+    };
+    if let Some(text) = handed.note() {
+        said = said.t(format!(" {text}"));
+    }
+    note.set(Some(said));
+}
+
+/// Take in whatever arrived: a transaction replaces the one on screen, unless
+/// it is that one with more signatures, and a signature or a context note is
+/// added to it.
 pub fn accept(session: Session, object: QrObject, from: TxSource) {
     let form = session.forms.sign;
     let mut error = form.error;
     let mut note = form.note;
-    let mut wire = form.wire;
     let mut import = form.import;
     error.set(None);
     match object {
@@ -490,6 +581,10 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                     return;
                 }
             };
+            // A site's request is always one of its own.
+            if !matches!(from, TxSource::Browser { .. }) && add_signatures_of(session, &bytes) {
+                return;
+            }
             if from == TxSource::Scanned && format != TxFormat::V1 {
                 error.set(Some(
                     "Scanning legacy and v0 transactions is not supported. Paste them instead, or use a v1 QR."
@@ -556,28 +651,7 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                         Signed::Authorization { authority, .. } => authority,
                         Signed::AccountAuthorization { account, .. } => account,
                     });
-                    let flow = form.flow.peek().unwrap_or_else(next_flow_id);
-                    let cluster = session.cluster();
-                    TxLog {
-                        flow,
-                        wire: &next,
-                        cluster: Some(&cluster),
-                    }
-                    .log_signed("imported");
-                    wire.set(Some(next.clone()));
-                    import.set(String::new());
-                    // The signature that completes a site's transaction sends
-                    // it back, however it arrived.
-                    let complete = decode_v1_transaction(&next).is_ok_and(|tx| {
-                        tx.signers.iter().all(|slot| slot.valid)
-                            && authority_slots_in(&tx, &ctx).iter().all(|slot| slot.signed)
-                    });
-                    let handed = if complete {
-                        return_to_browser(&session, &next)
-                    } else {
-                        HandBack::Nothing
-                    };
-                    let mut said = match used {
+                    let said = match used {
                         SignatureUse::Transaction => {
                             Phrase::default().t("Added the signature of ").a(who).t(".")
                         }
@@ -592,10 +666,7 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
                                 ". That changed the transaction, so {dropped} signature(s) made over it earlier were removed and have to be made again."
                             )),
                     };
-                    if let Some(text) = handed.note() {
-                        said = said.t(format!(" {text}"));
-                    }
-                    note.set(Some(said));
+                    signatures_added(session, next, said);
                 }
                 Err(err) => error.set(Some(sentence(err))),
             }

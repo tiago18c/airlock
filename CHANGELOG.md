@@ -28,6 +28,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Pressing Sign or Submit twice quickly sends once.** A second press before the first was done could sign the transaction on another blockhash and send both.
 - **Leaving Review and Sign while it rebuilds a transaction no longer leaves it stuck on "Rebuilding…".** The rebuild goes on, and is there when you come back.
 - **Changing network or node no longer leaves the old one's answers on Review and Sign.** The simulation, what a Squads proposal holds and the blockhash's time left are read again from the new one, and so are the facts a template on Build asks the network for.
+- **A transaction another device signed goes back where it came from.** Scanning or pasting the signed transaction itself, instead of its signature, replaced the one on Review and Sign: a site never got its answer, a batch lost its place, and signatures already there were gone. When it is the transaction that is open, its signatures are now added to it.
 
 ### Security
 
