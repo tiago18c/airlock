@@ -5,8 +5,9 @@
 //! Some instructions carry other instructions in their data: a programmatic
 //! signer's `Execute`, a transaction stored for a
 //! Squads vault, what a Squads clear signing check says a proposal holds, a
-//! Vector `Passthrough`, a transaction added to a Realms proposal. Those are
-//! opened and explained the same way, level by level.
+//! Vector `Passthrough`, a transaction added to a Realms proposal, a token
+//! program's `Batch`. Those are opened and explained the same way, level by
+//! level. [`super::carriers`] lists what carries instructions, opened or not.
 //! Each opens from its own bytes. What a Vector advance does to a hash-based
 //! key is read from the `Verify` of each account, which its verifier names.
 
@@ -31,6 +32,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod realms;
+mod token_batch;
 mod types;
 
 pub use types::*;
@@ -153,6 +155,9 @@ fn open_instruction(
             added.instructions,
         ));
     }
+    if let Some(batch) = token_batch::parse(instruction) {
+        return Some((InnerKind::TokenBatch, batch));
+    }
     if is_vector_passthrough(instruction) {
         let parsed = parse_passthrough(instruction).ok()?;
         let signers = parsed
@@ -266,11 +271,17 @@ fn explain_nested(
     });
     // A Passthrough that cannot be read must not be worded by the IDL alone:
     // that would hide what it carries from quick_sign and Summary.
-    let idl = if is_vector_passthrough(instruction) && opened.is_none() {
+    let mut idl = if is_vector_passthrough(instruction) && opened.is_none() {
         None
     } else {
         explain_one(store, clients, instruction, note)
     };
+    // A batch's IDL describes none of its accounts. The instructions in it
+    // name them.
+    if let (Some(idl), Some((InnerKind::TokenBatch, instructions))) = (&mut idl, &opened) {
+        let named: usize = instructions.iter().map(|inner| inner.accounts.len()).sum();
+        idl.unnamed_accounts = instruction.accounts.len().saturating_sub(named);
+    }
     ExplainedIx {
         program_id: instruction.program_id,
         accounts: instruction

@@ -78,3 +78,24 @@ pub fn shipped_catalog(
     assert!(refused.is_empty(), "{refused:?}");
     store
 }
+
+/// Every program the shipped IDLs describe, with its part of the document.
+pub fn shipped_programs() -> Vec<(Pubkey, serde_json::Value)> {
+    let core = crate::idl::builtin::BUILTIN_IDLS
+        .iter()
+        .map(crate::idl::builtin::EmbeddedIdl::from);
+    core.chain(crate::idl::pack::shipped_idls())
+        .flat_map(|idl| {
+            let mut document: serde_json::Value = serde_json::from_slice(&idl.json).unwrap();
+            let mut programs = vec![document["program"].take()];
+            if let Some(more) = document["additionalPrograms"].as_array() {
+                programs.extend(more.iter().cloned());
+            }
+            programs
+        })
+        .map(|program| {
+            let id = program["publicKey"].as_str().unwrap().parse().unwrap();
+            (id, program)
+        })
+        .collect()
+}

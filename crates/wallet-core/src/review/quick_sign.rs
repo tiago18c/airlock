@@ -12,6 +12,7 @@
 //! two, as long as it says the summary cannot be trusted.
 
 use crate::idl::catalog::IdlOrigin;
+use crate::review::carriers::carries_unopened;
 use crate::review::explain::{ExplainedIx, ExplainedTx};
 use crate::review::risk::risks_in;
 use crate::review::signing::{signing_status_in, LocalKeys};
@@ -21,7 +22,8 @@ use solana_pubkey::Pubkey;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QuickSign {
-    /// Instructions, at any depth, that no stored IDL put in words.
+    /// Instructions, at any depth, that no stored IDL put in words, or that
+    /// carry others this app could not open, whatever the words.
     pub unread: usize,
     /// Instructions, at any depth, put in words by an IDL read from the
     /// chain. Whoever controls the program wrote it.
@@ -133,6 +135,8 @@ impl Reading {
                     self.count(instruction, vetted);
                 }
             }
+            // Its words are about the outside alone.
+            (None, _) if carries_unopened(instruction) => self.unread += 1,
             // Extra accounts mean the program may read a layout the IDL does
             // not describe, and extra bytes an argument it does not show.
             (None, Some(idl)) if idl.unnamed_accounts == 0 && idl.undescribed_bytes.is_empty() => {
@@ -541,5 +545,229 @@ mod tests {
         let verdict = quick_sign_in(&tx, &local, &ctx, &explained);
         assert_eq!(verdict.unread, 1);
         assert!(!verdict.allowed());
+    }
+
+    /// `instructions` as one transaction of `payer`, with every IDL the app
+    /// ships, and the verdict on it.
+    fn shipped(payer: Pubkey, instructions: Vec<Instruction>) -> (ExplainedTx, QuickSign) {
+        let tx = decode_v1_transaction(&compile(payer, instructions).wire).unwrap();
+        let catalog = crate::fixtures::shipped_catalog(crate::IdlNetwork::Mainnet);
+        let explained = explain_transaction(&catalog, &tx);
+        let verdict = quick_sign(&tx, &[payer], &explained);
+        (explained, verdict)
+    }
+
+    /// A smart account's `executeTransactionSyncV2`, written out by hand, for
+    /// vault 0 and one member. Unlike the first version's, its instructions
+    /// number the accounts after the members that sign.
+    fn sync_v2(squad: &Squad, member: Pubkey, payload: &[u8]) -> Instruction {
+        let mut data = vec![0x5a, 0x51, 0xbb, 0x51, 0x27, 0x46, 0x80, 0x4e, 0, 1];
+        data.extend(payload);
+        Instruction {
+            program_id: squad.program.program_id(),
+            accounts: vec![
+                AccountMeta::new(squad.address, false),
+                AccountMeta::new_readonly(squad.program.program_id(), false),
+                AccountMeta::new_readonly(member, true),
+                AccountMeta::new(squad.vault(0), false),
+                AccountMeta::new(pk(2), false),
+                AccountMeta::new_readonly(crate::ids::SYSTEM_PROGRAM_ID, false),
+            ],
+            data,
+        }
+    }
+
+    #[test]
+    fn a_smart_accounts_second_execution_opens_to_what_its_vault_sends() {
+        let me = pk(1);
+        let squad = Squad::smart_account(7);
+        let sent = transfer(squad.vault(0), pk(2), 5_000_000_000);
+        // One instruction: program 2, accounts 0 and 1, sized data.
+        let mut runs = vec![1, 2, 2, 0, 1, sent.data.len() as u8, 0];
+        runs.extend(&sent.data);
+        // The payload of instructions, sized: the first of two.
+        let payload = |runs: &[u8]| [&[0][..], &(runs.len() as u32).to_le_bytes(), runs].concat();
+        let (explained, verdict) = shipped(me, vec![sync_v2(&squad, me, &payload(&runs))]);
+        let inner = explained.instructions[0].inner.as_ref().expect("opened");
+        assert_eq!(inner.instructions.len(), 1);
+        assert_eq!(
+            inner.instructions[0]
+                .idl
+                .as_ref()
+                .unwrap()
+                .interpolated_intent,
+            explain_one_sentence(&sent)
+        );
+        assert_eq!(inner.instructions[0].accounts, [squad.vault(0), pk(2)]);
+        assert_eq!((verdict.unread, verdict.risky), (0, 0));
+        assert!(verdict.allowed());
+
+        // Cut short, or naming an account that is not there, it does not open,
+        // and neither does what a policy checks: here, 5 paid from a limit.
+        let mut elsewhere = runs.clone();
+        elsewhere[4] = 9;
+        let limit = [&[1, 2][..], &5u64.to_le_bytes(), &[2; 32], &[9]].concat();
+        for closed in [payload(&runs[..runs.len() - 1]), payload(&elsewhere), limit] {
+            let (explained, verdict) = shipped(me, vec![sync_v2(&squad, me, &closed)]);
+            assert!(explained.instructions[0].idl.is_some());
+            assert!(explained.instructions[0].inner.is_none());
+            assert_eq!(verdict.unread, 1);
+            assert!(!verdict.allowed());
+        }
+    }
+
+    fn explain_one_sentence(instruction: &Instruction) -> Option<String> {
+        crate::review::explain::explain_instructions(&catalog(), std::slice::from_ref(instruction))
+            [0]
+        .idl
+        .as_ref()?
+        .interpolated_intent
+        .clone()
+    }
+
+    /// The shipped IDL words each of these in full. None of what they carry is
+    /// in those words, so none may be signed from them.
+    #[test]
+    fn what_carries_instructions_that_do_not_open_is_unread_however_it_is_worded() {
+        let me = pk(1);
+        let v4 = Squad::v4(&pk(50));
+        let smart = Squad::smart_account(7);
+        let stored = |squad: &Squad| {
+            squad
+                .create_transaction_with_tables(
+                    4,
+                    0,
+                    &[transfer(squad.vault(0), pk(2), 5)],
+                    &[(pk(90), vec![pk(2)])],
+                    0,
+                    &me,
+                    &me,
+                )
+                .unwrap()
+        };
+        let mut buffer = hex::decode("f5c9716c253f1d59").unwrap();
+        // Buffer 0, vault 0, a hash, a size, and the first bytes.
+        buffer.extend([0, 0]);
+        buffer.extend([7; 32]);
+        buffer.extend(600u16.to_le_bytes());
+        buffer.extend(4u32.to_le_bytes());
+        buffer.extend([1, 2, 3, 4]);
+        let buffer = Instruction {
+            program_id: v4.program.program_id(),
+            accounts: vec![
+                AccountMeta::new_readonly(v4.address, false),
+                AccountMeta::new(pk(60), false),
+                AccountMeta::new_readonly(me, true),
+                AccountMeta::new(me, true),
+                AccountMeta::new_readonly(crate::ids::SYSTEM_PROGRAM_ID, false),
+            ],
+            data: buffer,
+        };
+        // Runs a proposal's instructions, with the payer's signature at hand.
+        let realms = Instruction {
+            program_id: crate::ids::REALMS_GOVERNANCE_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(pk(61), false),
+                AccountMeta::new(pk(62), false),
+                AccountMeta::new(pk(63), false),
+                AccountMeta::new(pk(64), false),
+                AccountMeta::new_readonly(pk(65), false),
+                AccountMeta::new(me, true),
+            ],
+            data: vec![16],
+        };
+        for (what, instruction) in [
+            ("v4, with a lookup table", stored(&v4)),
+            ("smart account, with a lookup table", stored(&smart)),
+            ("v4, in a buffer", buffer),
+            ("a Realms execution", realms),
+        ] {
+            let (explained, verdict) = shipped(me, vec![instruction]);
+            assert!(explained.instructions[0].idl.is_some(), "{what}");
+            assert!(explained.instructions[0].inner.is_none(), "{what}");
+            assert_eq!(verdict.unread, 1, "{what}");
+            assert!(!verdict.allowed(), "{what}");
+        }
+    }
+
+    /// Token's `Batch`: 255, then for each instruction how many accounts it
+    /// takes, how long its data is, and the data.
+    fn token_batch(
+        program: Pubkey,
+        accounts: Vec<AccountMeta>,
+        runs: &[(u8, &[u8])],
+    ) -> Instruction {
+        let mut data = vec![255];
+        for (count, instruction) in runs {
+            data.extend([*count, instruction.len() as u8]);
+            data.extend(*instruction);
+        }
+        Instruction {
+            program_id: program,
+            accounts,
+            data,
+        }
+    }
+
+    #[test]
+    fn a_token_batch_is_judged_by_what_it_carries() {
+        let me = pk(1);
+        // The token account's owner becomes key 66.
+        let hand_over = [&[6u8, 2, 1][..], &[66; 32]].concat();
+        let mut pay = vec![12u8];
+        pay.extend(1_000u64.to_le_bytes());
+        pay.push(6);
+        let payment = [
+            AccountMeta::new(pk(3), false),
+            AccountMeta::new_readonly(pk(5), false),
+            AccountMeta::new(pk(4), false),
+            AccountMeta::new_readonly(me, true),
+        ];
+        let handed = [
+            AccountMeta::new(pk(3), false),
+            AccountMeta::new_readonly(me, true),
+        ];
+        for program in [
+            crate::ids::TOKEN_PROGRAM_ID,
+            crate::ids::TOKEN_2022_PROGRAM_ID,
+        ] {
+            let judge = |accounts: &[AccountMeta], runs: &[(u8, &[u8])]| {
+                shipped(me, vec![token_batch(program, accounts.to_vec(), runs)])
+            };
+            let (explained, verdict) = judge(&payment, &[(4, &pay)]);
+            let inner = explained.instructions[0].inner.as_ref().expect("opened");
+            assert_eq!(inner.instructions[0].program_id, program);
+            assert_eq!((verdict.unread, verdict.risky), (0, 0));
+
+            // Behind a payment, with the accounts each one takes.
+            let both = [&payment[..], &handed].concat();
+            let (explained, verdict) = judge(&both, &[(4, &pay), (2, &hand_over)]);
+            let inner = explained.instructions[0].inner.as_ref().expect("opened");
+            assert_eq!(inner.instructions[1].accounts, [pk(3), me]);
+            assert_eq!((verdict.unread, verdict.risky), (0, 1));
+
+            // An account no instruction takes changes nothing for the program,
+            // which runs the batch as it is: the hand-over is still told.
+            let more = [&handed[..], &[AccountMeta::new_readonly(pk(9), false)]].concat();
+            assert_eq!(judge(&more, &[(2, &hand_over)]).1.risky, 1);
+
+            // None of these runs, and none is opened.
+            let nested = [&[255u8, 2, 35][..], &hand_over].concat();
+            for (what, accounts, runs) in [
+                ("nested", &handed[..], &[(2, &nested[..])][..]),
+                ("empty", &handed, &[]),
+                ("no data", &handed, &[(2, &[][..])]),
+                ("too few accounts", &handed, &[(3, &hand_over)]),
+            ] {
+                let (explained, verdict) = judge(accounts, runs);
+                assert!(explained.instructions[0].inner.is_none(), "{what}");
+                assert_eq!(verdict.unread, 1, "{what}");
+            }
+            let mut cut = token_batch(program, handed.to_vec(), &[(2, &hand_over)]);
+            cut.data.pop();
+            let (explained, verdict) = shipped(me, vec![cut]);
+            assert!(explained.instructions[0].inner.is_none());
+            assert_eq!(verdict.unread, 1);
+        }
     }
 }

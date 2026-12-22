@@ -410,6 +410,25 @@ fn an_execution_at_once_lists_the_members_then_the_stored_accounts() {
         squad.execute_sync(1, &[other], &members).unwrap()
     );
 
+    // The second version numbers the same accounts from the vault, and is
+    // written again as itself.
+    let second = squad
+        .execute_sync_as(SyncVersion::V2, 1, std::slice::from_ref(&payment), &members)
+        .unwrap();
+    assert_eq!(second.data[..8], unhex("5a51bb512746804e"));
+    assert_eq!(second.data[8..11], [1, 2, 0]);
+    // After the list's length: one instruction, the system program, two
+    // accounts, the vault and the recipient.
+    assert_eq!(second.data[15..20], [1, 2, 2, 0, 1]);
+    let read = SyncExecution::parse(&second).unwrap();
+    assert_eq!((read.vault, &read.signers[..]), (vault, &members[..]));
+    assert_eq!(read.instructions, vec![payment.clone()]);
+    let other = transfer(vault, pk(4), 5);
+    assert_eq!(
+        SyncExecution::rewrite(&second, std::slice::from_ref(&other)),
+        squad.execute_sync_as(SyncVersion::V2, 1, &[other], &members)
+    );
+
     // Other instructions, and v4, are not it.
     assert_eq!(SyncExecution::parse(&squad.approve(1, &pk(2))), None);
     assert_eq!(
