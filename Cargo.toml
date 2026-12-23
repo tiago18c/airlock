@@ -86,19 +86,19 @@ solana-instruction = { version = "4", default-features = false }
 # The seven with a `git` are from the Solana SDK's `transaction-v2` branch,
 # which adds v2 transactions with typed signatures (SIMD-0759): see the note
 # at the end of `[patch.crates-io]`.
-solana-keypair = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-message = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744", default-features = false, features = ["std", "wincode"] }
+solana-keypair = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-message = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f", default-features = false, features = ["std", "wincode"] }
 solana-nonce = { version = "3.3", default-features = false, features = ["serde", "wincode"] }
 solana-pubkey = { version = "4.2", default-features = false, features = ["std"] }
 solana-signature = { version = "3.6", default-features = false, features = ["std"] }
-solana-signer = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
+solana-signer = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
 # `bincode` for the instruction builders. Accounts are read with wincode.
 solana-stake-interface = { version = "5.0", default-features = false, features = ["bincode", "wincode"] }
 solana-system-interface = { version = "3.3", default-features = false, features = ["bincode"] }
-solana-transaction = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744", default-features = false, features = ["wincode"] }
-solana-transaction-error = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-typed-signature = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-ml-dsa-keypair = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
+solana-transaction = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f", default-features = false, features = ["wincode"] }
+solana-transaction-error = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-typed-signature = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-ml-dsa-keypair = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
 tempfile = "3"
 thiserror = "2"
 tokio = "1"
@@ -207,21 +207,21 @@ solana-mayo2 = { git = "https://github.com/blueshift-gg/solana-mayo2", rev = "ac
 # hands Agave's client a transaction by reading its wire (`native.rs`), and
 # no other crate names those. litesvm cannot be in the tree at all: see
 # crates/flow-tests/README.md.
-solana-address = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-atomic-u64 = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-define-syscall = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-derivation-path = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-hash = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-instruction = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-instruction-error = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-nullable = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-program-error = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-pubkey = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-sanitize = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-sdk-ids = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-seed-derivable = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-seed-phrase = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-sha256-hasher = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-short-vec = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
-solana-signature = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "8259feca70875eac170ece593df7e24d16926744" }
+solana-address = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-atomic-u64 = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-define-syscall = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-derivation-path = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-hash = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-instruction = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-instruction-error = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-nullable = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-program-error = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-pubkey = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-sanitize = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-sdk-ids = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-seed-derivable = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-seed-phrase = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-sha256-hasher = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-short-vec = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
+solana-signature = { git = "https://github.com/blueshift-gg/solana-sdk", rev = "68650ae75301f169e060698457594c9339b1bb4f" }
 
