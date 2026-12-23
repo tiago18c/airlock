@@ -55,7 +55,7 @@ pub(in crate::ui) fn move_notes(scheme: SchemeId) -> Vec<String> {
     let mut notes = Vec::new();
     if scheme == SchemeId::Xmss {
         notes.push(
-            "It comes in as a restored XMSS key: nothing here says another copy of its words never signed with it, so it signs nothing but a move to its next key until Rotate key in this wallet's Settings has moved it on."
+            "After the move, press Rotate key in Settings before it can sign anything else."
                 .to_string(),
         );
     }
@@ -72,6 +72,17 @@ pub(in crate::ui) fn move_notes(scheme: SchemeId) -> Vec<String> {
         ));
     }
     notes
+}
+
+/// What is warned of before a move to `scheme`. An XMSS key signs once per
+/// leaf, and a number of an account has one line of XMSS keys: another
+/// device with the same words may sign with the same key from its first
+/// leaf, and this device's leaf marks (`LeafMarks`) do not tell it which
+/// are used. Two signatures with one leaf let others forge more.
+pub(in crate::ui) fn move_warning(scheme: SchemeId) -> Option<&'static str> {
+    scheme.is_stateful().then_some(
+        "Do this only if the key's recovery phrase is on no other device, now or later. Two devices can sign with the same part of an XMSS key, which lets others take the funds.",
+    )
 }
 
 /// Move to another key, in a Vector wallet's Settings. Shown online only;
@@ -212,6 +223,9 @@ pub(in crate::ui) fn VectorMigrateSection(
                                 )),
                             )
                         }
+                    }
+                    if let Some(warning) = move_warning(picked.scheme) {
+                        p { class: "warn", "{warning}" }
                     }
                     for note in move_notes(picked.scheme) {
                         p { class: "hint", key: "{note}", "{note}" }

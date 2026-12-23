@@ -13,6 +13,12 @@
 //! here (a hot wallet, or an offline one whose key another device holds),
 //! or a post-quantum key of a number of an account whose seed is here.
 //!
+//! An XMSS key signs once per leaf, and a number has one line of XMSS keys.
+//! Accounts of this device that come to the same one share its leaf marks
+//! ([`LeafMarks`](super::LeafMarks)). Another device that holds the same
+//! words does not see them, and could sign with a leaf used here, which
+//! lets others forge signatures: the app warns of it before the move.
+//!
 //! The record moves only once the chain shows the move: the Wallets list
 //! reads an account moved to a key of [`VaultData::migration_targets`], and
 //! [`VaultData::install_migration`] gives the record that key. A move sent

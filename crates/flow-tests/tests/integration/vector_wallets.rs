@@ -1378,7 +1378,7 @@ fn pressing_rotate_key_again_online_spends_an_attempt_only_once_the_nonce_moved_
     let key_0 = wallet_core::vector::phrase_key(PHRASE, SchemeId::Xmss, 0)
         .unwrap()
         .0;
-    assert_eq!(desk.leaf_marks.recovery_used(&account.account, &key_0), 2);
+    assert_eq!(desk.leaf_marks.recovery_used(&key_0), 2);
     assert_eq!(phrase_index(&desk, account.wallet), (1, false));
     assert_eq!(desk.recovery_left(account.wallet), None);
     let after = signed_transfer(&mut desk);

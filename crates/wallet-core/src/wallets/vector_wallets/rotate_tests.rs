@@ -1,6 +1,8 @@
 //! Tests of Rotate key on a device that reads the account itself.
 
-use super::leaves::{recovery_attempts_left, LeafError, LeafMarks};
+use super::leaves::{
+    local_leaf_floor, recovery_attempts_left, reserve_leaf, LeafError, LeafFor, LeafMarks,
+};
 use super::moves::MoveUnproven;
 use super::rotate::{
     adopt_account_state, adopt_account_state_found, sign_rotation, sign_rotation_from_read,
@@ -354,10 +356,7 @@ fn a_vault_put_back_from_before_an_attempt_leaves_the_count_to_the_marks() {
             .recovery_spent_now(),
         2
     );
-    assert_eq!(
-        device.marks.recovery_used(&device.account, &device.key()),
-        2
-    );
+    assert_eq!(device.marks.recovery_used(&device.key()), 2);
 }
 
 #[test]
@@ -534,10 +533,7 @@ fn rotate_key_once_the_proof_is_found_says_the_key_is_its_own_and_signs_nothing(
     assert_eq!(device.key(), rotation.next_key);
     // Nothing was signed: no leaf kept for recovery, no rotation kept.
     assert_eq!(device.marks.kept_rotation(&device.account), None);
-    assert_eq!(
-        device.marks.recovery_used(&device.account, &device.key()),
-        0
-    );
+    assert_eq!(device.marks.recovery_used(&device.key()), 0);
     // Nor by the vault's count, which signing goes by as much as the marks.
     let phrase = device.record().vector_phrase().unwrap();
     assert_eq!(phrase.index, 1);
@@ -949,4 +945,70 @@ fn the_attempts_left_on_another_key_count_the_vault_as_signing_does() {
     assert_eq!(found.left, XMSS_RECOVERY_LEAVES - 3);
     // Not found among the phrase's keys: the marks are all there is.
     assert_eq!(asked(None, &mut device).left, XMSS_RECOVERY_LEAVES);
+}
+
+/// The same words make the same keys for two accounts: here a wallet made
+/// under an earlier deployment of the Vector program, and the same key added
+/// again under this one.
+#[test]
+fn two_accounts_of_the_same_words_never_sign_with_one_leaf() {
+    let earlier_program = Pubkey::new_from_array([8; 32]);
+    let of = |program| {
+        WalletRecord::vector_from_phrase("Tree", SchemeId::Xmss, program, PHRASE, true).unwrap()
+    };
+    let mut device = Device::with(of(earlier_program));
+    let rotate = |device: &mut Device| {
+        // Asked first, once a leaf kept for recovery is used, whichever
+        // account it was used for.
+        let rotation = device.signed_another(&device.read([4; 32], 0));
+        let after = device.landed_at(&rotation, &[4; 32]);
+        let (read, proof) = landed(device, &rotation, after);
+        device.press_with(&read, Some(&proof)).unwrap();
+        assert!(!device.restored_flag());
+        leaf_of(&rotation)
+    };
+    let sign = |device: &mut Device| {
+        let key = device.key();
+        reserve_leaf(
+            &mut device.vault,
+            &mut device.marks,
+            device.wallet,
+            &key,
+            None,
+            LeafFor::Other,
+        )
+        .unwrap()
+        .leaf
+    };
+    let first_key = device.key();
+    assert_eq!(rotate(&mut device), XMSS_LEAVES - 1);
+    let next_key = device.key();
+    assert_eq!([(); 3].map(|()| sign(&mut device)), [0, 1, 2]);
+
+    let second = of(PROGRAM_ID);
+    let earlier = std::mem::replace(&mut device.wallet, second.id);
+    let earlier_account = std::mem::replace(&mut device.account, second.vector_account().unwrap());
+    assert_ne!(device.account, earlier_account);
+    device
+        .vault
+        .change(|data| data.wallets.push(second))
+        .unwrap();
+    // The same first key, one leaf kept for recovery short.
+    assert_eq!(device.key(), first_key);
+    assert_eq!(device.attempts_left(), Some(XMSS_RECOVERY_LEAVES - 1));
+    assert_eq!(rotate(&mut device), XMSS_LEAVES - 2);
+    // And the same next key, which goes on after the leaves it used for the
+    // other account, here and where a transaction is built.
+    assert_eq!(device.key(), next_key);
+    assert_eq!(device.own_mark(), Some(0));
+    let floor = |device: &Device| {
+        let data = device.vault.data().unwrap();
+        local_leaf_floor(&data.wallets, &device.marks, &device.account)
+    };
+    assert_eq!(floor(&device), Some(3));
+    assert_eq!([(); 2].map(|()| sign(&mut device)), [3, 4]);
+    // Back at the first account, past what the second used.
+    (device.wallet, device.account) = (earlier, earlier_account);
+    assert_eq!(floor(&device), Some(5));
+    assert_eq!(sign(&mut device), 5);
 }

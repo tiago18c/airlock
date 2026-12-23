@@ -19,6 +19,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **Portfolio, History, Proposals, Stake, Send, Migrate wallet, Manage tokens and the QR scanner and codes say less.** Empty lists, dialog ledes and notes that repeated what a chip, a button or the title already showed are gone or shortened, and the codes no longer carry their version, size and transfer id on screen.
 - **A long History no longer slows Airlock down.** A new transaction used to write every transaction kept again, and all of them were read at start and held in memory. Each now has its own file, read when History shows it. The first start after the update moves what you have, which can take a few seconds in the background.
 - **Less text on each kind of wallet.** The rows, forms, Settings and Details of Vector, multisig, programmatic signer and hardware wallets say what a wallet can do once instead of in several places, and drop tooltips that repeated their button.
+- **Moving a Vector wallet to an XMSS key warns about other devices.** Two devices with the same recovery phrase cannot see which parts of an XMSS key the other has used. If both sign with the same part, others can forge signatures and take the funds, so Move to another key now says to pick an XMSS key only if the phrase is on no other device.
 
 ### Fixed
 
@@ -41,6 +42,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 
 ### Security
 
+- **An XMSS key shared by two Vector wallets never signs twice with the same part of it.** Airlock counted what an XMSS key had used for each wallet apart. When two wallets came to the same key, such as one added again after the Vector programs moved in 0.6.0, the second started over, and two signatures with one part of the key let others forge more. It now counts for the key, and what was counted before is kept.
 - **What an instruction carries has to be shown before Sign is the plain choice.** Some instructions hold other instructions inside them: a Squads transaction stored with lookup tables, through a buffer or in a batch, a smart account's execution at once, a Realms proposal's execution, swaps that pack whole instructions. When Airlock could not open one, it still counted it as explained, since its own row reads as a sentence, and a request that sent a vault's SOL away could offer Sign like any payment. Now it counts as unexplained: Sign turns amber in the request window, and Review and Sign says that what it would run can't be shown.
 - **A smart account's newer execution at once (`executeTransactionSyncV2`) is opened**, so Review and Sign lists what the vault runs, as it does for the first version. One that acts through a policy is still not read, and counts as unexplained.
 - **Approving a Squads proposal made in the same transaction is a warned approval when its contents can't be read.** Airlock took a proposal that the transaction itself stores and opens as one it had shown, even when it could not read what was stored, as with one that uses lookup tables. Now such an approval is told like any other whose contents are elsewhere, and the request window leaves it to Review and Sign.

@@ -636,7 +636,7 @@ fn what_a_key_used_of_its_recovery_leaves_outlives_its_rotation() {
     device.marks.settle_rotation(&account, &digest).unwrap();
     assert_eq!(device.marks.kept_rotation(&account), None);
     device.restart();
-    assert_eq!(device.marks.recovery_used(&account, &key), 1);
+    assert_eq!(device.marks.recovery_used(&key), 1);
     assert_eq!(
         reserve_recovery_leaf(&mut device.vault, &mut device.marks, wallet, &key)
             .unwrap()
