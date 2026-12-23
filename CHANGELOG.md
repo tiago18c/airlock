@@ -39,6 +39,7 @@ A release moves those lines under a version heading. See `docs/releasing.md`.
 - **A transaction another device signed goes back where it came from.** Scanning or pasting the signed transaction itself, instead of its signature, replaced the one on Review and Sign: a site never got its answer, a batch lost its place, and signatures already there were gone. When it is the transaction that is open, its signatures are now added to it.
 - **Android apps are no longer told that a transaction which may still land was not submitted.** When the node gave no answer, or the transaction was not confirmed in time, an app connected through Mobile Wallet Adapter heard "not submitted" and could send it again, paying twice. It now gets the transaction's signature.
 - **A transaction the node refused is no longer said to maybe land because of a program's logs.** When its simulation failed and a program had logged a word like "timeout", Airlock waited for it instead of saying it was refused.
+- **Every Falcon-512 wallet can sign.** About 1 in 1,400 Falcon-512 keys was saved in a form that could not sign: the wallet could be created and funded, but signing never finished, or the wallet was left out as if its key were not here. New keys are saved correctly, and a wallet that has one of these keys signs again after the update, at the same address, with nothing to do.
 
 ### Security
 

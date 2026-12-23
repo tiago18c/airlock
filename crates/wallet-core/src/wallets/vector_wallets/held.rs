@@ -5,9 +5,8 @@ use crate::ids::WalletId;
 use crate::keys::signer::KeypairSigner;
 use crate::wallets::record::{Authority, WalletRecord};
 use crate::wallets::vector::{
-    signs_here, xmss_from_seed, SchemeId, VectorError, VectorKey, VectorSigner,
+    falcon512_key, signs_here, xmss_from_seed, SchemeId, VectorError, VectorKey, VectorSigner,
 };
-use falcon_rust::falcon512::SecretKey as FalconSecret;
 use fips204::ml_dsa_44::{self, PrivateKey as MlDsaPrivate};
 use fips204::traits::SerDes;
 use solana_pubkey::Pubkey;
@@ -54,7 +53,7 @@ impl VectorSigner {
                 Self::MlDsa44(Box::new(key))
             }
             (SchemeId::Falcon512, Authority::Held { secret, .. }) => {
-                let key = FalconSecret::from_bytes(&secret.0).map_err(|_| bad_held())?;
+                let key = falcon512_key(settings.key, &secret.0).ok_or_else(bad_held)?;
                 Self::Falcon512(Box::new(key))
             }
             (SchemeId::Xmss, Authority::Held { secret, .. }) => {

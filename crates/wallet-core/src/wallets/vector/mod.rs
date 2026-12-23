@@ -39,6 +39,7 @@ use solana_pubkey::Pubkey;
 mod account;
 mod advance;
 mod digest;
+mod falcon;
 mod instructions;
 mod keys;
 mod offer;
@@ -67,6 +68,7 @@ pub use advance::{
     advance_accounts, advance_valid_until, name_message, read_advance, ReadAdvance, ReadSigner,
 };
 pub use digest::{advance_message, demoted_writable, signed_nonce};
+pub(in crate::wallets) use falcon::{falcon512_key, mend_falcon512};
 pub use instructions::{
     account_passthrough, advance, close, initialize, initialize_at, initialize_from,
     initialize_from_of, migrate, multi_passthrough, passthrough, passthrough_fits, rotation,

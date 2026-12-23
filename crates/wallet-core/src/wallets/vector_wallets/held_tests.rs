@@ -3,7 +3,8 @@
 use super::*;
 use crate::ids::WalletId;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
-use crate::wallets::record::{Authority, WalletRecord};
+use crate::wallets::record::{Authority, WalletKind, WalletRecord};
+use crate::wallets::vault::VaultData;
 use crate::wallets::vector::*;
 use sha2::Digest;
 use wallet_vault::SecretBytes;
@@ -164,6 +165,50 @@ fn a_falcon512_key_in_the_record_signs_with_a_0x39_header() {
     assert_eq!(signature.len(), SchemeId::Falcon512.signature_len());
     assert_eq!(signature[0], 0x39);
     verifies(SchemeId::Falcon512, &public, &digest, &[], &signature);
+}
+
+/// A wallet an earlier version made from this phrase, whose key it kept
+/// written wrong: it could be funded, and signing never ended.
+#[test]
+fn a_falcon512_key_an_earlier_version_kept_wrong_signs_and_joins_its_account() {
+    const PHRASE: &str =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon able foil";
+    let seed = phrase_seed(PHRASE, SchemeId::Falcon512, 0).unwrap();
+    let (written, _) = falcon_rust::falcon512::keygen(seed.as_slice().try_into().unwrap());
+    let mut kept =
+        WalletRecord::vector_from_phrase("Quantum", SchemeId::Falcon512, PROGRAM_ID, PHRASE, false)
+            .unwrap();
+    let WalletKind::Programmatic {
+        authority: Authority::Held { secret, .. },
+        ..
+    } = &mut kept.kind
+    else {
+        panic!("a held key");
+    };
+    assert_ne!(secret.0, written.to_bytes());
+    secret.0 = written.to_bytes();
+
+    let id = kept.id;
+    let public = kept.kind.vector_settings().unwrap().key.to_vec();
+    let mut data = VaultData {
+        wallets: vec![kept],
+        selected: None,
+        seeds: Vec::new(),
+    };
+    let digest = [17u8; 32];
+    let signs = |wallets: &[WalletRecord]| {
+        let keys = local_vector_keys(wallets);
+        assert_eq!(keys.len(), 1);
+        let signature = keys[0].signer.sign(&digest).unwrap();
+        verifies(SchemeId::Falcon512, &public, &digest, &[], &signature);
+    };
+    signs(&data.wallets);
+    // The upgrade that groups wallets into accounts still knows it as the
+    // key its words make.
+    crate::wallets::seed_adopt::adopt_seeds(&mut data);
+    assert_eq!(data.wallets[0].id, id);
+    assert!(data.wallets[0].source.is_some());
+    signs(&data.wallets);
 }
 
 #[test]

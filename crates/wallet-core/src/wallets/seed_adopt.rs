@@ -21,7 +21,7 @@ use crate::wallets::record::{Authority, KeyPhrase, Protocol, WalletKind, WalletR
 use crate::wallets::seed_status::candidates;
 use crate::wallets::seeds::{SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
 use crate::wallets::vault::VaultData;
-use crate::wallets::vector::{tree_key, SchemeId};
+use crate::wallets::vector::{mend_falcon512, tree_key, SchemeId};
 use std::collections::HashMap;
 use wallet_vault::{SecretBytes, SecretString};
 use zeroize::Zeroizing;
@@ -165,7 +165,14 @@ impl Grouping<'_> {
         };
         let seed = Bip39Seed::from_phrase(&phrase.words.0, "").ok()?;
         let (now_public, now_secret) = tree_key(&seed, scheme, 0, index).ok()?;
-        if now_secret.as_slice() != secret.0.as_slice() {
+        // An earlier version could keep a Falcon-512 key written wrong, which
+        // the words no longer make.
+        let mended = match scheme {
+            SchemeId::Falcon512 => Some(mend_falcon512(&now_public, &secret.0)?),
+            SchemeId::Ed25519 | SchemeId::MlDsa44 | SchemeId::Xmss | SchemeId::Mayo2 => None,
+        };
+        let kept = mended.as_deref().unwrap_or(&secret.0);
+        if now_secret.as_slice() != kept.as_slice() {
             return None;
         }
         // The key the account was made with, which names it for life.
