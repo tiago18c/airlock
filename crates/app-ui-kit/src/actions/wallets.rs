@@ -514,7 +514,7 @@ pub(crate) async fn read_proof(
 pub(crate) fn moves_sent_here(
     session: &Session,
     state: &wallet_core::protocol::AccountState,
-) -> Vec<solana_signature::Signature> {
+) -> Vec<wallet_core::TxId> {
     use dioxus::prelude::ReadableExt;
     let account = Pubkey::new_from_array(state.account);
     let cluster = session.cluster();
@@ -890,7 +890,7 @@ pub enum VectorClose {
     /// and what the wallet's address still holds.
     Ready(wallet_flows::vector::CloseReady),
     /// The account is gone, and a close sent from this device landed.
-    Closed(solana_signature::Signature),
+    Closed(wallet_core::TxId),
     /// The account is not on this cluster, and no close sent from here
     /// landed: it was never created here, or another device closed it.
     Absent,
@@ -905,7 +905,7 @@ pub fn closed_from_here(
     history: &app_core::History,
     cluster: &wallet_core::Cluster,
     account: &Pubkey,
-) -> Option<solana_signature::Signature> {
+) -> Option<wallet_core::TxId> {
     use wallet_core::vector::{parse_passthrough, CLOSE_DISCRIMINATOR, PROGRAM_ID};
 
     let closes = |wire: &[u8]| {
@@ -1263,7 +1263,6 @@ mod tests {
     #[test]
     fn only_a_set_up_sent_from_here_that_landed_and_succeeded_counts() {
         use app_core::{History, TxStatus};
-        use solana_signature::Signature;
         use wallet_core::{Cluster, KeypairSigner, LandedTx, WalletSigner};
 
         let devnet = Cluster::Devnet;
@@ -1271,7 +1270,8 @@ mod tests {
         let (wire, account) = set_up(&key, &pk(1));
         let (other_wire, other) = set_up(&KeypairSigner::new_random().pubkey(), &pk(1));
         let sent = |history: &mut History, n: u8, wire: &[u8], cluster: &Cluster| {
-            let signature = Signature::from([n; 64]);
+            let signature =
+                wallet_core::TxId::Signature(solana_signature::Signature::from([n; 64]));
             history.record_sent(signature, cluster, wire, Vec::new(), "Sign", 1);
             signature
         };
@@ -1304,7 +1304,7 @@ mod tests {
 
         // Listed by the node, read from its own bytes, but not sent from
         // here: someone else set it up.
-        let listed = Signature::from([5; 64]);
+        let listed = wallet_core::TxId::Signature(solana_signature::Signature::from([5; 64]));
         history.merge_listed(
             &devnet,
             account,
@@ -1666,7 +1666,7 @@ mod close_tests {
 
         /// Note in this device's history that `wire` was sent from here and
         /// landed as `signature`.
-        fn sent_and_landed(&self, signature: solana_signature::Signature, wire: &[u8]) {
+        fn sent_and_landed(&self, signature: wallet_core::TxId, wire: &[u8]) {
             self.act(|session| {
                 let cluster = session.cluster();
                 session.history_deferred("test", |history| {
@@ -1777,7 +1777,10 @@ mod close_tests {
         let id = screen.vector;
         // Something else sent from here that landed is no close.
         let other = wallet_flows::testing::legacy_transfer(screen.payer, pk(9));
-        screen.sent_and_landed(solana_signature::Signature::from([1; 64]), &other);
+        screen.sent_and_landed(
+            wallet_core::TxId::Signature(solana_signature::Signature::from([1; 64])),
+            &other,
+        );
         let state = screen
             .run(move |session| vector_close_state(session, id))
             .await
@@ -1791,7 +1794,7 @@ mod close_tests {
         let id = screen.vector;
         let route = screen.act(|session| session.route_of(id)).unwrap();
         let wire = close_wire(&route, &screen.key, pk(9)).await;
-        let signature = solana_signature::Signature::from([2; 64]);
+        let signature = wallet_core::TxId::Signature(solana_signature::Signature::from([2; 64]));
 
         // Sent, and not landed yet: the account is only missing.
         screen.act(|session| {
@@ -1846,7 +1849,7 @@ mod close_tests {
         let mut route = screen.act(|session| session.route_of(id)).unwrap();
         route.fee_payer.get_or_insert((screen.vector, screen.payer));
         let wire = close_wire(&route, &key, pk(9)).await;
-        let signature = solana_signature::Signature::from([3; 64]);
+        let signature = wallet_core::TxId::Signature(solana_signature::Signature::from([3; 64]));
         screen.sent_and_landed(signature, &wire);
 
         let wallets = |screen: &Screen| screen.act(|session| session.wallets.peek().clone());
@@ -2111,7 +2114,10 @@ mod close_tests {
         )
         .unwrap()
         .wire;
-        screen.sent_and_landed(solana_signature::Signature::from([8; 64]), &wire);
+        screen.sent_and_landed(
+            wallet_core::TxId::Signature(solana_signature::Signature::from([8; 64])),
+            &wire,
+        );
         let asked = screen.check(seed).await;
         assert_eq!(
             asked.arrival,
@@ -2226,7 +2232,7 @@ mod close_tests {
             .act(|session| session.kept_rotation(&account))
             .unwrap();
         let wire = screen.on_sign().unwrap();
-        let sent = solana_signature::Signature::from([21; 64]);
+        let sent = wallet_core::TxId::Signature(solana_signature::Signature::from([21; 64]));
         screen.sent_and_landed(sent, &wire);
 
         let next = rotation.next_key.clone();
@@ -2430,7 +2436,7 @@ mod close_tests {
             leaf_floor: 0,
             key: moved.next.clone(),
         };
-        let sent = solana_signature::Signature::from([21; 64]);
+        let sent = wallet_core::TxId::Signature(solana_signature::Signature::from([21; 64]));
         assert_eq!(
             screen.act(|session| moves_sent_here(&session, &state)),
             [sent]
@@ -2441,10 +2447,10 @@ mod close_tests {
         });
         // The same move, recorded four other ways.
         let (failed, listed, elsewhere, other_key) = (
-            solana_signature::Signature::from([22; 64]),
-            solana_signature::Signature::from([23; 64]),
-            solana_signature::Signature::from([24; 64]),
-            solana_signature::Signature::from([25; 64]),
+            wallet_core::TxId::Signature(solana_signature::Signature::from([22; 64])),
+            wallet_core::TxId::Signature(solana_signature::Signature::from([23; 64])),
+            wallet_core::TxId::Signature(solana_signature::Signature::from([24; 64])),
+            wallet_core::TxId::Signature(solana_signature::Signature::from([25; 64])),
         );
         let named = first_xmss_key();
         let elsewhere_move = {

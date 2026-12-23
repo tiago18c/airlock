@@ -239,11 +239,38 @@ impl TxId {
         }
     }
 
+    /// What the id is called where it is shown: a v2 transaction's is not
+    /// a signature, and must not be read as one.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Signature(_) => "Signature",
+            Self::MessageHash(_) => "Message hash",
+        }
+    }
+
+    /// What the button that copies it is called.
+    pub fn copy_label(&self) -> &'static str {
+        match self {
+            Self::Signature(_) => "Copy signature",
+            Self::MessageHash(_) => "Copy message hash",
+        }
+    }
+
     /// The message hash that names a v2 transaction. `None` for any other.
     pub fn message_hash(&self) -> Option<typed_transaction::TransactionId> {
         match self {
             Self::Signature(_) => None,
             Self::MessageHash(hash) => Some(*hash),
+        }
+    }
+}
+
+/// The bytes of the id: a signature's 64, or a message hash's 32.
+impl AsRef<[u8]> for TxId {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Signature(signature) => signature.as_ref(),
+            Self::MessageHash(hash) => hash.as_ref(),
         }
     }
 }
@@ -291,6 +318,58 @@ impl std::str::FromStr for TxId {
     }
 }
 
+/// As a file keeps it. A signature is written as `Signature` writes itself,
+/// so a file written before v2 reads as it did and is written the same, and
+/// a message hash as its 64 hexadecimal digits. Either reads back, as does a
+/// signature written in base58.
+impl Serialize for TxId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Signature(signature) => signature.serialize(serializer),
+            Self::MessageHash(hash) => serializer.serialize_str(&hash.to_string()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TxId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Either;
+
+        impl<'de> serde::de::Visitor<'de> for Either {
+            type Value = TxId;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a signature, or the 64 hexadecimal digits of a message hash")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<TxId, E> {
+                text.parse().map_err(E::custom)
+            }
+
+            fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<TxId, E> {
+                Signature::try_from(bytes)
+                    .map(TxId::Signature)
+                    .map_err(|_| E::invalid_length(bytes.len(), &self))
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<TxId, A::Error> {
+                let mut bytes = [0u8; 64];
+                for (at, byte) in bytes.iter_mut().enumerate() {
+                    *byte = seq
+                        .next_element()?
+                        .ok_or_else(|| serde::de::Error::invalid_length(at, &self))?;
+                }
+                if seq.next_element::<u8>()?.is_some() {
+                    return Err(serde::de::Error::invalid_length(65, &self));
+                }
+                Ok(TxId::Signature(Signature::from(bytes)))
+            }
+        }
+
+        deserializer.deserialize_any(Either)
+    }
+}
+
 #[cfg(test)]
 mod tx_id_tests {
     use super::*;
@@ -302,6 +381,8 @@ mod tx_id_tests {
         assert_eq!(by_signature.to_string(), signature.to_string());
         assert_eq!(by_signature.signature(), Some(signature));
         assert_eq!(by_signature.message_hash(), None);
+        assert_eq!(by_signature.label(), "Signature");
+        assert_eq!(by_signature.copy_label(), "Copy signature");
         assert_eq!(by_signature.to_string().parse(), Ok(by_signature));
 
         let by_hash = TxId::of_v2_message(&[0x82, 1, 2, 3]);
@@ -309,6 +390,9 @@ mod tx_id_tests {
         assert_eq!(text.len(), 64);
         assert!(text.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_eq!(by_hash.signature(), None);
+        assert_eq!(by_hash.label(), "Message hash");
+        assert_eq!(by_hash.copy_label(), "Copy message hash");
+        assert_eq!(by_hash.as_ref().len(), 32);
         assert_eq!(
             by_hash.message_hash(),
             Some(typed_transaction::TransactionId::of_message(&[
@@ -318,6 +402,34 @@ mod tx_id_tests {
         assert_eq!(text.parse(), Ok(by_hash));
         assert_eq!(format!(" {} \n", text.to_uppercase()).parse(), Ok(by_hash));
         assert_ne!(by_hash, by_signature);
+    }
+
+    /// A file written before v2 holds a signature as `Signature` wrote it.
+    /// It reads as that signature, and is written back the same.
+    #[test]
+    fn a_signature_is_kept_as_it_always_was_and_a_message_hash_as_hex() {
+        let signature = Signature::from([7u8; 64]);
+        let old = serde_json::to_string(&signature).unwrap();
+        let read: TxId = serde_json::from_str(&old).unwrap();
+        assert_eq!(read, TxId::Signature(signature));
+        assert_eq!(serde_json::to_string(&read).unwrap(), old);
+        // In base58 too, as the history keeps it.
+        let text = format!("\"{signature}\"");
+        assert_eq!(serde_json::from_str::<TxId>(&text).unwrap(), read);
+
+        let by_hash = TxId::of_v2_message(&[0x82, 1, 2, 3]);
+        let kept = serde_json::to_string(&by_hash).unwrap();
+        assert_eq!(kept, format!("\"{by_hash}\""));
+        assert_eq!(serde_json::from_str::<TxId>(&kept).unwrap(), by_hash);
+
+        for bad in [
+            "[1,2,3]",
+            "\"abc\"",
+            "7",
+            &format!("[{}0]", "0,".repeat(64)),
+        ] {
+            assert!(serde_json::from_str::<TxId>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

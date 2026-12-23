@@ -107,7 +107,7 @@ pub use tx::{change_for, landed_accounts, landed_balances, LandedChange, TokenDe
 /// Typed signatures of a v2 transaction (SIMD-0759), from the crate that
 /// defines them.
 pub use typed_transaction::{
-    SignatureScheme, SignerDescription, TypedSignature, ML_DSA_44_PRIVATE_KEY_LEN,
+    MlDsa44Keypair, SignatureScheme, SignerDescription, TypedSignature, ML_DSA_44_PRIVATE_KEY_LEN,
     ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,
 };
 pub use wallets::seed_status;
@@ -117,11 +117,11 @@ pub use wallets::typed_signer::{
 };
 pub use wallets::{
     acting_wallet, adapt, enroll, enroll_noting, hardware, name_offline_wallet, name_signers,
-    offline_nonce, programmatic, proposals, refill, refresh_targets, relay, shareable_accounts,
-    shared_keys, signer_of, signing_route, squads, stake, vector, Authority, DeviceSeen,
-    EnrollError, HardwareVendor, KeyPhrase, NewSigner, OfflinePath, Protocol, PublicBytes,
-    RosterError, RouteError, RouteStep, ShareableAccount, SigningRoute, SquadAbsence, Vault,
-    VaultData, VectorSettings, WalletClass, WalletKind, WalletListStore, WalletRecord,
+    offline_nonce, programmatic, proposals, refill, refresh_targets, refuse_payer_not_taken, relay,
+    shareable_accounts, shared_keys, signer_of, signing_route, squads, stake, vector, Authority,
+    DeviceSeen, EnrollError, HardwareVendor, KeyPhrase, NewSigner, OfflinePath, Protocol,
+    PublicBytes, RosterError, RouteError, RouteStep, ShareableAccount, SigningRoute, SquadAbsence,
+    Vault, VaultData, VectorSettings, WalletClass, WalletKind, WalletListStore, WalletRecord,
     WalletSummary,
 };
 pub use wallets::{

@@ -28,11 +28,11 @@ use crate::state::session::{Session, WalletSummary};
 use crate::{SignLoad, TxSource};
 use dioxus::prelude::ReadableExt;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use wallet_core::proposals::{change_proposal, vet_change, ChangeDraft};
 use wallet_core::squads::{
     Squad, SquadChanges, SquadConfig, SquadNetwork, SquadState, SquadsProgram,
 };
+use wallet_core::TxId;
 use wallet_core::{Cluster, SolanaRpc, WalletId, WalletKind};
 use wallet_flows::squads::Lookup;
 
@@ -152,7 +152,7 @@ async fn land(
 }
 
 /// The transactions sent from this device that create `squad`, newest first.
-fn creations_sent_here(session: &Session, squad: &Squad, creator: &Pubkey) -> Vec<Signature> {
+fn creations_sent_here(session: &Session, squad: &Squad, creator: &Pubkey) -> Vec<TxId> {
     let cluster = session.cluster();
     let history = session.history.peek();
     history

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use app_core::diagnostics::TxLog;
 use app_core::{FlowId, NoticeKind, PublicCore, TxStatus};
 use app_ui_kit::{SiteSendFut, SubmitFut, TxSubmit};
-use solana_signature::Signature;
 use tokio::sync::oneshot;
+use wallet_core::TxId;
 use wallet_core::{parse_wire, Cluster, SolanaRpc};
 use wallet_flows::send::{self, SendFailure};
 use wallet_flows::track::{watch_landed, SITE_SEND_POLL, SITE_SEND_WINDOW};
@@ -37,7 +37,7 @@ impl Submitter {
         label: &str,
         cluster: &Cluster,
         last_valid_height: Option<u64>,
-    ) -> Result<Signature, SendFailure> {
+    ) -> Result<TxId, SendFailure> {
         let log = TxLog {
             flow,
             wire,
@@ -61,7 +61,7 @@ impl Submitter {
             Err(err) => err,
         };
         let text = err.to_string();
-        let signature = first_signature(wire);
+        let signature = id_of(wire);
         // A node that refuses one sent before, for a blockhash it has lost,
         // says nothing of the first try.
         let may_land = err.may_have_gone_out()
@@ -98,7 +98,7 @@ impl Submitter {
     }
 
     /// What the newest notice of `signature` says became of it.
-    fn noticed(&self, signature: &Signature) -> Option<TxStatus> {
+    fn noticed(&self, signature: &TxId) -> Option<TxStatus> {
         let notices = self.core.slices().notices.get();
         notices
             .items()
@@ -114,12 +114,12 @@ impl Submitter {
     }
 
     /// Whether a notice is waiting for what becomes of `signature`.
-    fn is_followed(&self, signature: &Signature) -> bool {
+    fn is_followed(&self, signature: &TxId) -> bool {
         self.noticed(signature) == Some(TxStatus::Sent)
     }
 
     /// Whether `signature` went out before, and what became of it is not known.
-    fn may_have_landed(&self, signature: &Signature) -> bool {
+    fn may_have_landed(&self, signature: &TxId) -> bool {
         matches!(
             self.noticed(signature),
             Some(TxStatus::Sent | TxStatus::Unknown)
@@ -133,7 +133,7 @@ impl Submitter {
         &self,
         rpc: Arc<dyn SolanaRpc>,
         flow: FlowId,
-        signature: Signature,
+        signature: TxId,
         wire: &[u8],
         label: &str,
         cluster: &Cluster,
@@ -167,12 +167,12 @@ impl Submitter {
         returned: &[(Vec<u8>, FlowId)],
         origin: &str,
         cluster: &Cluster,
-    ) -> Vec<(Signature, bool)> {
-        let watched: Vec<(Signature, FlowId, &[u8])> = returned
+    ) -> Vec<(TxId, bool)> {
+        let watched: Vec<(TxId, FlowId, &[u8])> = returned
             .iter()
-            .filter_map(|(wire, flow)| Some((first_signature(wire)?, *flow, wire.as_slice())))
+            .filter_map(|(wire, flow)| Some((id_of(wire)?, *flow, wire.as_slice())))
             .collect();
-        let signatures: Vec<Signature> = watched.iter().map(|(signature, ..)| *signature).collect();
+        let signatures: Vec<TxId> = watched.iter().map(|(signature, ..)| *signature).collect();
         let clock = self.core.ports().clock.clone();
         let landed = watch_landed(
             rpc.as_ref(),
@@ -215,7 +215,7 @@ impl Submitter {
 impl Submitter {
     /// Put a transaction sent from here in the history at once, read from
     /// `wire`, under the wallets it names. The tracker settles its outcome.
-    fn record_in_history(&self, signature: Signature, wire: &[u8], label: &str, cluster: &Cluster) {
+    fn record_in_history(&self, signature: TxId, wire: &[u8], label: &str, cluster: &Cluster) {
         let named = parse_wire(wire)
             .map(|view| view.static_keys)
             .unwrap_or_default();
@@ -280,6 +280,8 @@ impl TxSubmit for Submitter {
     }
 }
 
-fn first_signature(wire: &[u8]) -> Option<Signature> {
-    parse_wire(wire).ok()?.signature()
+/// The id `wire` is on chain by, once its fee payer has signed: that
+/// signature, or for a v2 transaction the hash of its message.
+fn id_of(wire: &[u8]) -> Option<TxId> {
+    parse_wire(wire).ok()?.id()
 }

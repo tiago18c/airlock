@@ -420,7 +420,7 @@ fn program_config(count: u128) -> RawAccount {
 
 /// `rpc` with the creation of `squad` landed as `wire`, holding `state`.
 fn with_creation(mut rpc: FakeRpc, squad: &Squad, state: &SquadState, wire: Vec<u8>) -> FakeRpc {
-    let signature = solana_signature::Signature::from([7; 64]);
+    let signature = wallet_core::TxId::Signature(solana_signature::Signature::from([7; 64]));
     rpc.history.insert(
         squad.address,
         vec![wallet_core::AddressSignature {

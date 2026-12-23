@@ -4355,7 +4355,12 @@ const TYPED = {
   cannotSend: "cannot send on this network", // why its Send is disabled
   facts: ".typed-signer-facts", // its Settings' facts
   v2: "v2 format (SIMD-0759)", // Review and Sign's line about the format
-  refused: "A v2 transaction cannot be sent from here yet", // what Submit says
+  hash: "Message hash", // what names a v2 transaction, on Review and on Submit
+  hashValue: ".tx-id-value", // it on Review, 64 hex digits, before anyone signs (signing takes a fresh blockhash, and with it another hash)
+  sentHash: ".submit-id-label", // its label on Submit, once the node took it
+  landed: "It landed.", // Submit, on a node that takes v2 transactions
+  notLanded: "It did not land.", // Submit, on one that does not
+  refused: "This node does not take v2 transactions (SIMD-0759)", // and why
   back: "Back to review", // its button
   signed: "signed · 2,420 bytes", // the row of a signature of its key that is in
   inspect: "Inspect", // Review and Sign's other view
@@ -4585,25 +4590,37 @@ const typedSignerScreen = async () => {
     if (!await until(() => document.body.innerText.includes(t.reviewed), 60000)) return 'not on Review: ' + (modal()?.querySelector('.error')?.innerText ?? buttons());
     await until(() => !document.body.innerText.includes('Looking for the IDLs'), 30000);
     await w(2500);
-    return document.body.innerText.includes(t.v2) ? 'ok' : 'Review does not say ' + t.v2;
+    if (!document.body.innerText.includes(t.v2)) return 'Review does not say ' + t.v2;
+    // What names it is the hash of its message, there before anyone signs.
+    const id = document.querySelector(t.hashValue)?.innerText.trim() ?? '';
+    if (!document.body.innerText.includes(t.hash) || !/^[0-9a-f]{64}$/.test(id)) return 'Review does not name it by its ' + t.hash + ': ' + id;
+    return 'ok: ' + id;
   `);
   await tall();
   await shotPage(join(out, `${name}-review.png`));
-  // Its key signs it here. Nothing submits a v2 transaction yet, and Submit
-  // says so.
-  await step("sign and submit", `
-    for (let i = 0; i < 20; i++) {
-      if (document.body.innerText.includes(t.refused)) return 'ok';
+  // Its key signs it here, and it is sent to DRIVE_RPC's node as its bytes.
+  // A node that takes v2 transactions lands it, and Submit names it by its
+  // message hash. solana-test-validator does not read one yet: it refuses
+  // it, and Submit says that the node does not take them, in its own words.
+  const sent = await step("sign and submit", `
+    for (let i = 0; i < 40; i++) {
+      const said = document.body.innerText;
+      if (said.includes(t.landed)) return document.querySelector(t.sentHash)?.innerText.trim() === t.hash ? 'ok: landed' : 'it landed, and Submit does not name it by its ' + t.hash;
+      if (said.includes(t.notLanded)) return said.includes(t.refused) ? 'ok: refused by the node: ' + (document.querySelector('.submit-view .error, .submit-view .hint, .submit-title + p')?.innerText ?? '').slice(0, 300) : 'it did not land, and Submit does not say: ' + t.refused + ' | ' + said.slice(-600);
       const enabled = [...document.querySelectorAll('button')].filter((b) => visible(b) && !b.disabled && !b.closest('nav'));
       const submit = enabled.find((b) => b.innerText.trim() === t.submit);
       const sign = enabled.find((b) => /^Sign( transaction)?( and submit)?( \\(\\d+\\))?$/.test(b.innerText.trim()));
       (submit ?? sign)?.click();
       await w(1500);
     }
-    return 'Submit did not say: ' + t.refused + ' | ' + buttons();
+    return 'Submit said neither ' + t.landed + ' nor ' + t.notLanded + ' | ' + buttons();
   `);
   await shotPage(join(out, `${name}-submit.png`));
-  // Back on Review: its signature is in, and says how long it is.
+  if (String(sent).startsWith("ok: landed")) {
+    console.log(`${name}: ${name}-key-ask, ${name}-plus, ${name}-ask, ${name}-ask-phone, ${name}-row, ${name}-note, ${name}-row-phone, ${name}-settings, ${name}-settings-phone, ${name}-with-vector, ${name}-custom-row, ${name}-review, ${name}-submit`);
+    return;
+  }
+  // Refused: back on Review its signature is in, and says how long it is.
   await step("signed", `
     button(t.back)?.click();
     await w(1000);

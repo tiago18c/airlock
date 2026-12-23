@@ -3,9 +3,8 @@
 use std::future::Future;
 use std::time::Duration;
 
-use solana_signature::Signature;
 use thiserror::Error;
-use wallet_core::{parse_wire, ConfirmationLevel, RpcError, SolanaRpc};
+use wallet_core::{parse_wire, ConfirmationLevel, RpcError, SolanaRpc, TxId};
 
 /// How long a site's send waits for the commitment it asked for. A blockhash
 /// lasts about this long.
@@ -13,7 +12,7 @@ pub const COMMITMENT_TIMEOUT: Duration = Duration::from_secs(90);
 /// How often the node is asked meanwhile.
 pub const COMMITMENT_POLL: Duration = Duration::from_secs(1);
 
-/// Why a send has no signature that is known to be on its way.
+/// Why a send has no id that is known to be on its way.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum SendFailure {
     /// It did not go out, the node refused it, or it landed and failed.
@@ -22,7 +21,7 @@ pub enum SendFailure {
     /// Nobody can say yet. It may land, and whatever sends it again as a new
     /// transaction could do the same thing twice.
     #[error("{why}")]
-    Unknown { signature: Signature, why: String },
+    Unknown { signature: TxId, why: String },
 }
 
 /// How the transactions of one request a site made go out, in order.
@@ -51,14 +50,14 @@ pub async fn send_each<S, SF, C, CF>(
     commitments: &[Option<ConfirmationLevel>],
     mut submit: S,
     mut confirm: C,
-) -> Vec<Result<Signature, SendFailure>>
+) -> Vec<Result<TxId, SendFailure>>
 where
     S: FnMut(usize) -> SF,
-    SF: Future<Output = Result<Signature, SendFailure>>,
-    C: FnMut(Signature, ConfirmationLevel) -> CF,
+    SF: Future<Output = Result<TxId, SendFailure>>,
+    C: FnMut(TxId, ConfirmationLevel) -> CF,
     CF: Future<Output = Result<(), SendFailure>>,
 {
-    let mut results: Vec<Result<Signature, SendFailure>> = Vec::with_capacity(commitments.len());
+    let mut results: Vec<Result<TxId, SendFailure>> = Vec::with_capacity(commitments.len());
     let mut stopped = false;
     for (index, commitment) in commitments.iter().enumerate() {
         if stopped {
@@ -108,10 +107,10 @@ where
 /// What is known of a transaction once it has been waited for. One still
 /// unknown keeps the reason it first was.
 fn after_waiting(
-    sent: Result<Signature, SendFailure>,
-    signature: Signature,
+    sent: Result<TxId, SendFailure>,
+    signature: TxId,
     waited: Result<(), SendFailure>,
-) -> Result<Signature, SendFailure> {
+) -> Result<TxId, SendFailure> {
     match (sent, waited) {
         (_, Ok(())) => Ok(signature),
         (Err(first @ SendFailure::Unknown { .. }), Err(SendFailure::Unknown { .. })) => Err(first),
@@ -133,7 +132,7 @@ fn reached(level: ConfirmationLevel, at: Option<ConfirmationLevel>) -> bool {
 /// as many polls.
 pub async fn wait_for_commitment<Now, Sleep, SleepF>(
     rpc: &dyn SolanaRpc,
-    signature: Signature,
+    signature: TxId,
     level: ConfirmationLevel,
     timeout: Duration,
     poll: Duration,
@@ -176,10 +175,12 @@ where
     }
 }
 
-/// Submit a signed transaction in any format the node takes: legacy, v0 or
-/// v1. Bytes that are not a transaction are refused before they reach the
-/// node. One the node refuses because the chain already has it went out.
-pub async fn submit(rpc: &dyn SolanaRpc, wire: &[u8]) -> Result<Signature, RpcError> {
+/// Submit a signed transaction in any format the node takes: legacy, v0, v1
+/// or v2. Bytes that are not a transaction are refused before they reach the
+/// node. One the node refuses because the chain already has it went out. The
+/// answer is the id it is followed by: its fee payer's signature, or for a
+/// v2 transaction the hash of its message.
+pub async fn submit(rpc: &dyn SolanaRpc, wire: &[u8]) -> Result<TxId, RpcError> {
     let Ok(view) = parse_wire(wire) else {
         return Err(RpcError::Message(
             "payload is not a Solana transaction".into(),
@@ -192,7 +193,7 @@ pub async fn submit(rpc: &dyn SolanaRpc, wire: &[u8]) -> Result<Signature, RpcEr
                 .to_ascii_lowercase()
                 .contains("transaction has already been processed") =>
         {
-            view.signature().ok_or(RpcError::Message(why))
+            view.id().ok_or(RpcError::Message(why))
         }
         answer => answer,
     }
@@ -203,8 +204,8 @@ mod tests {
     use super::*;
     use crate::testing::{legacy_transfer, pk, transfer, FakeRpc};
 
-    fn signature(byte: u8) -> Signature {
-        Signature::from([byte; 64])
+    fn signature(byte: u8) -> TxId {
+        TxId::Signature(solana_signature::Signature::from([byte; 64]))
     }
 
     /// Run `plan` over `failing`, answering which were submitted and confirmed.
@@ -213,7 +214,7 @@ mod tests {
         commitments: &[Option<ConfirmationLevel>],
         failing_submit: &[usize],
         failing_confirm: &[u8],
-    ) -> (Vec<Result<Signature, SendFailure>>, Vec<String>) {
+    ) -> (Vec<Result<TxId, SendFailure>>, Vec<String>) {
         run_with_unknown(plan, commitments, failing_submit, &[], failing_confirm)
     }
 
@@ -224,7 +225,7 @@ mod tests {
         failing_submit: &[usize],
         unknown: &[usize],
         failing_confirm: &[u8],
-    ) -> (Vec<Result<Signature, SendFailure>>, Vec<String>) {
+    ) -> (Vec<Result<TxId, SendFailure>>, Vec<String>) {
         let log = std::cell::RefCell::new(Vec::new());
         let results = pollster::block_on(send_each(
             plan,
@@ -262,7 +263,7 @@ mod tests {
         (results, log.into_inner())
     }
 
-    fn text(result: &Result<Signature, SendFailure>) -> String {
+    fn text(result: &Result<TxId, SendFailure>) -> String {
         result.as_ref().unwrap_err().to_string()
     }
 
@@ -275,7 +276,7 @@ mod tests {
     }
 
     /// As the node does when a transaction it gave no answer about is not seen.
-    fn unseen(plan: SendPlan) -> (Vec<Result<Signature, SendFailure>>, Vec<String>) {
+    fn unseen(plan: SendPlan) -> (Vec<Result<TxId, SendFailure>>, Vec<String>) {
         let log = std::cell::RefCell::new(Vec::new());
         let results = pollster::block_on(send_each(
             plan,
@@ -496,5 +497,40 @@ mod tests {
         let wire = legacy_transfer(pk(1), pk(2));
         assert!(pollster::block_on(submit(&rpc, &wire)).is_ok());
         assert_eq!(rpc.asked(), 1);
+    }
+
+    /// A v2 transaction (SIMD-0759) is sent as any other, and followed by
+    /// the hash of its message to the commitment asked for.
+    #[test]
+    fn a_v2_transaction_is_submitted_and_waited_for_by_its_message_hash() {
+        use crate::testing::{pk, v2_transfer, FakeRpc};
+        use wallet_core::{SignatureStatus, TxFormat};
+        let wire = v2_transfer(1, pk(2));
+        let view = parse_wire(&wire).unwrap();
+        assert_eq!(view.format, TxFormat::V2);
+        let rpc = FakeRpc::default();
+        let id = pollster::block_on(submit(&rpc, &wire)).unwrap();
+        assert_eq!(Some(id), view.id());
+        assert_eq!(id.signature(), None);
+        assert_eq!(id.to_string().len(), 64);
+
+        rpc.set_signature_status(
+            id,
+            Some(SignatureStatus {
+                slot: 4,
+                err: None,
+                confirmation: Some(ConfirmationLevel::Confirmed),
+            }),
+        );
+        let waited = pollster::block_on(wait_for_commitment(
+            &rpc,
+            id,
+            ConfirmationLevel::Confirmed,
+            COMMITMENT_TIMEOUT,
+            COMMITMENT_POLL,
+            || 0,
+            |_| async {},
+        ));
+        assert_eq!(waited, Ok(()));
     }
 }

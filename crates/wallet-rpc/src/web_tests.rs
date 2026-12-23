@@ -2,6 +2,8 @@
 //! desktop's, Agave's: both must ask the same and read the same answers.
 
 use crate::backend::tests::{answering, local_node, read_body, LONG};
+use crate::naming::TxNaming;
+use crate::v2::Raw;
 use crate::{backend, web};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -226,6 +228,7 @@ macro_rules! ask {
 macro_rules! every_method {
     ($node:expr) => {{
         let node = $node;
+        let naming = TxNaming::of_node("every method");
         let pair = [key(1), key(2)];
         let signatures = [signature(3), signature(4)];
         let simulated = SimulationRequest {
@@ -251,9 +254,12 @@ macro_rules! every_method {
         ask!(out, node.send(&SIGNED.0));
         ask!(out, node.signature_statuses(&signatures));
         ask!(out, node.search_signature_statuses(&signatures));
-        ask!(out, node.signatures_for_address(&key(1), 25));
-        ask!(out, node.address_history(&key(1), 25, None));
-        ask!(out, node.address_history(&key(1), 25, Some(&signature(3))));
+        ask!(out, node.signatures_for_address(&naming, &key(1), 25));
+        ask!(out, node.address_history(&naming, &key(1), 25, None));
+        ask!(
+            out,
+            node.address_history(&naming, &key(1), 25, Some(&signature(3)))
+        );
         ask!(out, node.landed_transaction(&signature(3)));
         ask!(out, node.simulate(&simulated));
         ask!(out, node.epoch_info());
@@ -321,6 +327,44 @@ async fn both_clients_ask_the_same_and_read_the_same() {
         assert_eq!(web.0, desktop.0);
         assert_eq!(plain(&web.1), plain(&desktop.1), "{}", web.0);
     }
+}
+
+/// What `v2` writes its requests with, on either client.
+#[tokio::test]
+async fn both_clients_ask_a_raw_request_alike() {
+    let (url, desktop_asked) = node(as_a_node_does);
+    let desktop = backend::Backend::new(&url, LONG);
+    let (url, web_asked) = node(as_a_node_does);
+    let web = web::Backend::new(&url, LONG);
+    let request = SimulationRequest {
+        wire: SIGNED.0.clone(),
+        replace_recent_blockhash: true,
+        watched: vec![key(1)],
+    };
+    assert_eq!(web.commitment(), desktop.commitment());
+    assert_eq!(plain(&web.send_config()), plain(&desktop.send_config()));
+    assert_eq!(
+        plain(&web.simulate_config(&request)),
+        plain(&desktop.simulate_config(&request))
+    );
+    let params = json!([["a name"]]);
+    assert_eq!(
+        web.raw(Raw::Statuses, params.clone()).await.unwrap(),
+        desktop.raw(Raw::Statuses, params).await.unwrap()
+    );
+    assert_eq!(*web_asked.lock().unwrap(), *desktop_asked.lock().unwrap());
+    // A send cut off by a proxy may have gone out.
+    let url = answering("502 Bad Gateway", "<html>Bad gateway</html>");
+    let (web, desktop) = (
+        web::Backend::new(&url, LONG)
+            .raw(Raw::Send, json!([]))
+            .await,
+        backend::Backend::new(&url, LONG)
+            .raw(Raw::Send, json!([]))
+            .await,
+    );
+    assert!(web.unwrap_err().may_have_gone_out());
+    assert!(desktop.unwrap_err().may_have_gone_out());
 }
 
 #[tokio::test]

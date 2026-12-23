@@ -7,7 +7,7 @@ The crate depends on no other crate of this workspace and on nothing that opens 
 ## Status
 
 - It follows the proposal as it stood in [pull request 759](https://github.com/solana-foundation/solana-improvement-documents/pull/759) of solana-improvement-documents on 2026-12-16, whose status is **Idea**.
-- **Nothing here has been run against a validator.** No validator, SDK, test validator or litesvm implements v2 transactions. The crate carries its own reference verifier, and its unit tests are the only check: transactions assembled by hand, ML-DSA-44 signatures verified with `solana-ml-dsa` (a second implementation), and a transaction made with OpenSSL and Python (a third) read back.
+- **Nothing here has been run against a validator.** No validator, SDK, test validator or litesvm implements v2 transactions. The crate carries its own reference verifier, and its unit tests are the only check: transactions assembled by hand, ML-DSA-44 signatures verified with `solana-ml-dsa` (a second implementation), and a transaction made with OpenSSL and Python (a third) read back. The test to run once a node takes them is [below](#against-a-node).
 - These parts are the least settled:
   - **The transaction id.** A v2 transaction cannot be named by its first signature, and the proposal leaves the replacement to [discussion 763](https://github.com/solana-foundation/solana-improvement-documents/discussions/763). `TransactionId` is that discussion's leading option, `sha256(message)` as 64 lowercase hexadecimal digits.
   - **The scheme list.** `0x00` Ed25519 and `0x01` ML-DSA-44. A transaction with any other scheme byte does not parse.
@@ -67,3 +67,26 @@ The crate's documentation says what was chosen at each. In short: v1's limit of 
 ## The golden transaction
 
 `src/fixtures/openssl-ml-dsa-44.bin` is a transaction that none of this crate's code made: `src/fixtures/make-openssl-golden.py` derives its key and signs it with OpenSSL (3.5 or later) and writes its address and bytes in Python. The tests read it back.
+
+## Against a node
+
+`crates/flow-tests/tests/v2_live.rs` sends v2 transactions to a node through the code the app sends and follows them with (`wallet-rpc`). It runs only when asked, and refuses mainnet-beta, devnet and testnet by their genesis hash:
+
+```bash
+AIRLOCK_V2_RPC_URL=http://127.0.0.1:8899 \
+  cargo test -p flow-tests --test v2_live -- --ignored --nocapture
+```
+
+- `AIRLOCK_V2_RPC_URL` (required): the node.
+- `AIRLOCK_V2_FUNDER` (optional): an Ed25519 secret key in base58, or the path of a keypair file, that pays for the test's two wallets. Without it they are funded by airdrop.
+
+It derives an ML-DSA-44 key and an Ed25519 key from seeds written in the test, **which are public: fund them only where SOL is worth nothing**. It gives each 0.1 SOL and sends:
+
+1. a transfer paid and signed by the ML-DSA-44 typed signer alone;
+2. one an Ed25519 key pays, with the ML-DSA-44 key as its second signer;
+3. one with Ed25519 signers only;
+4. two that must not land: the first with one bit of its ML-DSA-44 signature changed, and the first with another bump.
+
+For each it prints the transaction in base64, the id the app follows it by in every form a node might name it by, what the node answered the send with, the form of lookup the node took, and what `getSignatureStatuses` and `getTransaction` answer to each form asked alone. It fails unless 1 to 3 are confirmed and neither of 4 lands.
+
+What it prints is what `crates/wallet-rpc/src/naming.rs` is to be set from: that file holds every guess about how a node names a v2 transaction, and says what to change. Against a node that does not take v2 (`solana-test-validator` 3.1, for instance) the test funds its wallets and then fails at the first send, with the node's refusal.

@@ -15,6 +15,7 @@
 //! and the fee payer is a separate question: the key at the end of the chain
 //! may hold no funds at all.
 
+use crate::cluster::Cluster;
 use crate::ids::WalletId;
 use crate::keys::typed::TypedSigners;
 use crate::wallets::hardware::HardwareVendor;
@@ -140,6 +141,11 @@ pub enum RouteError {
         wallet: String,
         scheme: &'static str,
     },
+    /// The fee payer is a key's own wallet (SIMD-0759), which signs v2
+    /// transactions, on a network that does not take them: what it paid
+    /// for would be built and signed, and refused by the node.
+    #[error("{payer} pays the fees here, and it cannot on this network, which does not take {scheme} signatures yet (SIMD-0759). Choose another fee payer in the wallet's Settings.")]
+    PayerNotTaken { payer: String, scheme: &'static str },
     #[error("These wallets refer to each other in a loop.")]
     Loop,
     #[error("{0} keeps its authority key in its own record, which only a Vector wallet can.")]
@@ -152,6 +158,31 @@ fn article(scheme: &str) -> &'static str {
         .into_iter()
         .find(|known| known.label() == scheme)
         .map_or("a", SchemeId::article)
+}
+
+/// Refuses `route` when the wallet that pays its fees is a typed signer and
+/// `cluster` does not take v2 transactions: the transaction would be v2,
+/// and the node would refuse it once it was signed. Said when the route is
+/// resolved, before anything is built.
+pub fn refuse_payer_not_taken(
+    wallets: &[WalletRecord],
+    route: &SigningRoute,
+    cluster: &Cluster,
+) -> Result<(), RouteError> {
+    if cluster.takes_typed_signers() {
+        return Ok(());
+    }
+    let payer = route.fee_payer.and_then(|(id, _)| {
+        let wallet = wallets.iter().find(|wallet| wallet.id == id)?;
+        Some((wallet, wallet.kind.typed_signer()?.scheme))
+    });
+    match payer {
+        Some((wallet, scheme)) => Err(RouteError::PayerNotTaken {
+            payer: wallet.label.clone(),
+            scheme: scheme.label(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Resolve how `id` signs and who pays.

@@ -133,7 +133,7 @@ pub(in crate::ui) fn TypedSignerFacts(typed: TypedKey) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wallet_core::{typed_signer_address, PublicBytes};
+    use wallet_core::{typed_signer_address, PublicBytes, WalletClass, WalletId, WalletSummary};
 
     fn key() -> TypedKey {
         let public = vec![7u8; 1312];
@@ -167,6 +167,74 @@ mod tests {
         // Any other wallet has no such note.
         assert_eq!(typed_cannot_act(None, &Cluster::MainnetBeta), None);
         assert!(TYPED_CANNOT_SEND.contains("cannot send"));
+    }
+
+    fn wallet(label: &str, class: WalletClass, typed: Option<TypedKey>) -> WalletSummary {
+        WalletSummary {
+            id: WalletId::new(),
+            label: label.into(),
+            tags: Vec::new(),
+            class,
+            summary: String::new(),
+            address: None,
+            contract: None,
+            typed_signer: typed,
+            fee_payer: None,
+            source: None,
+            seed_kind: None,
+            derivation_path: None,
+            durable_nonce: None,
+            nonce_network: None,
+            default_path: None,
+            on_device: None,
+            device: None,
+            offered: true,
+            refill_fees: false,
+            wrong_key: false,
+        }
+    }
+
+    /// A key's own wallet pays with a v2 transaction: it is offered as a
+    /// fee payer only where the network takes one. One already chosen
+    /// elsewhere is said, in the words Review and Sign refuses with.
+    #[test]
+    fn it_is_offered_as_a_fee_payer_only_where_the_network_takes_it() {
+        let wallets = [
+            wallet("Main", WalletClass::Hot, None),
+            wallet("Quantum", WalletClass::Hot, Some(key())),
+            wallet("Cold", WalletClass::Offline, None),
+            wallet("Signer", WalletClass::SmartContract, None),
+        ];
+        let labels = |offline_app: bool, cluster: &Cluster| -> Vec<String> {
+            super::super::payers(&wallets, offline_app, cluster)
+                .into_iter()
+                .map(|wallet| wallet.label)
+                .collect()
+        };
+        for cluster in [Cluster::MainnetBeta, Cluster::Devnet, Cluster::Testnet] {
+            assert_eq!(labels(false, &cluster), ["Main"], "{cluster:?}");
+            assert_eq!(labels(true, &cluster), ["Main", "Cold"], "{cluster:?}");
+        }
+        assert_eq!(labels(false, &custom()), ["Main", "Quantum"]);
+        assert_eq!(labels(true, &custom()), ["Main", "Quantum", "Cold"]);
+
+        let chosen = Some(wallets[1].id);
+        let (kept, why) =
+            super::super::settings::payer_not_taken(&wallets, chosen, &Cluster::Devnet)
+                .expect("said");
+        assert_eq!(kept.label, "Quantum");
+        assert_eq!(
+            why,
+            "Quantum pays the fees here, and it cannot on this network, which does not take ML-DSA-44 signatures yet (SIMD-0759). Choose another fee payer in the wallet's Settings."
+        );
+        assert!(super::super::settings::payer_not_taken(&wallets, chosen, &custom()).is_none());
+        let main = Some(wallets[0].id);
+        assert!(
+            super::super::settings::payer_not_taken(&wallets, main, &Cluster::Devnet).is_none()
+        );
+        assert!(
+            super::super::settings::payer_not_taken(&wallets, None, &Cluster::Devnet).is_none()
+        );
     }
 
     #[test]

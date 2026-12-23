@@ -48,7 +48,7 @@ pub enum Submission {
     /// Being handed to the node.
     Sending,
     /// The node took it, or may have. Its notice says what became of it.
-    Sent(solana_signature::Signature),
+    Sent(wallet_core::TxId),
     /// The node refused it, so it went nowhere.
     Refused(String),
 }
@@ -345,7 +345,7 @@ pub struct SignForm {
     /// What came of each transaction given back to a site, by its
     /// signature. Kept in memory, like `made_here`, so it holds for every
     /// transaction of a batch.
-    pub site_sends: Signal<Vec<(solana_signature::Signature, SiteSend)>>,
+    pub site_sends: Signal<Vec<(wallet_core::TxId, SiteSend)>>,
     /// Sites' requests something else took the screen from, kept until they
     /// are opened again or leave the queue. See [`SetAside`].
     pub set_aside: Signal<Vec<SetAside>>,
@@ -478,7 +478,7 @@ impl SignForm {
 
     /// What came of `wire` after it went back to a site, when it did.
     pub fn site_send(&self, wire: &[u8]) -> Option<SiteSend> {
-        let signature = wallet_core::parse_wire(wire).ok()?.signature()?;
+        let signature = wallet_core::parse_wire(wire).ok()?.id()?;
         (self.site_sends)()
             .iter()
             .find(|(other, _)| *other == signature)
@@ -486,7 +486,7 @@ impl SignForm {
     }
 
     /// Record `send` for the transaction signed `signature`.
-    pub fn set_site_send(&self, signature: solana_signature::Signature, send: SiteSend) {
+    pub fn set_site_send(&self, signature: wallet_core::TxId, send: SiteSend) {
         let mut sends = self.site_sends;
         sends.with_mut(|sends| {
             sends.retain(|(other, _)| *other != signature);

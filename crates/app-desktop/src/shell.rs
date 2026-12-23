@@ -69,7 +69,7 @@ fn on_request_arrived(core: &PublicCore, id: &str) {
     );
 }
 
-fn on_tx_final(core: &PublicCore, signature: solana_signature::Signature, status: TxStatus) {
+fn on_tx_final(core: &PublicCore, signature: wallet_core::TxId, status: TxStatus) {
     if !status.is_final() || core.ui_visible() {
         return;
     }
@@ -103,9 +103,7 @@ pub enum ToastClickAction {
     /// Open the notification center on this notice (or the list if unknown).
     OpenNotices { focus: Option<NoticeId> },
     /// Open a transaction that ran on chain in History.
-    ShowInHistory {
-        signature: solana_signature::Signature,
-    },
+    ShowInHistory { signature: wallet_core::TxId },
 }
 
 /// Decide where a toast click should land.
@@ -150,6 +148,7 @@ mod tests {
     use app_core::{bridge::BridgeRequest, TxStatus};
     use solana_signature::Signature;
     use wallet_core::Cluster;
+    use wallet_core::TxId;
 
     #[tokio::test]
     async fn waiting_request_opens_modal() {
@@ -183,7 +182,7 @@ mod tests {
         let public = kit.core.public();
         let mut bytes = [0u8; 64];
         bytes[0] = 1;
-        let signature = Signature::from(bytes);
+        let signature = TxId::Signature(Signature::from(bytes));
         let id = public.notices_push(NoticeKind::Transaction {
             flow: 1,
             signature,
@@ -207,7 +206,7 @@ mod tests {
         );
 
         // So does one that ran and failed: what it did is in History too.
-        let failed = Signature::from([7; 64]);
+        let failed = TxId::Signature(Signature::from([7; 64]));
         let failed_id = public.notices_push(NoticeKind::Transaction {
             flow: 2,
             signature: failed,
@@ -235,7 +234,7 @@ mod tests {
         );
 
         // One the node refused never ran, so the notification center opens.
-        let refused = Signature::from([8; 64]);
+        let refused = TxId::Signature(Signature::from([8; 64]));
         let refused_id = public.notices_push(NoticeKind::Transaction {
             flow: 3,
             signature: refused,

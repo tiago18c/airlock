@@ -5,7 +5,6 @@ use crate::compile::{compile_fresh_for, compile_on_nonce_for};
 use crate::error::FlowError;
 use crate::offline_nonce::move_onto;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use std::collections::HashMap;
 use wallet_core::proposals::{
     page_accounts, page_indexes, page_tables, read_page, ChangeProposal, ProposalEntry,
@@ -16,6 +15,7 @@ use wallet_core::squads::{
     ConfigAction, Squad, SquadState, SquadsMember, SquadsProgram, SquadsSetup, StoredAccount,
     PERMISSION_ALL,
 };
+use wallet_core::TxId;
 use wallet_core::{
     apply_local_signatures, compile_for_signers, decode_v1_like_transaction, stored_content_in,
     BuildError, DecodedTx, KeypairSigner, RawAccount, SolanaRpc, StoredContent, StoredTarget,
@@ -167,7 +167,7 @@ pub async fn was_created_by(
     rpc: &dyn SolanaRpc,
     squad: &Squad,
     creator: &Pubkey,
-    sent_here: &[Signature],
+    sent_here: &[TxId],
 ) -> Result<bool, FlowError> {
     crate::vector::find_landed(rpc, &squad.address, sent_here, |landed| {
         squad.is_created_by(&landed.wire, creator).then_some(())

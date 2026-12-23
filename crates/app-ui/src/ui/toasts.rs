@@ -126,6 +126,8 @@ fn ToastCard(notice: Notice) -> Element {
     };
 
     let sig = signature.to_string();
+    // A v2 transaction is named by the hash of its message, not a signature.
+    let copy_label = signature.copy_label();
     let sig_shown = middle_ellipsis(&sig, SIG_SIDE * 2 + 1);
     let explorer_url = explorer::tx_url(signature, cluster);
     let (chip_class, chip_label, spinning) = tx_status_chip(status);
@@ -180,7 +182,7 @@ fn ToastCard(notice: Notice) -> Element {
                     }
                     CopyButton {
                         text: sig.clone(),
-                        label: "Copy signature",
+                        label: copy_label,
                         class: "ghost sm",
                     }
                 }

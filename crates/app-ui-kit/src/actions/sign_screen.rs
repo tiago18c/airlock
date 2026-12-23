@@ -1167,7 +1167,7 @@ fn watch_site_send(session: &Session, origin: String, returned: Vec<(Vec<u8>, u6
     let form = session.forms.sign;
     let signatures: Vec<_> = returned
         .iter()
-        .filter_map(|(wire, _)| parse_wire(wire).ok()?.signature())
+        .filter_map(|(wire, _)| parse_wire(wire).ok()?.id())
         .collect();
     if signatures.is_empty() {
         return;

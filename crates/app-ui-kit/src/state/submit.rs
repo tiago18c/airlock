@@ -8,14 +8,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use app_core::FlowId;
-use solana_signature::Signature;
+use wallet_core::TxId;
 use wallet_core::{Cluster, RpcError, SolanaRpc};
 use wallet_flows::send::SendFailure;
 
-pub type SubmitFut = Pin<Box<dyn Future<Output = Result<Signature, SendFailure>>>>;
+pub type SubmitFut = Pin<Box<dyn Future<Output = Result<TxId, SendFailure>>>>;
 /// Whether each signed transaction handed back to a site landed while it
 /// was watched.
-pub type SiteSendFut = Pin<Box<dyn Future<Output = Vec<(Signature, bool)>>>>;
+pub type SiteSendFut = Pin<Box<dyn Future<Output = Vec<(TxId, bool)>>>>;
 
 /// What the online shell implements with its submitter.
 pub trait TxSubmit: Send + Sync {

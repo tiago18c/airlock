@@ -4898,6 +4898,10 @@ select.byte-format {
 /* What the transaction's format allows, above its signatures. */
 .note.format-note { display: flex; align-items: flex-start; gap: var(--space-2); }
 .format-note .icon { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+/* What names a v2 transaction on chain: the hash of its message. */
+.tx-id { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.tx-id-label { flex: none; font-size: var(--text-sm); }
+.tx-id-value { font-size: var(--text-sm); color: var(--text-2); overflow-wrap: anywhere; min-width: 0; }
 /* A site's request set aside on Sign: said like a format note, the site in
    its monospace. */
 .note.set-aside-note { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; }
@@ -5708,7 +5712,8 @@ textarea.short { min-height: 64px; }
   text-align: center;
 }
 .submit-title { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
-.submit-sig { font-size: var(--text-sm); color: var(--text-3); }
+.submit-sig { font-size: var(--text-sm); color: var(--text-3); overflow-wrap: anywhere; }
+.submit-id-label { font-size: var(--text-sm); }
 .submit-spin {
   width: 36px;
   height: 36px;

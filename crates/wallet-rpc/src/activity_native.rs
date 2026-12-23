@@ -11,9 +11,7 @@ use solana_client::rpc_config::{
 };
 use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
-use solana_signature::Signature;
 use std::pin::Pin;
-use std::str::FromStr;
 use std::task::{Context, Poll};
 use wallet_core::RpcError;
 
@@ -69,10 +67,9 @@ pub async fn subscribe_activity(
                 Ok((stream, _unsubscribe)) => streams.push(
                     stream
                         .map(move |answer| {
-                            let signature = Signature::from_str(&answer.value.signature).ok()?;
                             Some(Activity::Transaction {
                                 address,
-                                signature,
+                                signature: answer.value.signature,
                                 failed: answer.value.err.is_some(),
                                 slot: answer.context.slot,
                             })

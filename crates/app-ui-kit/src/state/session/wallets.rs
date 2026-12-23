@@ -787,6 +787,13 @@ impl Session {
         self.core().with_wallets(|data| {
             let data = data.ok_or(RouteError::UnknownWallet)?;
             let mut route = wallet_core::signing_route(&data.wallets, id)?;
+            // A fee payer that signs v2 transactions, on a network that
+            // takes none: said here, before anything is built with it.
+            wallet_core::refuse_payer_not_taken(
+                &data.wallets,
+                &route,
+                &self.network.peek().cluster,
+            )?;
             // A durable nonce made on another network is not there.
             if route.durable_nonce.is_some() {
                 let network = self.network_key();

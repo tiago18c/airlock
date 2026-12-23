@@ -11,7 +11,7 @@ use crate::state::session::{Session, Tab};
 use crate::ui::{Glyph, Icon, Modal};
 use app_core::TxStatus;
 use dioxus::prelude::*;
-use solana_signature::Signature;
+use wallet_core::TxId;
 
 /// Where a submitted transaction stands, as the dialog says it.
 #[derive(Clone)]
@@ -19,9 +19,9 @@ enum Stage {
     /// Under way, with what is happening.
     Working(&'static str),
     /// It landed, and did what it says.
-    Landed(Signature),
+    Landed(TxId),
     /// It landed and failed: its fee was paid.
-    FailedOnChain(Signature, String),
+    FailedOnChain(TxId, String),
     /// It went nowhere, and why.
     DidNotLand(String),
     /// Nobody can say: signing it again could do the same thing twice.
@@ -80,6 +80,19 @@ impl Run {
     }
 }
 
+/// The id a sent transaction is followed by. A signature is shown as it
+/// always was. A v2 transaction's is the hash of its message, and says so:
+/// it is not a signature, and no explorer finds a transaction by it.
+#[component]
+fn SentId(id: TxId) -> Element {
+    rsx! {
+        if id.message_hash().is_some() {
+            span { class: "muted submit-id-label", "{id.label()}" }
+        }
+        code { class: "mono submit-sig", "{id}" }
+    }
+}
+
 #[component]
 pub(in crate::ui) fn SubmitProgress() -> Element {
     let session = use_context::<Session>();
@@ -96,7 +109,7 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
         submission.set(None);
         error.set(Some(why));
     };
-    let view = move |signature: Signature| {
+    let view = move |signature: TxId| {
         form.clear();
         session.open_in_history(signature);
     };
@@ -193,7 +206,7 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
                         span { class: "submit-spin", "aria-hidden": "true" }
                         p { class: "submit-title", "{what}" }
                         if let Submission::Sent(signature) = current {
-                            code { class: "mono submit-sig", "{signature}" }
+                            SentId { id: signature }
                             div { class: "btn-row",
                                 button { class: "ghost",
                                     onclick: move |_| submission.set(None),
@@ -207,7 +220,7 @@ pub(in crate::ui) fn SubmitProgress() -> Element {
                     div { class: "submit-stage done",
                         span { class: "submit-mark ok", Icon { glyph: Glyph::Check } }
                         p { class: "submit-title", "It landed." }
-                        code { class: "mono submit-sig", "{signature}" }
+                        SentId { id: signature }
                         if let Some((step, run)) = run_step {
                             p { class: "hint", "{run.landed(step)}" }
                         }
