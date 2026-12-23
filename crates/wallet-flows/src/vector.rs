@@ -1451,6 +1451,26 @@ pub async fn close(
     Ok(Prepared { wire, note })
 }
 
+/// `note`, then the key a Vector account is moved to: " to a Falcon-512
+/// key (SHA-256 1a2b3c4d…)." An ML-DSA-44 key is named by the address it
+/// signs for itself, as its wallet is, and never by its hash.
+fn moved_to_key(note: wallet_core::Phrase, scheme: SchemeId, key: &[u8]) -> wallet_core::Phrase {
+    match scheme.key_address(key) {
+        Some(own) => note
+            .t(format!(
+                " to the {} key whose own address is ",
+                scheme.label()
+            ))
+            .a(own)
+            .t("."),
+        None => note.t(format!(
+            " to a {} key (SHA-256 {}…).",
+            scheme.label(),
+            &scheme.show_key(key)[..8]
+        )),
+    }
+}
+
 /// The transaction that moves the Vector account of the wallet of `route`
 /// to `key` of `scheme` with the program's `Migrate`, paid by the route's
 /// fee payer: a `Verify` and an `Advance` signed by the key the account
@@ -1544,15 +1564,15 @@ pub async fn migrate(
         &route.typed,
     )
     .map_err(FlowError::refused)?;
-    let mut note = wallet_core::Phrase::default()
-        .t("This moves the Vector account ")
-        .a(account)
-        .t(format!(
-            " to a {} key (SHA-256 {}…). The wallet's address ",
-            scheme.label(),
-            &scheme.show_key(key)[..8]
-        ))
-        .a(route.address)
+    let mut note = moved_to_key(
+        wallet_core::Phrase::default()
+            .t("This moves the Vector account ")
+            .a(account),
+        scheme,
+        key,
+    )
+    .t(" The wallet's address ")
+    .a(route.address)
         .t(format!(
             " and everything it holds stay where they are, and from then on only that key can act for them: the {} key that signs this no longer can. The fee payer pays the fee",
             now.label()
@@ -1630,6 +1650,35 @@ mod tests {
     };
     use wallet_core::stake::{StakeRole, STAKE_HISTORY_ID};
     use wallet_core::{decode_v1_transaction, KeypairSigner, RawAccount, WalletSigner};
+
+    /// A move to an ML-DSA-44 key names it by the address it signs for
+    /// itself, as its wallet is named; any other post-quantum key by the
+    /// start of its hash, as before.
+    #[test]
+    fn a_move_names_an_ml_dsa_44_key_by_its_address_never_its_hash() {
+        let start = || wallet_core::Phrase::default().t("This moves it");
+        let (key, _) = wallet_core::vector::new_mldsa44_authority();
+        let own = SchemeId::MlDsa44.key_address(&key).unwrap();
+        let said = moved_to_key(start(), SchemeId::MlDsa44, &key);
+        assert_eq!(
+            said,
+            start()
+                .t(" to the ML-DSA-44 key whose own address is ")
+                .a(own)
+                .t(".")
+        );
+        assert!(!said.plain().contains("SHA-256"), "{}", said.plain());
+
+        let falcon = [7u8; 897];
+        let hash = hex::encode(SchemeId::key_hash(&falcon));
+        assert_eq!(
+            moved_to_key(start(), SchemeId::Falcon512, &falcon).plain(),
+            format!(
+                "This moves it to a Falcon-512 key (SHA-256 {}…).",
+                &hash[..8]
+            )
+        );
+    }
 
     #[test]
     fn initialize_is_paid_by_the_fee_payer_and_names_the_account() {

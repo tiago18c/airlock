@@ -123,7 +123,19 @@ fn renaming_the_account_renames_each_kinds_default_at_each_number() {
 
     let followed = data.rename_seed(id, " Treasury ");
     assert_eq!(data.seeds[0].label, "Treasury");
-    assert_eq!(followed.len(), added.len() + 1);
+    // Each number's ML-DSA-44 key came with its own wallet, under its
+    // default name, which follows too.
+    assert_eq!(followed.len(), added.len() + 1 + 2);
+    for sub in [0, 2] {
+        let own = SeedKind::TypedSigner {
+            scheme: SchemeId::MlDsa44,
+        };
+        let wallet = data.seed_wallet(id, sub, own).unwrap();
+        assert_eq!(
+            label(&data, wallet),
+            default_label("Treasury", sub, None, own)
+        );
+    }
     for (sub, kind, wallet) in &added {
         assert_eq!(
             label(&data, *wallet),
@@ -259,7 +271,13 @@ fn naming_a_sub_account_renames_its_wallets_defaults_alone() {
     let at_2 = add(&mut data, id, 2, SeedKind::Key);
 
     let followed = data.set_sub_label(id, 1, Some(" Payroll "));
-    assert_eq!(followed.len(), at_1.len());
+    // Its ML-DSA-44 key's own wallet, added with the key, follows too.
+    assert_eq!(followed.len(), at_1.len() + 1);
+    let own_kind = SeedKind::TypedSigner {
+        scheme: SchemeId::MlDsa44,
+    };
+    let own_wallet = data.seed_wallet(id, 1, own_kind).unwrap();
+    assert_eq!(label(&data, own_wallet), "Payroll of Treasury · ML-DSA-44");
     for (kind, wallet) in &at_1 {
         assert_eq!(
             label(&data, *wallet),

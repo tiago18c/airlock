@@ -9,7 +9,6 @@
 
 use crate::state::session::Session;
 use dioxus::prelude::*;
-use wallet_core::vector::SchemeId;
 use wallet_core::{cannot_act_note, Cluster, TypedKey, MAX_V2_TRANSACTION_SIZE};
 
 /// The name of its row's note, for a screen reader.
@@ -59,11 +58,6 @@ pub(in crate::ui) fn typed_facts(key: &TypedKey, cluster: &Cluster) -> Vec<Typed
             true,
         ),
         fact("Bump", key.bump.to_string(), false),
-        fact(
-            "SHA-256 of its public key",
-            hex::encode(SchemeId::key_hash(&key.key.0)),
-            true,
-        ),
         fact(
             "Key size",
             format!(
@@ -133,6 +127,7 @@ pub(in crate::ui) fn TypedSignerFacts(typed: TypedKey) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wallet_core::vector::SchemeId;
     use wallet_core::{typed_signer_address, PublicBytes, WalletClass, WalletId, WalletSummary};
 
     fn key() -> TypedKey {
@@ -237,6 +232,124 @@ mod tests {
         );
     }
 
+    /// An account's ML-DSA-44 key and its own wallet are one thing: the
+    /// wallet's menu copies the key, and removing it is removing the key,
+    /// which waits for the key's Vector wallet to go first.
+    #[test]
+    fn the_wallet_of_an_accounts_key_is_removed_as_its_key_is() {
+        use crate::ui::wallets::row::OwnKey;
+        use wallet_core::{SeedId, SeedKind, SeedMark, SeedRecord, SeedSource, SubAccount};
+
+        let key = key();
+        let typed = SeedKind::TypedSigner {
+            scheme: SchemeId::MlDsa44,
+        };
+        let mut one = SubAccount::from_key(1, Default::default());
+        one.keep_key(SchemeId::MlDsa44, key.key.0.clone());
+        let account = SeedRecord {
+            id: SeedId::new(),
+            label: "Treasury".into(),
+            mark: SeedMark([0xa1; 16]),
+            secret: None,
+            made_here: false,
+            subs: vec![SubAccount::from_key(0, Default::default()), one],
+        };
+        let source = SeedSource {
+            seed: account.id,
+            sub: 1,
+            path: None,
+        };
+        let mut own = wallet(
+            "Treasury 1 · ML-DSA-44",
+            WalletClass::Hot,
+            Some(key.clone()),
+        );
+        own.source = Some(source.clone());
+        own.seed_kind = Some(typed);
+        let seeds = [account.clone()];
+
+        let found = OwnKey::of(&own, std::slice::from_ref(&own), &seeds).expect("its key");
+        assert_eq!(
+            (found.seed, found.sub, found.scheme),
+            (account.id, 1, SchemeId::MlDsa44)
+        );
+        assert_eq!(found.public, key.key.0);
+        assert_eq!(found.remove_blocked(), None);
+        let lede = found.remove_lede();
+        assert!(
+            lede.starts_with("This removes the ML-DSA-44 key and its wallet from this device."),
+            "{lede}"
+        );
+        assert!(lede.contains("the same key at the same address"), "{lede}");
+
+        // Its Vector wallet here: that one goes first, in the vault's words.
+        let mut vector = wallet("Cold vault", WalletClass::SmartContract, None);
+        vector.source = Some(source.clone());
+        vector.seed_kind = Some(SeedKind::Vector {
+            scheme: SchemeId::MlDsa44,
+        });
+        let both = [own.clone(), vector.clone()];
+        let found = OwnKey::of(&own, &both, &seeds).expect("its key");
+        assert_eq!(
+            found.remove_blocked().as_deref(),
+            Some(
+                "Cold vault is the Vector wallet of this ML-DSA-44 key. Remove that wallet first."
+            )
+        );
+        // A Vector wallet of another number, or of another scheme, is not
+        // in the way.
+        vector.source = Some(SeedSource { sub: 0, ..source });
+        let elsewhere = [own.clone(), vector];
+        assert_eq!(
+            OwnKey::of(&own, &elsewhere, &seeds)
+                .unwrap()
+                .remove_blocked(),
+            None
+        );
+
+        // A wallet kept after its account was removed, one whose number
+        // keeps another key, and any other wallet are removed as wallets.
+        let mut standalone = own.clone();
+        standalone.source = None;
+        assert_eq!(OwnKey::of(&standalone, &both, &seeds), None);
+        assert_eq!(OwnKey::of(&own, &both, &[]), None);
+        let mut other = account.clone();
+        other.subs[1].keep_key(SchemeId::MlDsa44, vec![9; 1312]);
+        assert_eq!(OwnKey::of(&own, &both, &[other]), None);
+        let hot = wallet("Main", WalletClass::Hot, None);
+        assert_eq!(OwnKey::of(&hot, &both, &seeds), None);
+    }
+
+    /// Wherever a Vector wallet or a picker names an ML-DSA-44 key, it is
+    /// by the address the key signs for itself, and any other
+    /// post-quantum key by its hash as before.
+    #[test]
+    fn a_key_is_named_by_its_address_in_details_and_pickers() {
+        use crate::ui::wallets::kinds::vector_migrate::key_tip;
+        use crate::ui::wallets::kinds::vector_row::key_fact_name;
+
+        let key = key();
+        let (address, _) = typed_signer_address(SchemeId::MlDsa44, &key.key.0).unwrap();
+        assert_eq!(key_fact_name(SchemeId::MlDsa44), "Key's own address");
+        assert_eq!(
+            key_tip(SchemeId::MlDsa44, &key.key.0),
+            format!("The address its key signs for itself: {address}")
+        );
+        for scheme in [SchemeId::Falcon512, SchemeId::Xmss, SchemeId::Mayo2] {
+            assert_eq!(key_fact_name(scheme), "Key's SHA-256");
+            let tip = key_tip(scheme, &[3; 40]);
+            assert_eq!(
+                tip,
+                format!(
+                    "SHA-256 of its public key: {}",
+                    hex::encode(SchemeId::key_hash(&[3; 40]))
+                )
+            );
+        }
+        assert_eq!(key_fact_name(SchemeId::Ed25519), "Key");
+        assert!(key_tip(SchemeId::Ed25519, &[1; 32]).starts_with("Its address: "));
+    }
+
     #[test]
     fn its_settings_list_its_address_bump_hash_and_sizes() {
         let key = key();
@@ -253,7 +366,7 @@ mod tests {
         let (address, bump) = typed_signer_address(SchemeId::MlDsa44, &key.key.0).unwrap();
         assert_eq!(of("Address"), address.to_string());
         assert_eq!(of("Bump"), bump.to_string());
-        assert_eq!(of("SHA-256 of its public key").len(), 64);
+        assert!(facts.iter().all(|fact| !fact.name.contains("SHA-256")));
         assert_eq!(
             of("Key size"),
             "1,312 byte public key, 2,420 byte signatures"

@@ -116,9 +116,8 @@ pub(in crate::ui) fn sub_label_of(
 /// the words may hold the wallet and the chain shows no use, the person is
 /// asked ([`XmssAsk`]) and nothing is added until they answer.
 ///
-/// A key's own wallet ([`SeedKind::TypedSigner`]) is told about first
-/// ([`TypedAsk`]): it is added once the person says so
-/// ([`add_wallet_now`]).
+/// A key's own wallet ([`SeedKind::TypedSigner`]) is added as its key is
+/// ([`add_key`]), which tells the person about it first ([`TypedAsk`]).
 pub(in crate::ui) fn add_wallet(
     session: Session,
     work: SeedWork,
@@ -129,13 +128,7 @@ pub(in crate::ui) fn add_wallet(
     kind: SeedKind,
 ) {
     if let SeedKind::TypedSigner { scheme } = kind {
-        work.set_error((seed, index), None);
-        work.ask_typed(Some(TypedAsk {
-            seed,
-            account_label,
-            index,
-            scheme,
-        }));
+        add_key(session, work, network, seed, account_label, index, scheme);
         return;
     }
     add_wallet_now(session, work, network, seed, account_label, index, kind);
@@ -287,7 +280,35 @@ fn after_add(
 
 /// Add the key of `scheme` at number `index`. Once it is added, and where
 /// its Vector wallet can be added here, ask whether to add it too.
+///
+/// An ML-DSA-44 key is added with its wallet, at the address it signs for
+/// itself, in a transaction format that is still a proposal: the person is
+/// told first ([`TypedAsk`]), and nothing is added until they say so
+/// ([`add_key_now`]).
 pub(in crate::ui) fn add_key(
+    session: Session,
+    work: SeedWork,
+    network: Option<crate::state::online::Network>,
+    seed: SeedId,
+    account_label: String,
+    index: u32,
+    scheme: SchemeId,
+) {
+    if wallet_core::TYPED_SIGNER_SCHEMES.contains(&scheme) {
+        work.set_error((seed, index), None);
+        work.ask_typed(Some(TypedAsk {
+            seed,
+            account_label,
+            index,
+            scheme,
+        }));
+        return;
+    }
+    add_key_now(session, work, network, seed, account_label, index, scheme);
+}
+
+/// [`add_key`], with nothing left to say first.
+pub(in crate::ui) fn add_key_now(
     session: Session,
     work: SeedWork,
     network: Option<crate::state::online::Network>,
@@ -304,9 +325,18 @@ pub(in crate::ui) fn add_key(
         let added = session.add_key(seed, index, scheme).await;
         work.set_adding(at, None);
         match added {
-            Ok(()) => {
+            Ok(_) => {
                 let kind = SeedKind::Vector { scheme };
-                if kinds_offered().contains(&kind) {
+                // Its Vector wallet may be here already, where the key was
+                // and only its own wallet was added now.
+                let here = session.wallets.peek().summaries.iter().any(|wallet| {
+                    wallet.seed_kind == Some(kind)
+                        && wallet
+                            .source
+                            .as_ref()
+                            .is_some_and(|source| source.is_at(seed, index))
+                });
+                if kinds_offered().contains(&kind) && !here {
                     if let Some(network) = network {
                         work.read(network, key);
                     }
@@ -418,7 +448,7 @@ pub(in crate::ui) fn AddMenu(
                     onclick: move |_| pick.call(what),
                     Icon { glyph: Glyph::Plus }
                     span { class: "add-kind-name", "{what.label()}" }
-                    if matches!(what, Addable::Wallet(_)) {
+                    if matches!(what, Addable::Wallet(SeedKind::Key)) {
                         {status_chip(read.as_ref(), reading, SeedKind::Key)}
                     }
                 }
@@ -497,14 +527,13 @@ pub(in crate::ui) fn AddMenu(
     }
 }
 
-/// Whether the + lists it among the keys: a post-quantum key, or the
-/// Ed25519 key's wallet, which is named by its scheme.
-fn is_key_offer(what: Addable) -> bool {
+/// Whether the + lists it among the keys: a post-quantum key, or a key's
+/// own wallet (the Ed25519 key's, an ML-DSA-44 key's), which is named by
+/// its scheme.
+pub(in crate::ui) fn is_key_offer(what: Addable) -> bool {
     match what {
-        Addable::Key(_) | Addable::Wallet(SeedKind::Key) => true,
-        Addable::Wallet(
-            SeedKind::Signer | SeedKind::Vector { .. } | SeedKind::TypedSigner { .. },
-        ) => false,
+        Addable::Key(_) | Addable::Wallet(SeedKind::Key | SeedKind::TypedSigner { .. }) => true,
+        Addable::Wallet(SeedKind::Signer | SeedKind::Vector { .. }) => false,
     }
 }
 
@@ -553,6 +582,10 @@ pub(in crate::ui) fn NumberWork(seed: SeedId, index: u32) -> Element {
         ),
         Some(Adding::Kind(SeedKind::TypedSigner { scheme })) => (
             Some(format!("Adding the wallet of its {} key…", scheme.label())),
+            false,
+        ),
+        Some(Adding::Key(scheme)) if wallet_core::TYPED_SIGNER_SCHEMES.contains(&scheme) => (
+            Some(format!("Adding the {} key and its wallet…", scheme.label())),
             false,
         ),
         Some(Adding::Key(scheme)) => (

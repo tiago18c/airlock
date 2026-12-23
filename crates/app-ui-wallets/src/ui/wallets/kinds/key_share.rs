@@ -74,11 +74,17 @@ pub(in crate::ui) fn KeyExportModal(keys: Vec<WalletKey>, on_close: EventHandler
     }
 }
 
+/// What Copy public key says for a pointer resting on it, on a key's own
+/// line and in the menu of the wallet that is an account's ML-DSA-44 key.
+pub(in crate::ui) const COPY_KEY_TITLE: &str =
+    "Copy the whole public key, in hex: what a Vector wallet's \"A key held elsewhere\" takes";
+
 /// The end of a wallet card's buttons: its dialogs and its less used actions.
 ///
 /// On a wider screen, the Details and Settings icon buttons where `dialogs`
 /// (see [`WalletDialogButtons`]), then a three-dot menu with Rename, Export
-/// public key, when another device can add the wallet by its key, Make
+/// public key, when another device can add the wallet by its key, Copy
+/// public key, for the wallet that is an account's ML-DSA-44 key, Make
 /// default, for a wallet of an account that is not its number's default,
 /// and Remove.
 ///
@@ -104,9 +110,24 @@ pub(in crate::ui) fn WalletRowMenu(
     /// wallet but a hot key. Every wallet has Settings, a hot key's holding
     /// only whether it is offered and whether the fees it pays are refilled.
     dialogs: bool,
+    /// The whole public key of the account's ML-DSA-44 key this wallet is,
+    /// which Copy public key copies in hex, as a key's own line does.
+    #[props(default)]
+    public_key: Option<Vec<u8>>,
+    /// Why the wallet is not removed yet, which disables Remove and is its
+    /// tip: an account's ML-DSA-44 key whose Vector wallet is here.
+    #[props(default)]
+    remove_blocked: Option<String>,
     on_remove: EventHandler<()>,
 ) -> Element {
     let session = use_context::<Session>();
+    let hex_key = public_key.map(hex::encode);
+    let copy_key = move |hex_key: String| {
+        move |_| {
+            let _ = app_ui_kit::platform::copy_text(&hex_key);
+        }
+    };
+    let remove_disabled = remove_blocked.is_some();
     // A hot key's Settings hold its refill tick (D29), which every wallet
     // that can pay fees has.
     let dialogs = dialogs || wallet.class == WalletClass::Hot;
@@ -201,6 +222,15 @@ pub(in crate::ui) fn WalletRowMenu(
                         "Export public key"
                     }
                 }
+                if let Some(hex_key) = hex_key.clone() {
+                    button { class: "pane-menu-item",
+                        role: "menuitem",
+                        title: COPY_KEY_TITLE,
+                        onclick: copy_key(hex_key),
+                        Icon { glyph: Glyph::Copy }
+                        "Copy public key"
+                    }
+                }
                 if let Some(title) = default_title.clone() {
                     button { class: "pane-menu-item",
                         role: "menuitem",
@@ -212,6 +242,8 @@ pub(in crate::ui) fn WalletRowMenu(
                 }
                 button { class: "pane-menu-item danger",
                     role: "menuitem",
+                    disabled: remove_disabled,
+                    title: remove_blocked.clone(),
                     onclick: move |_| on_remove.call(()),
                     Icon { glyph: Glyph::Trash }
                     "Remove"
@@ -249,6 +281,14 @@ pub(in crate::ui) fn WalletRowMenu(
                     span { "Export public key" }
                 }
             }
+            if let Some(hex_key) = hex_key {
+                button { class: "more-item",
+                    title: COPY_KEY_TITLE,
+                    onclick: copy_key(hex_key),
+                    Icon { glyph: Glyph::Copy }
+                    span { "Copy public key" }
+                }
+            }
             if let Some(title) = default_title {
                 button { class: "more-item",
                     title,
@@ -258,6 +298,8 @@ pub(in crate::ui) fn WalletRowMenu(
                 }
             }
             button { class: "more-item danger",
+                disabled: remove_disabled,
+                title: remove_blocked,
                 onclick: move |_| on_remove.call(()),
                 Icon { glyph: Glyph::Trash }
                 span { "Remove" }
@@ -412,11 +454,14 @@ struct AccountKeyRow {
     /// wallet "Falcon-512 key".
     kind: String,
     address: Option<Pubkey>,
-    /// A post-quantum key with no wallet, shown by the SHA-256 of its
-    /// public key. It makes no wallet, so it takes no label.
+    /// A post-quantum key that arrived with no wallet and has no address,
+    /// shown by the SHA-256 of its public key. An ML-DSA-44 key is shown by
+    /// `address`, the one it signs for itself.
     hash: Option<String>,
-    /// A key with no wallet.
+    /// A key that arrived with no wallet: it takes no label.
     lone: bool,
+    /// What is said of a key that arrived with no wallet.
+    note: String,
     arrival: Arrival,
     /// The label it is offered under.
     label: String,
@@ -445,6 +490,7 @@ fn read_account(
         .iter()
         .find(|seed| seed.mark == SeedMark(keys.mark))
         .map(|seed| (seed.label.clone(), held.contains(&seed.id)));
+    let holds_seed = here.as_ref().is_some_and(|(_, held)| *held);
     let account_label = here
         .as_ref()
         .map(|(label, _)| label.clone())
@@ -471,6 +517,9 @@ fn read_account(
                                 open_here.and_then(|open| open.key(scheme)).is_some()
                             }
                         };
+                        // An ML-DSA-44 key is named by the address it
+                        // signs for itself, never by its hash.
+                        let own = scheme.key_address(&key.key);
                         AccountKeyRow {
                             kind: format!("{} key", scheme.label()),
                             address: match scheme {
@@ -478,10 +527,12 @@ fn read_account(
                                 SchemeId::MlDsa44
                                 | SchemeId::Falcon512
                                 | SchemeId::Xmss
-                                | SchemeId::Mayo2 => None,
+                                | SchemeId::Mayo2 => own,
                             },
-                            hash: (scheme != SchemeId::Ed25519).then(|| scheme.show_key(&key.key)),
+                            hash: (scheme != SchemeId::Ed25519 && own.is_none())
+                                .then(|| scheme.show_key(&key.key)),
                             lone: true,
+                            note: lone_key_note(own.is_some(), holds_seed).into(),
                             arrival: if here {
                                 Arrival::AlreadyHere {
                                     label: format!("a key of {account_label}"),
@@ -497,6 +548,7 @@ fn read_account(
                         address: None,
                         hash: None,
                         lone: true,
+                        note: lone_key_note(false, holds_seed).into(),
                         arrival: Arrival::Refused(err.to_string()),
                         label: key.label.clone(),
                     },
@@ -508,6 +560,7 @@ fn read_account(
                     address: read.address,
                     hash: None,
                     lone: false,
+                    note: String::new(),
                     arrival: read.arrival,
                     label: default_label(
                         &account_label,
@@ -521,6 +574,7 @@ fn read_account(
                     address: read.address,
                     hash: None,
                     lone: false,
+                    note: String::new(),
                     arrival: Arrival::Refused(err.to_string()),
                     label: key.label.clone(),
                 },
@@ -528,6 +582,18 @@ fn read_account(
         })
         .collect();
     AccountArrival { here, keys: rows }
+}
+
+/// What is said of a key that arrived with no wallet. One with an address
+/// of its own (`own`: an ML-DSA-44 key) is that address's wallet, which a
+/// device that holds the account's recovery phrase (`holds_seed`) makes
+/// from it, and any other device leaves where the phrase is.
+fn lone_key_note(own: bool, holds_seed: bool) -> &'static str {
+    match (own, holds_seed) {
+        (true, true) => "A key of the account, at the address it signs for itself. Its wallet is made here from the recovery phrase. Nothing is made on chain.",
+        (true, false) => "A key of the account, at the address it signs for itself. Its wallet stays on the device that holds the recovery phrase. Nothing is made on chain.",
+        (false, _) => "A key of the account, with no wallet. Nothing is made on chain.",
+    }
 }
 
 /// Number `sub` of the account `seed` as one account's keys: a QR code and
@@ -559,16 +625,20 @@ pub(in crate::ui) fn SeedKeysExportModal(
                 let kind = seed_kind_of(key)
                     .map(|kind| kind.label())
                     .unwrap_or(read.becomes);
-                let hash = match lone_key_of(key) {
-                    Some(Ok(scheme)) if scheme != SchemeId::Ed25519 => {
-                        Some(scheme.show_key(&key.key))
-                    }
-                    Some(Ok(_)) => Pubkey::try_from(key.key.as_slice())
+                // A key that goes with no wallet: an ML-DSA-44 key by the
+                // address it signs for itself, as its wallet's line shows
+                // it, and any other by the SHA-256 of its public key.
+                let lone = lone_key_of(key).and_then(Result::ok);
+                let own = lone.and_then(|scheme| scheme.key_address(&key.key));
+                let hash = match lone {
+                    Some(_) if own.is_some() => None,
+                    Some(SchemeId::Ed25519) => Pubkey::try_from(key.key.as_slice())
                         .ok()
                         .map(|key| key.to_string()),
-                    Some(Err(_)) | None => None,
+                    Some(scheme) => Some(scheme.show_key(&key.key)),
+                    None => None,
                 };
-                (kind, read.address, hash)
+                (kind, read.address.or(own), hash)
             })
             .collect::<Vec<_>>()
     });
@@ -996,7 +1066,7 @@ fn AccountKeysList(
                         div { class: "stack",
                             if row.lone {
                                 p { "{row.kind}" }
-                                p { class: "muted", "A key of the account, with no wallet. Nothing is made on chain." }
+                                p { class: "muted", "{row.note}" }
                                 if let Some(hash) = row.hash.clone() {
                                     div { class: "addr-full key-hash",
                                         span { class: "key-hash-label", title: "SHA-256 of its public key", "SHA-256" }

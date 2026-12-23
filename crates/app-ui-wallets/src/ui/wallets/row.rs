@@ -9,6 +9,82 @@ use crate::ui::{NoteTip, NoteTone};
 const WRONG_KEY: &str =
     "Cannot sign: its passphrase was saved without its spaces. Add it again with the exact passphrase.";
 
+/// An account's ML-DSA-44 key, where `wallet` is that key's own wallet, at
+/// the address it signs for itself: the key and the wallet are one thing,
+/// so the wallet's menu has what a key's line has, and removing one
+/// removes the other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ui) struct OwnKey {
+    pub seed: wallet_core::SeedId,
+    pub sub: u32,
+    pub scheme: wallet_core::vector::SchemeId,
+    /// The public key, whole: what Copy public key copies.
+    pub public: Vec<u8>,
+    /// The key's Vector wallet here, by name, which goes before the key.
+    pub vector: Option<String>,
+}
+
+impl OwnKey {
+    /// The key `wallet` is the own wallet of, when it is one of an account
+    /// here that keeps that key at the wallet's number.
+    pub(in crate::ui) fn of(
+        wallet: &WalletSummary,
+        wallets: &[WalletSummary],
+        seeds: &[wallet_core::SeedRecord],
+    ) -> Option<OwnKey> {
+        let typed = wallet.typed_signer.as_ref()?;
+        let source = wallet.source.as_ref()?;
+        let sub = source.number()?;
+        let kept = seeds
+            .iter()
+            .find(|record| record.id == source.seed)?
+            .sub(sub)?
+            .key(typed.scheme)?;
+        if kept != typed.key.0.as_slice() {
+            return None;
+        }
+        let vector = wallets
+            .iter()
+            .find(|other| {
+                other.seed_kind
+                    == Some(wallet_core::SeedKind::Vector {
+                        scheme: typed.scheme,
+                    })
+                    && other
+                        .source
+                        .as_ref()
+                        .is_some_and(|other| other.is_at(source.seed, sub))
+            })
+            .map(|other| other.label.clone());
+        Some(OwnKey {
+            seed: source.seed,
+            sub,
+            scheme: typed.scheme,
+            public: typed.key.0.clone(),
+            vector,
+        })
+    }
+
+    /// Why Remove is not offered: the key's Vector wallet goes first, as
+    /// for any key.
+    pub(in crate::ui) fn remove_blocked(&self) -> Option<String> {
+        self.vector.as_ref().map(|vector| {
+            format!(
+                "{vector} is the Vector wallet of this {} key. Remove that wallet first.",
+                self.scheme.label()
+            )
+        })
+    }
+
+    /// What the confirmation says removing it does.
+    pub(in crate::ui) fn remove_lede(&self) -> String {
+        format!(
+            "This removes the {} key and its wallet from this device. They can be added again from the same recovery phrase, and are the same key at the same address. Anything here that it paid the fees of loses that setting. Its address stays in the address book as a plain address.",
+            self.scheme.label()
+        )
+    }
+}
+
 /// One hot, offline or hardware wallet on the Wallets pane.
 #[component]
 pub(in crate::ui) fn WalletRow(
@@ -88,17 +164,32 @@ pub(in crate::ui) fn WalletRow(
             confirm_open.set(true)
         });
     };
+    // An account's ML-DSA-44 key and this wallet are one thing: its menu
+    // copies the public key, and removing it removes the key, by the
+    // rules of removing a key.
+    let own_key = {
+        let view = (session.wallets)();
+        OwnKey::of(&wallet, &view.summaries, &view.seeds)
+    };
+    let public_key = own_key.as_ref().map(|own| own.public.clone());
+    let remove_blocked = own_key.as_ref().and_then(OwnKey::remove_blocked);
+    let own_removed = own_key.clone();
     let confirm = rsx! {
         ConfirmRemoveModal {
                 open: confirm_open,
                 label: label.clone(),
                 require_label: can_sign,
-                lede: if can_sign {
+                lede: if let Some(own) = &own_key {
+                    own.remove_lede()
+                } else if can_sign {
                     "Deletes this key from this device. No copy is kept, so it cannot be recovered. Programmatic signers and multisigs that use it lose it. Its address stays in the address book.".to_string()
                 } else {
                     "Removes the wallet from this device. Its address stays in the address book.".to_string()
                 },
-                on_confirm: move |_| session.remove_wallet(id).is_ok(),
+                on_confirm: move |_| match &own_removed {
+                    Some(own) => session.remove_key(own.seed, own.sub, own.scheme).is_ok(),
+                    None => session.remove_wallet(id).is_ok(),
+                },
             }
     };
     let group_class = if nested.is_some() {
@@ -126,7 +217,7 @@ pub(in crate::ui) fn WalletRow(
                             "Show on device"
                         }
                     }
-                    WalletRowMenu { wallet: dialogs_of, dialogs: !can_sign, on_remove: remove }
+                    WalletRowMenu { wallet: dialogs_of, dialogs: !can_sign, public_key: public_key.clone(), remove_blocked: remove_blocked.clone(), on_remove: remove }
                 },
             }
             {confirm}
@@ -171,7 +262,7 @@ pub(in crate::ui) fn WalletRow(
                         if !phone {
                             {buttons}
                         }
-                        WalletRowMenu { wallet: dialogs_of, dialogs: !can_sign, on_remove: remove }
+                        WalletRowMenu { wallet: dialogs_of, dialogs: !can_sign, public_key, remove_blocked, on_remove: remove }
                     }
                 }
             }

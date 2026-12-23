@@ -7,8 +7,11 @@
 //!
 //! An account has numbered keys: under number `n`, an Ed25519 key, there
 //! from the start, and a key of each post-quantum scheme the person added.
-//! A key is not a wallet: the chain has no address for a post-quantum key
-//! yet, and a Vector wallet is an account that key controls. Number 0 is the
+//! A Falcon-512, XMSS or MAYO-2 key is not a wallet: the chain has no
+//! address for it, and a Vector wallet is an account that key controls. An
+//! ML-DSA-44 key has an address of its own under a proposal (SIMD-0759):
+//! it is added with its wallet there (`SeedKind::TypedSigner`), and the two
+//! are one thing to a person, named by that address. Number 0 is the
 //! account itself, and sub-accounts are numbers 1 and up, made from the same
 //! seed. Each has a [`SubAccount`], `subs[0]` being the account's own.
 //!
@@ -241,7 +244,9 @@ pub struct SubAccount {
     /// The post-quantum keys added at this number, each by its public key:
     /// made once, when the key was added (or its Vector wallet was, or it
     /// arrived from another device), so nothing derives them again to list
-    /// them. A key is not a wallet: it has no address the chain knows yet.
+    /// them. A key is not a wallet: it has no address the chain knows yet,
+    /// but for an ML-DSA-44 key, which a device that holds the account's
+    /// seed keeps with its wallet (`VaultData::give_typed_signers`).
     /// Read under its earlier name too, from a vault this work wrote before
     /// keys were added one by one.
     #[serde(default, alias = "vectorKeys", skip_serializing_if = "Vec::is_empty")]
@@ -285,7 +290,8 @@ pub enum SeedKind {
     /// A Vector wallet of one scheme.
     Vector { scheme: SchemeId },
     /// The wallet of a post-quantum key itself, at its typed signer address
-    /// (SIMD-0759). Only ML-DSA-44 has one.
+    /// (SIMD-0759). Only ML-DSA-44 has one, and it is there whenever the
+    /// key is, on a device that holds the account's seed.
     TypedSigner { scheme: SchemeId },
 }
 

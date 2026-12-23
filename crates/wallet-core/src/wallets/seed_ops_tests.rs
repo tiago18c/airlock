@@ -115,13 +115,13 @@ fn a_key_is_added_by_itself_with_no_wallet() {
     let mut data = VaultData::default();
     let id = data.add_seed("Treasury", &seed(), true).unwrap();
     // Number 1 is not open: adding a key opens it.
-    data.add_key(id, 1, SchemeId::MlDsa44).unwrap();
+    assert_eq!(data.add_key(id, 1, SchemeId::Falcon512), Ok(Vec::new()));
     let open = data.seeds[0].sub(1).unwrap();
     assert_eq!(open.ed25519, key_address(&seed(), 1));
     assert_eq!(
-        open.key(SchemeId::MlDsa44),
+        open.key(SchemeId::Falcon512),
         Some(
-            vector::tree_key(&seed(), SchemeId::MlDsa44, 1, 0)
+            vector::tree_key(&seed(), SchemeId::Falcon512, 1, 0)
                 .unwrap()
                 .0
                 .as_slice()
@@ -134,13 +134,27 @@ fn a_key_is_added_by_itself_with_no_wallet() {
 
     // Added again, it is the same, once.
     let before = data.clone();
-    data.add_key(id, 1, SchemeId::MlDsa44).unwrap();
+    data.add_key(id, 1, SchemeId::Falcon512).unwrap();
     assert_eq!(same(&data), same(&before));
 
-    // Each scheme an account makes, in any order.
-    data.add_key(id, 1, SchemeId::Xmss).unwrap();
-    data.add_key(id, 1, SchemeId::Falcon512).unwrap();
-    data.add_key(id, 1, SchemeId::Mayo2).unwrap();
+    // Each scheme an account makes, in any order. Only the ML-DSA-44 key
+    // comes with a wallet: the one at the address it signs for itself.
+    assert_eq!(data.add_key(id, 1, SchemeId::Xmss), Ok(Vec::new()));
+    let own = data.add_key(id, 1, SchemeId::MlDsa44).unwrap();
+    assert_eq!(data.add_key(id, 1, SchemeId::Mayo2), Ok(Vec::new()));
+    assert_eq!(
+        data.wallets
+            .iter()
+            .map(|wallet| wallet.id)
+            .collect::<Vec<_>>(),
+        own
+    );
+    assert_eq!(
+        record(&data, own[0]).seed_kind(),
+        Some(SeedKind::TypedSigner {
+            scheme: SchemeId::MlDsa44
+        })
+    );
     for scheme in SEED_SCHEMES {
         assert_eq!(
             data.seeds[0].sub(1).unwrap().key(scheme),
@@ -321,8 +335,17 @@ fn each_kind_signs_for_its_own_address() {
         let added = data
             .open_kind(id, sub, vector_kind(scheme), scheme.label())
             .unwrap();
-        let [wallet_id] = added[..] else {
-            panic!("{added:?}")
+        // An ML-DSA-44 key's own wallet comes first, with its key.
+        let wallet_id = match (scheme, &added[..]) {
+            (SchemeId::MlDsa44, [own, wallet]) => {
+                assert_eq!(
+                    record(&data, *own).seed_kind(),
+                    Some(SeedKind::TypedSigner { scheme })
+                );
+                *wallet
+            }
+            (_, [wallet]) => *wallet,
+            _ => panic!("{added:?}"),
         };
         let wallet = record(&data, wallet_id);
         let held = VectorSigner::from_record(&data.wallets, wallet_id).unwrap();
@@ -372,7 +395,8 @@ fn each_kind_signs_for_its_own_address() {
             })
         );
     }
-    assert_eq!(data.seeds[0].sub(sub).unwrap().opened.len(), 6);
+    // The six added, and the ML-DSA-44 key's own wallet with its key.
+    assert_eq!(data.seeds[0].sub(sub).unwrap().opened.len(), 7);
     assert!(data.seeds[0].sub(0).unwrap().opened.is_empty());
 }
 
