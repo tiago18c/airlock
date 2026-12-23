@@ -5,7 +5,7 @@ How Airlock uses IDLs to read and build instructions, and the rules that keep wh
 ## Rules
 
 - **One IDL per program, not per transaction.** A transaction is a list of instructions, each with its own program id, so one message has a set of IDLs. Lookup, checksum, display and QR pins are all per program id. One instruction failing to match an IDL does not blank the others.
-- **IDLs are kept per network.** A program can run at different addresses on mainnet and devnet, and the same address can run different versions on each. The catalog keeps the files of each network apart (`IdlNetwork`: mainnet, devnet, testnet, localnet) and shows the network of the cluster in use. A custom RPC reads the IDLs of the public cluster its genesis matched; one that matched none reads localnet's. An app with no node (Airlock Offline, the phone's offline mode) has no node to ask: Settings → **Read transactions for** (mainnet, devnet, testnet) sets the network, and nothing else (`Workspace::read_offline_for`). Review and Sign says which network's programs a transaction is read for, under its source line, since a transaction does not say which network it is for. Until a network is chosen it is mainnet: a vault still on the default, devnet, which an offline app never offered to change, moves to mainnet once, and a cluster that is not the default is kept (`Workspace::settle_offline_network`). A context note's pins are compared with the IDLs of that network.
+- **IDLs are kept per network.** A program can run at different addresses on mainnet and devnet, and the same address can run different versions on each. The catalog keeps the files of each network apart (`IdlNetwork`: mainnet, devnet, testnet, localnet) and shows the network of the cluster in use. A custom RPC reads the IDLs of the public cluster its genesis matched; one that matched none reads localnet's. An app with no node (Airlock Offline, the phone's offline mode) has no node to ask: Settings → **Read transactions for** (mainnet, devnet, testnet) sets the network, and nothing else (`Workspace::read_offline_for`). Review and Sign says which network's programs a transaction is read for, under its source line, since a transaction does not say which network it is for. Until a network is chosen it is mainnet: a vault still on the default, devnet, which an offline app never offered to change, moves to mainnet once, and a cluster that is not the default is kept (`Workspace::settle_offline_network`). A context note's pins are compared with the IDLs of that network. A developer setting reads transactions with another network's IDLs, marked as such: see [Another network's IDLs](#another-networks-idls-a-developer-setting).
 - **IDL bytes never travel in a QR code.** A zipped Token-2022 IDL is about 34 KiB, a device may need dozens of programs, and the QRS1 payload cap is 32 KiB (`MAX_PAYLOAD` in `qr-protocol`). IDLs move by file import on each device. QRS1 carries at most a 32-byte SHA-256 pin per program and a few small account blobs (the context note, kind 3).
 - **The signing device explains bytes with the IDL stored on that device.** A pin from the other device is a comparison, not a document to adopt. Display never changes the signed message.
 - **IDLs are read from the chain only.** `wallet_flows::idl` reads the program-metadata account first, then the legacy Anchor IDL account. Nothing fetches an IDL over HTTP.
@@ -21,6 +21,7 @@ How Airlock uses IDLs to read and build instructions, and the rules that keep wh
 | Core IDLs, compiled in | `crates/wallet-core/idls/`, listed in `BUILTIN_IDLS` (`idl/builtin.rs`) |
 | Third-party IDLs, the IDL pack | `resources/idls/`, listed in `resources/idls/manifest.toml`; packed by `crates/app-ui-kit/build.rs` with the `idl-pack` crate, read by `wallet_core::idls_from_pack` and `app-ui-kit/src/platform/idl_pack.rs` |
 | Networks | `crates/wallet-core/src/idl/network.rs` |
+| Reading with another network's IDLs (a developer setting) | `crates/wallet-core/src/idl/catalog/borrow.rs`, `Session::reading_idls` in `app-ui-kit` |
 | Building an instruction from an IDL | `crates/wallet-core/src/idl/build`, `idl/draft.rs`, the Build screen's tabs |
 | Explaining an instruction | `crates/wallet-core/src/review/explain` |
 | Reading an IDL from the chain | `crates/wallet-flows/src/idl.rs` |
@@ -260,6 +261,26 @@ The index lists each imported file with its network. Bodies are `idls/<network>/
 ### What is read from the chain
 
 A site can name any program, and the IDL it publishes is read and kept, so what is read from the chain is a cache: at most 64 IDLs or 32 MiB for each network (`IdlStore::keep_within_limits`). The oldest read goes first, and is read again when something needs it. A file imported by hand, and what ships with the app, is not counted and is never let go.
+
+### Another network's IDLs (a developer setting)
+
+A test network can run a public network's programs at the same addresses and hold no IDL account for them. Its genesis is none of the public ones, so it reads localnet's IDLs, which ship for almost nothing, and every instruction of those programs reads "No IDL for this program". For that, the online app started with `AIRLOCK_DEVELOPER_SETTINGS` set (anything but nothing, `0` or `false`) has a **Developer** section in Settings with **IDLs from**: **This network**, which is how it starts, or Mainnet, Devnet or Testnet.
+
+With another network chosen, a transaction is read through a view of the catalog (`IdlStore::view_borrowing`, which `Session::reading_idls` takes) and not the catalog itself:
+
+- **What comes from the network chosen.** The IDLs that ship with the app for it, core and pack, and the files the person imported for it, picked as the catalog picks them on that network (an import over a shipped file, a program carried in another file's `additionalPrograms`). They take the place of this network's own for the same program. What that network's chain was read to say is not borrowed.
+- **What stays this network's.** A program the network chosen has nothing for reads as it does without the setting: with this network's shipped or imported file, or with the IDL the connected node publishes, which is still looked up there and kept under this network. The app talks to one node, so nothing is read from the network chosen, and nothing a node says is ever stored under another network than its own.
+- **What reads through the view.** Review and Sign's Summary and Inspect, a site's request window, History's list and detail, the instructions a proposal or a simulation shows (`use_worked_out`), the words of a simulation's error, which programs are looked up on the node (`missing_catalog_programs`), and the pins of a context note, which say which IDLs this device read the transaction with.
+- **What does not.** The catalog stays on the network in use, and so do Programs, Build and its templates, the account inspector, online checks, and everything that is not explanation: addresses, balances, simulation, sending, cluster checks and explorer links.
+
+An IDL decides what a person is told they are signing, and a program id can hold another program, or another version, on another network. So a borrowed IDL is marked and trusted less:
+
+- A record borrowed this way has the origin `IdlOrigin::Borrowed(network)`, which only a view holds and nothing stores. A file that is byte for byte this network's own (System, Token, the loader, which ship for every network) keeps its record and is not borrowed.
+- Wherever instructions are explained, a note above them names the network (`review::borrowed_idls_note`): on Review and Sign in Summary and Inspect, in a site's request window, in History's detail and above History's list, and above the instructions a proposal carries. Each instruction worded by one has a chip, "Devnet IDL", and Inspect's program list says "borrowed from Devnet". Settings says so under the choice.
+- It counts for no more than an IDL read from the chain. `quick_sign` vets only `Builtin` and `File`, so a request with a borrowed IDL has the amber Sign and points to Review, and `risks_told` still tells a program change a borrowed loader IDL words. The checks that read bytes (`risks_in`, `blind_in`) never depended on an IDL.
+- The choice is kept, so a developer does not choose it again at each start, and it has effect only while the variable is set: an app started without it does not read the choice, shows no section, and reads this network's IDLs.
+
+Airlock Offline does not have the section: its **Read transactions for** already chooses the network. `scripts/drive-desktop.mjs developer-idls` drives it ([AGENTS.md](../AGENTS.md#driving-the-desktop-app)).
 
 ### Additional programs
 

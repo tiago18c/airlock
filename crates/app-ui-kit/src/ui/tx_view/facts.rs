@@ -183,6 +183,12 @@ pub fn ProgramList(explained_programs: Vec<wallet_core::ProgramLine>) -> Element
                                     "read from the chain"
                                 }
                             },
+                            Some(IdlOrigin::Borrowed(network)) => rsx! {
+                                span { class: "chip warn",
+                                    title: "Kept for {network.words()}, and read here because Settings, Developer says so. The program at this address here may be another one",
+                                    "borrowed from {network.words()}"
+                                }
+                            },
                             None => rsx! {},
                         }
                         if let Some(host) = line.carried_by.clone() {

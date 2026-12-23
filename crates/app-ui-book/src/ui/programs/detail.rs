@@ -156,6 +156,8 @@ pub(in crate::ui) fn ProgramDetail() -> Element {
                                             "read from the chain"
                                         }
                                     },
+                                    // Only a reading's view holds one.
+                                    IdlOrigin::Borrowed(_) => rsx! {},
                                 }
                                 if let Some(host) = host_name.clone() {
                                     span { class: "chip info", "from the {host} IDL" }
@@ -208,6 +210,7 @@ pub(in crate::ui) fn ProgramDetail() -> Element {
                                     "read from the chain"
                                 }
                             },
+                            IdlOrigin::Borrowed(_) => rsx! {},
                         }
                         if let Some(host) = host_name.clone() {
                             span { class: "chip info", "from the {host} IDL" }

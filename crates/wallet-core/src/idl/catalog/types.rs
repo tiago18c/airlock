@@ -19,12 +19,26 @@ pub enum IdlOrigin {
     ProgramMetadata,
     /// JSON taken from the legacy Anchor IDL account.
     Anchor,
+    /// Kept for the network named, and read on another one because the
+    /// developer setting "IDLs from" says so: see `IdlStore::view_borrowing`.
+    /// The program at this address here may not be the one it describes, so
+    /// nothing counts it as shipped or imported. Only a [`CatalogView`] holds
+    /// one: it is never stored.
+    Borrowed(IdlNetwork),
 }
 
 impl IdlOrigin {
     /// Read from the chain, and so a cache: see `IdlStore::import_inspected`.
     pub fn is_read_from_chain(self) -> bool {
         matches!(self, Self::ProgramMetadata | Self::Anchor)
+    }
+
+    /// The network this IDL was borrowed from, when it is not this one's.
+    pub fn borrowed_from(self) -> Option<IdlNetwork> {
+        match self {
+            Self::Borrowed(network) => Some(network),
+            _ => None,
+        }
     }
 }
 

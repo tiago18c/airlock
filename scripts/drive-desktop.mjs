@@ -109,6 +109,17 @@
 // in an account of PHRASE_2, answers No, only this device for its XMSS wallet, and shoots
 // its line and Settings, which must not say restored (`xmss-restored-*.png`).
 //
+// `developer-idls` runs before the sign requests named with it. It shoots
+// Settings, its top and its end (`developer-idls-settings.png`,
+// `-settings-end.png`), and fails unless the Developer
+// section is there exactly when AIRLOCK_DEVELOPER_SETTINGS, which the app
+// takes from this script's own environment, turns it on. With DRIVE_RPC it
+// makes that node the app's custom network and, when the section is there,
+// chooses Devnet under IDLs from and shoots the section
+// (`developer-idls-section.png`). The requests after it are then read on
+// that network: with DRIVE_REVIEW=1 it fails unless Review and Sign has the
+// borrowed-IDLs note exactly when an instruction is worded by devnet's.
+//
 // For before and after screenshots, build `main`, run this into one folder,
 // then build the branch and run it into another. With DRIVE_REVIEW=1 each
 // request is also opened on Review and Sign and shot as `<scenario>-review.png`.
@@ -633,7 +644,7 @@ if (process.env.DRIVE_WIRES) {
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "vector-migrate", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename", "dialogs", "typed-signer"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "vector-migrate", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename", "dialogs", "typed-signer", "developer-idls"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -5044,6 +5055,109 @@ if (!signing.length) {
 
 // ---- bridge-host ----
 
+// What `developer-idls` reads: Settings' Developer section, which only an
+// app started with AIRLOCK_DEVELOPER_SETTINGS has, and the note Review and
+// Sign gives above instructions another network's IDLs put in words.
+const DEVELOPER = {
+  variable: "AIRLOCK_DEVELOPER_SETTINGS",
+  settingsNav: "Settings",
+  card: "Developer", // the section's h3
+  idlsFrom: "IDLs from", // its select
+  devnet: "devnet", // the select's value for Devnet
+  says: "Transactions are explained with the IDLs of Devnet", // the section, once chosen
+  customRpc: "custom", // the cluster select's value
+  rpcUrl: "RPC URL", // field
+  useRpc: "Use this RPC",
+  note: ".borrowed-idls", // the note above the instructions
+  noteSays: "the IDLs of Devnet",
+  chip: "Devnet IDL", // on each instruction devnet's IDL words
+};
+/** Whether the app was started with developer settings on, as it reads it. */
+const developerOn = !["", "0", "false"].includes((process.env[DEVELOPER.variable] ?? "").trim().toLowerCase());
+// Set once Devnet is chosen under IDLs from on DRIVE_RPC's network.
+let borrowingIdls = false;
+const developerIdlsScreen = async () => {
+  const name = "developer-idls";
+  const pre = `const t = ${JSON.stringify(DEVELOPER)};
+    const card = () => [...document.querySelectorAll('.card')].find((c) => c.querySelector('h3')?.innerText.trim() === t.card);`;
+  const must = async (what, said) => {
+    if (!String(said).startsWith("ok")) {
+      console.error(`${name}: ${what}: ${said}`);
+      await shotPage(join(out, `${name}-failed.png`));
+      stop(1);
+    }
+  };
+  await resize(VIEW);
+  const section = await run(`
+    ${pre}
+    const nav = [...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === t.settingsNav);
+    if (!nav) return 'no ' + t.settingsNav + ': ' + buttons();
+    nav.click();
+    if (!await until(() => [...document.querySelectorAll('select')].some((s) => [...s.options].some((o) => o.value === t.customRpc)))) return 'no cluster select';
+    await w(500);
+    return card() ? 'section' : 'no section';
+  `);
+  await shotPage(join(out, `${name}-settings.png`));
+  // The end of the page, where the section is when there is one.
+  await run(`const cards = document.querySelectorAll('.card'); cards[cards.length - 1]?.scrollIntoView({ block: 'end' }); await w(400); return 1;`);
+  await shotPage(join(out, `${name}-settings-end.png`));
+  if (section !== (developerOn ? "section" : "no section")) {
+    console.error(`${name}: ${DEVELOPER.variable} is ${developerOn ? "on" : "off"}, and Settings has ${section}`);
+    stop(1);
+  }
+  console.log(`${name}: ${DEVELOPER.variable} ${developerOn ? "on" : "off"}, Settings has ${section}`);
+  if (!rpcUrl) {
+    console.log(`${name}: ${name}-settings, ${name}-settings-end (no DRIVE_RPC: the app stays on devnet, where devnet's IDLs are its own)`);
+    return;
+  }
+  // DRIVE_RPC as the cluster, as a person sets it: a custom network, which
+  // ships no IDL of the Vector programs.
+  await must("custom network", await run(`
+    ${pre}
+    const select = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === t.customRpc));
+    select.value = t.customRpc;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const url = await until(() => field(t.rpcUrl)?.querySelector('input'));
+    if (!url) return 'no ' + t.rpcUrl + ' field';
+    type(url, ${JSON.stringify(rpcUrl)});
+    await w(300);
+    button(t.useRpc)?.click();
+    await w(2000);
+    return 'ok';
+  `));
+  // The requests that follow name a blockhash of that node.
+  try {
+    const res = await fetch(rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestBlockhash", params: [{ commitment: "finalized" }] }),
+    });
+    blockhash = b58decode((await res.json()).result.value.blockhash);
+  } catch {
+    console.error(`${name}: no blockhash from ${rpcUrl}`);
+    stop(1);
+  }
+  if (!developerOn) {
+    console.log(`${name}: ${name}-settings, ${name}-settings-end (on ${rpcUrl}, with this network's own IDLs)`);
+    return;
+  }
+  await must("IDLs from", await run(`
+    ${pre}
+    const select = field(t.idlsFrom, card())?.querySelector('select');
+    if (!select) return 'no ' + t.idlsFrom + ' select';
+    if (select.value !== 'here') return 'starts on ' + select.value;
+    select.value = t.devnet;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    if (!await until(() => card().innerText.includes(t.says), 5000)) return 'the section does not say "' + t.says + '": ' + card().innerText;
+    card().scrollIntoView({ block: 'center' });
+    await w(400);
+    return 'ok';
+  `));
+  await shotPage(join(out, `${name}-section.png`));
+  borrowingIdls = true;
+  console.log(`${name}: ${name}-settings, ${name}-settings-end, ${name}-section (on ${rpcUrl}, IDLs from Devnet)`);
+};
+
 host = spawn(exe("bridge-host"), [], { env, stdio: ["pipe", "pipe", "ignore"] });
 let buffer = Buffer.alloc(0);
 const replies = [];
@@ -5082,6 +5196,11 @@ if (chosen.includes("offered")) {
   if (!signing.length) stop(0);
   // It took long enough for the blockhash taken at the start to expire.
   blockhash = await latestBlockhash("devnet");
+}
+
+if (chosen.includes("developer-idls")) {
+  await developerIdlsScreen();
+  if (!signing.length) stop(0);
 }
 
 // ---- connect ----
@@ -5171,6 +5290,22 @@ for (const name of signing) {
     // The same request on Review and Sign, whose own Reject answers the site.
     await run(`button('Review', document.querySelector('.modal.request'))?.click(); await until(() => !document.querySelector('.modal.request')); await w(2500); return 1;`);
     await shotPage(join(out, `${name}-review.png`));
+    if (chosen.includes("developer-idls")) {
+      // The note is there exactly when devnet's IDL words an instruction.
+      const read = await run(`
+        const t = ${JSON.stringify(DEVELOPER)};
+        const note = document.querySelector(t.note)?.innerText ?? '';
+        const marked = [...document.querySelectorAll('.ix-origin')].filter((c) => c.innerText.trim() === t.chip).length;
+        const raw = [...document.querySelectorAll('.ix-card')].filter((c) => /No IDL/.test(c.innerText)).length;
+        return JSON.stringify({ note, marked, raw });
+      `);
+      const { note, marked, raw } = JSON.parse(read);
+      console.log(`${name}: Review and Sign: ${marked} instruction(s) marked "${DEVELOPER.chip}", ${raw} with no IDL, note: ${note ? `"${note}"` : "none"}`);
+      if (borrowingIdls ? !(marked > 0 && note.includes(DEVELOPER.noteSays)) : marked > 0 || note) {
+        console.error(`${name}: ${borrowingIdls ? "devnet's IDLs are chosen, and Review and Sign does not say so" : "nothing is borrowed, and Review and Sign says something is"}`);
+        stop(1);
+      }
+    }
     // And its Inspect view, each instruction with what its IDL shows, then
     // with Detailed chosen, everything: as many shots as its cards take, the
     // first from the first card. A build from before Detailed has one view.

@@ -32,7 +32,8 @@ use app_ui_kit::actions::sign::{offer_paid_here, prepare_request, PaidHere, ONTO
 use app_ui_kit::state::forms::{use_blockhash_clock_state, BlockhashExpiry, SimState, TxSource};
 use app_ui_kit::ui::clock::BlockhashCountdown;
 use app_ui_kit::ui::tx_view::{
-    use_explained_for_site, FeeLine, InstructionList, ReadingNote, RiskNotice, SimulatedDeltas,
+    use_explained_for_site, BorrowedIdlsNote, FeeLine, InstructionList, ReadingNote, RiskNotice,
+    SimulatedDeltas,
 };
 use app_ui_kit::ui::SelectedChip;
 use app_ui_kit::{Address, AddressRow, Session, Tab};

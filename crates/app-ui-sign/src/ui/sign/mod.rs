@@ -108,7 +108,7 @@ pub fn SignPanel() -> Element {
         if *fetched_for.peek() == Some(digest) {
             return;
         }
-        let missing = missing_catalog_programs(&*session.idls.read(), tx.as_ref());
+        let missing = missing_catalog_programs(&session.reading_idls(), tx.as_ref());
         if missing.is_empty() {
             return;
         }
