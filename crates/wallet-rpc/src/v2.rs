@@ -77,7 +77,10 @@ fn refused(err: &RpcError) -> bool {
 /// and asked with first.
 pub async fn send(backend: &Backend, naming: &TxNaming, wire: &[u8]) -> Result<TxId, RpcError> {
     let params = json!([STANDARD.encode(wire), backend.send_config()]);
-    let answer = backend.raw(Raw::Send, params).await.map_err(unread)?;
+    let answer = backend
+        .raw(Raw::Send, params)
+        .await
+        .map_err(|err| unread(err, wire.len()))?;
     // Only text can be a name. Anything else is logged and not kept.
     let name = answer.as_str().unwrap_or_default();
     let reply = answer.to_string();
@@ -96,16 +99,35 @@ pub async fn send(backend: &Backend, naming: &TxNaming, wire: &[u8]) -> Result<T
 
 /// A node that could not read what it was sent (JSON-RPC's invalid
 /// params, -32602, which is how a node answers bytes it cannot decode) is
-/// one that does not take v2 transactions. Its own words follow, since
-/// only they say what it made of the bytes.
-fn unread(err: RpcError) -> RpcError {
+/// one that does not take v2 transactions, unless what it says is that
+/// the `len` bytes are too many ([`too_large`]). Its own words follow,
+/// since only they say what it made of the bytes.
+fn unread(err: RpcError, len: usize) -> RpcError {
     match err {
+        RpcError::Message(text) if too_large(&text) => RpcError::Message(format!(
+            "This node does not take a transaction as large as this one, {}. A v2 transaction (SIMD-0759) may hold {}, and a node may take less. It answered: {}",
+            bytes(len),
+            bytes(wallet_core::MAX_V2_TRANSACTION_SIZE),
+            text.trim_end_matches([' ', ';'])
+        )),
         RpcError::Message(text) if text.contains("-32602") => RpcError::Message(format!(
             "This node does not take v2 transactions (SIMD-0759). It answered: {}",
             text.trim_end_matches([' ', ';'])
         )),
         other => other,
     }
+}
+
+/// The node refused what it was sent for its size, in Agave's words:
+/// "decoded data too large: 5283 bytes (max: 4096 bytes)", or the same of
+/// its base64. Such a node may well take v2 transactions: smaller ones.
+fn too_large(text: &str) -> bool {
+    text.contains("-32602") && text.contains("too large")
+}
+
+/// "5,283 bytes".
+fn bytes(len: usize) -> String {
+    format!("{} bytes", wallet_core::group_thousands(&len.to_string()))
 }
 
 /// Simulates `request`, a v2 transaction, from its bytes in base64. A node
@@ -122,7 +144,13 @@ pub async fn simulate(
         Ok(answer) => answer,
         Err(err) if refused(&err) => {
             warn!(target: "airlock::tx", %err, "the node refused to simulate a v2 transaction");
-            return Err(cannot_simulate());
+            return Err(match &err {
+                RpcError::Message(text) if too_large(text) => RpcError::Message(format!(
+                    "This node does not simulate a transaction as large as this one, {}.",
+                    bytes(request.wire.len())
+                )),
+                _ => cannot_simulate(),
+            });
         }
         Err(err) => return Err(err),
     };
