@@ -337,6 +337,10 @@ pub(super) fn authorization_message(
     message
         .validate()
         .map_err(|err| ProgrammaticError::Message(err.to_string()))?;
+    // The rest of what a v1 message is held to, which `validate` left to
+    // validators in `solana-message` 6.
+    crate::limits::check_v1(&message)
+        .map_err(|reason| ProgrammaticError::Message(reason.into()))?;
     Ok(message)
 }
 

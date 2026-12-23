@@ -8,7 +8,7 @@ use crate::tx::decode::parse_wire;
 // The protocol crate writes Solana's sizes out. They have to stay Solana's.
 const _: () = {
     assert!(qr_protocol::V1_PREFIX == solana_message::v1::V1_PREFIX);
-    assert!(qr_protocol::MAX_TRANSACTION_SIZE == solana_message::v1::MAX_TRANSACTION_SIZE);
+    assert!(qr_protocol::MAX_TRANSACTION_SIZE == crate::limits::MAX_TRANSACTION_SIZE);
     assert!(qr_protocol::PUBKEY_BYTES == solana_pubkey::PUBKEY_BYTES);
     assert!(qr_protocol::SIGNATURE_BYTES == solana_signature::SIGNATURE_BYTES);
 };

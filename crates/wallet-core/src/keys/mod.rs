@@ -9,5 +9,5 @@ pub use derive::{
     sub_account_of, sub_account_path, Bip39Seed, DerivedAccount, DERIVE_BATCH,
     SOLANA_PATH_TEMPLATE,
 };
-pub use signer::{KeypairSigner, MlDsa44Signer, WalletSigner};
+pub use signer::{KeypairSigner, MlDsa44Signer, WalletSigner, ML_DSA_44_PRIVATE_KEY_LEN};
 pub use typed::TypedSigners;

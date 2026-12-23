@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Makes openssl-ml-dsa-44.bin: a v2 transaction (SIMD-0759) with one
-ML-DSA-44 fee payer, put together without any of this crate's code.
+ML-DSA-44 fee payer, put together without Airlock's or the Solana SDK's code.
 
 The key is OpenSSL's (3.5 or later) from the proposal's derivation, the
 signature is OpenSSL's, and the address and the bytes are written out here.
-The crate's tests read the file back and must agree with every byte of it.
+wallet-core's tests (src/typed_tx_golden_tests.rs) read the file back and must agree with every byte of it.
 
     python3 make-openssl-golden.py
 

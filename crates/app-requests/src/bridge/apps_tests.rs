@@ -72,7 +72,7 @@ fn legacy_transfer(payer: &Pubkey) -> Vec<u8> {
     );
     message.recent_blockhash = solana_hash::Hash::new_from_array([1; 32]);
     wincode::serialize(&solana_transaction::versioned::VersionedTransaction {
-        signatures: vec![solana_signature::Signature::default()],
+        signatures: vec![solana_signature::Signature::default()].into(),
         message: solana_message::VersionedMessage::Legacy(message),
     })
     .unwrap()

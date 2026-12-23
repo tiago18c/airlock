@@ -5,16 +5,17 @@ use solana_hash::Hash;
 use solana_message::compiled_instruction::CompiledInstruction;
 use solana_message::VersionedMessage;
 use solana_pubkey::Pubkey;
-use solana_signature::{Signature, SIGNATURE_BYTES};
+use solana_signature::SIGNATURE_BYTES;
 use solana_system_interface::instruction::advance_nonce_account;
 use solana_transaction::versioned::VersionedTransaction;
+use solana_typed_signature::TypedSignatures;
 
 use crate::keys::typed::TypedSigners;
 use crate::tx::builder::{
     compile_message_for, unsigned_wire, NonceSpec, BUILTIN_CU_PER_INSTRUCTION, MAX_CU_LIMIT,
 };
 use crate::tx::decode::DecodedTx;
-use typed_transaction::v2::V2_PREFIX;
+use solana_message::v2::V2_PREFIX;
 
 /// The same transaction on `blockhash`, with each `(old, new)` signer of
 /// `swaps` put in place of the old one. Every signature slot is emptied,
@@ -40,16 +41,13 @@ pub fn renew(
     let unreadable = || SignError::Message("the transaction could not be read".into());
     // A v2 message is a v1 message behind another version byte, and is
     // changed as one. `typed` holds what its entries say of their signers.
-    let (mut message, typed) = if wire.first() == Some(&V2_PREFIX) {
-        let tx = typed_transaction::Transaction::deserialize(wire).map_err(|_| unreadable())?;
-        (
-            VersionedMessage::V1(tx.message.into_v1()),
-            Some(TypedSigners::of_wire(wire)),
-        )
+    let tx: VersionedTransaction = if wire.first() == Some(&V2_PREFIX) {
+        wincode::deserialize_exact(wire).map_err(|_| unreadable())?
     } else {
-        let tx: VersionedTransaction = wincode::deserialize(wire).map_err(|_| unreadable())?;
-        (tx.message, None)
+        wincode::deserialize(wire).map_err(|_| unreadable())?
     };
+    let mut message = tx.message;
+    let typed = matches!(message, VersionedMessage::V2(_)).then(|| TypedSigners::of_wire(wire));
     let signers = usize::from(message.header().num_required_signatures);
     if is_nonce_advance(&message) {
         return Err(SignError::Message(
@@ -85,14 +83,10 @@ pub fn renew(
             ix.data = swap_in_data(&ix.data, swaps);
         }
     }
-    match &mut message {
-        VersionedMessage::Legacy(message) => message.recent_blockhash = blockhash,
-        VersionedMessage::V0(message) => message.recent_blockhash = blockhash,
-        VersionedMessage::V1(message) => message.lifetime_specifier = blockhash,
-    }
+    message.set_recent_blockhash(blockhash);
     match (message, typed) {
         // A v2 wire is the message, then each signer's entry.
-        (VersionedMessage::V1(message), Some(typed)) => Ok(unsigned_wire(message, &typed).0),
+        (VersionedMessage::V2(message), Some(typed)) => Ok(unsigned_wire(message, &typed).0),
         // A v1 wire is the message, then its signatures.
         (message @ VersionedMessage::V1(_), _) => {
             let mut out = message.serialize();
@@ -103,7 +97,7 @@ pub fn renew(
             Ok(out)
         }
         (message, _) => wincode::serialize(&VersionedTransaction {
-            signatures: vec![Signature::default(); signers],
+            signatures: TypedSignatures::unsigned(signers),
             message,
         })
         .map_err(|_| SignError::Message("the transaction could not be written".into())),
@@ -169,7 +163,9 @@ fn parts(message: &mut VersionedMessage) -> (&mut Vec<Pubkey>, &mut Vec<Compiled
     match message {
         VersionedMessage::Legacy(message) => (&mut message.account_keys, &mut message.instructions),
         VersionedMessage::V0(message) => (&mut message.account_keys, &mut message.instructions),
-        VersionedMessage::V1(message) => (&mut message.account_keys, &mut message.instructions),
+        VersionedMessage::V1(message) | VersionedMessage::V2(message) => {
+            (&mut message.account_keys, &mut message.instructions)
+        }
     }
 }
 
@@ -218,7 +214,7 @@ mod tests {
         let mut message = LegacyMessage::new(&[ix], Some(&payer.pubkey()));
         message.recent_blockhash = Hash::new_from_array([1; 32]);
         let wire = wincode::serialize(&VersionedTransaction {
-            signatures: vec![Signature::default(); 2],
+            signatures: TypedSignatures::unsigned(2),
             message: VersionedMessage::Legacy(message),
         })
         .unwrap();

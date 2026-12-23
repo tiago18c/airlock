@@ -1,6 +1,6 @@
 # Working in this repository
 
-Airlock is a Solana wallet that keeps preparing a transaction apart from signing it; the [README](README.md) says what it is and describes the crates. [docs/architecture.md](docs/architecture.md) covers how the app crates fit together. The other files in `docs/` cover signing, IDLs, templates on Build, the browser bridge, the design system and releases.
+Airlock is a Solana wallet that keeps preparing a transaction apart from signing it; the [README](README.md) says what it is and describes the crates. v2 transactions (SIMD-0759) are not a crate here: they come from the Solana SDK's unreleased `transaction-v2` branch, pinned in the root `Cargo.toml`, and what it leaves out is in `wallet-core`'s `typed_tx.rs` and `limits.rs`. [docs/architecture.md](docs/architecture.md) covers how the app crates fit together. The other files in `docs/` cover signing, IDLs, templates on Build, the browser bridge, the design system and releases.
 
 ## Before opening a pull request
 
@@ -9,7 +9,7 @@ Airlock is a Solana wallet that keeps preparing a transaction apart from signing
 - **Dependencies.** A lockfile takes no version under 7 days old. If the update fixes a vulnerability, label the pull request `security-override`. See [docs/releasing.md](docs/releasing.md#updating-dependencies).
 - **Base.** Branch from `main` and target `main`.
 - **Format and lint as CI does.** Run `cargo fmt --all --check`, then the Clippy step of `.github/workflows/ci.yml`, with its `--no-deps` package list. Clippy over the whole workspace also lints the vendored Codama crates, which CI leaves alone.
-- **Tests.** Run `cargo test` for the crates you touched. `crates/wallet-core/src/layers.rs` fails a new module that has no layer.
+- **Tests.** Run `cargo test` for the crates you touched. `crates/wallet-core/src/layers.rs` fails a new module that has no layer. The flow tests in LiteSVM (`crates/flow-tests/tests/integration`) are off, here and in CI, while LiteSVM cannot be built beside the Solana SDK branch the workspace takes v2 transactions from: [crates/flow-tests/README.md](crates/flow-tests/README.md) says why and how to turn them back on. Until then, a change to what a program is sent is run against a local validator with `scripts/drive-desktop.mjs` and `DRIVE_RPC`.
 
 ## Driving the desktop app
 

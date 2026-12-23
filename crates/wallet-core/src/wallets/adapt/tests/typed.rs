@@ -13,8 +13,10 @@ use crate::wallets::vault::VaultData;
 use crate::wallets::vector::{
     advance_message, local_vector_keys, read_advance, stored_identity, verify, SchemeId, PROGRAM_ID,
 };
-use typed_transaction::v2::{MAX_TRANSACTION_SIZE, V2_PREFIX};
-use typed_transaction::{SignatureScheme, Transaction};
+use solana_message::v2::{MAX_TRANSACTION_SIZE, V2_PREFIX};
+use solana_message::VersionedMessage;
+use solana_transaction::versioned::VersionedTransaction;
+use solana_typed_signature::SignatureScheme;
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 
@@ -86,7 +88,7 @@ fn a_vector_ml_dsa_44_send_paid_by_the_keys_typed_signer_is_v2_fits_and_signs_tw
     assert!(is_plain_account(&tx, &address));
     // The message, the payer's 3,734-byte entry, and in the message the
     // Verify's 2,420-byte signature.
-    let entry = SignatureScheme::MlDsa44.entry_len();
+    let entry = SignatureScheme::MlDsa44.prefixed_len();
     assert_eq!(adapted.wire.len(), tx.message.len() + entry);
     assert!(tx.message.len() > SchemeId::MlDsa44.signature_len());
     assert!(adapted.wire.len() <= MAX_TRANSACTION_SIZE);
@@ -114,11 +116,11 @@ fn a_vector_ml_dsa_44_send_paid_by_the_keys_typed_signer_is_v2_fits_and_signs_tw
     assert_eq!(second.wire.len(), adapted.wire.len());
 
     // The transaction entry is a valid ML-DSA-44 signature of the message,
-    // by the proposal's rules.
-    let signed = Transaction::deserialize(&second.wire).unwrap();
-    assert!(signed.sanitize().is_ok());
-    assert!(signed.verify());
-    assert_eq!(signed.signer_keys(), &[payer]);
+    // by the proposal's rules, as the SDK checks them.
+    let signed: VersionedTransaction = wincode::deserialize_exact(&second.wire).unwrap();
+    assert!(matches!(signed.message, VersionedMessage::V2(_)));
+    assert!(signed.verify_and_hash_message().is_ok());
+    assert_eq!(&signed.message.static_account_keys()[..1], &[payer]);
     // And the Verify holds a valid signature of the same key over the
     // advance's message, as the verifier program checks it.
     let tx = decode_v1_like_transaction(&second.wire).unwrap();
@@ -139,7 +141,7 @@ fn a_vector_ml_dsa_44_send_paid_by_the_keys_typed_signer_is_v2_fits_and_signs_tw
     // The two signatures are of the one key, over different bytes.
     assert_ne!(
         read.signers[0].signature.as_slice(),
-        signed.signatures[0].signature()
+        signed.signatures.first().unwrap().signature()
     );
     assert_eq!(tx.id(), Some(crate::ids::TxId::of_v2_message(&tx.message)));
 }

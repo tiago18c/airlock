@@ -9,14 +9,17 @@
 
 use crate::error::BuildError;
 use crate::keys::typed::TypedSigners;
+use crate::limits::MAX_TRANSACTION_SIZE;
 use solana_hash::Hash;
 use solana_instruction::Instruction;
-use solana_message::v1::{TransactionConfig, MAX_TRANSACTION_SIZE, V1_PREFIX};
+use solana_message::v1::{TransactionConfig, V1_PREFIX};
+use solana_message::v2::V2_PREFIX;
 use solana_message::{v1, VersionedMessage};
 use solana_pubkey::Pubkey;
 use solana_signature::SIGNATURE_BYTES;
 use solana_system_interface::instruction::advance_nonce_account;
-use typed_transaction::v2::V2_PREFIX;
+use solana_transaction::versioned::VersionedTransaction;
+use solana_typed_signature::TypedSignatures;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NonceSpec {
@@ -218,6 +221,9 @@ pub(crate) fn compile_message_for(
 ) -> Result<CompiledTx, BuildError> {
     let message = v1::Message::try_compile_with_config(fee_payer, instructions, lifetime, config)
         .map_err(|e| BuildError::Message(e.to_string()))?;
+    // What `try_compile_with_config` refused up to `solana-message` 5: more
+    // signers, addresses or instructions than a v1 or v2 message may have.
+    crate::limits::check_v1(&message).map_err(|reason| BuildError::Message(reason.into()))?;
     wire_of(message, signers)
 }
 
@@ -243,7 +249,7 @@ pub(crate) fn wire_of(
             "compiler did not produce the message asked for (expected 0x{prefix:02x} prefix)"
         )));
     }
-    if v2 && wire.len() > typed_transaction::v2::MAX_TRANSACTION_SIZE {
+    if v2 && wire.len() > solana_message::v2::MAX_TRANSACTION_SIZE {
         return Err(BuildError::TooLargeV2 { len: wire.len() });
     }
     if !v2 && wire.len() > MAX_TRANSACTION_SIZE {
@@ -281,19 +287,19 @@ pub(crate) fn unsigned_wire(message: v1::Message, signers: &TypedSigners) -> (Ve
     }
     // An entry is laid out for every signer the header counts, even one the
     // message has no address for: a reader takes that many.
-    let signatures = (0..nsig)
-        .map(|index| {
-            required
-                .get(index)
-                .map(|signer| signers.unsigned_entry(signer))
-                .unwrap_or_default()
-        })
-        .collect();
-    let transaction = typed_transaction::Transaction {
+    let mut signatures = TypedSignatures::new();
+    for index in 0..nsig {
+        match required.get(index) {
+            Some(signer) => signers.push_unsigned(signer, &mut signatures),
+            None => signatures.push_ed25519(&Default::default()),
+        }
+    }
+    let transaction = VersionedTransaction {
         signatures,
-        message: typed_transaction::v2::Message::from(message),
+        message: VersionedMessage::V2(message),
     };
-    (transaction.serialize(), transaction.message_data())
+    let wire = wincode::serialize(&transaction).expect("a message in memory always serializes");
+    (wire, transaction.message.serialize())
 }
 
 /// The message of a v1 or v2 transaction, read from the bytes its signers
