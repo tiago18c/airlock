@@ -11,3 +11,5 @@ resources/idls/* text eol=lf
 # one exported elsewhere.
 crates/wallet-core/templates/*.toml text eol=lf
 crates/wallet-core/templates/starter/*.toml text eol=lf
+# A transaction as it is on the wire, read back by typed-transaction's tests.
+crates/typed-transaction/src/fixtures/*.bin binary
