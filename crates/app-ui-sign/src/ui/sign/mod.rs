@@ -615,7 +615,7 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
                     p { class: "note format-note",
                         Icon { glyph: Glyph::Info }
                         span {
-                            "This transaction is in the v2 format (SIMD-0759), which an ML-DSA-44 key signs for its own address. It cannot be handed to another device yet: only keys on this device can sign it. No public network takes it yet."
+                            "This transaction is in the v2 format (SIMD-0759), which an ML-DSA-44 key signs for its own address. It can be handed to another device, an offline one included, to sign there. No public network takes it yet."
                         }
                     }
                     // What names it on chain is the hash of its message,

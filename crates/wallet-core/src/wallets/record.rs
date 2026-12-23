@@ -138,8 +138,16 @@ pub enum WalletKind {
         bump: u8,
         /// The private key, as the scheme's Vector wallet keeps it: for
         /// ML-DSA-44, FIPS 204's 2,560-byte encoding. Empty in a copy
-        /// without secrets.
+        /// without secrets, and for a key on another device.
         secret: SecretBytes,
+        /// The key is on another device, which exported it with its
+        /// account (`VaultData::add_seed_keys`): this one shows the address,
+        /// builds for it and hands what it builds over to be signed, as it
+        /// does for an offline wallet. Its secret is empty. Written only
+        /// when set, so a record of a key held here reads and writes as it
+        /// did before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        elsewhere: bool,
     },
     /// A programmatic signer: an address with no key of its own, that a
     /// program lets an authority key act for. The authority signs an
@@ -671,6 +679,11 @@ impl WalletRecord {
         match &self.kind {
             WalletKind::Offline { .. } => "key on another device".into(),
             WalletKind::Keypair { .. } => "private key".into(),
+            WalletKind::TypedSigner {
+                scheme,
+                elsewhere: true,
+                ..
+            } => format!("{} key on another device", scheme.label()),
             WalletKind::TypedSigner { scheme, .. } => format!("{} key", scheme.label()),
             WalletKind::Seed { path, .. } => {
                 if path.is_empty() {

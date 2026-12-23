@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::SignError;
 use crate::keys::signer::{KeypairSigner, WalletSigner};
 use crate::transport::protocol::{decode_object, encode_object, encode_wallet_keys, QrObject};
 use crate::wallets::vector::new_held_key;
@@ -341,6 +342,10 @@ mod accounts {
         scheme: SchemeId::MlDsa44,
     };
 
+    const TYPED: SeedKind = SeedKind::TypedSigner {
+        scheme: SchemeId::MlDsa44,
+    };
+
     fn seed() -> Bip39Seed {
         Bip39Seed::from_phrase(PHRASE, "").unwrap()
     }
@@ -418,7 +423,11 @@ mod accounts {
         assert!(!account.made_here);
         let open = account.sub(0).unwrap();
         assert_eq!(open.ed25519, a.seeds[0].subs[0].ed25519);
-        assert_eq!(open.opened, [SeedKind::Key, SeedKind::Signer, ML_DSA]);
+        // The ML-DSA-44 key's own wallet comes too, with its key elsewhere.
+        assert_eq!(
+            open.opened,
+            [SeedKind::Key, SeedKind::Signer, ML_DSA, TYPED]
+        );
         assert_eq!(open.key(SchemeId::MlDsa44), Some(&keys.keys[2].key[..]));
 
         for (id, kind) in added.iter().zip([SeedKind::Key, SeedKind::Signer, ML_DSA]) {
@@ -526,7 +535,8 @@ mod accounts {
         let standalone = b.add_offline_wallet("Cold", address, None).unwrap();
         let added = add(&mut b, &keys).unwrap();
         assert_eq!(added[0], standalone);
-        assert_eq!(b.wallets.len(), 3);
+        // The three that arrived and the ML-DSA-44 key's own wallet.
+        assert_eq!(b.wallets.len(), 4);
         let taken = wallet(&b, standalone);
         assert_eq!(taken.label, "Cold");
         assert_eq!(taken.seed_kind(), Some(SeedKind::Key));
@@ -642,9 +652,9 @@ mod accounts {
         };
         add(&mut b, &signer).unwrap();
         assert_eq!(b.seeds[0].subs[0].ed25519, a.seeds[0].subs[0].ed25519);
-        // And then the ML-DSA-44 wallet joins it.
+        // And then the ML-DSA-44 wallet joins it, with its key's own.
         add(&mut b, &alone).unwrap();
-        assert_eq!(b.wallets.len(), 2);
+        assert_eq!(b.wallets.len(), 3);
     }
 
     #[test]
@@ -696,7 +706,9 @@ mod accounts {
         let mut b = VaultData::default();
         let added = add(&mut b, &keys).unwrap();
         assert_eq!(added.len(), 3);
-        assert_eq!(b.wallets.len(), 3);
+        // The ML-DSA-44 key has its own wallet beside them; the Falcon-512
+        // key none.
+        assert_eq!(b.wallets.len(), 4);
         let open = b.seeds[0].sub(0).unwrap();
         assert_eq!(open.key(SchemeId::Falcon512), Some(falcon.as_slice()));
         assert!(open.key(SchemeId::MlDsa44).is_some());
@@ -714,6 +726,126 @@ mod accounts {
             c.seeds[0].sub(0).unwrap().key(SchemeId::Falcon512),
             Some(falcon.as_slice())
         );
+    }
+
+    #[test]
+    fn an_ml_dsa_44_key_arrives_as_its_own_wallet_with_its_key_elsewhere() {
+        use crate::wallets::record::WalletClass;
+        use crate::wallets::route::{signing_route, RouteStep};
+        let (a, seed) = device_a();
+        let there = wallet(&a, a.seed_wallet(seed, 0, TYPED).unwrap()).clone();
+        let facts = there.kind.typed_signer().unwrap().to_owned();
+        let keys = carried(&a, seed, 0);
+        // Nothing new travels: the key goes with its Vector wallet, as a
+        // build from before sends it, and no entry names the address.
+        assert!(keys
+            .keys
+            .iter()
+            .all(|key| key.key != there.address().unwrap().to_bytes()));
+        assert!(keys.keys.iter().any(|key| key.key == facts.key.0));
+
+        let mut b = VaultData::default();
+        add(&mut b, &keys).unwrap();
+        let account = b.seeds[0].id;
+        let id = b.seed_wallet(account, 0, TYPED).unwrap();
+        let here = wallet(&b, id);
+        // Derived here: the same address, key and bump as on A.
+        assert_eq!(here.address(), there.address());
+        assert_eq!(here.kind.typed_signer().unwrap().to_owned(), facts);
+        assert_eq!(here.label, there.label);
+        // Its key is elsewhere: it is no hot wallet, signs nothing here,
+        // and a send from it is handed to the device that holds the key.
+        assert!(here.kind.typed_signer_elsewhere());
+        assert!(!here.kind.can_sign() && here.kind.can_pay());
+        assert_eq!(here.kind.class(), WalletClass::Offline);
+        assert_eq!(here.summary(), "ML-DSA-44 key on another device");
+        assert_eq!(here.typed_signer_key().unwrap_err(), SignError::CannotSign);
+        assert!(!b.local_signer_pubkeys().contains(&here.address().unwrap()));
+        let route = signing_route(&b.wallets, id).unwrap();
+        assert_eq!(
+            route.steps,
+            [RouteStep::OutsideKey {
+                pubkey: here.address().unwrap()
+            }]
+        );
+        // What a send from it is built with lays out its ML-DSA-44 entry.
+        assert!(route.typed.get(&here.address().unwrap()).is_some());
+        // It reads back as it was written, and the copy without secrets
+        // still says its key is elsewhere.
+        let read: VaultData = serde_json::from_value(snapshot(&b)).unwrap();
+        assert_eq!(snapshot(&read), snapshot(&b));
+        assert!(wallet(&b.without_secrets(), id)
+            .kind
+            .typed_signer_elsewhere());
+        // A record of a key held here writes no such field.
+        assert!(!serde_json::to_string(&there).unwrap().contains("elsewhere"));
+        // Arriving again changes nothing.
+        let before = snapshot(&b);
+        add(&mut b, &keys).unwrap();
+        assert_eq!(snapshot(&b), before);
+
+        // Alone, as a key with no wallet, it gives the wallet too.
+        let mut lone = keys.clone();
+        lone.keys[2] = WalletKey {
+            role: KeyRole::Key {
+                verifier: SchemeId::MlDsa44.verifier().to_bytes(),
+            },
+            label: "ML-DSA-44 key".into(),
+            key: facts.key.0.clone(),
+        };
+        let mut c = VaultData::default();
+        add(&mut c, &lone).unwrap();
+        let id = c.seed_wallet(c.seeds[0].id, 0, TYPED).unwrap();
+        assert_eq!(wallet(&c, id).address(), there.address());
+
+        // A device that holds the seed makes it with its key, as before.
+        let mut d = VaultData::default();
+        let mine = d.add_seed("Mine", &self::seed(), false).unwrap();
+        add(&mut d, &keys).unwrap();
+        let made = wallet(&d, d.seed_wallet(mine, 0, TYPED).unwrap());
+        assert!(!made.kind.typed_signer_elsewhere());
+        assert!(made.typed_signer_key().is_ok());
+    }
+
+    #[test]
+    fn a_typed_signer_with_its_key_elsewhere_holds_it_once_the_seed_is_here() {
+        let (a, seed) = device_a();
+        let keys = carried(&a, seed, 0);
+        let mut b = VaultData::default();
+        add(&mut b, &keys).unwrap();
+        let account = b.seeds[0].id;
+        let id = b.seed_wallet(account, 0, TYPED).unwrap();
+        assert!(!b.lacks_typed_signers());
+        // The account's words arrive here.
+        b.seeds[0].secret = a.seeds[0].secret.clone();
+        assert!(b.lacks_typed_signers());
+        assert!(b.give_typed_signers().is_empty());
+        let held = wallet(&b, id);
+        assert!(!held.kind.typed_signer_elsewhere());
+        assert!(held.kind.can_sign());
+        assert_eq!(
+            held.typed_signer_key().unwrap().pubkey(),
+            held.address().unwrap()
+        );
+        assert!(!b.lacks_typed_signers());
+    }
+
+    #[test]
+    fn a_typed_signer_from_another_device_must_be_a_key_of_its_scheme() {
+        // The key is checked, and the address is derived, never taken.
+        assert!(
+            WalletRecord::typed_signer_elsewhere("x", SchemeId::MlDsa44, vec![5; 1311]).is_err()
+        );
+        assert!(
+            WalletRecord::typed_signer_elsewhere("x", SchemeId::Falcon512, vec![5; 897]).is_err()
+        );
+        let made =
+            WalletRecord::typed_signer_elsewhere("x", SchemeId::MlDsa44, vec![5; 1312]).unwrap();
+        let (address, bump) =
+            crate::wallets::typed_signer::typed_signer_address(SchemeId::MlDsa44, &[5; 1312])
+                .unwrap();
+        assert_eq!(made.address(), Some(address));
+        assert_eq!(made.kind.typed_signer().unwrap().bump, bump);
     }
 
     #[test]

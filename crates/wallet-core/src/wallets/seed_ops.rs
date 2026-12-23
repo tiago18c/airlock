@@ -150,7 +150,11 @@ impl VaultData {
         scheme: SchemeId,
     ) -> Result<Option<WalletId>, RosterError> {
         let kind = SeedKind::TypedSigner { scheme };
-        if !TYPED_SIGNER_SCHEMES.contains(&scheme) || self.seed_wallet(seed, sub, kind).is_some() {
+        if !TYPED_SIGNER_SCHEMES.contains(&scheme) {
+            return Ok(None);
+        }
+        if let Some(id) = self.seed_wallet(seed, sub, kind) {
+            self.hold_typed_key(id, seed, sub, scheme)?;
             return Ok(None);
         }
         let account = self.seed_record(seed)?;
@@ -172,6 +176,100 @@ impl VaultData {
         Ok(Some(id))
     }
 
+    /// Give wallet `id`, the typed signer of the key of `scheme` at number
+    /// `sub`, its private key when it had it elsewhere and the account's
+    /// seed is here now: made from the seed again, and checked to be its
+    /// key's. A wallet that holds its key already is left as it is.
+    fn hold_typed_key(
+        &mut self,
+        id: WalletId,
+        seed: SeedId,
+        sub: u32,
+        scheme: SchemeId,
+    ) -> Result<(), RosterError> {
+        let elsewhere = self
+            .wallets
+            .iter()
+            .any(|wallet| wallet.id == id && wallet.kind.typed_signer_elsewhere());
+        if !elsewhere {
+            return Ok(());
+        }
+        let tree = self.seed_of(seed)?;
+        let (_, secret) = vector::tree_key(&tree, scheme, sub, 0).map_err(derive_err)?;
+        let wallet = self
+            .wallets
+            .iter_mut()
+            .find(|wallet| wallet.id == id)
+            .ok_or(RosterError::NoSuchSeed)?;
+        wallet
+            .kind
+            .hold_typed_secret(&secret)
+            .map_err(|err| RosterError::BadKey(err.to_string()))
+    }
+
+    /// Give every key of `scheme` with a typed signer address kept at
+    /// number `sub` of an account whose seed is not here its wallet at that
+    /// address, with its key elsewhere ([`WalletRecord::typed_signer_elsewhere`]):
+    /// the address is derived here from the key, at the canonical bump. A
+    /// standalone wallet at that address of the same kind is taken into the
+    /// account, and a wallet of the number already here is left as it is.
+    /// Answers the wallets added.
+    pub(crate) fn give_typed_signers_elsewhere(
+        &mut self,
+        seed: SeedId,
+        sub: u32,
+    ) -> Result<Vec<WalletId>, RosterError> {
+        let mut added = Vec::new();
+        for scheme in TYPED_SIGNER_SCHEMES {
+            let kind = SeedKind::TypedSigner { scheme };
+            if self.seed_wallet(seed, sub, kind).is_some() {
+                continue;
+            }
+            let account = self.seed_record(seed)?;
+            let Some(key) = account
+                .sub(sub)
+                .and_then(|open| open.key(scheme))
+                .map(<[u8]>::to_vec)
+            else {
+                continue;
+            };
+            let label = account.default_label(sub, kind);
+            let mut wallet = WalletRecord::typed_signer_elsewhere(label, scheme, key)
+                .map_err(|err| RosterError::BadKey(err.to_string()))?;
+            let address = wallet
+                .address()
+                .ok_or_else(|| RosterError::BadKey(TypedSignerError::BadKey(scheme).to_string()))?;
+            let source = SeedSource {
+                seed,
+                sub,
+                path: None,
+            };
+            let standalone = self.wallets.iter_mut().find(|known| {
+                known.source.is_none()
+                    && known.address() == Some(address)
+                    && known.kind.typed_signer().is_some()
+            });
+            if let Some(standalone) = standalone {
+                standalone.source = Some(source);
+            } else {
+                if self
+                    .wallets
+                    .iter()
+                    .any(|known| known.address() == Some(address))
+                {
+                    return Err(RosterError::Duplicate(address));
+                }
+                wallet.source = Some(source);
+                added.push(wallet.id);
+                self.wallets.push(wallet);
+            }
+            if let Some(opened) = self.seed_record_mut(seed)?.sub_mut(sub) {
+                opened.note_opened(kind);
+            }
+        }
+        Ok(added)
+    }
+
     /// Give every ML-DSA-44 key of an account whose seed is here the wallet
     /// at its own address that it lacks: a vault from before a key was
     /// added with that wallet, where the person never added it, and an
@@ -191,17 +289,19 @@ impl VaultData {
                         .map(move |scheme| (account.id, open.index, scheme))
                 })
             })
-            .filter(|(seed, sub, scheme)| {
-                self.seed_wallet(*seed, *sub, SeedKind::TypedSigner { scheme: *scheme })
-                    .is_none()
-            })
+            .filter(|(seed, sub, scheme)| self.typed_signer_lacking(*seed, *sub, *scheme))
             .collect();
         let mut added = Vec::new();
         for (seed, sub, scheme) in lacking {
             let mut next = self.clone();
-            if let Ok(Some(id)) = next.give_typed_signer(seed, sub, scheme) {
-                *self = next;
-                added.push(id);
+            match next.give_typed_signer(seed, sub, scheme) {
+                Ok(Some(id)) => {
+                    *self = next;
+                    added.push(id);
+                }
+                // A wallet that had its key elsewhere holds it now.
+                Ok(None) => *self = next,
+                Err(_) => {}
             }
         }
         added
@@ -218,16 +318,22 @@ impl VaultData {
                 account.subs.iter().any(|open| {
                     TYPED_SIGNER_SCHEMES.into_iter().any(|scheme| {
                         open.key(scheme).is_some()
-                            && self
-                                .seed_wallet(
-                                    account.id,
-                                    open.index,
-                                    SeedKind::TypedSigner { scheme },
-                                )
-                                .is_none()
+                            && self.typed_signer_lacking(account.id, open.index, scheme)
                     })
                 })
             })
+    }
+
+    /// Number `sub` of the account has no wallet of its key of `scheme` at
+    /// the key's own address, or one whose key it had elsewhere.
+    fn typed_signer_lacking(&self, seed: SeedId, sub: u32, scheme: SchemeId) -> bool {
+        match self.seed_wallet(seed, sub, SeedKind::TypedSigner { scheme }) {
+            None => true,
+            Some(id) => self
+                .wallets
+                .iter()
+                .any(|wallet| wallet.id == id && wallet.kind.typed_signer_elsewhere()),
+        }
     }
 
     /// Remove the key of `scheme` at number `sub` of the account. Refused

@@ -132,6 +132,46 @@ impl TypedSignerFacts<'_> {
 }
 
 impl WalletKind {
+    /// A typed signer wallet whose key is on another device.
+    pub fn typed_signer_elsewhere(&self) -> bool {
+        matches!(
+            self,
+            Self::TypedSigner {
+                elsewhere: true,
+                ..
+            }
+        )
+    }
+
+    /// Give a typed signer wallet whose key is on another device the
+    /// private key `secret` of its public key, now that this device holds
+    /// it too. Refused for a private key that is not its key's, and for any
+    /// other wallet. Nothing changes on a refusal.
+    pub(crate) fn hold_typed_secret(&mut self, secret: &[u8]) -> Result<(), TypedSignerError> {
+        let Self::TypedSigner {
+            scheme,
+            key,
+            secret: held,
+            elsewhere,
+            ..
+        } = self
+        else {
+            return Err(TypedSignerError::KeyMismatch);
+        };
+        match scheme {
+            SchemeId::MlDsa44 => {
+                MlDsa44Signer::from_expanded_bytes(secret, &key.0)
+                    .map_err(|_| TypedSignerError::KeyMismatch)?;
+            }
+            SchemeId::Ed25519 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => {
+                return Err(TypedSignerError::NoAddress(*scheme))
+            }
+        }
+        *held = SecretBytes(secret.to_vec());
+        *elsewhere = false;
+        Ok(())
+    }
+
     /// The scheme, key and bump of a typed signer wallet.
     pub fn typed_signer(&self) -> Option<TypedSignerFacts<'_>> {
         match self {
@@ -185,6 +225,43 @@ impl WalletRecord {
                 key: PublicBytes(public),
                 bump,
                 secret: SecretBytes(secret.to_vec()),
+                elsewhere: false,
+            },
+        })
+    }
+
+    /// The typed signer wallet of the key `public` of `scheme`, whose
+    /// private key is on another device, which exported it. The address is
+    /// derived here, at the canonical bump, as the device that holds the key
+    /// signs at: nothing another device states of it is taken. Refused for
+    /// a scheme with no typed signer address, and for bytes that are no key
+    /// of it.
+    pub fn typed_signer_elsewhere(
+        label: impl Into<String>,
+        scheme: SchemeId,
+        public: Vec<u8>,
+    ) -> Result<Self, TypedSignerError> {
+        if typed_scheme(scheme).is_none() {
+            return Err(TypedSignerError::NoAddress(scheme));
+        }
+        if public.len() != scheme.key_len() {
+            return Err(TypedSignerError::BadKey(scheme));
+        }
+        let (_, bump) =
+            typed_signer_address(scheme, &public).ok_or(TypedSignerError::BadKey(scheme))?;
+        Ok(Self {
+            id: WalletId::new(),
+            label: label.into(),
+            tags: BTreeSet::new(),
+            source: None,
+            offered: true,
+            refill_fees: false,
+            kind: WalletKind::TypedSigner {
+                scheme,
+                key: PublicBytes(public),
+                bump,
+                secret: SecretBytes(Vec::new()),
+                elsewhere: true,
             },
         })
     }
@@ -199,6 +276,7 @@ impl WalletRecord {
                 key,
                 bump,
                 secret,
+                elsewhere: false,
             } if !secret.0.is_empty() => {
                 let signer = MlDsa44Signer::from_expanded_bytes(&secret.0, &key.0)?;
                 // The record's bump is the canonical one, which the signer

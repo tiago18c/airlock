@@ -139,6 +139,7 @@ impl WalletRecord {
                 key: _,
                 bump: _,
                 secret,
+                elsewhere: _,
             } => *secret = SecretBytes(Vec::new()),
             WalletKind::Programmatic {
                 protocol,

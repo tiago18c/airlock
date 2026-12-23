@@ -1403,9 +1403,10 @@ impl Session {
                     });
                     let holds_key = match kind {
                         SeedKind::Key => true,
-                        SeedKind::Signer
-                        | SeedKind::Vector { .. }
-                        | SeedKind::TypedSigner { .. } => false,
+                        // An ML-DSA-44 key held elsewhere is named as an
+                        // offline wallet is.
+                        SeedKind::TypedSigner { .. } => wallet.kind.typed_signer_elsewhere(),
+                        SeedKind::Signer | SeedKind::Vector { .. } => false,
                     };
                     let how = match (held, holds_key) {
                         (true, _) => Arrived::Derived { holds_key },
