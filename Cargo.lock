@@ -1956,6 +1956,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "codama-dynamic-parsers-v2"
+version = "0.1.0"
+dependencies = [
+ "bs58",
+ "codama-dynamic-codecs-v2",
+ "codama-dynamic-core",
+ "codama-dynamic-parsers",
+ "codama-errors 2.0.0-rc.0",
+ "codama-nodes 1.0.0",
+ "codama-nodes 2.0.0-rc.0",
+ "codama-upgrade",
+ "hex",
+ "serde_json",
+ "solana-instruction 4.0.0",
+ "solana-pubkey 4.4.0",
+]
+
+[[package]]
 name = "codama-dynamic-resolution"
 version = "0.1.0"
 dependencies = [

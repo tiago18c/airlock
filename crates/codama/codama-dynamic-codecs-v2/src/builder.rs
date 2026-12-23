@@ -430,9 +430,21 @@ impl<'a, 'l> Builder<'a, 'l> {
 
     /// The bytes of a constant: its value, as its type writes it.
     pub(crate) fn constant(&self, node: &'a ConstantValueNode) -> DynamicResult<Vec<u8>> {
+        self.encoded(&node.r#type, NodeRef::from(&*node.value))
+    }
+
+    /// The bytes of the default of the field at the end of the stack.
+    pub(crate) fn default_bytes(&self, field: &'a StructFieldTypeNode) -> DynamicResult<Vec<u8>> {
+        let default = field.default_value.as_ref().as_ref().ok_or_else(|| {
+            DynamicError::DiscriminatorFieldHasNoDefaultValue(field.identifier.to_string())
+        })?;
+        self.encoded(&field.r#type, NodeRef::from(default))
+    }
+
+    fn encoded(&self, ty: &'a TypeNode, value: NodeRef<'a>) -> DynamicResult<Vec<u8>> {
         let _level = self.limits.enter()?;
-        let codec = self.codec(&*node.r#type)?;
-        let value: Value = self.value(NodeRef::from(&*node.value))?;
+        let codec = self.codec(ty)?;
+        let value: Value = self.value(value)?;
         codec.encode(self.limits, Some(&value))
     }
 

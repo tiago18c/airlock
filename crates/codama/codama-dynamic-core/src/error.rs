@@ -90,6 +90,9 @@ pub enum DynamicError {
     #[error("Failed to execute resolver `{0}`")]
     FailedToExecuteResolver(String),
 
+    #[error("Discriminator field `{0}` not found")]
+    DiscriminatorFieldNotFound(String),
+
     #[error("Discriminator field `{0}` has no default value")]
     DiscriminatorFieldHasNoDefaultValue(String),
 

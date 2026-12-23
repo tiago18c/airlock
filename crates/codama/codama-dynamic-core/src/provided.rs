@@ -72,6 +72,11 @@ impl<'a> ProvidedScope<'a> {
         self.scope.pop();
     }
 
+    /// How many values are provided. Looking one up may go through them all.
+    pub fn count(&self) -> usize {
+        self.frames.borrow().iter().map(|frame| frame.len()).sum()
+    }
+
     /// What is provided under `key`, its own injections not resolved.
     pub fn get(&self, key: &Identifier) -> Option<&'a ProvidedNode> {
         self.scope.get(key)

@@ -16,6 +16,19 @@ pub fn resolve_type_path<'a>(
     linkables: &LinkableDictionary<'a>,
     options: ResolveTypePathOptions,
 ) -> DynamicResult<NodePath<'a>> {
+    resolve_type_path_within(source, path, linkables, options, |_| Ok(()))
+}
+
+/// [`resolve_type_path`] for a caller that resolves many. It tells `spend` of
+/// each link it follows and each field it may have to look at, before it does,
+/// and stops at the error `spend` gives.
+pub fn resolve_type_path_within<'a>(
+    source: &NodePath<'a>,
+    path: &Path,
+    linkables: &LinkableDictionary<'a>,
+    options: ResolveTypePathOptions,
+    spend: impl Fn(usize) -> DynamicResult<()>,
+) -> DynamicResult<NodePath<'a>> {
     let mut current = source.clone();
     let segments = path.segments();
     if segments.len() > MAX_TYPE_DEPTH {
@@ -23,7 +36,10 @@ pub fn resolve_type_path<'a>(
     }
     for segment in segments {
         // With its links followed, all that is left to upstream is the segment.
-        let container = follow_links(current, linkables)?;
+        let container = follow_links(current, linkables, &spend)?;
+        if let Some(NodeRef::StructType(node)) = container.last() {
+            spend(node.fields.len())?;
+        }
         let segment: Path = segment.to_string().parse()?;
         current = codama_visitors_core::resolve_type_path(&container, &segment, linkables, options)
             .map_err(CodamaError::from)?;
@@ -36,8 +52,10 @@ pub fn resolve_type_path<'a>(
 fn follow_links<'a>(
     mut path: NodePath<'a>,
     linkables: &LinkableDictionary<'a>,
+    spend: impl Fn(usize) -> DynamicResult<()>,
 ) -> DynamicResult<NodePath<'a>> {
     for _ in 0..=MAX_TYPE_DEPTH {
+        spend(1)?;
         match path.last() {
             Some(NodeRef::StructFieldType(field)) => path.push(&*field.r#type),
             Some(NodeRef::EnumVariantType(variant)) => match variant.data.as_ref() {
