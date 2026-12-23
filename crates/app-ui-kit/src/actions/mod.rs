@@ -9,6 +9,7 @@ pub mod build;
 pub mod cleanup;
 pub mod device;
 pub mod idl_check;
+pub mod job;
 pub mod kept_templates;
 pub mod migrate;
 pub mod network;

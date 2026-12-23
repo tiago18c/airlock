@@ -239,7 +239,7 @@ pub struct SetAside {
 /// the network it asks about it. See [`SignForm::still_asked`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asked {
-    generation: u64,
+    pub(crate) generation: u64,
     network: u64,
 }
 
@@ -310,9 +310,13 @@ pub struct SignForm {
     /// What came of the last press of Submit, while it is on screen.
     pub submission: Signal<Option<Submission>>,
     /// A rebuild for a keyless wallet, or one that adds what a Squads
-    /// proposal holds, is running for the transaction on screen. The rebuild
-    /// clears it only while that one is still there.
+    /// proposal holds, is running for the transaction on screen. Like
+    /// `signing`, held by an `actions::job::Job`, and freed when another
+    /// transaction or network takes its place.
     pub rebuilding: Signal<bool>,
+    /// This device is signing or sending the transaction on screen. Kept here,
+    /// not on the screen, which can be left and opened again meanwhile.
+    pub signing: Signal<bool>,
     /// Why what a proposal holds could not be added to the message with this
     /// checksum. See `actions::sign_screen::add_checks_loaded`.
     pub checks_refused: Signal<Option<([u8; 32], String)>>,
@@ -624,7 +628,7 @@ impl SignForm {
         let mut this = *self;
         let next = *this.network.peek() + 1;
         this.network.set(next);
-        this.rebuilding.set(false);
+        this.free_flags();
         this.simulation.set(SimState::Idle);
         this.simulated_for.set(None);
         this.proposal_simulation.set(SimState::Idle);
@@ -654,10 +658,22 @@ impl SignForm {
     /// is coming, which is dropped in turn if something newer overtakes it.
     pub fn begin_replacing(&self) -> u64 {
         let next = self.generation() + 1;
-        let (mut generation, mut rebuilding) = (self.generation, self.rebuilding);
+        let mut generation = self.generation;
         generation.set(next);
-        rebuilding.set(false);
+        self.free_flags();
         next
+    }
+
+    fn free_flags(&self) {
+        let (mut rebuilding, mut signing) = (self.rebuilding, self.signing);
+        rebuilding.set(false);
+        signing.set(false);
+    }
+
+    /// Whether `busy` is one of the form's own flags, which it frees itself
+    /// when what they were held for leaves the screen.
+    pub(crate) fn is_own_flag(&self, busy: Signal<bool>) -> bool {
+        busy == self.rebuilding || busy == self.signing
     }
 
     /// Whether the transaction on screen is on its way to the node. Until the

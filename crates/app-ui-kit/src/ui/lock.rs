@@ -44,8 +44,6 @@ pub fn UnlockPrompt() -> Element {
                 VaultUnlock {
                     show_skip: false,
                     reason: request.why,
-                    // Runs in this component's scope, which outlives the
-                    // form, so what it spawns keeps running.
                     on_unlocked: move |_| session.unlock_prompt_done(),
                     on_cancel: move |_| session.unlock_prompt_cancel(),
                 }

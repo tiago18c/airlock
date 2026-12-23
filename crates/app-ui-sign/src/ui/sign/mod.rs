@@ -13,7 +13,6 @@
 //! never a surprise.
 
 use crate::actions::build::edit_on_build;
-use crate::actions::idl_check::fetch_missing_idls;
 use crate::actions::sentence;
 use crate::actions::sign_screen::*;
 use crate::state::forms::{ShareTab, SignView, SimState, SiteSend, TxSource};
@@ -95,7 +94,7 @@ pub fn SignPanel() -> Element {
 
     // IDLs this device lacks, for any program at any depth, when online.
     let mut fetched_for = use_signal(|| None::<[u8; 32]>);
-    let mut fetching = use_signal(|| false);
+    let fetching = use_signal(|| false);
     use_effect(move || {
         // One fetch at a time. When it stores an IDL the catalog changes and
         // this runs again for whatever is still missing.
@@ -114,42 +113,7 @@ pub fn SignPanel() -> Element {
             return;
         }
         fetched_for.set(Some(digest));
-        fetching.set(true);
-        let mut note = form.note;
-        spawn(async move {
-            let report = fetch_missing_idls(&session, &missing).await;
-            fetching.set(false);
-            let mut extra = Vec::new();
-            if !report.imported.is_empty() {
-                extra.push(format!("Fetched {}.", report.imported.join(", ")));
-            }
-            match report.missing {
-                0 => {}
-                1 => extra.push("No on-chain IDL for 1 program.".into()),
-                count => extra.push(format!("No on-chain IDL for {count} programs.")),
-            }
-            if let Some(err) = report.errors.first() {
-                extra.push(err.clone());
-            }
-            if extra.is_empty() {
-                return;
-            }
-            let line = extra.join(" ");
-            // The screen can be left and opened again on the same
-            // transaction, which asks again. Say it once.
-            if note
-                .peek()
-                .as_ref()
-                .is_some_and(|existing| existing.plain().contains(&line))
-            {
-                return;
-            }
-            let next = match note.peek().clone() {
-                Some(existing) if !existing.0.is_empty() => existing.t(format!(" {line}")),
-                _ => line.into(),
-            };
-            note.set(Some(next));
-        });
+        fetch_idls(session, missing, fetching);
     });
 
     // Simulate as soon as there is something to simulate and a node to ask.
@@ -385,7 +349,7 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
         CheckOffer::CannotAdd(block) => Some(block),
         CheckOffer::Nothing | CheckOffer::Add { .. } => None,
     };
-    let busy = use_signal(|| false);
+    let busy = form.signing;
     let share_open = use_signal(|| false);
     let source = (form.source)();
     let editable = tx.clone();
