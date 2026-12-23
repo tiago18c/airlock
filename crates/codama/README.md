@@ -66,17 +66,17 @@ git diff 1e722ac1eec498f65f11e0567efdaa164f5f4353..origin/1.x -- \
 
 Repository: <https://github.com/codama-idl/codama-rs>
 
-crates.io **0.13.2**. `CODAMA_VERSION` in that crate is `"1.8.0"` (`codama-nodes` `src/generated/codama_version.rs`). Checksums in the root `Cargo.lock`:
+crates.io **1.0.0**. `CODAMA_VERSION` in that crate is `"1.8.0"` (`codama-nodes` `src/generated/codama_version.rs`). Checksums in the root `Cargo.lock`:
 
 | Package | Checksum |
 | --- | --- |
-| `codama-nodes` | `23b0d12fde4b749f4e28ef83a9b83e4aa00697a7847dfb0aa6d6e633a3f6421e` |
-| `codama-errors` | `95bea6c7b0724cfabade2ec9aab60687f7bf2b8b039233054d70fc68d4fa3c7c` |
-| `codama-nodes-derive` | `0bc8c5044a8de1157b61996276736ea1f6eabd83d55ceb5f6b810e4e3ac873c1` |
+| `codama-nodes` | `a99dd7fd70cd32c0142d4dee00006f1f9c4374c4031356e084710f7b9da6f0c2` |
+| `codama-errors` | `a9e8d0dc0593e04f0c271c35073b1fd01178c1b14eebdd745e42fd677a1e9ef4` |
+| `codama-nodes-derive` | `50b7942152e9d5e0ff90b7fc94c13f3df4239831e2f9387a7b08e47293bb82d3` |
 
 `codama-rs` publishes the IDL node schema and the visitors that *generate* IDLs from Rust programs. It does not execute an IDL. Execution lives in this directory.
 
-Unpublished commits on `codama-rs` after the 0.13.2 tag did not change the 1.8 node schema at the time of this port. A newer crates.io release is the signal to revisit `codama-nodes`, not a random commit on that repo.
+The port was made against 0.13.2, which has the same 1.8 node schema. A newer crates.io release is the signal to revisit `codama-nodes`, not a random commit on that repo.
 
 ## How to use
 

@@ -1,6 +1,6 @@
 # Plan: hardware wallets (Ledger, Trezor, Keystone)
 
-Status: **proposed**. D1, D3, D4, D6, D7, D9 and D12 were decided on 2026-11-03 ([Decisions](#decisions)). Nothing is built. The wallet record has a placeholder, `WalletKind::Hardware { vendor: Ledger, paths }`, and routing refuses it.
+Status: **mostly built**; [Where things stand](#where-things-stand) says what is left. The rest is the plan as it was written, before any of it existed. D1, D3, D4, D6, D7, D9 and D12 were decided on 2026-11-03 ([Decisions](#decisions)).
 
 A hardware wallet keeps its key on a device the user holds. Airlock prepares and explains the transaction as it does for any wallet. The device then shows the transaction on its own screen, and signs once the user confirms there. Ledger and Trezor connect over USB. Keystone sends nothing over USB in its default mode, so it uses QR codes, as the airgap device does, though in its own format.
 
@@ -459,7 +459,7 @@ flowchart TD
 - The Linux rules ship in `resources/`, and the README says how to install them. A device that is seen but cannot be opened gets a sentence that points there.
 - WebHID and WebUSB need a secure context and a click before `requestDevice`, as the camera does. `web-sys` exposes them only under `--cfg=web_sys_unstable_apis`, which the web build and CI's wasm Clippy then pass.
 - macOS bundles: check that a notarized build with the hardened runtime opens HID and USB without an entitlement. A task in H2 and H4.
-- `check-airgap-deps.sh`: `hw-transport` is not network code, so the tree check passes. The script also fails when `hw-transport`'s `emulators` or `fake` feature is on in `airlock-offline`'s tree, since the emulator links are TCP and UDP.
+- `check-airgap-deps.sh`: `hw-transport` is not network code, so the tree check passes. The script also fails when `hw-transport`'s `fake` feature is on in `airlock-offline`'s tree. An `emulators` feature, once there is one, belongs in that check: its links are TCP and UDP.
 
 ### Logging
 
@@ -519,7 +519,7 @@ Speculos needs the app binary. The public source stops before 1.18, so CI takes 
 
 - `hw-transport`'s native Ledger link, listing and hot-plug.
 - `app-core`'s `DeviceHub` port and `devices` slice. `open_core_with` takes the hub, and both shells pass `hw_transport::hub()`.
-- `check-airgap-deps.sh` fails on `hw-transport`'s `emulators` or `fake` feature.
+- `check-airgap-deps.sh` fails on `hw-transport`'s `fake` feature, and on `emulators` once it exists.
 - `wallet-flows::device` for Ledger, built and tested on the 1.18 developer build, including a v1 message through `06`.
 - The device dialog. Add wallet → Hardware → Ledger, with balances when there is a node. The row, with Show on device. Sign on the Sign screen and in the request modal. Messages: `signMessage` as OCMS v1, and `signIn` refused ([D4](#decisions)).
 - The Settings switch for vendors whose v1 build is not released yet ([D13](#decisions)).

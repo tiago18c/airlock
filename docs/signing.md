@@ -518,7 +518,7 @@ sequenceDiagram
 - The device that holds the key signs a rotation only into the next key it made itself, and signs only as the key the account holds now. The next seed replaces the current one once the account is seen holding it, never before: until then the current seed is the only key that controls the account. The replaced seed stays in the record and never signs.
 - Before a hash-based key signs, what it signs is recorded in `vector-leaves.json`, outside the vault: an XMSS leaf with its message and salt (then the record's counter in the vault). Marks belong to one key of one account, so a new key starts at its first leaf. Only an account that signs the transaction in this press records anything. An XMSS retry over the same message at the same leaf reuses its salt.
 - A hash-based key signs last: it waits until every other account of the `Advance` has signed, or signs in the same press.
-- Falcon-512 and XMSS refuse on mobile.
+- Falcon-512 and XMSS do not sign on the web build.
 - Winternitz wallets are gone (2026-12-14, [D6](vector-fork.md#decisions)). A vault that holds one opens without it: the wallet is left out as the vault is read, along with what named it (the selection, a fee payer, an authority), every other wallet opens as before, and the next save writes the vault without it. Its SOL stays at its address, which only that key reaches; this build cannot sign for it.
 
 #### Rotating an XMSS key

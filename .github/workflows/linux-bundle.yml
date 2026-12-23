@@ -24,7 +24,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Must match the dioxus version in Cargo.lock, and build.yml's.
+  # Must match the dioxus version in Cargo.lock, and scripts/install-dx.sh.
   DX_VERSION: 0.7.10
 
 jobs:
@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build deps
         run: |
           sudo apt-get update

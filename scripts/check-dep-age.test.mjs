@@ -65,6 +65,15 @@ test("only registry packages are read from package-lock.json, under their real n
   ]);
 });
 
+test("a package from outside the npm registry is refused, whatever it is", () => {
+  const from = (entry) => () => npmPackages(JSON.stringify({ packages: { "node_modules/x": { version: "1.0.0", ...entry } } }));
+  assert.throws(from({ resolved: "https://registry.example.com/x/-/x-1.0.0.tgz" }), /x comes from https:\/\/registry\.example\.com/);
+  assert.throws(from({ resolved: "git+ssh://git@github.com/x/x.git#abc" }), /not registry\.npmjs\.org/);
+  assert.throws(from({}), /nowhere the lockfile names/);
+  // These come inside another package's tarball, which is checked.
+  assert.deepEqual(from({ inBundle: true })(), []);
+});
+
 test("a lockfile that did not exist has no packages", () => {
   assert.deepEqual(cargoPackages(""), []);
   assert.deepEqual(npmPackages("{}"), []);

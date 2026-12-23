@@ -33,14 +33,22 @@ export function cargoPackages(lock) {
     }));
 }
 
-/** The npm registry packages in a package-lock.json. */
+/**
+ * The npm registry packages in a package-lock.json. A package from anywhere
+ * else (another registry, a git repository, a tarball's address) has no
+ * publish date to check, so one is refused. The project itself and a folder
+ * of this repository, which npm links, are not packages.
+ */
 export function npmPackages(lock) {
   return Object.entries(JSON.parse(lock).packages ?? {})
-    .filter(([, entry]) => entry.resolved?.startsWith("https://registry.npmjs.org/"))
-    .map(([path, entry]) => ({
-      name: entry.name ?? path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length),
-      version: entry.version,
-    }));
+    .filter(([path, entry]) => path.includes("node_modules/") && !entry.link && !entry.inBundle)
+    .map(([path, entry]) => {
+      const name = entry.name ?? path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
+      if (!entry.resolved?.startsWith("https://registry.npmjs.org/")) {
+        throw new Error(`${name} comes from ${entry.resolved ?? "nowhere the lockfile names"}, not registry.npmjs.org`);
+      }
+      return { name, version: entry.version };
+    });
 }
 
 /** The packages in `after` at a version `before` did not have. */
@@ -109,8 +117,14 @@ async function main(base) {
   const now = new Date();
   const problems = [];
   for (const { path, packages, date, empty } of lockfiles) {
-    const before = packages(atRevision(base, path) ?? empty);
-    const after = packages(readFileSync(join(root, path), "utf8"));
+    let before, after;
+    try {
+      before = packages(atRevision(base, path) ?? empty);
+      after = packages(readFileSync(join(root, path), "utf8"));
+    } catch (error) {
+      problems.push(`${path}: ${error.message}`);
+      continue;
+    }
     for (const dependency of added(before, after)) {
       const label = `${dependency.name} ${dependency.version}`;
       try {

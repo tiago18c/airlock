@@ -32,6 +32,8 @@ jobs:
       # rust-toolchain.toml selects the compiler, components and targets.
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Format
         run: cargo fmt --all --check
       - name: QR decoder module matches its source
@@ -67,6 +69,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # app-ui-kit / the screens / app-ui / app-online default to dioxus desktop on this job.
       - name: Desktop build deps
         run: |
@@ -88,6 +92,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -101,6 +107,60 @@ jobs:
         run: cargo clippy --locked --no-deps -p flow-tests --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked -p flow-tests
+
+  android:
+    name: Android
+    # Rust that only a phone builds, and the activity's Kotlin. The nightly
+    # and the release build the whole app: see build.yml.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its parents: what the pull request changes.
+          fetch-depth: 2
+      - run: rustup show && rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The oldest Android the app supports: min_sdk in Dioxus.toml.
+      - name: Compiler of the NDK
+        run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CC_aarch64_linux_android=$bin/aarch64-linux-android34-clang"
+            echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android34-clang++"
+            echo "AR_aarch64_linux_android=$bin/llvm-ar"
+          } >> "$GITHUB_ENV"
+      - name: Clippy
+        run: cargo clippy --locked --no-deps -p airlock-mobile -p app-mobile -p app-requests -p hw-transport --target aarch64-linux-android -- -D warnings
+      # Kotlin compiles only in the Gradle project dx generates, after dx has
+      # built the app: ten minutes more, so only when what goes into it changes.
+      - id: kotlin
+        name: Whether the Kotlin side changed
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --name-only HEAD^1 HEAD | grep -E '^(apps/airlock-mobile/|scripts/(android-icon|install-dx)\.sh$|\.github/workflows/ci\.yml$)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install the Dioxus CLI
+        if: steps.kotlin.outputs.changed == 'true'
+        run: bash scripts/install-dx.sh
+      # Saved by the nightly on main: see build.yml.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.kotlin.outputs.changed == 'true'
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('apps/airlock-mobile/Dioxus.toml', 'scripts/install-dx.sh') }}
+          restore-keys: gradle-
+      - name: Build a debug APK
+        if: steps.kotlin.outputs.changed == 'true'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          dx build -p airlock-mobile --android --target aarch64-linux-android
+          scripts/android-icon.sh debug
 
   extension:
     name: Browser extension

@@ -26,7 +26,7 @@ A release is a tag. Pushing `v1.2.3` builds the files and opens a **draft** rele
 | `SHA256SUMS.txt` | Checksum of every file above |
 | `airlock-<version>.sigstore.json` | The provenance attestation of every file above, as a Sigstore bundle |
 
-The online app is `apps/airlock`, bundled with `dx bundle -p airlock`. The airgap build is a separate package (`apps/airlock-offline`) bundled with `dx bundle -p airlock-offline`. `scripts/bundle-windows.sh` makes the three Windows files of each: it bundles once with the `webview_install_mode` in `Dioxus.toml` (`OfflineInstaller`), zips the app folder dx leaves (the exe and its `assets`), and bundles again with the small installer's mode. For the online app it first builds `bridge-host`, which `Dioxus.toml` lists in its `resources` (a path dx reads from the workspace root), and puts it in the zip too. The online installer is dx's NSIS template with a page that asks whether to register the browser bridge, `apps/airlock/installer.nsi`; compare it with dx's own (`src/bundler/windows.rs` in dioxus-cli) when `DX_VERSION` changes. `scripts/bundle-macos.sh` makes each macOS disk image: see [macOS](#macos). Every Windows variant needs WebView2 at run time; none ships a fixed copy of it, which Windows Update would not patch. The portable app keeps its data where the installed one does, under `%LOCALAPPDATA%`, so the two share a vault, and only one copy runs on it at a time. The Android app is `apps/airlock-mobile`, bundled with `dx bundle -p airlock-mobile --android`, then given its launcher icon by `scripts/android-icon.sh release` (see [Android](android.md#building-and-running)); see [Signing the Android app](#signing-the-android-app).
+The online app is `apps/airlock`, bundled with `dx bundle -p airlock`. The airgap build is a separate package (`apps/airlock-offline`) bundled with `dx bundle -p airlock-offline`. `scripts/bundle-windows.sh` makes the three Windows files of each: it bundles once with the `webview_install_mode` in `Dioxus.toml` (`OfflineInstaller`), zips the app folder dx leaves (the exe and its `assets`), and bundles again with the small installer's mode. For the online app it first builds `bridge-host`, which `Dioxus.toml` lists in its `resources` (a path dx reads from the workspace root), and puts it in the zip too. The online installer is dx's NSIS template with a page that asks whether to register the browser bridge, `apps/airlock/installer.nsi`; compare it with dx's own (`src/bundler/windows.rs` in dioxus-cli) when the version of dx changes. `scripts/install-dx.sh` installs dx for these builds, pinned by version and hash; the Linux job builds the same version from source (`DX_VERSION`). `scripts/bundle-macos.sh` makes each macOS disk image: see [macOS](#macos). Every Windows variant needs WebView2 at run time; none ships a fixed copy of it, which Windows Update would not patch. The portable app keeps its data where the installed one does, under `%LOCALAPPDATA%`, so the two share a vault, and only one copy runs on it at a time. The Android app is `apps/airlock-mobile`, bundled with `dx bundle -p airlock-mobile --android`, then given its launcher icon by `scripts/android-icon.sh release` (see [Android](android.md#building-and-running)); see [Signing the Android app](#signing-the-android-app).
 
 Each file also has a build provenance attestation: a signed statement that it was built by the release workflow from the tagged commit. Check one with:
 
@@ -76,7 +76,7 @@ Commit messages are not parsed. They can stay as full sentences.
    git tag -a v1.2.3 -m "Airlock 1.2.3"
    git push origin v1.2.3
    ```
-4. **Wait** for the Release workflow. It runs `release-check.mjs` and CI (`ci.yml`: format, Clippy, the tests, the on-chain flows and the extension), builds the files, and opens the draft. It does not run Security (cargo-deny, npm audit, CodeQL) or Fuzz. A release takes 35 minutes with warm caches and about an hour cold. No job sets a time limit (`timeout-minutes`), so a stuck step, such as `apt-get` waiting on an unreachable mirror, runs until GitHub stops it after six hours: cancel the run and re-run its failed jobs.
+4. **Wait** for the Release workflow. It refuses a tag whose commit is not on `main`. It runs `release-check.mjs` and CI (`ci.yml`: format, Clippy, the tests, the on-chain flows and the extension), builds the files, and opens the draft. It does not run Security (cargo-deny, npm audit, CodeQL) or Fuzz. A release takes 35 minutes with warm caches and about an hour cold. No job sets a time limit (`timeout-minutes`), so a stuck step, such as `apt-get` waiting on an unreachable mirror, runs until GitHub stops it after six hours: cancel the run and re-run its failed jobs.
 5. **Check the draft.** Its notes already start with the header, so paste nothing into them by hand that the header covers. Install the online app from its installer on a clean machine, load the extension zip, and confirm one QR transfer and one browser connect. Optionally install the airgap build and confirm a durable-nonce transfer can be built, signed and shown as QR. Start each portable zip once. On a Mac with Apple Silicon, open each disk image, get the app past Gatekeeper, and confirm the scanner gets the camera. Compare a checksum, and verify one file's attestation.
 6. **Publish** the draft.
 
@@ -90,15 +90,20 @@ If a build is wrong, delete the draft and the tag, fix it on the default branch,
 
 - **There is only one.** Each nightly deletes the one before, its tag included, before it publishes, so old builds do not accumulate. Its workflow artifacts are kept for 3 days, not the repository's 90.
 - **It is not "latest".** GitHub leaves prereleases out of `/releases/latest`, which the app's Extension chip and the README link to. Its notes are a warning that nobody has tried the build, the same header as a release's, and the changelog's Unreleased section.
-- **It checks what a release checks**, except the changelog and version checks (`release-check.mjs`) and CI. CI runs on every push to `main`, but the nightly neither waits for it nor asks whether it passed: the commit it builds may still be in CI, may have failed it, or may never have had its own run, since a CI run still queued when the next push arrives is replaced by that push's. Neither the nightly nor the release runs Security or Fuzz. Both build alike: the Linux job installs the `.deb`, starts both formats and registers the bridge, and the Android APK is signed with the release key and refused if debuggable. A failed nightly mails whoever last changed the schedule, and leaves the previous nightly in place unless the publish step itself failed.
+- **It checks what a release checks**, except the changelog and version checks (`release-check.mjs`) and CI. CI runs on every push to `main`, but the nightly neither waits for it nor asks whether it passed: the commit it builds may still be in CI, may have failed it, or may never have had its own run, since a CI run still queued when the next push arrives is replaced by that push's. Neither the nightly nor the release runs Security or Fuzz. Both build alike: the Linux job installs the `.deb`, starts both formats and registers the bridge, and the Android APK is refused if debuggable and signed with the release key. A failed nightly mails whoever last changed the schedule, and leaves the previous nightly in place unless the publish step itself failed.
 - **The same provenance.** Its files have attestations too; with cosign, check the identity `^https://github.com/tiago18c/airlock/.github/workflows/nightly.yml@refs/heads/main$`.
-- **Run it by hand** from the Actions tab (Nightly, Run workflow) to build now, even when `main` has not moved. From another branch it builds and uploads the workflow artifacts without publishing, which is how to try a packaging change before merging it. Pull requests never build the bundles: CI only builds and tests.
+- **Run it by hand** from the Actions tab (Nightly, Run workflow) to build now, even when `main` has not moved. From another branch it builds and uploads the workflow artifacts without publishing, which is how to try a packaging change before merging it. Its APK is then `android-throwaway-key`: it runs, but does not install over a released one. Pull requests never build the bundles: CI only builds and tests.
 
 ## Signing the Android app
 
 Android installs an update only when it is signed with the same key as the app already on the phone, so the key that signs the first release signs every one after it. Losing it means users have to uninstall, and lose the app's data, to move to a build signed with another key.
 
-dx builds a release APK (Gradle's `assembleRelease`: R8, no debuggable flag, WebView debugging off) only when `Dioxus.toml` has a `[bundle.android]` section naming a keystore. Without one it builds a debug APK, even with `--release`. The release workflow writes that section and the keystore for its run only, from four repository secrets:
+dx builds a release APK (Gradle's `assembleRelease`: R8, no debuggable flag, WebView debugging off) only when `Dioxus.toml` has a `[bundle.android]` section naming a keystore. Without one it builds a debug APK, even with `--release`. dx writes the passwords in that section into the Gradle project, and every build script, proc macro and Gradle plugin of a dependency runs in the same job. So `build.yml` signs twice:
+
+1. **Android app** builds the APK with a key it makes for that run and throws away.
+2. **Android app, release key** takes that APK and signs it again with `apksigner`. It checks out no code and runs nothing of ours or of a dependency. It refuses an APK that is debuggable, and one that does not end up with the certificate of the releases before it (`CERTIFICATE_SHA256`).
+
+The key is in four secrets of the **`release-signing` environment**, which only `main` and `v*` tags may use (Settings → Environments):
 
 | Secret | What it holds |
 | --- | --- |
@@ -107,27 +112,27 @@ dx builds a release APK (Gradle's `assembleRelease`: R8, no debuggable flag, Web
 | `ANDROID_KEY_ALIAS` | The alias of the key in it |
 | `ANDROID_KEY_PASSWORD` | The key's password |
 
-dx writes the passwords into Kotlin and TOML strings unescaped, so they cannot hold `"`, `\` or `$`. The key is made with `keytool`, from the JDK; no outside service is involved, and the certificate is self-signed. To make it once:
+An environment's secret goes before a repository secret of the same name. Keep none of these as repository secrets: a workflow on any branch could read them. The key is made with `keytool`, from the JDK; no outside service is involved, and the certificate is self-signed. To make it once:
 
 ```bash
 keytool -genkeypair -keystore airlock-release.jks -alias airlock -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Airlock"
-base64 -w0 airlock-release.jks | gh secret set ANDROID_KEYSTORE_BASE64
-gh secret set ANDROID_KEYSTORE_PASSWORD
-gh secret set ANDROID_KEY_ALIAS --body airlock
-gh secret set ANDROID_KEY_PASSWORD
+base64 -w0 airlock-release.jks | gh secret set ANDROID_KEYSTORE_BASE64 --env release-signing
+gh secret set ANDROID_KEYSTORE_PASSWORD --env release-signing
+gh secret set ANDROID_KEY_ALIAS --env release-signing --body airlock
+gh secret set ANDROID_KEY_PASSWORD --env release-signing
 ```
 
 In PowerShell, which has no `base64`:
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\airlock-release.jks")) | gh secret set ANDROID_KEYSTORE_BASE64 --repo tiago18c/airlock
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\airlock-release.jks")) | gh secret set ANDROID_KEYSTORE_BASE64 --env release-signing --repo tiago18c/airlock
 ```
 
 The two password commands ask for the value. A PKCS12 keystore, which `keytool` makes since JDK 9, has one password for the store and the key.
 
 Keep the `.jks` and its passwords somewhere safe outside GitHub as well: a secret cannot be read back.
 
-The workflow refuses an APK that is debuggable, and prints its certificate. R8 drops Kotlin that nothing in Kotlin calls, so the bridges in `MainActivity.kt` that Rust finds by name are marked `@Keep`; a new one needs it too.
+R8 drops Kotlin that nothing in Kotlin calls, so the bridges in `MainActivity.kt` that Rust finds by name are marked `@Keep`; a new one needs it too.
 
 ## macOS
 
@@ -158,6 +163,12 @@ A Developer ID (the Apple Developer Program) would remove the first point: sign 
 - **Android.** Only arm64 is built, as an APK; no store listing (Google Play, Solana dApp Store). dx sets the APK's `versionCode` to 1 in every build, so Android cannot tell two releases apart by it: an update installs over the old one, but a store would refuse it.
 - **Linux arm64, and Intel Macs.** The Linux apps are built for x86-64 only, and the macOS apps for Apple Silicon only.
 - **The web app.** It is not published anywhere by the release.
+
+## What protects `main`
+
+A ruleset (Settings → Rules) keeps `main` from being deleted or force pushed, and takes changes only from a pull request, squashed, whose required checks passed: the Rust, on-chain flow and extension jobs of CI, the changelog, the age of new versions, and the dependency and CodeQL jobs of Security. It names each check by its job's `name`. So a renamed job blocks every pull request until the ruleset has the new name, and a new job can be required only once it is on `main`. Do not require a job that some pull requests never run (Programs and IDLs, the fuzz targets).
+
+Tags are not protected: a wrong build is fixed by [tagging again](#steps).
 
 ## Updating the compiler
 
