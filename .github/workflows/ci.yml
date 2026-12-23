@@ -132,7 +132,7 @@ jobs:
             echo "AR_aarch64_linux_android=$bin/llvm-ar"
           } >> "$GITHUB_ENV"
       - name: Clippy
-        run: cargo clippy --locked --no-deps -p airlock-mobile -p app-mobile -p hw-transport --target aarch64-linux-android -- -D warnings
+        run: cargo clippy --locked --no-deps -p airlock-mobile -p app-mobile -p app-requests -p hw-transport --target aarch64-linux-android -- -D warnings
       # Kotlin compiles only in the Gradle project dx generates, after dx has
       # built the app: ten minutes more, so only when what goes into it changes.
       - id: kotlin
