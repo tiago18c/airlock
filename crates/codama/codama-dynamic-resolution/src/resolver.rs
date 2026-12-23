@@ -7,7 +7,7 @@ use codama_nodes::{
     VariablePdaSeedNode,
 };
 use codama_visitors_core::{DynamicError as CodamaError, DynamicResult as CodamaResult};
-use solana_pubkey::Pubkey;
+use solana_pubkey::{Pubkey, MAX_SEEDS, MAX_SEED_LEN};
 use std::str::FromStr;
 
 /// Resolves instruction account addresses (including PDAs) from a Codama node
@@ -299,7 +299,7 @@ impl<'a> AddressResolver<'a> {
             });
         }
         let seed_refs: Vec<&[u8]> = seeds.iter().map(|s| s.as_slice()).collect();
-        Ok(Pubkey::find_program_address(&seed_refs, &program_id))
+        find_pda_address(&seed_refs, &program_id)
     }
 
     fn encode_variable_seed(
@@ -476,7 +476,29 @@ pub fn resolve_standalone_pda(
         });
     }
     let seed_refs: Vec<&[u8]> = seed_bytes.iter().map(|s| s.as_slice()).collect();
-    Ok(Pubkey::find_program_address(&seed_refs, &program_id))
+    find_pda_address(&seed_refs, &program_id)
+}
+
+/// The address and bump of a PDA. An error when no address has these seeds,
+/// where [`Pubkey::find_program_address`] panics: the seeds come from an IDL and
+/// from what somebody types.
+pub fn find_pda_address(seeds: &[&[u8]], program_id: &Pubkey) -> CodamaResult<(Pubkey, u8)> {
+    // The bump is a seed too.
+    let most = MAX_SEEDS - 1;
+    if seeds.len() > most {
+        return Err(CodamaError::FailedToDerivePda(format!(
+            "it has {} seeds, and an address takes at most {most}",
+            seeds.len()
+        )));
+    }
+    if let Some(seed) = seeds.iter().find(|seed| seed.len() > MAX_SEED_LEN) {
+        return Err(CodamaError::FailedToDerivePda(format!(
+            "a seed is {} bytes long, and the most is {MAX_SEED_LEN}",
+            seed.len()
+        )));
+    }
+    Pubkey::try_find_program_address(seeds, program_id)
+        .ok_or_else(|| CodamaError::FailedToDerivePda("no bump gives an address".to_string()))
 }
 
 #[cfg(test)]
@@ -550,6 +572,45 @@ mod tests {
         let (addr, bump) = resolve_standalone_pda(&root, &pda, &HashMap::new()).unwrap();
         let (exp, exp_bump) = Pubkey::find_program_address(&[other.as_ref()], &other);
         assert_eq!((addr, bump), (exp, exp_bump));
+    }
+
+    #[test]
+    fn seeds_no_address_can_have_are_an_error() {
+        let program_pk = pk(9);
+        let root = root_with_program(&program_pk);
+        let texts = |count: usize, length: usize| {
+            let seed = ConstantPdaSeedNode::new(
+                StringTypeNode::utf8(),
+                StringValueNode::new("x".repeat(length)),
+            );
+            PdaNode::new("myPda", vec![seed.into(); count])
+        };
+        for (count, length, fits) in [(1, 32, true), (1, 33, false), (15, 1, true), (16, 1, false)]
+        {
+            let pda = texts(count, length);
+            let alone = resolve_standalone_pda(&root, &pda, &HashMap::new());
+
+            let mut account = InstructionAccountNode::new("a", false, false);
+            let value = PdaValueNode::new(PdaValuePda::Pda(pda), vec![]);
+            account.default_value = Box::new(Some(value.into()));
+            let ix = InstructionNode {
+                name: "ix".into(),
+                accounts: vec![account],
+                ..Default::default()
+            };
+            let resolved = AddressResolver::new(&root, &ix).resolve_account("a");
+
+            if fits {
+                assert_eq!(resolved.unwrap(), Some(alone.unwrap().0));
+            } else {
+                for error in [alone.unwrap_err(), resolved.unwrap_err()] {
+                    assert!(
+                        matches!(error, CodamaError::FailedToDerivePda(_)),
+                        "{error}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

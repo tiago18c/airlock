@@ -50,9 +50,16 @@ pub(super) fn apply_pda(
         }
     }
     let refs: Vec<&[u8]> = encoded.iter().map(Vec::as_slice).collect();
-    let (address, _) = Pubkey::find_program_address(&refs, &program);
-    field.source = IdlAccountSource::Derived;
-    field.address = Some(address);
+    match find_pda_address(&refs, &program) {
+        Ok((address, _)) => {
+            field.source = IdlAccountSource::Derived;
+            field.address = Some(address);
+        }
+        Err(err) => {
+            field.source = IdlAccountSource::Fill;
+            field.reason = err.to_string();
+        }
+    }
 }
 
 pub(super) enum ProgramPick {
