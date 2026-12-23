@@ -1,4 +1,5 @@
 use codama_errors::CodamaError;
+use solana_pubkey::Pubkey;
 use thiserror::Error;
 
 /// Errors raised while walking a Codama IDL and building or parsing
@@ -62,6 +63,12 @@ pub enum DynamicError {
 
     #[error("Account `{name}` not found. Available accounts: {available}")]
     AccountNotFound { name: String, available: String },
+
+    #[error("The data of the account {0} is needed and was not given")]
+    AccountDataNotLoaded(Pubkey),
+
+    #[error("The data of account `{0}` cannot be read: it has no account link")]
+    AccountLinkMissing(String),
 
     #[error("Circular account dependency detected: {chain}")]
     CircularAccountDependency { chain: String },

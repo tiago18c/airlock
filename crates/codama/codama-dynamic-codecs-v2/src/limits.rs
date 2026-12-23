@@ -30,7 +30,7 @@ pub(crate) struct Limits {
 
 /// A level entered. Dropping it leaves the level.
 #[must_use = "the level is left when this is dropped"]
-pub(crate) struct Level<'l>(&'l Cell<usize>);
+pub struct Level<'l>(&'l Cell<usize>);
 
 impl Drop for Level<'_> {
     fn drop(&mut self) {
@@ -56,6 +56,13 @@ impl Limits {
 
     pub(crate) fn to_decode(bytes: usize) -> Self {
         Self::new(bytes.saturating_mul(DECODE_WORK_PER_BYTE) + DECODE_WORK)
+    }
+
+    /// [`Self::to_decode`], for bytes read from within this.
+    pub(crate) fn to_decode_within(&self, bytes: usize) -> Self {
+        let limits = Self::to_decode(bytes);
+        limits.depth.set(self.depth.get());
+        limits
     }
 
     pub(crate) fn enter(&self) -> DynamicResult<Level<'_>> {

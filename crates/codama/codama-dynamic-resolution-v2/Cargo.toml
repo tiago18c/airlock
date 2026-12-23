@@ -1,0 +1,23 @@
+[package]
+name = "codama-dynamic-resolution-v2"
+description = "Runtime resolution of Solana account addresses and PDAs from the nodes of Codama spec 2.0"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+codama-dynamic-codecs-v2 = { path = "../codama-dynamic-codecs-v2" }
+codama-dynamic-core = { path = "../codama-dynamic-core" }
+codama-errors = "=2.0.0-rc.0"
+codama-nodes = "=2.0.0-rc.0"
+solana-pubkey = { version = "4", default-features = false, features = ["std", "sha2", "curve25519"] }
+
+[dev-dependencies]
+bs58 = "0.5"
+hex = "0.4"
+codama-dynamic-codecs = { path = "../codama-dynamic-codecs" }
+codama-dynamic-resolution = { path = "../codama-dynamic-resolution" }
+codama-nodes-v1 = { package = "codama-nodes", version = "1" }
+codama-upgrade = { path = "../codama-upgrade" }
+serde_json = "1"

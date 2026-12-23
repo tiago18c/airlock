@@ -21,6 +21,7 @@ use codama_nodes::{
     StructTypeNode, TransformNode, TupleTypeNode, TypeNode, ZeroableOptionTypeNode,
 };
 use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The nodes links lead to. Shared, because a codec keeps them for the defaults
@@ -37,6 +38,8 @@ pub(crate) struct Builder<'a, 'l> {
     /// What the instructions around it provide.
     pub scope: RefCell<Rc<ProvidedScope<'a>>>,
     pub limits: &'l Limits,
+    /// The defaults worked out beforehand, by the field each is of.
+    pub resolved: HashMap<*const StructFieldTypeNode, Value>,
     types: TypeLimits,
     /// The defined types being built, for a link back to one of them.
     in_progress: RefCell<Vec<(&'a DefinedTypeNode, Slot<'a>)>>,
@@ -54,6 +57,7 @@ impl<'a, 'l> Builder<'a, 'l> {
             stack: NodeStack::new(around),
             scope: RefCell::new(Rc::new(scope)),
             limits,
+            resolved: HashMap::new(),
             types: TypeLimits::default(),
             in_progress: RefCell::default(),
         }
@@ -254,7 +258,10 @@ impl<'a, 'l> Builder<'a, 'l> {
             linkables: self.linkables.clone(),
             path: self.stack.get_path(),
             scope: ProvidedScope::clone(&self.scope.borrow()),
-            value: OnceCell::new(),
+            value: match self.resolved.get(&std::ptr::from_ref(node)) {
+                Some(value) => OnceCell::from(value.clone()),
+                None => OnceCell::new(),
+            },
         };
         let omitted = node.default_value_strategy == Some(DefaultValueStrategy::Omitted);
         Ok(Codec::new(

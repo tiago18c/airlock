@@ -1921,6 +1921,7 @@ dependencies = [
  "codama-upgrade",
  "codama-visitors-core 2.0.0-rc.0",
  "serde_json",
+ "solana-pubkey 4.4.0",
  "thiserror 2.0.21",
 ]
 
@@ -1984,6 +1985,24 @@ dependencies = [
  "codama-visitors-core 0.1.0",
  "indexmap",
  "pretty_assertions",
+ "solana-pubkey 4.4.0",
+]
+
+[[package]]
+name = "codama-dynamic-resolution-v2"
+version = "0.1.0"
+dependencies = [
+ "bs58",
+ "codama-dynamic-codecs",
+ "codama-dynamic-codecs-v2",
+ "codama-dynamic-core",
+ "codama-dynamic-resolution",
+ "codama-errors 2.0.0-rc.0",
+ "codama-nodes 1.0.0",
+ "codama-nodes 2.0.0-rc.0",
+ "codama-upgrade",
+ "hex",
+ "serde_json",
  "solana-pubkey 4.4.0",
 ]
 

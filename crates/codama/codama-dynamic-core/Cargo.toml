@@ -10,6 +10,7 @@ publish = false
 codama-errors = "=2.0.0-rc.0"
 codama-nodes = "=2.0.0-rc.0"
 codama-visitors-core = "=2.0.0-rc.0"
+solana-pubkey = { version = "4", default-features = false, features = ["std"] }
 thiserror = "2"
 
 [dev-dependencies]

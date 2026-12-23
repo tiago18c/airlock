@@ -33,6 +33,7 @@ mod codec;
 mod constants;
 mod containers;
 mod encoding;
+mod evaluator;
 mod limits;
 mod scalars;
 mod transforms;
@@ -42,13 +43,14 @@ mod values;
 pub use builder::Linkables;
 pub use constants::Constants;
 pub use encoding::{decode_bytes, encode_bytes};
+pub use evaluator::{Entered, Evaluator};
 pub use limits::{MAX_DEPTH, MAX_ENCODED_BYTES};
 pub use value::{NumberValue, Value};
 
 use builder::Builder;
 use codama_dynamic_core::{DynamicError, DynamicResult, NodePath, ProvidedScope};
 use codama_errors::CodamaError;
-use codama_nodes::NodeRef;
+use codama_nodes::{NodeRef, StructFieldTypeNode};
 use limits::Limits;
 use std::fmt;
 
@@ -103,6 +105,27 @@ pub fn get_node_codec<'a>(
     })
 }
 
+/// The defaults of fields that no codec can work out, such as the decimals of a
+/// mint, with what each stands for. `codama-dynamic-resolution-v2` makes them.
+pub type ResolvedDefaults<'a> = Vec<(&'a StructFieldTypeNode, Value)>;
+
+/// [`get_node_codec`], where the fields among `defaults` have these for their
+/// default.
+pub fn get_node_codec_with_defaults<'a>(
+    path: &NodePath<'a>,
+    linkables: &Linkables<'a>,
+    defaults: &ResolvedDefaults<'a>,
+) -> DynamicResult<NodeCodec<'a>> {
+    at_end_of(path, linkables, |builder, node| {
+        builder.resolved.extend(
+            defaults
+                .iter()
+                .map(|(field, value)| (std::ptr::from_ref(*field), value.clone())),
+        );
+        builder.codec(node).map(NodeCodec)
+    })
+}
+
 /// The value of the value node at the end of `path`. The instructions on the
 /// path provide what is injected into it.
 pub fn get_value<'a>(path: &NodePath<'a>, linkables: &Linkables<'a>) -> DynamicResult<Value> {
@@ -120,7 +143,7 @@ pub fn get_constant_bytes<'a>(
 fn at_end_of<'a, T>(
     path: &NodePath<'a>,
     linkables: &Linkables<'a>,
-    run: impl FnOnce(&Builder<'a, '_>, NodeRef<'a>) -> DynamicResult<T>,
+    run: impl FnOnce(&mut Builder<'a, '_>, NodeRef<'a>) -> DynamicResult<T>,
 ) -> DynamicResult<T> {
     let mut around = path.clone();
     let node = around
@@ -129,7 +152,7 @@ fn at_end_of<'a, T>(
     let scope = ProvidedScope::from_path(&around);
     let limits = Limits::to_build();
     run(
-        &Builder::new(linkables.clone(), around, scope, &limits),
+        &mut Builder::new(linkables.clone(), around, scope, &limits),
         node,
     )
 }
