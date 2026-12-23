@@ -35,15 +35,18 @@ pub struct Exportable {
 }
 
 /// Every wallet of `wallets` that another device can add: a hot, offline or
-/// hardware wallet's key (a Seed Vault's included) as an offline wallet
-/// there, a Vector wallet of an offered scheme and an Ed25519 programmatic
+/// hardware wallet's Ed25519 key (a Seed Vault's included) as an offline
+/// wallet there (a typed signer wallet is left out), a Vector wallet of an offered scheme and an Ed25519 programmatic
 /// signer with their key elsewhere, and a Squads multisig as itself.
 pub fn exportable(wallets: &[WalletSummary]) -> Vec<Exportable> {
     wallets.iter().filter_map(exportable_one).collect()
 }
 
 fn exportable_one(wallet: &WalletSummary) -> Option<Exportable> {
-    if wallet.wrong_key {
+    // A typed signer's address is no Ed25519 key, so it is no offline
+    // wallet there, and kind 8 has no role for it yet: it is left out. Its
+    // key still goes, with its Vector wallet or as a key with no wallet.
+    if wallet.wrong_key || wallet.typed_signer.is_some() {
         return None;
     }
     let (role, key, becomes) = match (&wallet.class, &wallet.contract) {
@@ -601,7 +604,7 @@ impl VaultData {
             .iter()
             .filter_map(|one| match one.kind {
                 SeedKind::Vector { scheme } => Some((scheme, one.key.key.clone())),
-                SeedKind::Key | SeedKind::Signer => None,
+                SeedKind::Key | SeedKind::Signer | SeedKind::TypedSigner { .. } => None,
             })
             .chain(lone.iter().cloned())
             .filter(|(scheme, _)| *scheme != SchemeId::Ed25519);
@@ -850,6 +853,8 @@ fn read_seed_key(at: usize, key: &WalletKey, label: &str) -> Result<SeedKey, Ros
             SchemeId::Ed25519 => as_address(),
             SchemeId::MlDsa44 | SchemeId::Falcon512 | SchemeId::Xmss | SchemeId::Mayo2 => None,
         },
+        // No key that arrives is one: see `exportable_one`.
+        SeedKind::TypedSigner { .. } => None,
     };
     Ok(SeedKey {
         at,

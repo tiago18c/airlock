@@ -88,6 +88,9 @@ pub(in crate::ui) fn KeySettingsDialog(
                     "{wallet.label}"
                     span { class: "muted", "Settings" }
                 }
+                if let Some(typed) = wallet.typed_signer.clone() {
+                    TypedSignerFacts { typed }
+                }
                 FeeRefillTick { checked: refill }
                 OfferSetting { offered: offered(), on_change: move |on| offered.set(on) }
                 if let Some(err) = error() {

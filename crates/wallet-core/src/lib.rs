@@ -111,6 +111,10 @@ pub use typed_transaction::{
     ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,
 };
 pub use wallets::seed_status;
+pub use wallets::typed_signer::{
+    self, cannot_act_note, typed_scheme, typed_signer_address, typed_signers_of, TypedKey,
+    TypedSignerError, TypedSignerFacts, TYPED_SIGNER_PROPOSAL, TYPED_SIGNER_SCHEMES,
+};
 pub use wallets::{
     acting_wallet, adapt, enroll, enroll_noting, hardware, name_offline_wallet, name_signers,
     offline_nonce, programmatic, proposals, refill, refresh_targets, relay, shareable_accounts,

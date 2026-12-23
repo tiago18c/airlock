@@ -16,6 +16,7 @@ fn wallet(n: u8, class: WalletClass, contract: Option<WalletKind>) -> WalletSumm
         address: Some(pk(n)),
         wrong_key: false,
         contract,
+        typed_signer: None,
         fee_payer: None,
         source: None,
         seed_kind: None,

@@ -1,7 +1,7 @@
 //! Offline wallets: the durable nonce a key signs its own transactions on.
 //! Deprecated once the programmatic signer or Vector is on mainnet.
 
-use crate::compile::compile_fresh;
+use crate::compile::compile_fresh_for;
 use crate::error::FlowError;
 use crate::programmatic::NewNonce;
 use crate::refresh::fetch_lifetime;
@@ -25,7 +25,7 @@ pub async fn create(rpc: &dyn SolanaRpc, route: &SigningRoute) -> Result<NewNonc
     let rent = rpc.get_rent_exemption(DURABLE_NONCE_LEN).await?;
     let (account, instructions) =
         create_durable_nonce(&payer, pubkey, rent).map_err(FlowError::refused)?;
-    let (wire, _) = compile_fresh(rpc, payer, instructions).await?;
+    let (wire, _) = compile_fresh_for(rpc, payer, instructions, &route.typed).await?;
     Ok(NewNonce { account, wire })
 }
 
@@ -69,6 +69,7 @@ mod tests {
             steps,
             fee_payer: payer.map(|payer| (WalletId::new(), payer)),
             durable_nonce: None,
+            typed: Default::default(),
         }
     }
 

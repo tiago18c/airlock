@@ -9,6 +9,7 @@ use solana_pubkey::Pubkey;
 use wallet_vault::{SecretBytes, SecretString};
 
 impl WalletRecord {
+    /// The Ed25519 key of a hot wallet.
     pub fn signer(&self) -> Result<KeypairSigner, SignError> {
         match &self.kind {
             WalletKind::Keypair { secret_seed, .. } => KeypairSigner::from_seed(&secret_seed.0),
@@ -31,8 +32,11 @@ impl WalletRecord {
                     .map(KeypairSigner::from_keypair)
                     .map_err(|err| SignError::Message(err.to_string()))
             }
+            // A typed signer's key makes no Ed25519 signature: see
+            // `typed_signer_key`.
             WalletKind::Offline { .. }
             | WalletKind::Hardware { .. }
+            | WalletKind::TypedSigner { .. }
             | WalletKind::Programmatic { .. }
             | WalletKind::Squads { .. } => Err(SignError::CannotSign),
         }
@@ -67,6 +71,7 @@ impl WalletRecord {
             WalletKind::Squads { vault, .. } => {
                 self.kind.squad_absence().is_none().then_some(*vault)
             }
+            WalletKind::TypedSigner { .. } => self.kind.typed_signer()?.address(),
             WalletKind::Programmatic { protocol, .. } => match protocol {
                 Protocol::Ed25519Signer { authority, .. } => {
                     Some(programmatic_signer_address(authority))
@@ -129,6 +134,12 @@ impl WalletRecord {
                 *passphrase = None;
                 *pubkey = address;
             }
+            WalletKind::TypedSigner {
+                scheme: _,
+                key: _,
+                bump: _,
+                secret,
+            } => *secret = SecretBytes(Vec::new()),
             WalletKind::Programmatic {
                 protocol,
                 authority,

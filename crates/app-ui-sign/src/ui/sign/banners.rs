@@ -160,6 +160,9 @@ fn SignerRow(
     line: wallet_core::SignerLine,
     inspect: bool,
     #[props(default)] share: Option<Signal<bool>>,
+    /// In a v2 transaction: the scheme its key signs with.
+    #[props(default)]
+    scheme: Option<SignerScheme>,
 ) -> Element {
     // A phone has no width for the chip beside the address: it goes up
     // beside the role.
@@ -169,7 +172,12 @@ fn SignerRow(
         SignerRole::Signer => "Signer",
         SignerRole::Authority { .. } => "Authority",
     };
-    let state = rsx! { SignerChip { line } };
+    let state = rsx! {
+        if let Some(scheme) = scheme {
+            span { class: "chip kind", title: "{scheme.title()}", "{scheme.label}" }
+        }
+        SignerChip { line, scheme }
+    };
     let share_button = match share.filter(|_| line.state == SignerState::Missing) {
         Some(mut open) => rsx! {
             button { class: "sm signer-share",
@@ -218,10 +226,16 @@ fn SignerRow(
 
 /// Where a signature stands, and for one not made yet, what holds its key.
 #[component]
-fn SignerChip(line: wallet_core::SignerLine) -> Element {
+fn SignerChip(
+    line: wallet_core::SignerLine,
+    #[props(default)] scheme: Option<SignerScheme>,
+) -> Element {
     let session = use_context::<Session>();
     match line.state {
-        SignerState::Signed => rsx! { span { class: "chip ok", "signed" } },
+        SignerState::Signed => {
+            let signed = signed_words(scheme);
+            rsx! { span { class: "chip ok", "{signed}" } }
+        }
         SignerState::Invalid => rsx! { span { class: "chip danger", "invalid signature" } },
         SignerState::Local => rsx! { span { class: "chip info", "on this device · not signed" } },
         SignerState::Device => match line.on_device {
@@ -249,14 +263,78 @@ fn SignerChip(line: wallet_core::SignerLine) -> Element {
     }
 }
 
+/// The scheme a signer of a v2 transaction signs with (SIMD-0759), as its
+/// row's chip names it, and the bytes its signature takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) struct SignerScheme {
+    pub label: &'static str,
+    pub signature_len: usize,
+}
+
+impl SignerScheme {
+    pub(in crate::ui) fn of(scheme: wallet_core::SignatureScheme) -> Self {
+        Self {
+            label: match scheme {
+                wallet_core::SignatureScheme::Ed25519 => "Ed25519",
+                wallet_core::SignatureScheme::MlDsa44 => "ML-DSA-44",
+            },
+            signature_len: scheme.signature_len(),
+        }
+    }
+
+    /// What its chip says for a pointer resting on it.
+    fn title(self) -> String {
+        format!(
+            "Signs with its {} key: a signature of {} bytes",
+            self.label,
+            wallet_core::group_thousands(&self.signature_len.to_string())
+        )
+    }
+}
+
+/// The chip of a signature that is in: "signed", and for a scheme whose
+/// signature is not the 64 bytes every Ed25519 one is, how long it is.
+pub(in crate::ui) fn signed_words(scheme: Option<SignerScheme>) -> String {
+    match scheme {
+        Some(scheme) if scheme.signature_len != 64 => format!(
+            "signed · {} bytes",
+            wallet_core::group_thousands(&scheme.signature_len.to_string())
+        ),
+        _ => "signed".to_string(),
+    }
+}
+
+/// The scheme of each signer of `tx`, by its address: empty unless it is a
+/// v2 transaction, where every signer is Ed25519 and none is said.
+pub(in crate::ui) fn signer_schemes(tx: &wallet_core::DecodedTx) -> Vec<(Pubkey, SignerScheme)> {
+    if tx.format != wallet_core::TxFormat::V2 {
+        return Vec::new();
+    }
+    tx.signers
+        .iter()
+        .map(|slot| slot.pubkey)
+        .zip(tx.signer_schemes().into_iter().map(SignerScheme::of))
+        .collect()
+}
+
 /// `share` opens the share dialog; a row whose signature has to come from
 /// another device offers it. `None` where the transaction cannot be shared.
+/// `schemes` names the scheme of each signer of a v2 transaction
+/// ([`signer_schemes`]).
 #[component]
 pub(in crate::ui) fn SignerList(
     status: SigningStatus,
     inspect: bool,
     #[props(default)] share: Option<Signal<bool>>,
+    #[props(default)] schemes: Vec<(Pubkey, SignerScheme)>,
 ) -> Element {
+    let scheme_of = |line: &wallet_core::SignerLine| match line.key {
+        wallet_core::SignerKey::Key(key) => schemes
+            .iter()
+            .find(|(signer, _)| *signer == key)
+            .map(|(_, scheme)| *scheme),
+        wallet_core::SignerKey::Authority(_) => None,
+    };
     let authorities: Vec<_> = status
         .lines
         .iter()
@@ -283,7 +361,7 @@ pub(in crate::ui) fn SignerList(
         }
         ul { class: "book-list",
             for (i, line) in outer {
-                SignerRow { key: "{i}", line, inspect, share }
+                SignerRow { key: "{i}", scheme: scheme_of(&line), line, inspect, share }
             }
         }
     }
@@ -346,5 +424,28 @@ pub(in crate::ui) fn KeptRotations() -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{signed_words, SignerScheme};
+    use wallet_core::SignatureScheme;
+
+    /// A v2 transaction's rows name the scheme of each signer, and one
+    /// that is in says how long an ML-DSA-44 signature is. An Ed25519
+    /// signature, and any signature of another transaction, says "signed".
+    #[test]
+    fn a_signature_that_is_in_says_how_long_an_ml_dsa_44_one_is() {
+        let ml_dsa = SignerScheme::of(SignatureScheme::MlDsa44);
+        let ed25519 = SignerScheme::of(SignatureScheme::Ed25519);
+        assert_eq!((ml_dsa.label, ed25519.label), ("ML-DSA-44", "Ed25519"));
+        assert_eq!(signed_words(Some(ml_dsa)), "signed · 2,420 bytes");
+        assert_eq!(signed_words(Some(ed25519)), "signed");
+        assert_eq!(signed_words(None), "signed");
+        assert_eq!(
+            ml_dsa.title(),
+            "Signs with its ML-DSA-44 key: a signature of 2,420 bytes"
+        );
     }
 }

@@ -615,7 +615,7 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
                     p { class: "note format-note",
                         Icon { glyph: Glyph::Info }
                         span {
-                            "This transaction is in the v2 format, which cannot be handed to another device yet. Only keys on this device can sign it."
+                            "This transaction is in the v2 format (SIMD-0759), which an ML-DSA-44 key signs for its own address. It cannot be handed to another device yet: only keys on this device can sign it. No public network takes it yet, and this app cannot submit it yet either."
                         }
                     }
                 },
@@ -628,7 +628,7 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
             // What signing changes in a signer's balance is not a matter of
             // signing: the sentences say it, and the Accounts list has it.
             WithoutDeltas {
-                SignerList { status: status.clone(), inspect, share: row_share }
+                SignerList { status: status.clone(), inspect, share: row_share, schemes: signer_schemes(&tx) }
             }
             if let Some(hint) = signer_hint {
                 SignHintText { hint, class: "signer-hint" }

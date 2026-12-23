@@ -44,10 +44,23 @@ pub(in crate::ui) fn WalletRow(
     // name's line: see [`WalletFoot`].
     let phone = app_ui_kit::ui::use_phone_layout();
     let can_send = show_balances && pubkey.is_some();
-    let cannot_send = wallet.wrong_key.then_some(WRONG_KEY);
-    let wrong_key = rsx! {
+    // A typed signer on a network that does not take its signatures: a
+    // note, no balance and Send disabled, as every wallet that cannot act.
+    let typed_note = show_balances
+        .then(|| super::kinds::typed_cannot_act(wallet.typed_signer.as_ref(), &session.cluster()))
+        .flatten();
+    let cannot_send = match typed_note {
+        _ if wallet.wrong_key => Some(WRONG_KEY),
+        Some(_) => Some(super::kinds::TYPED_CANNOT_SEND),
+        None => None,
+    };
+    let lamports = lamports.filter(|_| typed_note.is_none());
+    let notes = rsx! {
         if wallet.wrong_key {
             NoteTip { label: "It cannot sign", text: WRONG_KEY, tone: NoteTone::Warn }
+        }
+        if let Some(text) = typed_note {
+            NoteTip { label: super::kinds::TYPED_CANNOT_ACT, text, tone: NoteTone::Warn }
         }
     };
     let show_on_device = on_device.and(pubkey);
@@ -101,7 +114,7 @@ pub(in crate::ui) fn WalletRow(
                 pubkey,
                 lamports,
                 show_balance: can_send,
-                notes: wrong_key,
+                notes,
                 buttons: rsx! {
                     if can_send {
                         WalletSend { cannot_send, on_send: send }
@@ -136,7 +149,7 @@ pub(in crate::ui) fn WalletRow(
                         if current {
                             CurrentChip {}
                         }
-                        {wrong_key}
+                        {notes}
                     },
                     if phone {
                         if can_send || show_on_device.is_some() {

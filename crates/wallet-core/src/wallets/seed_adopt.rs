@@ -47,6 +47,7 @@ pub(crate) fn adopt_seeds(data: &mut VaultData) {
             WalletKind::Offline { .. }
             | WalletKind::Keypair { .. }
             | WalletKind::Hardware { .. }
+            | WalletKind::TypedSigner { .. }
             | WalletKind::Squads { .. } => None,
         };
         if let Some(source) = adopted {

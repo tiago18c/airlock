@@ -34,8 +34,8 @@ use wallet_core::decode_v1_transaction;
 use wallet_core::program_code::{loader_state, LoaderState, BPF_LOADER_UPGRADEABLE_ID};
 use wallet_core::relay::{fit_compute_units, fit_loaded_accounts, WrapError};
 use wallet_core::squads::{
-    compile_with_checks, upgrade_buffers, BufferHashCheck, ClearSigningAccepts, ShapeRefused,
-    StoredAccount, VaultTransaction,
+    compile_with_checks_for_signers, upgrade_buffers, BufferHashCheck, ClearSigningAccepts,
+    ShapeRefused, StoredAccount, VaultTransaction,
 };
 use wallet_core::{
     checked_in, checked_instructions, decode_v1_like_transaction, explain_transaction,
@@ -130,11 +130,12 @@ impl CheckPlan {
             .tx
             .fee_payer()
             .ok_or_else(|| FlowError::refused(NOT_CHECKED))?;
-        let wire = compile_with_checks(
+        let wire = compile_with_checks_for_signers(
             fee_payer,
             &self.tx.budget,
             &with_nonce(&self.plain, self.plain.instructions.clone()),
             self.tx.lifetime,
+            &self.tx.typed_signers(),
         )
         .map_err(FlowError::refused)?;
         decode_v1_like_transaction(&wire).map_err(FlowError::refused)
@@ -257,12 +258,19 @@ pub async fn build_with_checks(
         .ok_or_else(|| FlowError::refused(NOT_CHECKED))?;
     let size = |err: BuildError| match err {
         BuildError::TooLarge { len } => FlowError::Refused(too_large(len)),
+        BuildError::TooLargeV2 { len } => FlowError::Refused(too_large_v2(len)),
         other => FlowError::refused(other),
     };
     let (wire, last_valid_height, adapted) = if plain.shape.wrapped() {
         let rebuild = rebuild.ok_or_else(|| FlowError::refused(NOT_REBUILT))?;
-        let unwrapped =
-            compile_with_checks(fee_payer, &tx.budget, &instructions, tx.lifetime).map_err(size)?;
+        let unwrapped = compile_with_checks_for_signers(
+            fee_payer,
+            &tx.budget,
+            &instructions,
+            tx.lifetime,
+            &tx.typed_signers(),
+        )
+        .map_err(size)?;
         let unwrapped = decode_v1_like_transaction(&unwrapped).map_err(FlowError::refused)?;
         // Reads the wallets' accounts, moves to a fresh blockhash and fits
         // the limits, as the first rebuild did. The `Execute` or the
@@ -273,6 +281,10 @@ pub async fn build_with_checks(
                 AdaptError::Build(BuildError::TooLarge { len })
                 | AdaptError::Wrap(WrapError::Build(BuildError::TooLarge { len })) => {
                     FlowError::Refused(too_large(len))
+                }
+                AdaptError::Build(BuildError::TooLargeV2 { len })
+                | AdaptError::Wrap(WrapError::Build(BuildError::TooLargeV2 { len })) => {
+                    FlowError::Refused(too_large_v2(len))
                 }
                 other => FlowError::refused(other),
             })
@@ -285,8 +297,14 @@ pub async fn build_with_checks(
             let (blockhash, height) = rpc.get_latest_blockhash_with_height().await?;
             (blockhash, Some(height))
         };
-        let probe =
-            compile_with_checks(fee_payer, &tx.budget, &instructions, lifetime).map_err(size)?;
+        let probe = compile_with_checks_for_signers(
+            fee_payer,
+            &tx.budget,
+            &instructions,
+            lifetime,
+            &tx.typed_signers(),
+        )
+        .map_err(size)?;
         let probed = decode_v1_like_transaction(&probe).map_err(FlowError::refused)?;
         // Unsigned: a node simulates without checking signatures.
         let simulation = measure(rpc, &probed).await?;
@@ -357,6 +375,14 @@ pub async fn add_checks(
 fn too_large(len: usize) -> String {
     format!(
         "The proposal holds too much to carry in the approval: it would take {len} of {MAX_TRANSACTION_SIZE} bytes. The transaction is left as it was."
+    )
+}
+
+/// [`too_large`], for a transaction a typed signer signs (v2, SIMD-0759).
+fn too_large_v2(len: usize) -> String {
+    format!(
+        "The proposal holds too much to carry in the approval: it would take {len} of {} bytes. The transaction is left as it was.",
+        wallet_core::MAX_V2_TRANSACTION_SIZE
     )
 }
 

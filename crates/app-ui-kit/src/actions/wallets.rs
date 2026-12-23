@@ -7,11 +7,14 @@ use wallet_core::squads::{Squad, SquadConfig, SquadNetwork, SquadsProgram};
 use wallet_core::{SeedId, WalletClass, WalletId, WalletRecord};
 use wallet_flows::squads::Lookup;
 
-/// Wallets that can be a multisig member from this device.
+/// Wallets that can be a multisig member from this device. A typed signer
+/// is none: a member signs with an Ed25519 key, or is a wallet one signs
+/// for.
 pub fn member_candidates(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
     wallets
         .iter()
         .filter(|wallet| !wallet.wrong_key)
+        .filter(|wallet| wallet.typed_signer.is_none())
         .filter(|wallet| {
             matches!(wallet.class, WalletClass::Hot | WalletClass::Offline)
                 || wallet.contract.as_ref().is_some_and(|kind| {
@@ -182,9 +185,16 @@ pub async fn create_squad(
 ) -> Result<(), String> {
     let here = SquadNetwork::of(&session.cluster());
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let made = wallet_flows::squads::create(rpc.as_ref(), program, &members, threshold, creator.1)
-        .await
-        .map_err(|err| err.to_string())?;
+    let made = wallet_flows::squads::create_for(
+        rpc.as_ref(),
+        program,
+        &members,
+        threshold,
+        creator.1,
+        &session.typed_signers(),
+    )
+    .await
+    .map_err(|err| err.to_string())?;
     // What it is made with, as the chain will hold it once it lands.
     let read = SquadConfig::from(&made.setup);
     let mut wallet = squads_record(session, label, made.squad, Some(&read), Some(creator.0));
@@ -354,9 +364,15 @@ pub async fn send_rotation(
         ));
     };
     let rpc = session.rpc().map_err(|err| err.to_string())?;
-    let made = wallet_flows::vector::rotate(rpc.as_ref(), payer, &keys, &rotation)
-        .await
-        .map_err(|err| format!("This rotation cannot be sent: {err}"))?;
+    let made = wallet_flows::vector::rotate_for(
+        rpc.as_ref(),
+        payer,
+        &keys,
+        &rotation,
+        &session.typed_signers(),
+    )
+    .await
+    .map_err(|err| format!("This rotation cannot be sent: {err}"))?;
     session.open_in_sign(SignLoad::new(made.wire, TxSource::Wallets).with_note(made.note));
     Ok(())
 }
@@ -1084,6 +1100,7 @@ mod tests {
             address: Some(pk(n)),
             wrong_key: false,
             contract,
+            typed_signer: None,
             fee_payer: None,
             source: None,
             seed_kind: None,

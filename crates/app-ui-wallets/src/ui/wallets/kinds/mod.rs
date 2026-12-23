@@ -33,6 +33,7 @@ mod programmatic_form;
 mod settings;
 mod squads_form;
 mod switcher;
+mod typed_signer;
 mod vector_form;
 mod vector_migrate;
 mod vector_row;
@@ -50,6 +51,7 @@ pub use programmatic_form::*;
 pub(in crate::ui) use settings::*;
 pub use squads_form::*;
 pub use switcher::*;
+pub(in crate::ui) use typed_signer::*;
 pub use vector_form::*;
 use vector_migrate::VectorMigrateSection;
 pub use vector_row::use_vector_reads;
@@ -76,18 +78,26 @@ pub(in crate::ui) fn hot(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
 /// which signs as the fee payer and submits.
 pub(in crate::ui) fn payers(wallets: &[WalletSummary], offline_app: bool) -> Vec<WalletSummary> {
     if offline_app {
-        keys(wallets)
+        wallets
+            .iter()
+            .filter(|wallet| matches!(wallet.class, WalletClass::Hot | WalletClass::Offline))
+            .cloned()
+            .collect()
     } else {
         hot(wallets)
     }
 }
 
-/// Wallets that are a key: the hot ones, and the offline ones.
+/// Wallets that are an Ed25519 key, which can be the authority of a
+/// programmatic signer or a Vector wallet: the hot ones, and the offline
+/// ones. A typed signer is a key of another scheme, which signs only for
+/// its own address: it pays fees ([`payers`]) and is no authority.
 fn keys(wallets: &[WalletSummary]) -> Vec<WalletSummary> {
     wallets
         .iter()
         .filter(|wallet| matches!(wallet.class, WalletClass::Hot | WalletClass::Offline))
         .filter(|wallet| !wallet.wrong_key)
+        .filter(|wallet| wallet.typed_signer.is_none())
         .cloned()
         .collect()
 }

@@ -7,8 +7,10 @@
 //! when it became JSON (format 3), with the same wallets. Five of them are
 //! seed wallets of one phrase, at accounts 0 to 4.
 //!
-//! `fixtures/format-4/vault.json` is that vault as this build upgraded it,
-//! with the same password.
+//! `fixtures/format-4/vault.json` is that vault as the build of format 4
+//! upgraded it, with the same password, and `fixtures/format-5/vault.json`
+//! is that one as this build upgraded it. Format 5 has the shape of format
+//! 4 and one more kind of wallet, so its upgrade changes only the number.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -155,17 +157,24 @@ async fn old_files_load() {
             "{name} was rewritten"
         );
     }
-    // The vault was saved in format 4, which a format 3 build refuses, with
-    // no word of the phrase left in it.
+    // The vault was saved in format 5, which a build of format 3 or 4
+    // refuses, with no word of the phrase left in it.
     let saved = dir.path().join("vault.json");
     assert!(matches!(
         decrypted::<3>(&saved),
         Err(VaultError::OtherFormat {
-            found: 4,
+            found: 5,
             expected: 3
         })
     ));
-    let text = decrypted::<4>(&saved).unwrap().to_string();
+    assert!(matches!(
+        decrypted::<4>(&saved),
+        Err(VaultError::OtherFormat {
+            found: 5,
+            expected: 4
+        })
+    ));
+    let text = decrypted::<5>(&saved).unwrap().to_string();
     for word in phrases.iter().flat_map(|phrase| phrase.split_whitespace()) {
         assert!(!text.contains(word), "{word} is left in the vault");
     }
@@ -191,8 +200,10 @@ async fn old_files_load() {
     );
 }
 
+/// Format 5 reads format 4 as it is: the upgrade changes the number and
+/// nothing in the document, and keeps the format 4 file as the backup.
 #[tokio::test]
-async fn a_format_4_vault_is_not_upgraded_or_saved_on_unlock() {
+async fn a_format_4_vault_is_brought_to_format_5_with_nothing_else_changed() {
     let fixture = fixtures().join("format-4/vault.json");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault.json");
@@ -205,10 +216,44 @@ async fn a_format_4_vault_is_not_upgraded_or_saved_on_unlock() {
     core.lock();
     core.flush();
 
+    assert_eq!(decrypted::<5>(&path).unwrap(), document);
+    // A build from before the typed signer no longer opens it.
+    assert!(matches!(
+        decrypted::<4>(&path),
+        Err(VaultError::OtherFormat {
+            found: 5,
+            expected: 4
+        })
+    ));
+    assert_eq!(
+        std::fs::read(dir.path().join("vault.json.bak")).unwrap(),
+        std::fs::read(&fixture).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_format_5_vault_is_not_upgraded_or_saved_on_unlock() {
+    let fixture = fixtures().join("format-5/vault.json");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.json");
+    std::fs::copy(&fixture, &path).unwrap();
+    let document = decrypted::<5>(&fixture).unwrap();
+    // The same wallets as the format 4 vault it was upgraded from.
+    assert_eq!(
+        document,
+        decrypted::<4>(&fixtures().join("format-4/vault.json")).unwrap()
+    );
+
+    let core = core_on(dir.path());
+    core.unlock(PASSWORD).unwrap();
+    assert_eq!(core.slices().wallets.get().summaries.len(), 20);
+    core.lock();
+    core.flush();
+
     assert_eq!(
         std::fs::read(&path).unwrap(),
         std::fs::read(&fixture).unwrap()
     );
-    assert_eq!(decrypted::<4>(&path).unwrap(), document);
+    assert_eq!(decrypted::<5>(&path).unwrap(), document);
     assert!(!dir.path().join("vault.json.bak").exists());
 }

@@ -400,7 +400,7 @@ pub async fn propose_change(
     let (chosen, row_nonce) = session.chosen_members(id, &state);
     let proposal =
         change_proposal(&state, &chosen, row_nonce).map_err(|why| why.said().text(&name))?;
-    let (wire, height) = wallet_flows::squads::propose_change(
+    let (wire, height) = wallet_flows::squads::propose_change_for(
         rpc.as_ref(),
         &squad,
         &actions,
@@ -408,6 +408,7 @@ pub async fn propose_change(
         payer,
         |tx| session.offline_nonce_for(tx),
         row_nonce,
+        &session.typed_signers(),
     )
     .await
     .map_err(super::sentence)?;
