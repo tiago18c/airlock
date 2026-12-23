@@ -175,11 +175,11 @@ pub(in crate::ui) fn use_prepared_request(
                 },
                 Err(err) => Prepared::Failed(err),
             });
-            // Payer swap only after a v1 (or converted) path; as-is legacy/v0
-            // keeps the site's fee payer.
+            // Payer swap only after a v1 or v2 (or converted) path; as-is
+            // legacy/v0 keeps the site's fee payer.
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(Prepared::Ready {
-                format: wallet_core::TxFormat::V1,
+                format: wallet_core::TxFormat::V1 | wallet_core::TxFormat::V2,
                 wire: ready_wire,
                 flow,
                 ..
@@ -307,7 +307,7 @@ pub(in crate::ui) fn use_prepared_request(
     };
     let site_signs = shown
         .as_ref()
-        .filter(|tx| tx.format != wallet_core::TxFormat::V1)
+        .filter(|tx| !tx.format.is_v1_like())
         .map(|tx| {
             let mut here = session.known_wallet_pubkeys();
             here.extend(local_keys.iter().copied());

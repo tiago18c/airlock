@@ -4,7 +4,8 @@ use crate::compile::{compile_for_route, with_nonce_note};
 use crate::error::{FlowError, Prepared};
 use solana_pubkey::Pubkey;
 use wallet_core::{
-    decode_v1_transaction, format_sol, sol_transfer, Phrase, RouteStep, SigningRoute, SolanaRpc,
+    decode_v1_like_transaction, format_sol, sol_transfer, Phrase, RouteStep, SigningRoute,
+    SolanaRpc,
 };
 
 /// A transfer of `lamports` from the wallet whose route is given to `to`, on
@@ -31,7 +32,7 @@ pub async fn prepare(
     let (wire, last_valid_height) =
         compile_for_route(rpc, route, payer, vec![sol_transfer(&from, &to, lamports)]).await?;
     let fee = match payer == from {
-        true => decode_v1_transaction(&wire).map_or(0, |tx| tx.fee_lamports()),
+        true => decode_v1_like_transaction(&wire).map_or(0, |tx| tx.fee_lamports()),
         false => 0,
     };
     check_balance(rpc, route, lamports, fee).await?;

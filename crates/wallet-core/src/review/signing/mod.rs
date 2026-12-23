@@ -12,7 +12,7 @@
 use crate::error::DecodeError;
 use crate::error::SignError;
 use crate::keys::signer::WalletSigner;
-use crate::tx::decode::{decode_v1_transaction, parse_wire, DecodedTx, TxFormat};
+use crate::tx::decode::{decode_v1_like_transaction, parse_wire, DecodedTx};
 use crate::tx::signatures::apply_local_signatures;
 use crate::wallets::hardware::HardwareVendor;
 use crate::wallets::relay::{
@@ -443,7 +443,8 @@ pub struct LocalSigning {
 /// that signs an authorization stops there: the authorization changes what
 /// the transaction runs, so it is simulated again and its limits fitted
 /// before anything signs over them. Authorizations exist only in
-/// v1 transactions this app built; legacy and v0 get transaction signatures only.
+/// v1 and v2 transactions this app built; legacy and v0 get transaction signatures only.
+/// In a v2 transaction a signer fills its typed entry, of its own scheme.
 /// Signing reads only the message bytes, so a v0 wire needs no lookup tables.
 pub fn sign_locally(wire: &[u8], signers: &[&dyn WalletSigner]) -> Result<LocalSigning, SignError> {
     sign_locally_in(wire, signers, &[], &AuthContext::default())
@@ -470,8 +471,8 @@ pub fn sign_locally_in(
 pub fn keys_asked_for(wire: &[u8]) -> Result<Vec<Pubkey>, DecodeError> {
     let view = parse_wire(wire)?;
     let mut keys = view.static_keys[..view.num_required_signatures].to_vec();
-    if view.format == TxFormat::V1 {
-        let tx = decode_v1_transaction(wire)?;
+    if view.format.is_v1_like() {
+        let tx = decode_v1_like_transaction(wire)?;
         for slot in authority_slots_in(&tx, &AuthContext::default()) {
             if let AuthorityId::Ed25519(authority) = slot.authority {
                 if !keys.contains(&authority) {
@@ -492,10 +493,10 @@ pub fn sign_locally_in_with(
 ) -> Result<LocalSigning, SignError> {
     let unreadable = |e: DecodeError| SignError::Message(e.to_string());
     let format = parse_wire(wire).map_err(unreadable)?.format;
-    let (authorized_wire, authorizations, dropped, outstanding) = if format == TxFormat::V1 {
+    let (authorized_wire, authorizations, dropped, outstanding) = if format.is_v1_like() {
         let submitted = sign_authorizations_in(wire, signers, ctx)?;
         let advanced = sign_vector_authorizations_in(&submitted.wire, vector, ctx, cache)?;
-        let tx = decode_v1_transaction(&advanced.wire).map_err(unreadable)?;
+        let tx = decode_v1_like_transaction(&advanced.wire).map_err(unreadable)?;
         let outstanding = authority_slots_in(&tx, ctx).iter().any(|slot| !slot.signed);
         (
             advanced.wire,
@@ -512,7 +513,7 @@ pub fn sign_locally_in_with(
 
     // An authorization signed now holds the transaction for the next press.
     let transaction_next = authorizations > 0 && !outstanding && {
-        let tx = decode_v1_transaction(&authorized_wire).map_err(unreadable)?;
+        let tx = decode_v1_like_transaction(&authorized_wire).map_err(unreadable)?;
         let keys: Vec<_> = signers.iter().map(|signer| signer.pubkey()).collect();
         tx.signers
             .iter()

@@ -378,7 +378,7 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
     let exact = (form.clock.expiry)().is_some_and(|expiry| expiry.exact);
     // A site's own transaction goes back to it, and it signs for the accounts
     // it creates, such as a new mint, once this device has signed.
-    let site_signs = if from_browser && tx.format != TxFormat::V1 {
+    let site_signs = if from_browser && !tx.format.is_v1_like() {
         let mut here = session.known_wallet_pubkeys();
         here.extend(local.keys.iter().copied());
         let created = session.forms.sign.created_in(tx.as_ref());
@@ -489,20 +489,20 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
         // With no network and a format no other device takes, sharing is
         // not a way on, as the note above the signatures says: the step is
         // passed over, with a word that agrees, never "next".
-        if step.kind == SignStepKind::ShareToSubmit && tx.format != TxFormat::V1 {
+        if step.kind == SignStepKind::ShareToSubmit && !tx.format.crosses_devices() {
             step.state = SignStepState::Skipped;
         }
     }
     // Nothing is left for this device to sign, and another device is next:
     // it signs what is missing, or submits what this offline one cannot.
-    let share_next = tx.format == TxFormat::V1
+    let share_next = tx.format.crosses_devices()
         && !needs_rebuild
         && signable_here == 0
         && (status.missing_elsewhere() > site_signs || (status.complete() && !online));
     // Share is offered in one place at a time: the primary button while it
     // is the next step, else on the row of a signature still missing, else
     // outlined among the buttons.
-    let shareable = tx.format == TxFormat::V1;
+    let shareable = tx.format.crosses_devices();
     let row_share = (shareable && !share_next).then_some(share_open);
     let row_offers_share = row_share.is_some()
         && status
@@ -611,6 +611,14 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
                         }
                     }
                 },
+                TxFormat::V2 => rsx! {
+                    p { class: "note format-note",
+                        Icon { glyph: Glyph::Info }
+                        span {
+                            "This transaction is in the v2 format, which cannot be handed to another device yet. Only keys on this device can sign it."
+                        }
+                    }
+                },
             }
 
             // How many are in is the rows' to say, and the Collect step's.
@@ -711,7 +719,7 @@ fn Loaded(tx: Rc<DecodedTx>, mut inbox_open: Signal<bool>) -> Element {
                 }
             }
         }
-        if share_open() && tx.format == TxFormat::V1 {
+        if share_open() && tx.format.crosses_devices() {
             SignModal { title: "Share with another device", class: "share", open: share_open,
                 Share { tx: tx.clone(), complete: status.complete(), status: status.clone() }
             }

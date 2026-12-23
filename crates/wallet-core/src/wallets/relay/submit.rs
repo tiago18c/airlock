@@ -5,7 +5,7 @@ use super::*;
 use crate::keys::signer::WalletSigner;
 use crate::transport::handoff::SignatureObject;
 use crate::transport::protocol::Signed;
-use crate::tx::builder::compile_message;
+use crate::tx::builder::compile_message_for;
 use crate::wallets::programmatic::{
     fill_submit_signature, programmatic_signer_address, Authorization, SignerNonce, Submission,
     SubmitRole, ED25519_SIGNER_PROGRAM_ID,
@@ -301,7 +301,14 @@ pub fn wrap_for_programmatic(
 
     let limit = tx.stated_cu_limit().saturating_add(RELAY_OVERHEAD_CU);
     let config = tx.budget.rebuilt_config(limit);
-    Ok(compile_message(&relay_payer, &instructions, blockhash, config)?.wire)
+    Ok(compile_message_for(
+        &relay_payer,
+        &instructions,
+        blockhash,
+        config,
+        &tx.typed_signers(),
+    )?
+    .wire)
 }
 
 fn fill(

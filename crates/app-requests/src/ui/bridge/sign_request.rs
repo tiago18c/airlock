@@ -323,7 +323,7 @@ async fn sign_for_site(
         tx.signers
             .iter()
             .all(|slot| slot.valid || site_signs.contains(&slot.pubkey))
-            && (tx.format != wallet_core::TxFormat::V1
+            && (!tx.format.is_v1_like()
                 || wallet_core::relay::authority_slots_in(&tx, &ctx)
                     .iter()
                     .all(|slot| slot.signed))
@@ -849,11 +849,7 @@ fn modal_stage_line(
 /// another address than the site shows. Nothing when there is none of these.
 #[component]
 pub(in crate::ui) fn ConvertedNotice(converted: wallet_core::Converted, rebuilt: bool) -> Element {
-    let format = match converted.from {
-        wallet_core::TxFormat::Legacy => "legacy",
-        wallet_core::TxFormat::V0 => "v0",
-        wallet_core::TxFormat::V1 => "v1",
-    };
+    let format = converted.from.name();
     let voided = converted.voided;
     if rebuilt && voided == 0 && converted.replaced.is_empty() {
         return rsx! {};

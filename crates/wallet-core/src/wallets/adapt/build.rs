@@ -13,7 +13,8 @@ use crate::wallets::vector::{must_rotate, SchemeId, VectorError};
 
 /// Why a shape did not fit, when the next one should be tried.
 enum ShapeSkip {
-    Size(usize),
+    /// Its size, and the most its format holds.
+    Size(usize, usize),
     /// No order of its instructions keeps a programmatic member's together.
     Order,
 }
@@ -266,8 +267,8 @@ impl AdaptPlan {
             });
             steps.extend(wrap_steps);
             context.extend(context_sync);
-            let current =
-                decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+            let current = decode_v1_like_transaction(&wire)
+                .map_err(|err| AdaptError::Message(err.to_string()))?;
             return Ok((current, steps, context));
         }
 
@@ -319,7 +320,12 @@ impl AdaptPlan {
                 }
                 Err(Err(skip)) => {
                     previous_failure = Some(match skip {
-                        ShapeSkip::Size(bytes) => HeldBack::Size { bytes },
+                        ShapeSkip::Size(bytes, max)
+                            if max == typed_transaction::v2::MAX_TRANSACTION_SIZE =>
+                        {
+                            HeldBack::SizeV2 { bytes }
+                        }
+                        ShapeSkip::Size(bytes, _) => HeldBack::Size { bytes },
                         ShapeSkip::Order => HeldBack::Order,
                     });
                 }
@@ -329,7 +335,7 @@ impl AdaptPlan {
         let wire = built.ok_or_else(|| {
             let bytes = previous_failure
                 .and_then(|held| match held {
-                    HeldBack::Size { bytes } => Some(bytes),
+                    HeldBack::Size { bytes } | HeldBack::SizeV2 { bytes } => Some(bytes),
                     _ => None,
                 })
                 .unwrap_or(0);
@@ -337,8 +343,8 @@ impl AdaptPlan {
                 "the stored instructions are too large for this member's scheme in one transaction ({bytes} bytes)"
             ))
         })?;
-        let current =
-            decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+        let current = decode_v1_like_transaction(&wire)
+            .map_err(|err| AdaptError::Message(err.to_string()))?;
         Ok((current, steps, context))
     }
 
@@ -469,15 +475,15 @@ impl AdaptPlan {
                 blockhash,
             )?;
             steps.extend(wrap_steps);
-            current =
-                decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+            current = decode_v1_like_transaction(&wire)
+                .map_err(|err| AdaptError::Message(err.to_string()))?;
         }
         if !self.vector.is_empty() {
             let (wire, wrap_steps) =
                 wrap_vector_plans(self, &self.vector, &current, read, blockhash, &mut context)?;
             steps.extend(wrap_steps);
-            current =
-                decode_v1_transaction(&wire).map_err(|err| AdaptError::Message(err.to_string()))?;
+            current = decode_v1_like_transaction(&wire)
+                .map_err(|err| AdaptError::Message(err.to_string()))?;
         }
         Ok((current, steps, context))
     }
@@ -759,11 +765,17 @@ fn compile_and_wrap<'a>(
     context: &mut Vec<VectorContext>,
 ) -> Result<(Vec<u8>, Vec<AdaptedStep>), Result<AdaptError, ShapeSkip>> {
     let config = site.budget.rebuilt_config(limit);
-    let wire = compile_message(&plan.fee_payer, instructions, blockhash, config)
-        .map_err(|err| shape_error(err.into()))?
-        .wire;
-    let mut current =
-        decode_v1_transaction(&wire).map_err(|err| Ok(AdaptError::Message(err.to_string())))?;
+    let wire = compile_message_for(
+        &plan.fee_payer,
+        instructions,
+        blockhash,
+        config,
+        &site.typed_signers(),
+    )
+    .map_err(|err| shape_error(err.into()))?
+    .wire;
+    let mut current = decode_v1_like_transaction(&wire)
+        .map_err(|err| Ok(AdaptError::Message(err.to_string())))?;
 
     let vector_plans: Vec<&VectorPlan> = squads
         .members
@@ -805,8 +817,8 @@ fn compile_and_wrap<'a>(
             wrap_programmatic_plans(plan, &plans, &planned, &current, &read, blockhash)
                 .map_err(shape_error)?;
         wrap_steps.extend(steps);
-        current =
-            decode_v1_transaction(&wire).map_err(|err| Ok(AdaptError::Message(err.to_string())))?;
+        current = decode_v1_like_transaction(&wire)
+            .map_err(|err| Ok(AdaptError::Message(err.to_string())))?;
     }
     if !vector_plans.is_empty() {
         let plans: Vec<VectorPlan> = vector_plans.into_iter().cloned().collect();
@@ -814,8 +826,8 @@ fn compile_and_wrap<'a>(
             wrap_vector_plans(plan, &plans, &current, read, blockhash, &mut context_local)
                 .map_err(shape_error)?;
         wrap_steps.extend(steps);
-        current =
-            decode_v1_transaction(&wire).map_err(|err| Ok(AdaptError::Message(err.to_string())))?;
+        current = decode_v1_like_transaction(&wire)
+            .map_err(|err| Ok(AdaptError::Message(err.to_string())))?;
     }
     context.extend(context_local);
     Ok((current.wire, wrap_steps))
@@ -886,8 +898,8 @@ fn co_voter_can_sign<'a>(
 }
 
 fn shape_error(error: AdaptError) -> Result<AdaptError, ShapeSkip> {
-    match error.too_large_len() {
-        Some(bytes) => Err(ShapeSkip::Size(bytes)),
+    match error.too_large() {
+        Some((bytes, max)) => Err(ShapeSkip::Size(bytes, max)),
         None => Ok(error),
     }
 }

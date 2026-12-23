@@ -29,6 +29,8 @@ use crate::error::FlowError;
 use crate::simulate::measure;
 use solana_pubkey::Pubkey;
 use wallet_core::adapt::{AdaptError, AdaptPlan, Adapted};
+#[cfg(test)]
+use wallet_core::decode_v1_transaction;
 use wallet_core::program_code::{loader_state, LoaderState, BPF_LOADER_UPGRADEABLE_ID};
 use wallet_core::relay::{fit_compute_units, fit_loaded_accounts, WrapError};
 use wallet_core::squads::{
@@ -36,9 +38,9 @@ use wallet_core::squads::{
     StoredAccount, VaultTransaction,
 };
 use wallet_core::{
-    checked_in, checked_instructions, decode_v1_transaction, explain_transaction, plain_approval,
-    BuildError, CheckedApproval, DecodedTx, Instruction, NoIdls, Phrase, PlainApproval, SolanaRpc,
-    MAX_TRANSACTION_SIZE,
+    checked_in, checked_instructions, decode_v1_like_transaction, explain_transaction,
+    plain_approval, BuildError, CheckedApproval, DecodedTx, Instruction, NoIdls, Phrase,
+    PlainApproval, SolanaRpc, MAX_TRANSACTION_SIZE,
 };
 
 pub const NOT_VOTES: &str = "Only a transaction of Squads v4 approvals of one proposal, and its execution, with nothing else beside them, can carry what the proposal holds.";
@@ -135,7 +137,7 @@ impl CheckPlan {
             self.tx.lifetime,
         )
         .map_err(FlowError::refused)?;
-        decode_v1_transaction(&wire).map_err(FlowError::refused)
+        decode_v1_like_transaction(&wire).map_err(FlowError::refused)
     }
 }
 
@@ -261,7 +263,7 @@ pub async fn build_with_checks(
         let rebuild = rebuild.ok_or_else(|| FlowError::refused(NOT_REBUILT))?;
         let unwrapped =
             compile_with_checks(fee_payer, &tx.budget, &instructions, tx.lifetime).map_err(size)?;
-        let unwrapped = decode_v1_transaction(&unwrapped).map_err(FlowError::refused)?;
+        let unwrapped = decode_v1_like_transaction(&unwrapped).map_err(FlowError::refused)?;
         // Reads the wallets' accounts, moves to a fresh blockhash and fits
         // the limits, as the first rebuild did. The `Execute` or the
         // `Advance` makes it larger, so it may not fit where the plain list
@@ -285,7 +287,7 @@ pub async fn build_with_checks(
         };
         let probe =
             compile_with_checks(fee_payer, &tx.budget, &instructions, lifetime).map_err(size)?;
-        let probed = decode_v1_transaction(&probe).map_err(FlowError::refused)?;
+        let probed = decode_v1_like_transaction(&probe).map_err(FlowError::refused)?;
         // Unsigned: a node simulates without checking signatures.
         let simulation = measure(rpc, &probed).await?;
         if let Some(failure) = &simulation.error {
@@ -309,7 +311,7 @@ pub async fn build_with_checks(
     };
     // Shown only if it is what it says: the chain checks every vote here and
     // the execution, and the hash of every upgrade's buffer.
-    let built = decode_v1_transaction(&wire).map_err(FlowError::refused)?;
+    let built = decode_v1_like_transaction(&wire).map_err(FlowError::refused)?;
     let shape = &plain.shape;
     let approval = checked_in(&explain_transaction(&NoIdls, &built))
         .into_iter()

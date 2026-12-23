@@ -90,5 +90,12 @@ fn instruction_names(tx: &DecodedTx, key: &Pubkey) -> bool {
 /// the old message and is gone.
 pub fn swap_fee_payer(tx: &DecodedTx, swap: &PayerSwap) -> Result<Vec<u8>, AdaptError> {
     let instructions = tx.native_instructions();
-    Ok(compile_message(&swap.to, &instructions, tx.lifetime, tx.budget.config())?.wire)
+    Ok(compile_message_for(
+        &swap.to,
+        &instructions,
+        tx.lifetime,
+        tx.budget.config(),
+        &tx.typed_signers(),
+    )?
+    .wire)
 }

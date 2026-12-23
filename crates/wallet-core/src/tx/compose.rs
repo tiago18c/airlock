@@ -4,9 +4,10 @@
 //! the fields together live here, so they can be tested without a window.
 
 use crate::error::BuildError;
+use crate::keys::typed::TypedSigners;
 use crate::tx::builder::{
-    compile_v1_budget, CompiledTx, ComputeBudgetSpec, NonceSpec, DEFAULT_LOADED_ACCOUNTS_DATA_SIZE,
-    MAX_CU_LIMIT,
+    compile_for_signers, CompiledTx, ComputeBudgetSpec, NonceSpec,
+    DEFAULT_LOADED_ACCOUNTS_DATA_SIZE, MAX_CU_LIMIT,
 };
 use solana_hash::Hash;
 use solana_instruction::Instruction;
@@ -111,13 +112,32 @@ pub fn compile_draft(
     instructions: Vec<Instruction>,
     settings: &TxSettings,
 ) -> Result<CompiledTx, BuildError> {
+    compile_draft_for_signers(fee_payer, instructions, settings, &TypedSigners::new())
+}
+
+/// [`compile_draft`], for a draft whose fee payer or another signer may be
+/// one of the typed signers of `signers`: it is a v2 transaction when one
+/// is. See [`compile_for_signers`].
+pub fn compile_draft_for_signers(
+    fee_payer: Option<Pubkey>,
+    instructions: Vec<Instruction>,
+    settings: &TxSettings,
+    signers: &TypedSigners,
+) -> Result<CompiledTx, BuildError> {
     let fee_payer = fee_payer.ok_or_else(|| message("Pick a fee payer."))?;
     if instructions.is_empty() {
         return Err(message("Add at least one instruction."));
     }
     let nonce = settings.nonce_spec()?;
     let recent = settings.recent_blockhash(nonce.is_some())?;
-    compile_v1_budget(fee_payer, instructions, nonce, recent, settings.budget()?)
+    compile_for_signers(
+        fee_payer,
+        instructions,
+        nonce,
+        recent,
+        settings.budget()?,
+        signers,
+    )
 }
 
 /// Compile `instructions` only to be simulated: a blank compute limit becomes
@@ -129,6 +149,17 @@ pub fn compile_probe(
     instructions: Vec<Instruction>,
     settings: &TxSettings,
 ) -> Result<CompiledTx, BuildError> {
+    compile_probe_for_signers(fee_payer, instructions, settings, &TypedSigners::new())
+}
+
+/// [`compile_probe`], for a draft whose signers may be typed signers. See
+/// [`compile_draft_for_signers`].
+pub fn compile_probe_for_signers(
+    fee_payer: Option<Pubkey>,
+    instructions: Vec<Instruction>,
+    settings: &TxSettings,
+    signers: &TypedSigners,
+) -> Result<CompiledTx, BuildError> {
     let mut settings = settings.clone();
     if settings.cu_limit.trim().is_empty() {
         settings.cu_limit = MAX_CU_LIMIT.to_string();
@@ -136,7 +167,7 @@ pub fn compile_probe(
     if settings.wants_blockhash() {
         settings.blockhash = Hash::default().to_string();
     }
-    compile_draft(fee_payer, instructions, &settings)
+    compile_draft_for_signers(fee_payer, instructions, &settings, signers)
 }
 
 /// How much is added to a measured limit, in percent.

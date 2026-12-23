@@ -13,6 +13,8 @@ use crate::state::session::Session;
 use app_core::bridge::BridgeAnswer;
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
+#[cfg(test)]
+use wallet_core::decode_v1_transaction;
 use wallet_core::protocol::{AccountState, MoveProof, QrObject, Signed, TxContext};
 use wallet_core::relay::{
     accept_signature_in, authority_signature_objects, authority_slots_in, overlay_note,
@@ -20,9 +22,10 @@ use wallet_core::relay::{
 };
 use wallet_core::vector::FloorsFrom;
 use wallet_core::{
-    decode_transaction, decode_v1_transaction, parse_wire, renew, sha256_bytes, signing_status_in,
-    Converted, DecodeError, DecodedTx, HardwareVendor, KeypairSigner, LocalKeys, LookupTables,
-    Phrase, SignerRole, SignerState, TxFormat, WalletSigner, SIGNATURE_BYTES,
+    copy_signature, decode_transaction, decode_v1_like_transaction, parse_wire, renew,
+    sha256_bytes, signing_status_in, Converted, DecodeError, DecodedTx, HardwareVendor,
+    KeypairSigner, LocalKeys, LookupTables, Phrase, SignerRole, SignerState, TxFormat,
+    WalletSigner,
 };
 use wallet_flows::adapt::rebuilt_note;
 pub use wallet_flows::offer::BlockhashOnSign;
@@ -491,18 +494,9 @@ fn add_signatures_of(session: Session, bytes: &[u8]) -> bool {
         if open.slot_valid(slot) || !arrived.slot_valid(slot) {
             continue;
         }
-        let at = arrived.signature_offsets[slot];
-        let Ok(signature) = arrived.wire[at..at + SIGNATURE_BYTES].try_into() else {
-            continue;
-        };
-        let pubkey = arrived.static_keys[slot];
-        let signed = Signed::Transaction {
-            pubkey: pubkey.to_bytes(),
-            signature,
-        };
-        if let Ok((with, _)) = accept_signature_in(&next, &signed, &AuthContext::default()) {
+        if let Ok(with) = copy_signature(&next, &arrived, slot) {
             next = with;
-            added.push(pubkey);
+            added.push(arrived.static_keys[slot]);
         }
     }
     let Some((first, others)) = added.split_first() else {
@@ -582,14 +576,20 @@ pub fn accept(session: Session, object: QrObject, from: TxSource) {
             if !matches!(from, TxSource::Browser { .. }) && add_signatures_of(session, &bytes) {
                 return;
             }
-            if from == TxSource::Scanned && format != TxFormat::V1 {
+            if from == TxSource::Scanned && format == TxFormat::V2 {
+                error.set(Some(
+                    "Scanning v2 transactions is not supported yet. Paste it instead.".into(),
+                ));
+                return;
+            }
+            if from == TxSource::Scanned && !format.crosses_devices() {
                 error.set(Some(
                     "Scanning legacy and v0 transactions is not supported. Paste them instead, or use a v1 QR."
                         .into(),
                 ));
                 return;
             }
-            if format == TxFormat::V1 {
+            if format.is_v1_like() {
                 form.load(SignLoad::new(bytes, from));
                 return;
             }
@@ -909,13 +909,14 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
     state.set(SimState::Running);
     start_proposal_simulation(session, &tx, asked);
     let rpc = session.rpc();
-    // Only v1 states its limits in a header that fitting can rewrite. Legacy
-    // and v0 are signed as they came, and a v0 wire needs the tables the
-    // decoded transaction already holds, so they simulate as they are.
+    // Only v1 and v2 state their limits in a header that fitting can
+    // rewrite. Legacy and v0 are signed as they came, and a v0 wire needs
+    // the tables the decoded transaction already holds, so they simulate as
+    // they are.
     let current_wire = wire_signal
         .peek()
         .clone()
-        .filter(|_| tx.format == TxFormat::V1);
+        .filter(|_| tx.format.is_v1_like());
     spawn(async move {
         let mut answer_for = key;
         let result = match (rpc, current_wire) {
@@ -925,7 +926,7 @@ pub fn start_simulation(session: Session, tx: DecodedTx) {
                         let still_this_one =
                             form.still_asked(asked) && wire_signal.peek().as_ref() == Some(&wire);
                         if fitted != wire && still_this_one {
-                            if let Ok(fitted_tx) = decode_v1_transaction(&fitted) {
+                            if let Ok(fitted_tx) = decode_v1_like_transaction(&fitted) {
                                 answer_for = form.simulation_key(&fitted_tx.message);
                                 marked.set(Some(answer_for));
                             }
@@ -1285,7 +1286,7 @@ pub async fn read_known(
     wire: &[u8],
     told: Vec<wallet_core::relay::VectorContext>,
 ) -> (Vec<wallet_core::relay::VectorContext>, bool) {
-    match (rpc, decode_v1_transaction(wire)) {
+    match (rpc, decode_v1_like_transaction(wire)) {
         (Some(rpc), Ok(tx)) => match wallet_flows::vector::read_context(rpc, &tx, &told).await {
             Ok(read) => (read, true),
             Err(_) => (told, false),
@@ -1632,7 +1633,7 @@ async fn device_only(
         }
     }
     let authorized = decode_on_sign(&wire, tables).is_ok_and(|tx| {
-        tx.format != TxFormat::V1
+        !tx.format.is_v1_like()
             || authority_slots_in(&tx, &AuthContext { vector: known })
                 .iter()
                 .all(|slot| slot.signed)
@@ -1802,7 +1803,7 @@ pub fn submit_loaded(session: Session, busy: Signal<bool>) {
     spawn_app_task(async move {
         // A Vector account moved since the transaction was built: a device
         // that signed it with no node could not tell, and it cannot land.
-        if let (Ok(rpc), Ok(tx)) = (&rpc, decode_v1_transaction(&wire)) {
+        if let (Ok(rpc), Ok(tx)) = (&rpc, decode_v1_like_transaction(&wire)) {
             if let Err(moved) =
                 wallet_flows::vector::refuse_moved_signers(rpc.as_ref(), &tx, &built).await
             {
