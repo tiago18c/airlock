@@ -1,6 +1,7 @@
 //! Shared confirmation when removing a wallet from the vault.
 
 use crate::state::session::Session;
+use crate::ui::Modal;
 use dioxus::prelude::*;
 
 /// Ask before removing a wallet. When `require_label` is set, the user must
@@ -22,51 +23,49 @@ pub(in crate::ui) fn ConfirmRemoveModal(
         return rsx! {};
     }
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| {
+        Modal {
+            title: "Remove {label}",
+            on_dismiss: move |_| {
                 confirm_text.set(String::new());
                 open.set(false);
             },
-            div { class: "modal",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Remove {label}" }
-                    p { class: "lede", "{lede}" }
-                    if require_label {
-                        label { "Type {label} to confirm"
-                            input {
-                                r#type: "text",
-                                value: "{confirm_text}",
-                                oninput: move |evt| confirm_text.set(evt.value()),
-                            }
+            div { class: "stack",
+                h3 { "Remove {label}" }
+                p { class: "lede", "{lede}" }
+                if require_label {
+                    label { "Type {label} to confirm"
+                        input {
+                            r#type: "text",
+                            value: "{confirm_text}",
+                            oninput: move |evt| confirm_text.set(evt.value()),
                         }
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            onclick: move |_| {
-                                confirm_text.set(String::new());
-                                open.set(false);
-                            },
-                            "Cancel"
-                        }
-                        button {
-                            class: "danger solid",
-                            disabled: !confirmed(),
-                            onclick: move |_| {
-                                if !confirmed() {
-                                    return;
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        onclick: move |_| {
+                            confirm_text.set(String::new());
+                            open.set(false);
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        class: "danger solid",
+                        disabled: !confirmed(),
+                        onclick: move |_| {
+                            if !confirmed() {
+                                return;
+                            }
+                            // The app may have locked itself since the
+                            // dialog opened.
+                            session.when_unlocked("Unlock to remove this wallet.", move || {
+                                if on_confirm.call(()) {
+                                    confirm_text.set(String::new());
+                                    open.set(false);
                                 }
-                                // The app may have locked itself since the
-                                // dialog opened.
-                                session.when_unlocked("Unlock to remove this wallet.", move || {
-                                    if on_confirm.call(()) {
-                                        confirm_text.set(String::new());
-                                        open.set(false);
-                                    }
-                                });
-                            },
-                            "Remove"
-                        }
+                            });
+                        },
+                        "Remove"
                     }
                 }
             }

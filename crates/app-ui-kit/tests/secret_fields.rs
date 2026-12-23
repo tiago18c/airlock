@@ -10,8 +10,9 @@
 //! placeholder. Every other text area that can be typed in is listed in
 //! `NOT_KEY_MATERIAL`, so a new one cannot be added without that decision.
 
+mod common;
+
 use std::fs;
-use std::path::{Path, PathBuf};
 
 /// What a field for key material carries, as it is written in `rsx!`.
 const QUIET: [&str; 4] = [
@@ -99,18 +100,7 @@ fn key_material_fields_keep_the_keyboard_out() {
 }
 
 fn fields() -> Vec<Field> {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let mut files = Vec::new();
-    for entry in fs::read_dir(crates).unwrap() {
-        let dir = entry.unwrap().path();
-        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        if name.starts_with("app-") {
-            sources(&dir.join("src"), &mut files);
-        }
-    }
-    sources(&crates.parent().unwrap().join("apps"), &mut files);
-    assert!(files.len() > 50, "found {} source files", files.len());
-
+    let files = common::app_sources();
     let mut out = Vec::new();
     for path in files {
         let src = fs::read_to_string(&path).unwrap();
@@ -173,21 +163,4 @@ fn block(lines: &[&str]) -> String {
         }
     }
     out
-}
-
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            let name = path.file_name().unwrap().to_string_lossy();
-            if name != "target" && name != "android" && !name.starts_with('.') {
-                sources(&path, out);
-            }
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push(path);
-        }
-    }
 }

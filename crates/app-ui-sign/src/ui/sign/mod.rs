@@ -24,7 +24,7 @@ use crate::ui::transfer::send::{CopyableText, PayloadShare, QrCarousel};
 use crate::ui::tx_view::{
     use_explained, FeeLine, ReadInstructions, SimulatedDeltas, TxView, WithoutDeltas,
 };
-use crate::ui::{Address, AddressRow, CopyButton, Glyph, Icon};
+use crate::ui::{Address, AddressRow, CopyButton, Glyph, Icon, Modal};
 use app_core::bridge::BridgeAnswer;
 use app_core::TxStatus;
 use base64::engine::general_purpose::STANDARD;
@@ -748,21 +748,18 @@ fn SignModal(
     children: Element,
 ) -> Element {
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| open.set(false),
-            div { class: "modal wide {class}",
-                role: "dialog",
-                aria_label: title,
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "{title}" }
-                    {children}
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            r#type: "button",
-                            onclick: move |_| open.set(false),
-                            "Close"
-                        }
+        Modal {
+            title,
+            class: "wide {class}",
+            on_dismiss: move |_| open.set(false),
+            div { class: "stack",
+                h3 { "{title}" }
+                {children}
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| open.set(false),
+                        "Close"
                     }
                 }
             }

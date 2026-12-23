@@ -1,6 +1,7 @@
 //! Connections: the sites connected now, those authorized, and those blocked.
 //! Opened from the extension chip's card and from Settings.
 
+use app_ui_kit::ui::Modal;
 use app_ui_kit::{AddressRow, Session};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
@@ -61,74 +62,73 @@ pub fn ConnectionsHost() -> Element {
     let tab = |which: List| if shown == which { "tab on" } else { "tab" };
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| open.set(false),
-            div { class: "modal wide request", role: "dialog", aria_modal: "true",
-                onclick: move |e| e.stop_propagation(),
-                div { class: "request-head",
-                    h3 { "Connections" }
-                    button { class: "ghost sm",
-                        onclick: move |_| open.set(false),
-                        "Close"
-                    }
+        Modal {
+            title: "Connections",
+            class: "wide request",
+            on_dismiss: move |_| open.set(false),
+            div { class: "request-head",
+                h3 { "Connections" }
+                button { class: "ghost sm",
+                    onclick: move |_| open.set(false),
+                    "Close"
                 }
-                div { class: "segmented",
-                    button { class: tab(List::Connected),
-                        onclick: move |_| list.set(List::Connected),
-                        "Connected ({sites.connected.len()})"
-                    }
-                    button { class: tab(List::Authorized),
-                        onclick: move |_| list.set(List::Authorized),
-                        "Authorized ({sites.authorized.len()})"
-                    }
-                    button { class: tab(List::Blocked),
-                        onclick: move |_| list.set(List::Blocked),
-                        "Blocked ({sites.blocked.len()})"
-                    }
+            }
+            div { class: "segmented",
+                button { class: tab(List::Connected),
+                    onclick: move |_| list.set(List::Connected),
+                    "Connected ({sites.connected.len()})"
                 }
-                div { class: "request-body",
-                    match shown {
-                        List::Connected => rsx! {
-                            if sites.connected.is_empty() {
-                                p { class: "muted", "No sites connected." }
+                button { class: tab(List::Authorized),
+                    onclick: move |_| list.set(List::Authorized),
+                    "Authorized ({sites.authorized.len()})"
+                }
+                button { class: tab(List::Blocked),
+                    onclick: move |_| list.set(List::Blocked),
+                    "Blocked ({sites.blocked.len()})"
+                }
+            }
+            div { class: "request-body",
+                match shown {
+                    List::Connected => rsx! {
+                        if sites.connected.is_empty() {
+                            p { class: "muted", "No sites connected." }
+                        }
+                        for site in sites.connected.clone() {
+                            SiteRow {
+                                key: "{site.origin}",
+                                origin: site.origin.clone(),
+                                accounts: site.accounts.clone(),
+                                chip: (!site.remembered).then(|| "Until the app closes".to_string()),
+                                action: Action::Disconnect,
                             }
-                            for site in sites.connected.clone() {
-                                SiteRow {
-                                    key: "{site.origin}",
-                                    origin: site.origin.clone(),
-                                    accounts: site.accounts.clone(),
-                                    chip: (!site.remembered).then(|| "Until the app closes".to_string()),
-                                    action: Action::Disconnect,
-                                }
+                        }
+                    },
+                    List::Authorized => rsx! {
+                        if sites.authorized.is_empty() {
+                            p { class: "muted", "No sites authorized." }
+                        }
+                        for site in sites.authorized.clone() {
+                            SiteRow {
+                                key: "{site.origin}",
+                                origin: site.origin.clone(),
+                                accounts: site.accounts.clone(),
+                                action: Action::Revoke,
                             }
-                        },
-                        List::Authorized => rsx! {
-                            if sites.authorized.is_empty() {
-                                p { class: "muted", "No sites authorized." }
+                        }
+                    },
+                    List::Blocked => rsx! {
+                        if sites.blocked.is_empty() {
+                            p { class: "muted", "No sites blocked." }
+                        }
+                        for origin in sites.blocked.clone() {
+                            SiteRow {
+                                key: "{origin}",
+                                origin: origin.clone(),
+                                accounts: Vec::new(),
+                                action: Action::Unblock,
                             }
-                            for site in sites.authorized.clone() {
-                                SiteRow {
-                                    key: "{site.origin}",
-                                    origin: site.origin.clone(),
-                                    accounts: site.accounts.clone(),
-                                    action: Action::Revoke,
-                                }
-                            }
-                        },
-                        List::Blocked => rsx! {
-                            if sites.blocked.is_empty() {
-                                p { class: "muted", "No sites blocked." }
-                            }
-                            for origin in sites.blocked.clone() {
-                                SiteRow {
-                                    key: "{origin}",
-                                    origin: origin.clone(),
-                                    accounts: Vec::new(),
-                                    action: Action::Unblock,
-                                }
-                            }
-                        },
-                    }
+                        }
+                    },
                 }
             }
         }

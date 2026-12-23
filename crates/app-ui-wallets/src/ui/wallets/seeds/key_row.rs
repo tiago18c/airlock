@@ -9,7 +9,6 @@
 
 use super::number::{add_wallet, number_name, sub_label_of};
 use super::*;
-use std::rc::Rc;
 
 /// `hash` cut in the middle for a phone: its first and last 8 digits.
 pub(in crate::ui) fn short_hash(hash: &str) -> String {
@@ -262,14 +261,12 @@ pub(in crate::ui) fn chain_sentence(read: &[KindStatus], kind: SeedKind) -> Opti
 
 /// Asked once a post-quantum key is added: the key, what a Vector wallet of it is for, what the chain has
 /// where it would be, and Add Vector wallet or Not now. Escape, and a press
-/// outside it, are Not now. Tab stays inside.
+/// outside it, are Not now.
 #[component]
 pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
     let session = use_context::<Session>();
     let work = use_context::<SeedWork>();
     let network = crate::state::use_network();
-    let mut focus = use_signal(Vec::<Option<Rc<MountedData>>>::new);
-    let mut at = use_signal(|| 2usize);
     let KeyAsk {
         seed,
         account_label,
@@ -310,97 +307,49 @@ pub(in crate::ui) fn VectorAskModal(ask: KeyAsk) -> Element {
         work.ask(None);
         add_wallet(session, work, network, seed, label.clone(), index, kind);
     };
-    let mut keep = move |slot: usize, mounted: Rc<MountedData>| {
-        let mut all = focus.write();
-        if all.len() <= slot {
-            all.resize(slot + 1, None);
-        }
-        all[slot] = Some(mounted);
-    };
-    let mut cycle = move |back: bool| {
-        let all: Vec<Rc<MountedData>> = focus.peek().iter().flatten().cloned().collect();
-        if all.is_empty() {
-            return;
-        }
-        let n = all.len();
-        let next = if back {
-            (at() + n - 1) % n
-        } else {
-            (at() + 1) % n
-        };
-        at.set(next);
-        let target = all[next].clone();
-        spawn(async move {
-            let _ = target.set_focus(true).await;
-        });
-    };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| work.ask(None),
-            div { class: "modal vector-ask",
-                role: "dialog",
-                aria_modal: "true",
-                aria_labelledby: "vector-ask-title",
-                onclick: move |evt| evt.stop_propagation(),
-                onkeydown: move |evt: KeyboardEvent| {
-                    if evt.key() == Key::Escape {
-                        evt.prevent_default();
-                        work.ask(None);
-                    } else if evt.key() == Key::Tab {
-                        evt.prevent_default();
-                        cycle(evt.modifiers().shift());
-                    }
-                },
-                div { class: "stack",
-                    h3 { id: "vector-ask-title", "Add a Vector wallet for the {scheme.label()} key?" }
-                    if let Some(public) = public {
-                        div { class: "vector-ask-key",
-                            div { class: "vector-ask-key-head",
-                                span { class: "key-hash-label", "SHA-256" }
-                                span {
-                                    onmounted: move |evt| keep(0, evt.data()),
-                                    onfocusin: move |_| at.set(0),
-                                    CopyButton { text: scheme.show_key(&public), label: "Copy the SHA-256 of its public key" }
-                                }
+        Modal {
+            title: "Add a Vector wallet for the {scheme.label()} key?",
+            class: "vector-ask",
+            on_dismiss: move |_| work.ask(None),
+            div { class: "stack",
+                h3 { "Add a Vector wallet for the {scheme.label()} key?" }
+                if let Some(public) = public {
+                    div { class: "vector-ask-key",
+                        div { class: "vector-ask-key-head",
+                            span { class: "key-hash-label", "SHA-256" }
+                            span {
+                                CopyButton { text: scheme.show_key(&public), label: "Copy the SHA-256 of its public key" }
                             }
-                            {
-                                let hash = scheme.show_key(&public);
-                                let (start, end) = hash.split_at(hash.len() / 2);
-                                rsx! {
-                                    code { class: "mono vector-ask-hash",
-                                        span { "{start}" }
-                                        span { "{end}" }
-                                    }
+                        }
+                        {
+                            let hash = scheme.show_key(&public);
+                            let (start, end) = hash.split_at(hash.len() / 2);
+                            rsx! {
+                                code { class: "mono vector-ask-hash",
+                                    span { "{start}" }
+                                    span { "{end}" }
                                 }
                             }
                         }
                     }
-                    p {
-                        "A Vector wallet is an account on chain that this key controls."
+                }
+                p {
+                    "A Vector wallet is an account on chain that this key controls."
+                }
+                if let Some(chain) = chain {
+                    p { class: "muted", role: "status", "{chain}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: not_now,
+                        "Not now"
                     }
-                    if let Some(chain) = chain {
-                        p { class: "muted", role: "status", "{chain}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            r#type: "button",
-                            onmounted: move |evt| keep(1, evt.data()),
-                            onfocus: move |_| at.set(1),
-                            onclick: not_now,
-                            "Not now"
-                        }
-                        button { class: "primary",
-                            r#type: "button",
-                            onmounted: move |evt| {
-                                let data = evt.data();
-                                keep(2, data.clone());
-                                async move {
-                                    let _ = data.set_focus(true).await;
-                                }
-                            },
-                            onfocus: move |_| at.set(2),
-                            onclick: add,
-                            "Add Vector wallet"
-                        }
+                    button { class: "primary",
+                        r#type: "button",
+                        onclick: add,
+                        "Add Vector wallet"
                     }
                 }
             }

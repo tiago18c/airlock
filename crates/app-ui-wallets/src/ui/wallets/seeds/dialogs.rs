@@ -42,35 +42,32 @@ pub(in crate::ui) fn NameModal(
         }
     };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| open.set(false),
-            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                form { class: "stack",
-                    onsubmit: move |evt| {
-                        evt.prevent_default();
-                        save();
-                    },
-                    h3 { "{title}" }
-                    label { "Name"
-                        input {
-                            r#type: "text",
-                            value: "{text}",
-                            autofocus: true,
-                            onmounted: move |evt| async move {
-                                let _ = evt.set_focus(true).await;
-                            },
-                            oninput: move |evt| text.set(evt.value()),
-                        }
+        Modal {
+            title: title.clone(),
+            on_dismiss: move |_| open.set(false),
+            form { class: "stack",
+                onsubmit: move |evt| {
+                    evt.prevent_default();
+                    save();
+                },
+                h3 { "{title}" }
+                label { "Name"
+                    input {
+                        r#type: "text",
+                        value: "{text}",
+                        autofocus: true,
+                        oninput: move |evt| text.set(evt.value()),
                     }
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost", r#type: "button",
+                        onclick: move |_| open.set(false),
+                        "Cancel"
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost", r#type: "button",
-                            onclick: move |_| open.set(false),
-                            "Cancel"
-                        }
-                        button { class: "primary", r#type: "submit", disabled: !ready, "Save" }
-                    }
+                    button { class: "primary", r#type: "submit", disabled: !ready, "Save" }
                 }
             }
         }
@@ -128,37 +125,37 @@ pub(in crate::ui) fn DefaultModal(
         }
     };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| open.set(false),
-            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Default wallet of {name}" }
-                    p { class: "lede", "The default wallet acts, and gives its address, when {name} is chosen. Pick a key." }
-                    div { class: "seed-default-list", role: "radiogroup", aria_label: "Default wallet",
-                        for row in rows {
-                            if let Some((kind, wallet)) = row.head() {
-                                label { class: "check", key: "{row.scheme.label()}",
-                                    input {
-                                        r#type: "radio",
-                                        name: "seed-default",
-                                        checked: chosen() == Some(row.scheme),
-                                        onchange: {
-                                            let scheme = row.scheme;
-                                            move |_| chosen.set(Some(scheme))
-                                        },
-                                    }
-                                    span { class: "chip kind", "{kind.chip()}" }
-                                    span { class: "muted", "{wallet.label}" }
+        Modal {
+            title: "Default wallet of {name}",
+            on_dismiss: move |_| open.set(false),
+            div { class: "stack",
+                h3 { "Default wallet of {name}" }
+                p { class: "lede", "The default wallet acts, and gives its address, when {name} is chosen. Pick a key." }
+                div { class: "seed-default-list", role: "radiogroup", aria_label: "Default wallet",
+                    for row in rows {
+                        if let Some((kind, wallet)) = row.head() {
+                            label { class: "check", key: "{row.scheme.label()}",
+                                input {
+                                    r#type: "radio",
+                                    name: "seed-default",
+                                    checked: chosen() == Some(row.scheme),
+                                    onchange: {
+                                        let scheme = row.scheme;
+                                        move |_| chosen.set(Some(scheme))
+                                    },
                                 }
+                                span { class: "chip kind", "{kind.chip()}" }
+                                span { class: "muted", "{wallet.label}" }
                             }
                         }
                     }
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost", onclick: move |_| open.set(false), "Cancel" }
-                        button { class: "primary", disabled: chosen() == now, onclick: save, "Save" }
-                    }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost", onclick: move |_| open.set(false), "Cancel" }
+                    button { class: "primary", disabled: chosen() == now, onclick: save, "Save" }
                 }
             }
         }
@@ -213,53 +210,53 @@ pub(in crate::ui) fn RemoveSeedModal(
         n => format!("its {n} wallets"),
     };
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| open.set(false),
-            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Remove {label}" }
-                    p { class: "lede", "Removes the account and its recovery phrase from this device. The phrase cannot be shown again. Nothing on chain changes." }
-                    p { class: "muted",
-                        title: "What names this account's recovery phrase. The same words typed in again show the same.",
-                        "Its recovery phrase is marked "
-                        code { class: "seed-mark", "{mark}" }
-                        "."
-                    }
-                    if wallets > 0 {
-                        div { class: "seed-remove-choice", role: "radiogroup", aria_label: "Its wallets",
-                            label { class: "check",
-                                input {
-                                    r#type: "radio",
-                                    name: "seed-remove",
-                                    checked: keep(),
-                                    onchange: move |_| keep.set(true),
-                                }
-                                span { "Keep {count} as wallets of their own. Each keeps its key." }
+        Modal {
+            title: "Remove {label}",
+            on_dismiss: move |_| open.set(false),
+            div { class: "stack",
+                h3 { "Remove {label}" }
+                p { class: "lede", "Removes the account and its recovery phrase from this device. The phrase cannot be shown again. Nothing on chain changes." }
+                p { class: "muted",
+                    title: "What names this account's recovery phrase. The same words typed in again show the same.",
+                    "Its recovery phrase is marked "
+                    code { class: "seed-mark", "{mark}" }
+                    "."
+                }
+                if wallets > 0 {
+                    div { class: "seed-remove-choice", role: "radiogroup", aria_label: "Its wallets",
+                        label { class: "check",
+                            input {
+                                r#type: "radio",
+                                name: "seed-remove",
+                                checked: keep(),
+                                onchange: move |_| keep.set(true),
                             }
-                            label { class: "check",
-                                input {
-                                    r#type: "radio",
-                                    name: "seed-remove",
-                                    checked: !keep(),
-                                    onchange: move |_| keep.set(false),
-                                }
-                                span { "Remove {count} too, with their keys." }
+                            span { "Keep {count} as wallets of their own. Each keeps its key." }
+                        }
+                        label { class: "check",
+                            input {
+                                r#type: "radio",
+                                name: "seed-remove",
+                                checked: !keep(),
+                                onchange: move |_| keep.set(false),
                             }
+                            span { "Remove {count} too, with their keys." }
                         }
                     }
-                    label { "Type {label} to confirm"
-                            input {
-                                r#type: "text",
-                                value: "{typed}",
-                                oninput: move |evt| typed.set(evt.value()),
-                            }
-                    }
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost", onclick: move |_| open.set(false), "Cancel" }
-                        button { class: "danger solid", disabled: !confirmed, onclick: remove, "Remove" }
-                    }
+                }
+                label { "Type {label} to confirm"
+                        input {
+                            r#type: "text",
+                            value: "{typed}",
+                            oninput: move |evt| typed.set(evt.value()),
+                        }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost", onclick: move |_| open.set(false), "Cancel" }
+                    button { class: "danger solid", disabled: !confirmed, onclick: remove, "Remove" }
                 }
             }
         }

@@ -5,6 +5,7 @@
 //! the SOL when it was ticked.
 
 use app_ui_kit::actions::migrate;
+use app_ui_kit::ui::Modal;
 use app_ui_kit::{
     format_sol, format_token_amount, AddressPicker, AddressRow, Session, WalletPicker,
 };
@@ -227,131 +228,128 @@ fn MigrateModal(from: Option<WalletId>) -> Element {
     let finished = steps == 0 && snapshot.is_some();
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| close(),
-            div { class: "modal wide migrate",
-                role: "dialog",
-                aria_modal: "true",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Migrate wallet" }
-                    p { class: "lede",
-                        "Move a wallet's tokens, stake accounts, nonce accounts and SOL to another address."
-                    }
-                    if let Some(text) = notice() {
-                        p { class: "note", role: "status", "{text}" }
-                    }
-                    WalletPicker {
-                        label: "From".to_string(),
-                        options: wallets.clone(),
-                        selected: source(),
-                        none_label: "Choose the wallet to move".to_string(),
-                        on_change: move |id: Option<WalletId>| {
-                            source.set(id);
-                            notice.set(None);
-                            error.set(None);
-                        },
-                    }
-                    AddressPicker {
-                        label: "To".to_string(),
-                        selected: to(),
-                        reset,
-                        on_change: move |pk| {
-                            to.set(pk);
-                            typed_address.set(String::new());
-                            notice.set(None);
-                            error.set(None);
-                        },
-                    }
-                    match check() {
-                        Check::Idle => rsx! {},
-                        Check::Checking => rsx! { p { class: "hint", role: "status", "Checking the address…" } },
-                        Check::Refused(why) => rsx! { p { class: "error", "{why}" } },
-                        Check::Ok(_) => rsx! {},
-                    }
-                    if unused {
-                        div { class: "callout warn-callout",
-                            p {
-                                "Nothing shows that anyone uses this address: it holds no SOL and the node knows no transaction that names it. Whatever moves there is gone if nobody holds its key. Check it against the wallet that will hold it."
-                            }
-                            label { "Type its last 4 characters to confirm"
-                                input {
-                                    r#type: "text",
-                                    autocomplete: "off",
-                                    value: "{typed_address}",
-                                    oninput: move |evt| typed_address.set(evt.value()),
-                                }
+    Modal {
+        title: "Migrate wallet",
+        class: "wide migrate",
+        on_dismiss: move |_| close(),
+            div { class: "stack",
+                h3 { "Migrate wallet" }
+                p { class: "lede",
+                    "Move a wallet's tokens, stake accounts, nonce accounts and SOL to another address."
+                }
+                if let Some(text) = notice() {
+                    p { class: "note", role: "status", "{text}" }
+                }
+                WalletPicker {
+                    label: "From".to_string(),
+                    options: wallets.clone(),
+                    selected: source(),
+                    none_label: "Choose the wallet to move".to_string(),
+                    on_change: move |id: Option<WalletId>| {
+                        source.set(id);
+                        notice.set(None);
+                        error.set(None);
+                    },
+                }
+                AddressPicker {
+                    label: "To".to_string(),
+                    selected: to(),
+                    reset,
+                    on_change: move |pk| {
+                        to.set(pk);
+                        typed_address.set(String::new());
+                        notice.set(None);
+                        error.set(None);
+                    },
+                }
+                match check() {
+                    Check::Idle => rsx! {},
+                    Check::Checking => rsx! { p { class: "hint", role: "status", "Checking the address…" } },
+                    Check::Refused(why) => rsx! { p { class: "error", "{why}" } },
+                    Check::Ok(_) => rsx! {},
+                }
+                if unused {
+                    div { class: "callout warn-callout",
+                        p {
+                            "Nothing shows that anyone uses this address: it holds no SOL and the node knows no transaction that names it. Whatever moves there is gone if nobody holds its key. Check it against the wallet that will hold it."
+                        }
+                        label { "Type its last 4 characters to confirm"
+                            input {
+                                r#type: "text",
+                                autocomplete: "off",
+                                value: "{typed_address}",
+                                oninput: move |evt| typed_address.set(evt.value()),
                             }
                         }
                     }
-                    match holdings() {
-                        Holdings::Idle => rsx! {},
-                        Holdings::Reading => rsx! {
-                            p { class: "hint", role: "status", "Reading what {source_label} holds…" }
-                        },
-                        Holdings::Failed(why) => rsx! {
-                            p { class: "error", "{why}" }
-                            div { class: "btn-row",
-                                button { onclick: move |_| reread(), "Try again" }
-                            }
-                        },
-                        Holdings::Read(_) => rsx! {},
-                    }
-                    if let (Some(snapshot), Some(plan)) = (&snapshot, &plan_ok) {
-                        Review {
-                            snapshot: snapshot.clone(),
-                            plan: plan.clone(),
-                            choices: choices(),
-                            on_change: move |next: Choices| choices.set(next),
-                        }
-                    }
-                    if let Some(Err(why)) = &plan {
+                }
+                match holdings() {
+                    Holdings::Idle => rsx! {},
+                    Holdings::Reading => rsx! {
+                        p { class: "hint", role: "status", "Reading what {source_label} holds…" }
+                    },
+                    Holdings::Failed(why) => rsx! {
                         p { class: "error", "{why}" }
+                        div { class: "btn-row",
+                            button { onclick: move |_| reread(), "Try again" }
+                        }
+                    },
+                    Holdings::Read(_) => rsx! {},
+                }
+                if let (Some(snapshot), Some(plan)) = (&snapshot, &plan_ok) {
+                    Review {
+                        snapshot: snapshot.clone(),
+                        plan: plan.clone(),
+                        choices: choices(),
+                        on_change: move |next: Choices| choices.set(next),
                     }
-                    if steps > 1 {
-                        p { class: "hint", "{steps} transactions, signed one after another." }
+                }
+                if let Some(Err(why)) = &plan {
+                    p { class: "error", "{why}" }
+                }
+                if steps > 1 {
+                    p { class: "hint", "{steps} transactions, signed one after another." }
+                }
+                if finished && run.is_none() {
+                    Finished {
+                        from: source(),
+                        to: dest,
+                        to_wallet: dest_wallet.as_ref().map(|wallet| wallet.id),
+                        references: references.clone(),
                     }
-                    if finished && run.is_none() {
-                        Finished {
-                            from: source(),
-                            to: dest,
-                            to_wallet: dest_wallet.as_ref().map(|wallet| wallet.id),
-                            references: references.clone(),
+                }
+                if burns > 0 {
+                    div { class: "callout danger-callout",
+                        p {
+                            if burns == 1 {
+                                "This burns the tokens of one account instead of moving them. Burned tokens are gone for good."
+                            } else {
+                                "This burns the tokens of {burns} accounts instead of moving them. Burned tokens are gone for good."
+                            }
+                        }
+                        label { "Type {BURN_WORD} to confirm"
+                            input {
+                                r#type: "text",
+                                autocomplete: "off",
+                                value: "{typed_burn}",
+                                oninput: move |evt| typed_burn.set(evt.value()),
+                            }
                         }
                     }
-                    if burns > 0 {
-                        div { class: "callout danger-callout",
-                            p {
-                                if burns == 1 {
-                                    "This burns the tokens of one account instead of moving them. Burned tokens are gone for good."
-                                } else {
-                                    "This burns the tokens of {burns} accounts instead of moving them. Burned tokens are gone for good."
-                                }
-                            }
-                            label { "Type {BURN_WORD} to confirm"
-                                input {
-                                    r#type: "text",
-                                    autocomplete: "off",
-                                    value: "{typed_burn}",
-                                    oninput: move |evt| typed_burn.set(evt.value()),
-                                }
-                            }
-                        }
+                }
+                if let Some(why) = error() {
+                    p { class: "error", "{why}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        onclick: move |_| close(),
+                        if finished { "Close" } else { "Cancel" }
                     }
-                    if let Some(why) = error() {
-                        p { class: "error", "{why}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            onclick: move |_| close(),
-                            if finished { "Close" } else { "Cancel" }
-                        }
-                        if !finished || run.is_some() {
-                            button { class: if burns > 0 { "danger" } else { "primary" },
-                                disabled: !(can_start || (waiting && !busy())),
-                                onclick: begin,
-                                if busy() { "Preparing…" } else { "{start_label}" }
-                            }
+                    if !finished || run.is_some() {
+                        button { class: if burns > 0 { "danger" } else { "primary" },
+                            disabled: !(can_start || (waiting && !busy())),
+                            onclick: begin,
+                            if busy() { "Preparing…" } else { "{start_label}" }
                         }
                     }
                 }

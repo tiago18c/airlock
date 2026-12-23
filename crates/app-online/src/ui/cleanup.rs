@@ -5,6 +5,7 @@
 //! and runs what is ticked one step at a time through Sign.
 
 use app_ui_kit::actions::cleanup;
+use app_ui_kit::ui::Modal;
 use app_ui_kit::{format_sol, format_token_amount, AddressRow, Session, WalletPicker};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
@@ -178,120 +179,117 @@ fn CleanupModal(wallet: WalletId) -> Element {
     };
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| close(),
-            div { class: "modal wide cleanup",
-                role: "dialog",
-                aria_modal: "true",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Manage tokens" }
-                    WalletPicker {
-                        label: "Wallet".to_string(),
-                        options: session
-                            .wallet_summaries()
-                            .into_iter()
-                            .filter(|wallet| wallet.address.is_some())
-                            .collect::<Vec<_>>(),
-                        selected: Some(wallet),
-                        none_label: "Choose a wallet".to_string(),
-                        on_change: move |id: Option<WalletId>| {
-                            if let Some(id) = id {
-                                session.open_cleanup(id);
+        Modal {
+            title: "Manage tokens",
+            class: "wide cleanup",
+            on_dismiss: move |_| close(),
+            div { class: "stack",
+                h3 { "Manage tokens" }
+                WalletPicker {
+                    label: "Wallet".to_string(),
+                    options: session
+                        .wallet_summaries()
+                        .into_iter()
+                        .filter(|wallet| wallet.address.is_some())
+                        .collect::<Vec<_>>(),
+                    selected: Some(wallet),
+                    none_label: "Choose a wallet".to_string(),
+                    on_change: move |id: Option<WalletId>| {
+                        if let Some(id) = id {
+                            session.open_cleanup(id);
+                        }
+                    },
+                }
+                p { class: "lede",
+                    "Each token account holds the rent paid when it was made. Closing one gives it back to the wallet. An account with tokens in it can only be closed once they are burned."
+                }
+                if let Some(text) = notice() {
+                    p { class: "note", role: "status", "{text}" }
+                }
+                match accounts() {
+                    Accounts::Reading => rsx! {
+                        p { class: "hint", role: "status", "Reading the wallet's token accounts…" }
+                    },
+                    Accounts::Failed(err) => rsx! {
+                        p { class: "error", "{err}" }
+                        div { class: "btn-row",
+                            button { onclick: move |_| reload(), "Try again" }
+                        }
+                    },
+                    Accounts::Read(list) if list.is_empty() => rsx! {
+                        p { class: "hint", "This wallet has no token accounts." }
+                    },
+                    Accounts::Read(list) => rsx! {
+                        div { class: "btn-row",
+                            button { class: "sm",
+                                onclick: move |_| set_all(|held| {
+                                    (held.account.amount == 0 && !is_native_mint(&held.account.mint))
+                                        .then_some(Choice::Close)
+                                }),
+                                "Tick every empty one"
                             }
-                        },
-                    }
-                    p { class: "lede",
-                        "Each token account holds the rent paid when it was made. Closing one gives it back to the wallet. An account with tokens in it can only be closed once they are burned."
-                    }
-                    if let Some(text) = notice() {
-                        p { class: "note", role: "status", "{text}" }
-                    }
-                    match accounts() {
-                        Accounts::Reading => rsx! {
-                            p { class: "hint", role: "status", "Reading the wallet's token accounts…" }
-                        },
-                        Accounts::Failed(err) => rsx! {
-                            p { class: "error", "{err}" }
-                            div { class: "btn-row",
-                                button { onclick: move |_| reload(), "Try again" }
+                            button { class: "sm ghost",
+                                onclick: move |_| set_all(|_| Some(Choice::Leave)),
+                                "Untick all"
                             }
-                        },
-                        Accounts::Read(list) if list.is_empty() => rsx! {
-                            p { class: "hint", "This wallet has no token accounts." }
-                        },
-                        Accounts::Read(list) => rsx! {
-                            div { class: "btn-row",
-                                button { class: "sm",
-                                    onclick: move |_| set_all(|held| {
-                                        (held.account.amount == 0 && !is_native_mint(&held.account.mint))
-                                            .then_some(Choice::Close)
+                        }
+                        ul { class: "book-list cleanup-list",
+                            for held in list {
+                                CleanupRow {
+                                    key: "{held.address}",
+                                    held: held.clone(),
+                                    choice: chosen().get(&held.address).cloned().unwrap_or(Choice::Leave),
+                                    outcome: plan.as_ref().ok().and_then(|plan| {
+                                        plan.accounts
+                                            .iter()
+                                            .find(|planned| planned.address == held.address)
+                                            .map(|planned| planned.outcome.clone())
                                     }),
-                                    "Tick every empty one"
-                                }
-                                button { class: "sm ghost",
-                                    onclick: move |_| set_all(|_| Some(Choice::Leave)),
-                                    "Untick all"
-                                }
-                            }
-                            ul { class: "book-list cleanup-list",
-                                for held in list {
-                                    CleanupRow {
-                                        key: "{held.address}",
-                                        held: held.clone(),
-                                        choice: chosen().get(&held.address).cloned().unwrap_or(Choice::Leave),
-                                        outcome: plan.as_ref().ok().and_then(|plan| {
-                                            plan.accounts
-                                                .iter()
-                                                .find(|planned| planned.address == held.address)
-                                                .map(|planned| planned.outcome.clone())
-                                        }),
-                                        on_pick: move |(address, choice): (Pubkey, Choice)| {
-                                            chosen.with_mut(|chosen| {
-                                                chosen.insert(address, choice);
-                                            });
-                                        },
-                                    }
-                                }
-                            }
-                        },
-                    }
-                    if let Err(err) = &plan {
-                        p { class: "error", "{err}" }
-                    }
-                    if steps > 0 {
-                        p { class: "hint",
-                            {summary_line(closing, steps, returned)}
-                        }
-                    }
-                    if !burns.is_empty() {
-                        div { class: "callout danger-callout",
-                            p {
-                                "This burns {burns.join(\", \")}. Burned tokens are gone for good."
-                            }
-                            label { "Type {BURN_WORD} to confirm"
-                                input {
-                                    r#type: "text",
-                                    autocomplete: "off",
-                                    value: "{typed}",
-                                    oninput: move |evt| typed.set(evt.value()),
+                                    on_pick: move |(address, choice): (Pubkey, Choice)| {
+                                        chosen.with_mut(|chosen| {
+                                            chosen.insert(address, choice);
+                                        });
+                                    },
                                 }
                             }
                         }
+                    },
+                }
+                if let Err(err) = &plan {
+                    p { class: "error", "{err}" }
+                }
+                if steps > 0 {
+                    p { class: "hint",
+                        {summary_line(closing, steps, returned)}
                     }
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
+                }
+                if !burns.is_empty() {
+                    div { class: "callout danger-callout",
+                        p {
+                            "This burns {burns.join(\", \")}. Burned tokens are gone for good."
+                        }
+                        label { "Type {BURN_WORD} to confirm"
+                            input {
+                                r#type: "text",
+                                autocomplete: "off",
+                                value: "{typed}",
+                                oninput: move |evt| typed.set(evt.value()),
+                            }
+                        }
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            onclick: move |_| close(),
-                            "Cancel"
-                        }
-                        button { class: if burns.is_empty() { "primary" } else { "danger" },
-                            disabled: !can_start,
-                            onclick: start,
-                            if busy() { "Preparing…" } else { "{start_label}" }
-                        }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        onclick: move |_| close(),
+                        "Cancel"
+                    }
+                    button { class: if burns.is_empty() { "primary" } else { "danger" },
+                        disabled: !can_start,
+                        onclick: start,
+                        if busy() { "Preparing…" } else { "{start_label}" }
                     }
                 }
             }

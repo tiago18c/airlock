@@ -25,7 +25,8 @@
 // DRIVE_RPC (a local validator that runs the signer program) it creates the
 // signer's nonce account, sends from the signer, and shoots Review and Sign
 // with the refill (`fee-refill-*.png`). See "Driving the desktop app" in
-// AGENTS.md.
+// AGENTS.md. `dialogs` opens the app's dialogs one after another, shoots
+// them and checks how each takes the keyboard (`dialog-*.png`).
 //
 //   cargo build -p airlock -p bridge-host
 //   node scripts/drive-desktop.mjs <outdir> [scenario...]
@@ -632,7 +633,7 @@ if (process.env.DRIVE_WIRES) {
 let mainnetBlockhash = Buffer.alloc(32);
 // Scenarios that send no request and drive a screen of the app. They run
 // after the sign requests, and only when named.
-const screens = new Set(["wallets", "add-wallet", "vector-close", "vector-migrate", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename"]);
+const screens = new Set(["wallets", "add-wallet", "vector-close", "vector-migrate", "other-paths", "sub-accounts", "offered", "fee-refill", "init-ask", "xmss-restored", "rename", "dialogs"]);
 const chosen = process.argv.slice(3);
 for (const name of chosen) {
   if (!scenarios[name] && !screens.has(name)) {
@@ -646,7 +647,7 @@ const signing = chosen.length ? chosen.filter((name) => scenarios[name]) : Objec
 // this build groups into an account on unlock. With sign requests it starts
 // from a new vault, as they do.
 const FIXTURE = join(root, "crates", "app-core", "tests", "fixtures");
-const fromFixture = !signing.length && chosen.includes("wallets");
+const fromFixture = !signing.length && (chosen.includes("wallets") || chosen.includes("dialogs"));
 
 // ---- app ----
 
@@ -4174,6 +4175,170 @@ const xmssRestoredScreen = async () => {
   console.log(`${name}: ${name}-ask, ${name}-uninitialized, ${name}-row, ${name}-settings, ${name}-rotate, ${name}-row-rotating, ${name}-rotating, ${name}-finish, ${name}-row-landed, ${name}-landed, ${name}-fresh-row, ${name}-fresh-settings`);
 };
 
+// ---- dialogs: what the keyboard does in each ----
+
+// The way into each dialog: a section of the sidebar, then what is pressed in
+// turn, each a selector, a button's text, or `menu of X`, the three dots
+// beside X's Settings. `over` opens it over the dialog of the row before it.
+// `field` is one that opens with the keyboard in its field. The pull requests
+// that change the screens change this table.
+const HEAD = ".seed-head"; // an account's header
+const DIALOGS = [
+  { name: "add-wallet", tab: "Wallets", press: ["Add wallet"] },
+  { name: "wallet-settings", press: ["[aria-label='Settings of Programmatic 0']"] },
+  { name: "wallet-details", press: ["[aria-label='Details of Programmatic 0']"] },
+  { name: "key-settings", press: ["[aria-label='Settings of Hot 0']"] },
+  { name: "wallet-rename", press: ["menu of Offline 0", "Rename"], field: true },
+  { name: "wallet-remove", press: ["menu of Offline 0", "Remove"] },
+  { name: "account-rename", tab: "Wallets", press: [`${HEAD} [aria-label='More actions']`, "Rename"], field: true },
+  { name: "account-add-sub", press: [`${HEAD} [aria-label='More actions']`, "Add sub-account"], field: true },
+  { name: "account-remove", press: [`${HEAD} [aria-label='More actions']`, "Remove"] },
+  { name: "export-keys", press: ["[aria-label='More wallet actions']", "Export public keys"] },
+  { name: "migrate", tab: "Wallets", press: ["[aria-label='More wallet actions']", "Migrate wallet"] },
+  { name: "manage-tokens", press: ["[aria-label='More wallet actions']", "Manage tokens"] },
+  { name: "send", tab: "Portfolio", press: ["Send"] },
+  { name: "watched", press: ["[aria-label='More portfolio actions']", "Watched addresses"] },
+  { name: "new-stake", tab: "Stake", press: ["New stake"] },
+  { name: "templates", tab: "Build", press: ["Templates"], keep: true },
+  { name: "templates-discard", press: ["Edit a copy", "TYPE", "Cancel"], over: true },
+  { name: "connections", tab: "Settings", press: ["Manage connections"] },
+  { name: "book-export", tab: "Address Book", press: ["[aria-label='More address book actions']", "Export"] },
+  { name: "book-import", press: ["[aria-label='More address book actions']", "Import"] },
+  { name: "book-add", press: ["Add address"], keep: true },
+  { name: "unlock-prompt", press: ["LOCK"], over: true, field: true },
+];
+
+/** Opens each dialog as a person does, shoots it at both widths, and on a
+ *  build with `Modal` fails unless it is named, has the keyboard and keeps
+ *  it, and Escape closes it alone and gives the keyboard back. */
+const dialogsScreen = async () => {
+  if (!windows) {
+    console.error("dialogs presses keys through WebView2's debugger: Windows only");
+    stop(2);
+  }
+  const mouse = (type, at) => send("Input.dispatchMouseEvent", { type, ...at, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+  const keys = { Escape: 27, Tab: 9 };
+  const key = async (name, shift = false) => {
+    const press = { key: name, code: name, windowsVirtualKeyCode: keys[name], modifiers: shift ? 8 : 0 };
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...press });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...press });
+    await sleep(80);
+  };
+  const pre = `
+    const all = () => [...document.querySelectorAll('.modal')];
+    const top = () => all().at(-1);
+    const stops = () => [...top().querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')].filter((e) => e.tabIndex >= 0 && !e.disabled && e.getClientRects().length);
+    const has = () => { const e = document.activeElement; return e === top() ? 'the dialog' : top()?.contains(e) ? e.tagName.toLowerCase() : 'the page: ' + e.tagName; };
+  `;
+  const look = (body) => run(`${pre} ${body}`);
+  const press = async (what) => {
+    if (what === "LOCK") {
+      // Under the dialog, where a press cannot reach it: locks, then asks.
+      await look(`for (let i = 0; i < 2; i++) { document.querySelector('.lock-toggle').click(); await w(400); } return 1;`);
+      return true;
+    }
+    if (what === "TYPE") {
+      await look(`const text = await until(() => top().querySelector('textarea')); type(text, text.value + '\\n'); await w(200); return 1;`);
+      return true;
+    }
+    const at = await look(`
+      const what = ${JSON.stringify(what)};
+      const root = document.querySelector('.pane-menu-list') ?? top() ?? document.querySelector('.content');
+      const find = () => {
+        if (/^[.[]/.test(what)) return [...root.querySelectorAll(what)].find(visible);
+        if (!what.startsWith('menu of ')) return [...root.querySelectorAll('button')].find((b) => visible(b) && b.innerText.trim() === what);
+        let line = document.querySelector('[aria-label="Settings of ' + what.slice(8) + '"]');
+        while (line && !line.querySelector('[aria-label="More actions"]')) line = line.parentElement;
+        return line?.querySelector('[aria-label="More actions"]');
+      };
+      const el = await until(find, 5000);
+      if (!el) return null;
+      // Where the keyboard should come back to: a menu's item goes with it.
+      window.__from = el.closest('.pane-menu')?.querySelector('button') ?? el;
+      el.scrollIntoView({ block: 'center' });
+      await w(100);
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    `);
+    if (!at) return false;
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await mouse(type, at);
+    await sleep(250);
+    return true;
+  };
+  // A blinking caret would differ from one shot to the next.
+  await evaluate(`(() => { const s = document.createElement('style'); s.textContent = '* { caret-color: transparent !important; }'; document.head.appendChild(s); return 1; })()`);
+  await evaluate(`(() => { document.querySelectorAll('.toast .toast-close, .toast button[aria-label="Dismiss"]').forEach((b) => b.click()); return 1; })()`);
+  let failed = 0;
+  // DRIVE_DIALOGS=2/3 takes the second third of the sections, to run the
+  // parts side by side.
+  const [part, parts] = (process.env.DRIVE_DIALOGS ?? "1/1").split("/").map(Number);
+  let section = -1;
+  for (const { name, tab, press: way, over, keep, field } of DIALOGS) {
+    if (tab) section++;
+    if (section % parts !== part - 1) continue;
+    if (tab) await run(`[...document.querySelectorAll('nav.nav button')].find((b) => b.innerText.trim() === ${JSON.stringify(tab)}).click(); await w(500); return 1;`);
+    const before = await look(`return all().length;`);
+    let missing = null;
+    for (const what of way) if (!missing && !(await press(what))) missing = what;
+    if (missing || !(await look(`return !!await until(() => all().length > ${before}, 5000);`))) {
+      console.log(`dialogs ${name}: not opened${missing ? `, no ${missing}` : ""}`);
+      failed++;
+      continue;
+    }
+    await mouse("mouseMoved", { x: 2, y: 2 });
+    await sleep(350);
+    await shotPage(join(out, `dialog-${name}.png`));
+    await resize({ width: PHONE_WIDTH, height: VIEW.height });
+    await sleep(250);
+    await shotPage(join(out, `dialog-${name}-phone.png`));
+    await resize(VIEW);
+    await sleep(150);
+    if (!(await look(`return !!top().closest('[data-modal]');`))) {
+      // A build from before `Modal`: nothing to check, only to close.
+      if (keep) continue;
+      await look(`const b = [...top().querySelectorAll('button')].find((b) => /^(Cancel|Close|Done)$/.test(b.innerText.trim())); b.click(); await w(400); return 1;`);
+      if (over) await look(`while (top()) { const n = all().length; (button('Discard') ?? [...top().querySelectorAll('button')].find((b) => /^(Cancel|Close|Done)$/.test(b.innerText.trim()))).click(); await until(() => all().length < n, 1000); } return 1;`);
+      continue;
+    }
+    const wrong = [];
+    const expect = (what, got, want) => got === want || wrong.push(`${what}: ${got}, not ${want}`);
+    expect("named", await look(`const m = top(); return !!m.getAttribute('aria-label') && m.getAttribute('aria-modal') === 'true' && /dialog$/.test(m.getAttribute('role'));`), true);
+    expect("opens with", await look(`return has();`), field ? "input" : "the dialog");
+    // Round the end both ways, and from the middle.
+    await look(`stops().at(-1).focus(); return 1;`);
+    await key("Tab");
+    expect("Tab from the last", await look(`return document.activeElement === stops()[0];`), true);
+    await key("Tab", true);
+    expect("Shift+Tab from the first", await look(`return document.activeElement === stops().at(-1);`), true);
+    for (let i = 0; i < 4; i++) {
+      await key("Tab");
+      expect("Tab", await look(`return top().contains(document.activeElement) || has();`), true);
+    }
+    // With the keyboard nowhere, as when its button was disabled.
+    if (over) await look(`document.activeElement.blur(); return 1;`);
+    if (keep) {
+      await look(`window.__under = document.activeElement; return 1;`);
+      continue;
+    }
+    await key("Escape");
+    expect("dialogs after Escape", await look(`await until(() => all().length < ${before + 1}, 3000); await w(100); return all().length;`), before);
+    if (over) {
+      expect("back to", await look(`return top().contains(document.activeElement);`), true);
+      // The one under it, however it asks before it goes.
+      await key("Escape");
+      await sleep(300);
+      if (await look(`return !!button('Discard');`)) await press("Discard");
+      expect("dialogs after a second Escape", await look(`await until(() => !top(), 3000); return all().length;`), 0);
+    } else {
+      expect("the keyboard is back", await look(`return document.activeElement === window.__from;`), true);
+    }
+    console.log(`dialogs ${name}: ${wrong.length ? wrong.join("; ") : "ok"}`);
+    failed += wrong.length ? 1 : 0;
+    await look(`while (top()) { const n = all().length; const b = [...top().querySelectorAll('button')].find((b) => /^(Cancel|Close|Done|Discard)$/.test(b.innerText.trim())); if (!b) break; b.click(); await until(() => all().length < n, 2000); } return 1;`);
+  }
+  if (failed) stop(1);
+};
+
 if (!signing.length) {
   if (chosen.includes("wallets")) {
     await walletsScreen();
@@ -4188,6 +4353,7 @@ if (!signing.length) {
   if (chosen.includes("init-ask")) await initAskScreen();
   if (chosen.includes("xmss-restored")) await xmssRestoredScreen();
   if (chosen.includes("rename")) await renameScreen();
+  if (chosen.includes("dialogs")) await dialogsScreen();
   // `offered` sends its requests through bridge-host, started below.
   if (!chosen.includes("offered")) stop(0);
 }

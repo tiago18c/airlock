@@ -296,204 +296,201 @@ pub(in crate::ui) fn WalletSettingsDialog(
     }
 
     rsx! {
-        // A click outside closes it, unless that would drop a choice.
-        div { class: "modal-backdrop", onclick: move |_| if !dirty { on_close.call(()) },
-            div {
-                class: "modal wide wallet-dialog-modal",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Settings of {wallet.label}",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack wallet-dialog",
-                    h3 { class: "wallet-details-title",
-                        "{wallet.label}"
-                        span { class: "muted", "Settings" }
+    Modal {
+        title: "Settings of {wallet.label}",
+        class: "wide wallet-dialog-modal",
+    // A click outside closes it, unless that would drop a choice.
+        outside: !dirty,
+        on_dismiss: move |_| on_close.call(()),
+            div { class: "stack wallet-dialog",
+                h3 { class: "wallet-details-title",
+                    "{wallet.label}"
+                    span { class: "muted", "Settings" }
+                }
+                div { class: "settings-grid",
+                    WalletPicker {
+                        label: "Pays fees",
+                        options: payer_options,
+                        selected: payer(),
+                        none_label: none_payer,
+                        on_change: move |choice| payer.set(choice),
                     }
-                    div { class: "settings-grid",
+                    if is_squads {
                         WalletPicker {
-                            label: "Pays fees",
-                            options: payer_options,
-                            selected: payer(),
-                            none_label: none_payer,
-                            on_change: move |choice| payer.set(choice),
+                            label: "Proposes and votes as",
+                            options: member_candidates(&wallets),
+                            selected: member(),
+                            none_label: "Choose a wallet",
+                            on_change: move |choice: Option<WalletId>| {
+                                member.set(choice);
+                                with.with_mut(|with| with.retain(|other| Some(*other) != choice));
+                            },
                         }
-                        if is_squads {
-                            WalletPicker {
-                                label: "Proposes and votes as",
-                                options: member_candidates(&wallets),
-                                selected: member(),
-                                none_label: "Choose a wallet",
-                                on_change: move |choice: Option<WalletId>| {
-                                    member.set(choice);
-                                    with.with_mut(|with| with.retain(|other| Some(*other) != choice));
-                                },
-                            }
-                        }
-                        if let Some((vendor, path)) = device {
-                            div { class: "setting-row",
-                                span { class: "setting-label", "{vendor.label()}" }
-                                div { class: "setting-value",
-                                    code { class: "mono", "{path}" }
-                                }
-                            }
-                        }
-                        if !is_contract {
-                            div { class: "setting-row",
-                                span { class: "setting-label", "Programmatic signer" }
-                                div { class: "setting-value",
-                                    match signer.clone() {
-                                        Some(signer) => rsx! {
-                                            if let Some(address) = signer.address {
-                                                Address { pubkey: address }
-                                            } else {
-                                                span { "{signer.label}" }
-                                            }
-                                        },
-                                        None => rsx! {
-                                            button { class: "sm",
-                                                title: "Add the programmatic signer this key is the authority of. It is listed under Smart contract wallets.",
-                                                onclick: add_signer,
-                                                "Set up"
-                                            }
-                                        },
-                                    }
-                                }
-                            }
-                            div { class: "setting-row",
-                                span { class: "setting-label",
-                                    title: nonce_usable.then_some("Transactions this key signs stay valid however long they take. One at a time: the first to land voids the others."),
-                                    "Durable nonce"
-                                }
-                                div { class: "setting-value",
-                                    match durable_nonce.filter(|_| !nonce_missing) {
-                                        Some(account) => rsx! {
-                                            Address { pubkey: account }
-                                        },
-                                        None => rsx! {
-                                            button { class: "sm",
-                                                title: "Create a nonce account on {network_words}, controlled by this key and paid by the fee payer saved for it. What this key signs for itself there then lives on it.",
-                                                disabled: busy(),
-                                                onclick: create_nonce,
-                                                if busy() { "Preparing…" } else { "Create nonce account" }
-                                            }
-                                        },
-                                    }
-                                }
-                            }
-                        }
-                        if is_signer && !is_vector && signer_nonce.is_none() {
-                            div { class: "setting-row",
-                                span { class: "setting-label", "Nonce account" }
-                                div { class: "setting-value",
-                                    button { class: "sm",
-                                        disabled: busy(),
-                                        onclick: create_nonce,
-                                        if busy() { "Preparing…" } else { "Create nonce account" }
-                                    }
-                                }
+                    }
+                    if let Some((vendor, path)) = device {
+                        div { class: "setting-row",
+                            span { class: "setting-label", "{vendor.label()}" }
+                            div { class: "setting-value",
+                                code { class: "mono", "{path}" }
                             }
                         }
                     }
-                    if !is_contract { FeeRefillTick { checked: refill } }
-                    OfferSetting { offered: offered(), on_change: move |on| offered.set(on) }
                     if !is_contract {
-                        if let Some(made_on) = nonce_elsewhere.clone() {
-                            p { class: "warn",
-                                "Its durable nonce is on {wallet_core::Cluster::network_words(&made_on)}, not {network_words}. Create a new one for {network_words}."
+                        div { class: "setting-row",
+                            span { class: "setting-label", "Programmatic signer" }
+                            div { class: "setting-value",
+                                match signer.clone() {
+                                    Some(signer) => rsx! {
+                                        if let Some(address) = signer.address {
+                                            Address { pubkey: address }
+                                        } else {
+                                            span { "{signer.label}" }
+                                        }
+                                    },
+                                    None => rsx! {
+                                        button { class: "sm",
+                                            title: "Add the programmatic signer this key is the authority of. It is listed under Smart contract wallets.",
+                                            onclick: add_signer,
+                                            "Set up"
+                                        }
+                                    },
+                                }
                             }
-                        } else if nonce_missing {
-                            p { class: "warn", "Its durable nonce was made on another network." }
+                        }
+                        div { class: "setting-row",
+                            span { class: "setting-label",
+                                title: nonce_usable.then_some("Transactions this key signs stay valid however long they take. One at a time: the first to land voids the others."),
+                                "Durable nonce"
+                            }
+                            div { class: "setting-value",
+                                match durable_nonce.filter(|_| !nonce_missing) {
+                                    Some(account) => rsx! {
+                                        Address { pubkey: account }
+                                    },
+                                    None => rsx! {
+                                        button { class: "sm",
+                                            title: "Create a nonce account on {network_words}, controlled by this key and paid by the fee payer saved for it. What this key signs for itself there then lives on it.",
+                                            disabled: busy(),
+                                            onclick: create_nonce,
+                                            if busy() { "Preparing…" } else { "Create nonce account" }
+                                        }
+                                    },
+                                }
+                            }
                         }
                     }
-                    if let Some(said) = note() {
-                        p { class: "note", role: "status", "{said}" }
+                    if is_signer && !is_vector && signer_nonce.is_none() {
+                        div { class: "setting-row",
+                            span { class: "setting-label", "Nonce account" }
+                            div { class: "setting-value",
+                                button { class: "sm",
+                                    disabled: busy(),
+                                    onclick: create_nonce,
+                                    if busy() { "Preparing…" } else { "Create nonce account" }
+                                }
+                            }
+                        }
                     }
-                    if is_squads && members.is_empty() {
-                        p { class: "note", "Members were not read from the chain yet, so the member choice is not checked." }
-                    }
-                    if let Some(label) = acting_outside {
+                }
+                if !is_contract { FeeRefillTick { checked: refill } }
+                OfferSetting { offered: offered(), on_change: move |on| offered.set(on) }
+                if !is_contract {
+                    if let Some(made_on) = nonce_elsewhere.clone() {
                         p { class: "warn",
-                            "{label} is not a member of this multisig on {network_words}, so it cannot propose or vote for it."
+                            "Its durable nonce is on {wallet_core::Cluster::network_words(&made_on)}, not {network_words}. Create a new one for {network_words}."
                         }
+                    } else if nonce_missing {
+                        p { class: "warn", "Its durable nonce was made on another network." }
                     }
-                    if is_squads && member().is_some() && !together_options.is_empty() {
-                        div { class: "stack approves-together",
-                            WalletChecklist {
-                                label: "Approves together with",
-                                hint: "Ticked wallets vote with the acting member, so a proposal they can pass is approved and executed in one transaction.",
-                                options: together_options,
-                                selected: with(),
-                                on_change: move |chosen: Vec<WalletId>| with.set(chosen),
-                            }
-                            match together_outside.as_slice() {
-                                [] => rsx! {},
-                                [one] => rsx! { p { class: "warn", "{one} is not a member of this multisig on {network_words}, so it does not vote." } },
-                                _ => rsx! { p { class: "warn", "{together_outside.join(\", \")} are not members of this multisig on {network_words}, so they do not vote." } },
-                            }
-                            if together.members > 1 {
-                                p { class: "hint",
-                                    "{together.members} members approve together."
-                                    if threshold > 0 {
-                                        " This multisig needs {threshold}."
-                                    }
-                                }
-                            }
-                            if together.wants_nonce {
-                                div { title: "An offline wallet signs the transaction itself, so a combined approval it votes in uses a durable nonce. Its authority has to be the fee payer or one of the wallets that sign.",
-                                    AddressSelect {
-                                        label: "Durable nonce for approving together".to_string(),
-                                        options: nonce_options,
-                                        selected: approval_nonce(),
-                                        none_label: "No durable nonce".to_string(),
-                                        on_change: move |picked| approval_nonce.set(picked),
-                                    }
-                                }
-                                if nonce_accounts.is_empty() {
-                                    p { class: "hint", "No nonce account in the address book. Create one in Build." }
-                                }
-                            }
-                            for note in together.notes.iter().copied() {
-                                p { class: "note", key: "{note:?}",
-                                    match note {
-                                        TogetherNote::NoSignerNonce => "A chosen programmatic signer needs a nonce account to approve together.",
-                                        TogetherNote::OfflineWithoutNonce => "Offline wallets join combined approvals only with a durable nonce.",
-                                        TogetherNote::OfflineBesideProgrammatic => "An offline wallet and a programmatic signer cannot approve in the same transaction.",
-                                    }
+                }
+                if let Some(said) = note() {
+                    p { class: "note", role: "status", "{said}" }
+                }
+                if is_squads && members.is_empty() {
+                    p { class: "note", "Members were not read from the chain yet, so the member choice is not checked." }
+                }
+                if let Some(label) = acting_outside {
+                    p { class: "warn",
+                        "{label} is not a member of this multisig on {network_words}, so it cannot propose or vote for it."
+                    }
+                }
+                if is_squads && member().is_some() && !together_options.is_empty() {
+                    div { class: "stack approves-together",
+                        WalletChecklist {
+                            label: "Approves together with",
+                            hint: "Ticked wallets vote with the acting member, so a proposal they can pass is approved and executed in one transaction.",
+                            options: together_options,
+                            selected: with(),
+                            on_change: move |chosen: Vec<WalletId>| with.set(chosen),
+                        }
+                        match together_outside.as_slice() {
+                            [] => rsx! {},
+                            [one] => rsx! { p { class: "warn", "{one} is not a member of this multisig on {network_words}, so it does not vote." } },
+                            _ => rsx! { p { class: "warn", "{together_outside.join(\", \")} are not members of this multisig on {network_words}, so they do not vote." } },
+                        }
+                        if together.members > 1 {
+                            p { class: "hint",
+                                "{together.members} members approve together."
+                                if threshold > 0 {
+                                    " This multisig needs {threshold}."
                                 }
                             }
                         }
-                    }
-                    if let (Some((scheme, key, held_by, held_here)), Some(address), false) = (vector, kind.as_ref().and_then(WalletKind::vector_account), vector_closed()) {
-                        h4 { class: "eyebrow", "Account on chain" }
-                        VectorFacts { id, address, scheme, shown_key: key, held_by, held_here, state_only: true }
-                    }
-                    if is_squads && pubkey.is_some() {
-                        ChangeSection { id, on_done: move |_| on_close.call(()) }
-                    }
-                    if is_vector && !offline_app && !vector_closed() {
-                        VectorMigrateSection { wallet: wallet.clone(), on_done: move |_| on_close.call(()) }
-                    }
-                    if is_vector && !offline_app {
-                        VectorCloseSection { wallet: wallet.clone(), closed: vector_closed, on_done: move |_| on_close.call(()) }
-                    }
-                    if let Some(err) = error() {
-                        p { class: "error", "{err}" }
-                    }
-                    div { class: "btn-row",
-                        if dirty {
-                            span { class: "muted wallet-dialog-unsaved", "Not saved yet" }
+                        if together.wants_nonce {
+                            div { title: "An offline wallet signs the transaction itself, so a combined approval it votes in uses a durable nonce. Its authority has to be the fee payer or one of the wallets that sign.",
+                                AddressSelect {
+                                    label: "Durable nonce for approving together".to_string(),
+                                    options: nonce_options,
+                                    selected: approval_nonce(),
+                                    none_label: "No durable nonce".to_string(),
+                                    on_change: move |picked| approval_nonce.set(picked),
+                                }
+                            }
+                            if nonce_accounts.is_empty() {
+                                p { class: "hint", "No nonce account in the address book. Create one in Build." }
+                            }
                         }
-                        button { class: "ghost",
-                            r#type: "button",
-                            onclick: move |_| on_close.call(()),
-                            "Cancel"
+                        for note in together.notes.iter().copied() {
+                            p { class: "note", key: "{note:?}",
+                                match note {
+                                    TogetherNote::NoSignerNonce => "A chosen programmatic signer needs a nonce account to approve together.",
+                                    TogetherNote::OfflineWithoutNonce => "Offline wallets join combined approvals only with a durable nonce.",
+                                    TogetherNote::OfflineBesideProgrammatic => "An offline wallet and a programmatic signer cannot approve in the same transaction.",
+                                }
+                            }
                         }
-                        button { class: "primary",
-                            r#type: "button",
-                            disabled: !dirty,
-                            onclick: save,
-                            "Save"
-                        }
+                    }
+                }
+                if let (Some((scheme, key, held_by, held_here)), Some(address), false) = (vector, kind.as_ref().and_then(WalletKind::vector_account), vector_closed()) {
+                    h4 { class: "eyebrow", "Account on chain" }
+                    VectorFacts { id, address, scheme, shown_key: key, held_by, held_here, state_only: true }
+                }
+                if is_squads && pubkey.is_some() {
+                    ChangeSection { id, on_done: move |_| on_close.call(()) }
+                }
+                if is_vector && !offline_app && !vector_closed() {
+                    VectorMigrateSection { wallet: wallet.clone(), on_done: move |_| on_close.call(()) }
+                }
+                if is_vector && !offline_app {
+                    VectorCloseSection { wallet: wallet.clone(), closed: vector_closed, on_done: move |_| on_close.call(()) }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", "{err}" }
+                }
+                div { class: "btn-row",
+                    if dirty {
+                        span { class: "muted wallet-dialog-unsaved", "Not saved yet" }
+                    }
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| on_close.call(()),
+                        "Cancel"
+                    }
+                    button { class: "primary",
+                        r#type: "button",
+                        disabled: !dirty,
+                        onclick: save,
+                        "Save"
                     }
                 }
             }
@@ -1004,187 +1001,183 @@ pub(in crate::ui) fn WalletDetailsDialog(
     let phone = app_ui_kit::ui::use_phone_layout();
 
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
-            div {
-                class: "modal wide wallet-dialog-modal wallet-facts-modal",
-                role: "dialog",
-                aria_modal: "true",
-                aria_label: "Details of {wallet.label}",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack wallet-dialog",
-                    h3 { class: "wallet-details-title",
-                        "{wallet.label}"
-                        span { class: "muted", "Details" }
+    Modal {
+        title: "Details of {wallet.label}",
+        class: "wide wallet-dialog-modal wallet-facts-modal",
+        on_dismiss: move |_| on_close.call(()),
+            div { class: "stack wallet-dialog",
+                h3 { class: "wallet-details-title",
+                    "{wallet.label}"
+                    span { class: "muted", "Details" }
+                }
+                div { class: "settings-grid wallet-facts",
+                    FactGroup { name: "What it is" }
+                    if let Some(kind_name) = kind_name {
+                        Fact { name: "Kind", span { "{kind_name}" } }
                     }
-                    div { class: "settings-grid wallet-facts",
-                        FactGroup { name: "What it is" }
-                        if let Some(kind_name) = kind_name {
-                            Fact { name: "Kind", span { "{kind_name}" } }
-                        }
-                        match kind.clone() {
-                            Some(WalletKind::Squads {
-                                program,
-                                multisig,
-                                vault,
-                                members,
-                                threshold,
-                                time_lock,
-                                config_authority,
-                                rent_collector,
-                                member_wallet,
-                                approves_with,
-                                approval_nonce,
-                                ..
-                            }) => rsx! {
-                                // Not on this network, or not created yet: what is at
-                                // its addresses may be someone else's.
-                                if let Some(absent) = kind.as_ref().and_then(super::contract_row::NotSetUp::of_absent_squad) {
-                                    Fact { name: "Vault", span { class: "muted", "{absent.label()}" } }
-                                    if let Some(network) = kind.as_ref().and_then(WalletKind::squad_network).and_then(SquadNetwork::key) {
-                                        Fact { name: "Network", span { "{wallet_core::Cluster::network_words(network)}" } }
-                                    }
+                    match kind.clone() {
+                        Some(WalletKind::Squads {
+                            program,
+                            multisig,
+                            vault,
+                            members,
+                            threshold,
+                            time_lock,
+                            config_authority,
+                            rent_collector,
+                            member_wallet,
+                            approves_with,
+                            approval_nonce,
+                            ..
+                        }) => rsx! {
+                            // Not on this network, or not created yet: what is at
+                            // its addresses may be someone else's.
+                            if let Some(absent) = kind.as_ref().and_then(super::contract_row::NotSetUp::of_absent_squad) {
+                                Fact { name: "Vault", span { class: "muted", "{absent.label()}" } }
+                                if let Some(network) = kind.as_ref().and_then(WalletKind::squad_network).and_then(SquadNetwork::key) {
+                                    Fact { name: "Network", span { "{wallet_core::Cluster::network_words(network)}" } }
+                                }
+                            } else {
+                                Fact { name: "Vault", AddressRow { pubkey: vault, full: !phone } }
+                                Fact { name: "Multisig account", AddressRow { pubkey: multisig, full: !phone } }
+                            }
+                            Fact { name: "Program", AddressRow { pubkey: program.program_id(), full: !phone } }
+                            FactGroup { name: "Who is in it" }
+                            Fact { name: "Threshold",
+                                if members.is_empty() {
+                                    span { class: "muted", "Not read from the chain yet" }
                                 } else {
-                                    Fact { name: "Vault", AddressRow { pubkey: vault, full: !phone } }
-                                    Fact { name: "Multisig account", AddressRow { pubkey: multisig, full: !phone } }
+                                    span { "{threshold} of {members.len()} members" }
                                 }
-                                Fact { name: "Program", AddressRow { pubkey: program.program_id(), full: !phone } }
-                                FactGroup { name: "Who is in it" }
-                                Fact { name: "Threshold",
-                                    if members.is_empty() {
-                                        span { class: "muted", "Not read from the chain yet" }
-                                    } else {
-                                        span { "{threshold} of {members.len()} members" }
-                                    }
-                                }
-                                if !members.is_empty() {
-                                    Fact { name: "Members",
-                                        ul { class: "wallet-fact-list",
-                                            for (member, permissions) in squad_members.clone() {
-                                                li { key: "{member}",
-                                                    AddressRow { pubkey: member,
-                                                        if let Some(may) = permissions.filter(|may| *may != wallet_core::squads::PERMISSION_ALL) {
-                                                            span { class: "chip", "may {wallet_core::squads::permission_words(may)}" }
-                                                        }
+                            }
+                            if !members.is_empty() {
+                                Fact { name: "Members",
+                                    ul { class: "wallet-fact-list",
+                                        for (member, permissions) in squad_members.clone() {
+                                            li { key: "{member}",
+                                                AddressRow { pubkey: member,
+                                                    if let Some(may) = permissions.filter(|may| *may != wallet_core::squads::PERMISSION_ALL) {
+                                                        span { class: "chip", "may {wallet_core::squads::permission_words(may)}" }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                    Fact { name: "Time lock",
-                                        if time_lock == 0 {
-                                            span { "None" }
-                                        } else {
-                                            span { "{wallet_core::squads::time_lock_words(time_lock)} between approval and execution" }
-                                        }
-                                    }
                                 }
-                                if let Some(authority) = config_authority {
-                                    Fact {
-                                        name: match program {
-                                            SquadsProgram::V4 => "Config authority",
-                                            SquadsProgram::SmartAccount => "Settings authority",
-                                        },
-                                        AddressRow { pubkey: authority }
-                                    }
-                                }
-                                if let Some(collector) = rent_collector {
-                                    Fact { name: "Rent of closed accounts goes to", AddressRow { pubkey: collector } }
-                                }
-                                FactGroup { name: "On this device" }
-                                Fact { name: "Proposes and votes as",
-                                    match member_wallet {
-                                        Some(member) => rsx! { FactWallet { id: member, outside: outside(member) } },
-                                        None => rsx! { span { class: "muted", "No wallet chosen" } },
-                                    }
-                                }
-                                Fact { name: "Approves together with",
-                                    if approves_with.is_empty() {
-                                        span { class: "muted", "No one" }
-                                    } else if phone {
-                                        ul { class: "wallet-fact-list",
-                                            for other in approves_with {
-                                                li { key: "{other}", FactWallet { id: other, outside: outside(other) } }
-                                            }
-                                        }
+                                Fact { name: "Time lock",
+                                    if time_lock == 0 {
+                                        span { "None" }
                                     } else {
-                                        span {
-                                            {approves_with.iter().map(|other| label_of(*other)).collect::<Vec<_>>().join(", ")}
-                                        }
-                                        for other in approves_with.iter().copied().filter(|other| outside(*other)) {
-                                            span { key: "{other}", class: "chip warn", "{label_of(other)}: not a member" }
-                                        }
+                                        span { "{wallet_core::squads::time_lock_words(time_lock)} between approval and execution" }
                                     }
                                 }
-                                if let Some(nonce) = approval_nonce {
-                                    Fact { name: "Nonce for approving together", AddressRow { pubkey: nonce } }
+                            }
+                            if let Some(authority) = config_authority {
+                                Fact {
+                                    name: match program {
+                                        SquadsProgram::V4 => "Config authority",
+                                        SquadsProgram::SmartAccount => "Settings authority",
+                                    },
+                                    AddressRow { pubkey: authority }
                                 }
-                            },
-                            _ => rsx! {
-                                if let Some(address) = wallet.address {
-                                    Fact { name: "Address", AddressRow { pubkey: address, full: !phone } }
+                            }
+                            if let Some(collector) = rent_collector {
+                                Fact { name: "Rent of closed accounts goes to", AddressRow { pubkey: collector } }
+                            }
+                            FactGroup { name: "On this device" }
+                            Fact { name: "Proposes and votes as",
+                                match member_wallet {
+                                    Some(member) => rsx! { FactWallet { id: member, outside: outside(member) } },
+                                    None => rsx! { span { class: "muted", "No wallet chosen" } },
                                 }
-                                if let Some(authority) = authority {
-                                    Fact { name: "Authority key", AddressRow { pubkey: authority, full: !phone } }
-                                    Fact { name: "Nonce account",
-                                        match signer_nonce {
-                                            Some(nonce) => rsx! { AddressRow { pubkey: nonce, full: !phone } },
-                                            None => rsx! { span { class: "muted", "None yet" } },
-                                        }
-                                    }
-                                }
-                                if let Some((scheme, key, held_by, _)) = vector.clone() {
-                                    Fact { name: "Scheme", span { "{scheme.label()}" } }
-                                    Fact { name: super::vector_row::key_fact_name(scheme), code { class: "mono key-hash-text", title: "{scheme.shown_key_is()}", "{key}" } }
-                                    FactGroup { name: "On this device" }
-                                    Fact { name: "Signs with",
-                                        match vector_signer {
-                                            Some(signer) => rsx! { FactWallet { id: signer } },
-                                            None => rsx! { span { "{held_by}" } },
+                            }
+                            Fact { name: "Approves together with",
+                                if approves_with.is_empty() {
+                                    span { class: "muted", "No one" }
+                                } else if phone {
+                                    ul { class: "wallet-fact-list",
+                                        for other in approves_with {
+                                            li { key: "{other}", FactWallet { id: other, outside: outside(other) } }
                                         }
                                     }
                                 } else {
-                                    FactGroup { name: "On this device" }
+                                    span {
+                                        {approves_with.iter().map(|other| label_of(*other)).collect::<Vec<_>>().join(", ")}
+                                    }
+                                    for other in approves_with.iter().copied().filter(|other| outside(*other)) {
+                                        span { key: "{other}", class: "chip warn", "{label_of(other)}: not a member" }
+                                    }
                                 }
-                            },
-                        }
-                        Fact { name: "Pays fees",
-                            match pays {
-                                Some(payer) => rsx! { FactWallet { id: payer } },
-                                None => rsx! { span { class: "muted", "Nothing on this device" } },
                             }
-                        }
-                    }
-                    if let Some(label) = acting_outside {
-                        p { class: "warn",
-                            "{label} is not a member of this multisig on {network_words}, so it cannot propose or vote for it. Choose a member in Settings."
-                        }
-                    }
-                    match read_said() {
-                        Some(Ok(said)) => rsx! { p { class: "note", role: "status", "{said}" } },
-                        Some(Err(why)) => rsx! { p { class: "warn", role: "status", "{why}" } },
-                        None => rsx! {},
-                    }
-                    div { class: "btn-row",
-                        if online && kind.as_ref().and_then(WalletKind::squad).is_some() {
-                            RefreshButton {
-                                class: "ghost",
-                                labelled: true,
-                                busy: reading(),
-                                busy_text: "Reading…",
-                                onclick: read_again,
+                            if let Some(nonce) = approval_nonce {
+                                Fact { name: "Nonce for approving together", AddressRow { pubkey: nonce } }
                             }
+                        },
+                        _ => rsx! {
+                            if let Some(address) = wallet.address {
+                                Fact { name: "Address", AddressRow { pubkey: address, full: !phone } }
+                            }
+                            if let Some(authority) = authority {
+                                Fact { name: "Authority key", AddressRow { pubkey: authority, full: !phone } }
+                                Fact { name: "Nonce account",
+                                    match signer_nonce {
+                                        Some(nonce) => rsx! { AddressRow { pubkey: nonce, full: !phone } },
+                                        None => rsx! { span { class: "muted", "None yet" } },
+                                    }
+                                }
+                            }
+                            if let Some((scheme, key, held_by, _)) = vector.clone() {
+                                Fact { name: "Scheme", span { "{scheme.label()}" } }
+                                Fact { name: super::vector_row::key_fact_name(scheme), code { class: "mono key-hash-text", title: "{scheme.shown_key_is()}", "{key}" } }
+                                FactGroup { name: "On this device" }
+                                Fact { name: "Signs with",
+                                    match vector_signer {
+                                        Some(signer) => rsx! { FactWallet { id: signer } },
+                                        None => rsx! { span { "{held_by}" } },
+                                    }
+                                }
+                            } else {
+                                FactGroup { name: "On this device" }
+                            }
+                        },
+                    }
+                    Fact { name: "Pays fees",
+                        match pays {
+                            Some(payer) => rsx! { FactWallet { id: payer } },
+                            None => rsx! { span { class: "muted", "Nothing on this device" } },
                         }
-                        button { class: "ghost",
-                            r#type: "button",
-                            onclick: move |_| on_close.call(()),
-                            "Close"
+                    }
+                }
+                if let Some(label) = acting_outside {
+                    p { class: "warn",
+                        "{label} is not a member of this multisig on {network_words}, so it cannot propose or vote for it. Choose a member in Settings."
+                    }
+                }
+                match read_said() {
+                    Some(Ok(said)) => rsx! { p { class: "note", role: "status", "{said}" } },
+                    Some(Err(why)) => rsx! { p { class: "warn", role: "status", "{why}" } },
+                    None => rsx! {},
+                }
+                div { class: "btn-row",
+                    if online && kind.as_ref().and_then(WalletKind::squad).is_some() {
+                        RefreshButton {
+                            class: "ghost",
+                            labelled: true,
+                            busy: reading(),
+                            busy_text: "Reading…",
+                            onclick: read_again,
                         }
-                        button {
-                            r#type: "button",
-                            onclick: move |_| on_settings.call(()),
-                            Icon { glyph: Glyph::Gear }
-                            "Settings"
-                        }
+                    }
+                    button { class: "ghost",
+                        r#type: "button",
+                        onclick: move |_| on_close.call(()),
+                        "Close"
+                    }
+                    button {
+                        r#type: "button",
+                        onclick: move |_| on_settings.call(()),
+                        Icon { glyph: Glyph::Gear }
+                        "Settings"
                     }
                 }
             }

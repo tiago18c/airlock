@@ -64,6 +64,7 @@ pub fn AppShell(
     use_context_provider(|| brand);
     let session = use_context::<Session>();
     use_drop(app_core::diagnostics::log_stopped);
+    app_ui_kit::ui::use_modal_keyboard();
 
     // A store that could not be read at startup is reported once, not replaced.
     use_effect(move || {

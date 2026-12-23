@@ -3,7 +3,8 @@ use crate::state::forms::IdlSection;
 use crate::state::session::Session;
 use crate::ui::Empty;
 use crate::ui::{
-    short_checksum, use_phone_layout, AddressHeader, AddressRow, CopyButton, Glyph, Icon, PaneMenu,
+    short_checksum, use_phone_layout, AddressHeader, AddressRow, CopyButton, Glyph, Icon, Modal,
+    PaneMenu,
 };
 use dioxus::prelude::*;
 use wallet_core::{
@@ -430,37 +431,36 @@ fn ReplaceShipped(
     let session = use_context::<Session>();
     let one = replaces.len() == 1;
     rsx! {
-        div { class: "modal-backdrop",
-            div { class: "modal",
-                role: "alertdialog",
-                aria_modal: "true",
-                aria_label: "Replace a built-in IDL",
-                div { class: "stack",
-                    h3 { if one { "Replace a built-in IDL?" } else { "Replace built-in IDLs?" } }
-                    p {
-                        if one {
-                            "This file replaces the built-in IDL for:"
-                        } else {
-                            "These files replace the built-in IDLs for:"
-                        }
+        Modal {
+            title: "Replace a built-in IDL",
+            role: "alertdialog",
+            outside: false,
+            on_dismiss: move |_| confirm_import(&session, false, note, error),
+            div { class: "stack",
+                h3 { if one { "Replace a built-in IDL?" } else { "Replace built-in IDLs?" } }
+                p {
+                    if one {
+                        "This file replaces the built-in IDL for:"
+                    } else {
+                        "These files replace the built-in IDLs for:"
                     }
-                    ul {
-                        for name in replaces.clone() {
-                            li { key: "{name}", "{name}" }
-                        }
+                }
+                ul {
+                    for name in replaces.clone() {
+                        li { key: "{name}", "{name}" }
                     }
-                    p { class: "warn",
-                        "Review and Sign will describe these programs using this file. Replace only with a file you trust. Removing the import brings the built-in IDL back."
+                }
+                p { class: "warn",
+                    "Review and Sign will describe these programs using this file. Replace only with a file you trust. Removing the import brings the built-in IDL back."
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        onclick: move |_| confirm_import(&session, false, note, error),
+                        "Cancel"
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            onclick: move |_| confirm_import(&session, false, note, error),
-                            "Cancel"
-                        }
-                        button { class: "warn solid",
-                            onclick: move |_| confirm_import(&session, true, note, error),
-                            "Replace"
-                        }
+                    button { class: "warn solid",
+                        onclick: move |_| confirm_import(&session, true, note, error),
+                        "Replace"
                     }
                 }
             }

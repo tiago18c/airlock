@@ -7,6 +7,7 @@ use crate::state::device::{DeviceAsk, DeviceRun, DeviceStage};
 use crate::state::session::Session;
 use crate::ui::transfer::receive::QrScanner;
 use crate::ui::transfer::ur::UrCarousel;
+use crate::ui::Modal;
 use dioxus::prelude::*;
 use wallet_core::HardwareVendor;
 
@@ -26,29 +27,29 @@ pub fn DeviceDialog() -> Element {
     };
 
     rsx! {
-        div { class: "modal-backdrop device-backdrop",
-            div { class: if run.vendor == HardwareVendor::Keystone { "modal wide device-dialog" } else { "modal device-dialog" },
-                role: "dialog",
-                aria_label: "{title}",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "{title}" }
-                    if let Some(model) = run.model.as_ref() {
-                        p { class: "muted", "{vendor} {model}" }
-                    }
-                    if run.vendor == HardwareVendor::Keystone {
-                        KeystoneSteps { run: run.clone() }
-                    } else if run.vendor == HardwareVendor::SeedVault {
-                        SeedVaultSteps { run: run.clone() }
-                    } else {
-                        DeviceSteps { run: run.clone() }
-                    }
-                    div { class: "btn-row",
-                        button {
-                            class: if ended { "primary" } else { "ghost" },
-                            onclick: move |_| cancel(session),
-                            "{close_label}"
-                        }
+        Modal {
+            title: title.clone(),
+            class: if run.vendor == HardwareVendor::Keystone { "wide device-dialog" } else { "device-dialog" },
+            backdrop: "device-backdrop",
+            outside: false,
+            on_dismiss: move |_| cancel(session),
+            div { class: "stack",
+                h3 { "{title}" }
+                if let Some(model) = run.model.as_ref() {
+                    p { class: "muted", "{vendor} {model}" }
+                }
+                if run.vendor == HardwareVendor::Keystone {
+                    KeystoneSteps { run: run.clone() }
+                } else if run.vendor == HardwareVendor::SeedVault {
+                    SeedVaultSteps { run: run.clone() }
+                } else {
+                    DeviceSteps { run: run.clone() }
+                }
+                div { class: "btn-row",
+                    button {
+                        class: if ended { "primary" } else { "ghost" },
+                        onclick: move |_| cancel(session),
+                        "{close_label}"
                     }
                 }
             }

@@ -29,6 +29,12 @@ pub fn AddressSelect(
         .unwrap_or_else(|| "Choose an address".to_string());
     rsx! {
         div { class: if open() { "picker open" } else { "picker" },
+            onkeydown: move |evt: KeyboardEvent| {
+                if evt.key() == Key::Escape && open() {
+                    evt.stop_propagation();
+                    open.set(false);
+                }
+            },
             if open() {
                 div { class: "picker-backdrop", onclick: move |_| open.set(false) }
             }
@@ -39,11 +45,6 @@ pub fn AddressSelect(
                     "aria-haspopup": "listbox",
                     "aria-expanded": "{open()}",
                     onclick: move |_| open.set(!open()),
-                    onkeydown: move |evt| {
-                        if evt.key() == Key::Escape {
-                            open.set(false);
-                        }
-                    },
                     match selected {
                         Some(pubkey) => rsx! { AddressRow { pubkey, no_copy: true } },
                         None => rsx! { span { class: "picker-none", "{placeholder}" } },

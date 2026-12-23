@@ -4,6 +4,7 @@
 
 use app_ui_kit::actions::wallets::{send, send_destination};
 use app_ui_kit::state::forms::{SendAsset, SendOpen};
+use app_ui_kit::ui::Modal;
 use app_ui_kit::{format_sol, format_token_amount, AddressPicker, Session, WalletPicker};
 use dioxus::prelude::*;
 use solana_pubkey::Pubkey;
@@ -194,112 +195,109 @@ fn SendModal(open: SendOpen) -> Element {
     };
 
     rsx! {
-        div { class: "modal-backdrop",
-            onclick: move |_| close(),
-            div { class: "modal send",
-                role: "dialog",
-                aria_modal: "true",
-                onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Send" }
-                    WalletPicker {
-                        label: "From".to_string(),
-                        options: senders.clone(),
-                        selected: from(),
-                        none_label: "Choose a wallet".to_string(),
-                        on_change: move |id: Option<WalletId>| {
-                            from.set(id);
+    Modal {
+        title: "Send",
+        class: "send",
+        on_dismiss: move |_| close(),
+            div { class: "stack",
+                h3 { "Send" }
+                WalletPicker {
+                    label: "From".to_string(),
+                    options: senders.clone(),
+                    selected: from(),
+                    none_label: "Choose a wallet".to_string(),
+                    on_change: move |id: Option<WalletId>| {
+                        from.set(id);
+                        error.set(None);
+                    },
+                }
+                label { "Asset"
+                    select {
+                        aria_label: "Asset",
+                        onchange: move |evt| {
+                            let value = evt.value();
+                            asset.set(if value == "sol" {
+                                SendAsset::Sol
+                            } else {
+                                match value.parse() {
+                                    Ok(mint) => SendAsset::Token(mint),
+                                    Err(_) => SendAsset::Sol,
+                                }
+                            });
+                            amount.set(String::new());
                             error.set(None);
                         },
-                    }
-                    label { "Asset"
-                        select {
-                            aria_label: "Asset",
-                            onchange: move |evt| {
-                                let value = evt.value();
-                                asset.set(if value == "sol" {
-                                    SendAsset::Sol
-                                } else {
-                                    match value.parse() {
-                                        Ok(mint) => SendAsset::Token(mint),
-                                        Err(_) => SendAsset::Sol,
-                                    }
-                                });
-                                amount.set(String::new());
-                                error.set(None);
-                            },
+                        option {
+                            value: "sol",
+                            selected: asset() == SendAsset::Sol,
+                            match sol_balance {
+                                Some(lamports) => format!("SOL · {}", format_sol(lamports)),
+                                None => "SOL".to_string(),
+                            }
+                        }
+                        for holding in holdings.iter().cloned() {
                             option {
-                                value: "sol",
-                                selected: asset() == SendAsset::Sol,
-                                match sol_balance {
-                                    Some(lamports) => format!("SOL · {}", format_sol(lamports)),
-                                    None => "SOL".to_string(),
+                                key: "{asset_value(holding.asset)}",
+                                value: "{asset_value(holding.asset)}",
+                                selected: asset() == holding.asset,
+                                "{option_text(&holding)}"
+                            }
+                        }
+                    }
+                }
+                AddressPicker {
+                    label: "To".to_string(),
+                    selected: to(),
+                    reset,
+                    on_change: move |pk| to.set(pk),
+                }
+                {landing_line(landing(), &symbol)}
+                label { "Amount"
+                    // Max at the field's trailing end, on its line, on
+                    // every screen size.
+                    div { class: "amount-row",
+                        input {
+                            r#type: "text",
+                            inputmode: "decimal",
+                            placeholder: "0.0",
+                            value: "{amount}",
+                            oninput: move |evt| amount.set(evt.value()),
+                            onkeydown: move |evt: KeyboardEvent| {
+                                if evt.key() == Key::Enter && !busy() {
+                                    evt.prevent_default();
+                                    review();
                                 }
-                            }
-                            for holding in holdings.iter().cloned() {
-                                option {
-                                    key: "{asset_value(holding.asset)}",
-                                    value: "{asset_value(holding.asset)}",
-                                    selected: asset() == holding.asset,
-                                    "{option_text(&holding)}"
-                                }
-                            }
+                            },
                         }
-                    }
-                    AddressPicker {
-                        label: "To".to_string(),
-                        selected: to(),
-                        reset,
-                        on_change: move |pk| to.set(pk),
-                    }
-                    {landing_line(landing(), &symbol)}
-                    label { "Amount"
-                        // Max at the field's trailing end, on its line, on
-                        // every screen size.
-                        div { class: "amount-row",
-                            input {
-                                r#type: "text",
-                                inputmode: "decimal",
-                                placeholder: "0.0",
-                                value: "{amount}",
-                                oninput: move |evt| amount.set(evt.value()),
-                                onkeydown: move |evt: KeyboardEvent| {
-                                    if evt.key() == Key::Enter && !busy() {
-                                        evt.prevent_default();
-                                        review();
-                                    }
-                                },
-                            }
-                            if let Some(holding) = chosen.clone().filter(|h| h.largest > 0) {
-                                button { class: "sm",
-                                    r#type: "button",
-                                    onclick: move |_| amount.set(format_token_amount(holding.largest, holding.decimals)),
-                                    "Max"
-                                }
+                        if let Some(holding) = chosen.clone().filter(|h| h.largest > 0) {
+                            button { class: "sm",
+                                r#type: "button",
+                                onclick: move |_| amount.set(format_token_amount(holding.largest, holding.decimals)),
+                                "Max"
                             }
                         }
                     }
-                    if let Some(holding) = chosen.clone().filter(|h| h.total > h.largest) {
-                        p { class: "hint",
-                            "Holds {shown_amount(holding.total, holding.decimals)} {holding.symbol} across several accounts. One transfer moves at most {shown_amount(holding.largest, holding.decimals)}."
-                        }
+                }
+                if let Some(holding) = chosen.clone().filter(|h| h.total > h.largest) {
+                    p { class: "hint",
+                        "Holds {shown_amount(holding.total, holding.decimals)} {holding.symbol} across several accounts. One transfer moves at most {shown_amount(holding.largest, holding.decimals)}."
                     }
-                    if let Some(said) = nonce_elsewhere {
-                        p { class: "hint", "{said}" }
+                }
+                if let Some(said) = nonce_elsewhere {
+                    p { class: "hint", "{said}" }
+                }
+                if let Some(err) = error() {
+                    p { class: "error", role: "alert", "{err}" }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost",
+                        onclick: move |_| close(),
+                        "Cancel"
                     }
-                    if let Some(err) = error() {
-                        p { class: "error", role: "alert", "{err}" }
-                    }
-                    div { class: "btn-row",
-                        button { class: "ghost",
-                            onclick: move |_| close(),
-                            "Cancel"
-                        }
-                        button { class: "primary",
-                            disabled: busy(),
-                            onclick: move |_| review(),
-                            if busy() { "Preparing…" } else { "Review and Sign" }
-                        }
+                    button { class: "primary",
+                        disabled: busy(),
+                        onclick: move |_| review(),
+                        if busy() { "Preparing…" } else { "Review and Sign" }
                     }
                 }
             }

@@ -382,7 +382,7 @@
       <section class="ds-section">
         <h2>Dialog</h2>
         <div class="modal-backdrop ds-static">
-          <div class="modal">
+          <div class="modal" role="dialog" aria-modal="true" aria-label="Remove Treasury" tabindex="-1">
             <div class="stack">
               <h3>Remove Treasury</h3>
               <p class="lede">This deletes the signer key from this device. The app does not keep a copy, so the key cannot be recovered after removal.</p>
@@ -392,9 +392,9 @@
           </div>
         </div>
         <div class="modal-backdrop ds-static">
-          <div class="modal vector-ask" role="dialog" aria-modal="true" aria-labelledby="ds-vector-ask">
+          <div class="modal vector-ask" role="dialog" aria-modal="true" aria-label="Add a Vector wallet for the ML-DSA-44 key?" tabindex="-1">
             <div class="stack">
-              <h3 id="ds-vector-ask">Add a Vector wallet for the ML-DSA-44 key?</h3>
+              <h3>Add a Vector wallet for the ML-DSA-44 key?</h3>
               <div class="vector-ask-key">
                 <div class="vector-ask-key-head"><span class="key-hash-label">SHA-256</span><span><button class="ghost sm icon-btn tip tip-end copy-btn" data-tip="Copy the SHA-256 of its public key" aria-label="Copy the SHA-256 of its public key"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg></button></span></div>
                 <code class="mono vector-ask-hash"><span>5f1c0a9e7b3d2c84e6a1f0b9d7c35e2a</span><span>81f4c6d0e9b2a7358c1d4f6e0a9b3c72</span></code>

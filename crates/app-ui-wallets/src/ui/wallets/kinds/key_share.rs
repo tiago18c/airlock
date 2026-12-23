@@ -7,7 +7,7 @@ use super::*;
 use crate::actions::job::Job;
 use crate::ui::transfer::receive::QrScanner;
 use crate::ui::transfer::send::PayloadShare;
-use crate::ui::{ActionSheet, Glyph, Icon, PaneMenu};
+use crate::ui::{ActionSheet, Glyph, Icon, Modal, PaneMenu};
 use wallet_core::protocol::{
     decode_object, decode_payload, encode_seed_keys, encode_wallet_keys, parse_payload_text,
     QrObject, SeedKeys, WalletKey,
@@ -36,37 +36,37 @@ pub(in crate::ui) fn KeyExportModal(keys: Vec<WalletKey>, on_close: EventHandler
     let many = keys.len() > 1;
 
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
-            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { if many { "Export {keys.len()} public keys" } else { "Export public key" } }
-                    p { class: "lede wordy",
-                        "No secret leaves this device. On the online device, open Wallets, Add wallet, From another device, and scan this or paste the text."
-                    }
-                    if count > 1 {
-                        div { class: "segmented", role: "group", aria_label: "Part",
-                            for part in 0..count {
-                                button {
-                                    key: "{part}",
-                                    class: if part == shown { "tab on" } else { "tab" },
-                                    onclick: move |_| at.set(part),
-                                    "Part {part + 1} of {count}"
-                                }
+        Modal {
+            title: if many { "Export public keys" } else { "Export public key" },
+            on_dismiss: move |_| on_close.call(()),
+            div { class: "stack",
+                h3 { if many { "Export {keys.len()} public keys" } else { "Export public key" } }
+                p { class: "lede wordy",
+                    "No secret leaves this device. On the online device, open Wallets, Add wallet, From another device, and scan this or paste the text."
+                }
+                if count > 1 {
+                    div { class: "segmented", role: "group", aria_label: "Part",
+                        for part in 0..count {
+                            button {
+                                key: "{part}",
+                                class: if part == shown { "tab on" } else { "tab" },
+                                onclick: move |_| at.set(part),
+                                "Part {part + 1} of {count}"
                             }
                         }
-                        p { class: "hint", "Scan every part." }
                     }
-                    if let Some(err) = failed {
-                        p { class: "error", "{err}" }
+                    p { class: "hint", "Scan every part." }
+                }
+                if let Some(err) = failed {
+                    p { class: "error", "{err}" }
+                }
+                if let Some(part) = part {
+                    PayloadShare { objects: vec![part],
+                        button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
                     }
-                    if let Some(part) = part {
-                        PayloadShare { objects: vec![part],
-                            button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
-                        }
-                    } else {
-                        div { class: "btn-row",
-                            button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
-                        }
+                } else {
+                    div { class: "btn-row",
+                        button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
                     }
                 }
             }
@@ -293,45 +293,45 @@ pub fn ExportKeysModal(on_close: EventHandler<()>) -> Element {
         };
     }
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
-            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Export public keys" }
-                    if options.is_empty() {
-                        p { class: "note", "No wallet here can be added elsewhere by its key." }
-                    }
-                    ul { class: "derive-list",
-                        for one in options.clone() {
-                            li { class: "derive-row", key: "{one.id}",
-                                input {
-                                    r#type: "checkbox",
-                                    "aria-label": "{one.key.label}",
-                                    checked: picked().contains(&one.id),
-                                    onchange: move |_| {
-                                        let mut next = picked();
-                                        match next.iter().position(|id| *id == one.id) {
-                                            Some(at) => {
-                                                next.remove(at);
-                                            }
-                                            None => next.push(one.id),
+        Modal {
+            title: "Export public keys",
+            on_dismiss: move |_| on_close.call(()),
+            div { class: "stack",
+                h3 { "Export public keys" }
+                if options.is_empty() {
+                    p { class: "note", "No wallet here can be added elsewhere by its key." }
+                }
+                ul { class: "derive-list",
+                    for one in options.clone() {
+                        li { class: "derive-row", key: "{one.id}",
+                            input {
+                                r#type: "checkbox",
+                                "aria-label": "{one.key.label}",
+                                checked: picked().contains(&one.id),
+                                onchange: move |_| {
+                                    let mut next = picked();
+                                    match next.iter().position(|id| *id == one.id) {
+                                        Some(at) => {
+                                            next.remove(at);
                                         }
-                                        picked.set(next);
-                                    },
-                                }
-                                div {
-                                    p { "{one.key.label}" }
-                                    p { class: "muted", "{one.becomes}" }
-                                }
+                                        None => next.push(one.id),
+                                    }
+                                    picked.set(next);
+                                },
+                            }
+                            div {
+                                p { "{one.key.label}" }
+                                p { class: "muted", "{one.becomes}" }
                             }
                         }
                     }
-                    div { class: "btn-row",
-                        button { class: "ghost", onclick: move |_| on_close.call(()), "Cancel" }
-                        button { class: "primary",
-                            disabled: chosen.is_empty(),
-                            onclick: move |_| showing.set(true),
-                            "Show {chosen.len()} key(s)"
-                        }
+                }
+                div { class: "btn-row",
+                    button { class: "ghost", onclick: move |_| on_close.call(()), "Cancel" }
+                    button { class: "primary",
+                        disabled: chosen.is_empty(),
+                        onclick: move |_| showing.set(true),
+                        "Show {chosen.len()} key(s)"
                     }
                 }
             }
@@ -575,44 +575,44 @@ pub(in crate::ui) fn SeedKeysExportModal(
     let lede = "On the other device, open Wallets, Add wallet, From another device, and scan this or paste the text.";
 
     rsx! {
-        div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
-            div { class: "modal", onclick: move |evt| evt.stop_propagation(),
-                div { class: "stack",
-                    h3 { "Export public keys of {name}" }
-                    p { class: "lede wordy", "{lede}" }
-                    if let Some(listed) = listed {
-                        p { class: "note",
-                            "Only public keys are in it. The recovery phrase and every secret key stay on this device."
-                        }
-                        ul { class: "derive-list",
-                            for (at, (kind, address, hash)) in listed.into_iter().enumerate() {
-                                li { class: "derive-row", key: "{at}",
-                                    div { class: "stack",
-                                        p { "{kind}" }
-                                        if let Some(address) = address {
-                                            AddressRow { pubkey: address }
-                                        }
-                                        if let Some(hash) = hash {
-                                            code { class: "mono key-hash-text muted", "{hash}" }
-                                        }
+        Modal {
+            title: "Export public keys of {name}",
+            on_dismiss: move |_| on_close.call(()),
+            div { class: "stack",
+                h3 { "Export public keys of {name}" }
+                p { class: "lede wordy", "{lede}" }
+                if let Some(listed) = listed {
+                    p { class: "note",
+                        "Only public keys are in it. The recovery phrase and every secret key stay on this device."
+                    }
+                    ul { class: "derive-list",
+                        for (at, (kind, address, hash)) in listed.into_iter().enumerate() {
+                            li { class: "derive-row", key: "{at}",
+                                div { class: "stack",
+                                    p { "{kind}" }
+                                    if let Some(address) = address {
+                                        AddressRow { pubkey: address }
+                                    }
+                                    if let Some(hash) = hash {
+                                        code { class: "mono key-hash-text muted", "{hash}" }
                                     }
                                 }
                             }
                         }
                     }
-                    match shown {
-                        Ok((_, object)) => rsx! {
-                            PayloadShare { objects: vec![object],
-                                button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
-                            }
-                        },
-                        Err(err) => rsx! {
-                            p { class: "error", "{err}" }
-                            div { class: "btn-row",
-                                button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
-                            }
-                        },
-                    }
+                }
+                match shown {
+                    Ok((_, object)) => rsx! {
+                        PayloadShare { objects: vec![object],
+                            button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
+                        }
+                    },
+                    Err(err) => rsx! {
+                        p { class: "error", "{err}" }
+                        div { class: "btn-row",
+                            button { class: "ghost", onclick: move |_| on_close.call(()), "Close" }
+                        }
+                    },
                 }
             }
         }

@@ -4,7 +4,7 @@
 use crate::actions::stake_screen::*;
 use app_ui_kit::actions::unix_now;
 use app_ui_kit::ui::Empty;
-use app_ui_kit::ui::{use_phone_layout, RefreshButton};
+use app_ui_kit::ui::{use_phone_layout, Modal, RefreshButton};
 use app_ui_kit::{
     format_sol, Address, AddressHeader, AddressPicker, Glyph, Icon, VaultUnlock, WalletPicker,
 };
