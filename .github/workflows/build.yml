@@ -222,7 +222,9 @@ jobs:
           "$TOOLS/zipalign" -c -P 16 4 out/*.apk
           certs="$("$TOOLS/apksigner" verify --print-certs out/*.apk)"
           echo "$certs"
-          if [ "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<<"$certs")" != "$CERTIFICATE_SHA256" ]; then
+          # "Signer #1 certificate ..." or "V2 Signer: certificate ...", by the
+          # version of the tools. One certificate, whoever of them names it.
+          if [ "$(sed -n 's/^.*certificate SHA-256 digest: //p' <<<"$certs" | sort -u)" != "$CERTIFICATE_SHA256" ]; then
             echo "::error::The APK is not signed with the certificate of the releases before it, so it could not update them."
             exit 1
           fi
