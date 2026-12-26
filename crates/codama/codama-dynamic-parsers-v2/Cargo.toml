@@ -1,0 +1,23 @@
+[package]
+name = "codama-dynamic-parsers-v2"
+description = "Runtime identification and parsing of Solana account, event and instruction data from the nodes of Codama spec 2.0"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+codama-dynamic-codecs-v2 = { path = "../codama-dynamic-codecs-v2" }
+codama-dynamic-core = { path = "../codama-dynamic-core" }
+codama-errors = "=2.0.0-rc.0"
+codama-nodes = "=2.0.0-rc.0"
+solana-instruction = { version = "4", default-features = false, features = ["std"] }
+solana-pubkey = { version = "4", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+bs58 = "0.5"
+hex = "0.4"
+codama-dynamic-parsers = { path = "../codama-dynamic-parsers" }
+codama-nodes-v1 = { package = "codama-nodes", version = "1" }
+codama-upgrade = { path = "../codama-upgrade" }
+serde_json = "1"

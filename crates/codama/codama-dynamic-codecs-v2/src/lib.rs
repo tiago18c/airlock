@@ -30,6 +30,7 @@
 
 mod builder;
 mod codec;
+mod constants;
 mod containers;
 mod encoding;
 mod limits;
@@ -39,6 +40,7 @@ mod value;
 mod values;
 
 pub use builder::Linkables;
+pub use constants::Constants;
 pub use encoding::{decode_bytes, encode_bytes};
 pub use limits::{MAX_DEPTH, MAX_ENCODED_BYTES};
 pub use value::{NumberValue, Value};
@@ -46,7 +48,7 @@ pub use value::{NumberValue, Value};
 use builder::Builder;
 use codama_dynamic_core::{DynamicError, DynamicResult, NodePath, ProvidedScope};
 use codama_errors::CodamaError;
-use codama_nodes::{ConstantValueNode, NodeRef};
+use codama_nodes::NodeRef;
 use limits::Limits;
 use std::fmt;
 
@@ -112,9 +114,7 @@ pub fn get_constant_bytes<'a>(
     path: &NodePath<'a>,
     linkables: &Linkables<'a>,
 ) -> DynamicResult<Vec<u8>> {
-    at_end_of(path, linkables, |builder, node| {
-        builder.constant(<&ConstantValueNode>::try_from(node)?)
-    })
+    Constants::new(linkables).bytes(path)
 }
 
 fn at_end_of<'a, T>(

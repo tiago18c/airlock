@@ -153,6 +153,7 @@ impl<'a> Builder<'a, '_> {
 
     fn injected(&self, node: &'a InjectedValueNode) -> DynamicResult<Value> {
         let scope = self.scope.borrow().clone();
+        self.limits.spend(scope.count())?;
         let found = scope
             .find(node)?
             .ok_or_else(|| CodamaError::InjectedValueNotProvided {
