@@ -37,6 +37,7 @@ members = [
   "crates/codama/codama-dynamic-parsers",
   "crates/codama/codama-dynamic-client",
   "crates/codama/codama-nodes-from-anchor",
+  "crates/codama/codama-dynamic-core",
   "crates/codama/codama-upgrade",
 ]
 # Nightly-only, with its own lock file.

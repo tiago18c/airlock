@@ -15,9 +15,10 @@ Runtime Rust port of the TypeScript `@codama/dynamic-*` packages. Given a Codama
 | `codama-dynamic-parsers` | `@codama/dynamic-parsers` | Identify and decode account, event, and instruction bytes |
 | `codama-dynamic-client` | `@codama/dynamic-client` | `ProgramClient` facade. Start here |
 | `codama-nodes-from-anchor` | `@codama/nodes-from-anchor` | Anchor IDL JSON (legacy and 0.30+) into a `RootNode` |
+| `codama-dynamic-core` | `@codama/visitors-core` 2.0 | What replaces `codama-visitors-core` in the crates that move to spec 2.0. Nothing uses it yet: see [Walking spec 2.0](#walking-spec-20) |
 | `codama-upgrade` | `@codama/upgrade` | Codama IDL JSON of spec 1.x into spec 2.0. Nothing uses it yet: see [Upgrading to spec 2.0](#upgrading-to-spec-20) |
 
-Dependency direction: parsers and resolution depend on codecs; instructions depend on parsers, resolution, and codecs; the client depends on all of them. `nodes-from-anchor` depends only on `codama-nodes` at build time. Its dev-dependency on the client is for fixture tests. `codama-upgrade` depends on none of them.
+Dependency direction: parsers and resolution depend on codecs; instructions depend on parsers, resolution, and codecs; the client depends on all of them. `nodes-from-anchor` depends only on `codama-nodes` at build time. Its dev-dependency on the client is for fixture tests. `codama-upgrade` depends on none of them, and `codama-dynamic-core` only on `codama-upgrade`, for its tests.
 
 Node types and the error enum come from crates.io, not from this tree:
 
@@ -26,7 +27,7 @@ Node types and the error enum come from crates.io, not from this tree:
 - `codama-nodes-derive` 1.0.0
 - `codama-syn-helpers` 1.0.0
 
-The tests of `codama-upgrade` also take `codama-nodes` 2.0.0-rc.0, to check that the schema of spec 2.0 reads what it writes.
+`codama-dynamic-core` is on spec 2.0: `codama-nodes`, `codama-errors` and `codama-visitors-core`, all 2.0.0-rc.0. The tests of `codama-upgrade` also take that `codama-nodes`, to check that it reads what the upgrade writes.
 
 There is no nested Cargo workspace under `crates/codama`. Members are listed in the root `Cargo.toml`.
 
@@ -169,7 +170,7 @@ cargo test -p codama-dynamic-client -p codama-dynamic-instructions -p codama-nod
 let v2 = codama_upgrade::upgrade_from_json(v1_json)?;
 ```
 
-It is the first part of the move to spec 2.0. The other crates here still read spec 1.x, and nothing in the app calls it.
+It is the first part of the move to spec 2.0. All the crates here but `codama-dynamic-core` still read spec 1.x, and nothing in the app calls it.
 
 It writes what upstream writes, except where noted here:
 
@@ -182,6 +183,24 @@ It writes what upstream writes, except where noted here:
 An upgrade is refused with `ConflictingProvidedKey`, as upstream does, when the default of an argument would be provided under a name something else in the instruction already uses. An amount could otherwise be scaled by the wrong decimals.
 
 `tests/fixtures` holds upstream's own fixtures, and `upstream-cases.json` every node its unit tests convert, each put into a whole IDL, with what upstream makes of it.
+
+## Walking spec 2.0
+
+Upstream publishes its own `codama-visitors-core` for spec 2.0, so there is no port of it to keep here. It has the visitors, `NodePath`, `NodeStack` and `LinkableDictionary` of the crate of that name in this tree. That one stays until the last crate that reads spec 1.x has moved.
+
+A crate that moves depends on `codama-dynamic-core`, not on upstream's crate. It exports what is safe on an IDL written by anybody, and adds:
+
+- `DynamicError`, over upstream's 2.0 errors. A link that leads nowhere and a node of the wrong kind are upstream's errors now.
+- `TypeLimits`, which holds a walk to `MAX_TYPE_DEPTH` and `MAX_TYPE_NODES`. Upstream's visitors have no hook before each type, so a visitor opens each type itself.
+- `resolve_type_path` with a limit on segments and on links. Upstream's compares each link it follows with all those before it, at every segment.
+- `ProvidedScope` with a limit on what a value grows to (`MAX_RESOLVED_NODES`, `MAX_RESOLVED_DEPTH`). Upstream's replaces an injection with a copy of the provided value, whose injections are replaced in turn: a file of 3 KB made 4 MB, and ten times more for each instruction nested in it.
+
+It leaves out `get_instruction_data_fields`, `get_resolved_instruction_inputs` and `has_defined_type_finite_value`, which recurse at each link and overflow the stack on a long chain of types.
+
+Two differences to know when moving a crate:
+
+- **A path borrows the tree.** `NodePath<'a>` holds references, where the one here holds copies, so what keeps a path keeps the root alive too.
+- **Programs of one name are one program** to upstream's `LinkableDictionary`, as in TypeScript. The one here takes the last of them.
 
 ## What this port does not include
 
@@ -200,7 +219,7 @@ The display carries three things the TypeScript one does not, for a reader that 
 
 ## Future work
 
-- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so 1.x IDLs that people import and programs publish go through `codama-upgrade` first. What is left is the other crates and the IDLs that ship. Until then, keep diffing `1.x`.
+- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so 1.x IDLs that people import and programs publish go through `codama-upgrade` first. What is left is to move the five dynamic crates and the Anchor converter onto `codama-dynamic-core`, and to convert the IDLs that ship. Until then, keep diffing `1.x`.
 - Anchor v00 `kind: "programId"` seeds. The runtime encoder writes a `programIdValueNode` as the raw 32-byte derivation program id. `codama-nodes-from-anchor`'s v00 converter still drops the whole PDA when it sees that seed, so a converted legacy IDL will not derive it.
 - `accountFieldValueNode` as an *argument default* while building a transaction. Display can decode a preloaded account. The encoder still returns an error (`account field requires fetched account data`) and will not put fetched data into the signed instruction.
 - Anchor v01 PDA seeds whose `path` contains a dot (`a.b`). The converter skips that account's default instead of emitting a nested read.
