@@ -29,15 +29,15 @@ There is no nested Cargo workspace under `crates/codama`. Members are listed in 
 
 ## Snapshot
 
-Recorded 31 October 2026. Diff later changes against these revisions.
+Recorded 22 December 2026. Diff later changes against these revisions.
 
 ### TypeScript behavior
 
 Repository: <https://github.com/codama-idl/codama>
 
-Branch **`1.x`**, commit **`1e722ac1eec498f65f11e0567efdaa164f5f4353`** (26 October 2026, `build(deps-dev): bump turbo from 2.11.9 to 2.11.10`).
+Branch **`1.x`**, commit **`2b8b0e4cc4f5bce442f8977853d17d12c2453e0b`** (22 December 2026, `build(deps-dev): bump @solana-program/program-metadata`).
 
-Those packages get their codecs from `@solana/codecs`, at **8.5.0** in that commit. A bump there changes behavior without changing anything the diff below shows, so read the [Kit release notes](https://github.com/anza-xyz/kit/releases) for the versions in between.
+Those packages get their codecs from `@solana/codecs`, at **8.7.0** in that commit. A bump there changes behavior without changing anything the diff below shows, so read the [Kit release notes](https://github.com/anza-xyz/kit/releases) for the versions in between.
 
 Packages this port tracks:
 
@@ -52,7 +52,7 @@ Packages this port tracks:
 `main` is Codama spec 2.0 and is not the baseline. Do not diff `main` into this tree until the "Future work" note on spec 2.0 is in scope.
 
 ```bash
-git diff 1e722ac1eec498f65f11e0567efdaa164f5f4353..origin/1.x -- \
+git diff 2b8b0e4cc4f5bce442f8977853d17d12c2453e0b..origin/1.x -- \
   packages/dynamic-client \
   packages/dynamic-codecs \
   packages/dynamic-instructions \
@@ -76,7 +76,7 @@ crates.io **1.0.0**. `CODAMA_VERSION` in that crate is `"1.8.0"` (`codama-nodes`
 
 `codama-rs` publishes the IDL node schema and the visitors that *generate* IDLs from Rust programs. It does not execute an IDL. Execution lives in this directory.
 
-The port was made against 0.13.2, which has the same 1.8 node schema. A newer crates.io release is the signal to revisit `codama-nodes`, not a random commit on that repo.
+The port was made against 0.13.2, which has the same 1.8 node schema. The `1.x` branch of `codama-rs` has no change to the crates after the 1.0.0 tag. A newer crates.io release is the signal to revisit `codama-nodes`, not a random commit on that repo. 2.0.0-rc.0, from its `main`, is the spec 2.0 schema: see "Future work".
 
 ## How to use
 
@@ -175,7 +175,7 @@ The display carries three things the TypeScript one does not, for a reader that 
 
 ## Future work
 
-- Spec 2.0, once an IDL we need is `version: "2.0.0"` and `codama-nodes` on crates.io speaks that schema. Until then, keep diffing `1.x`.
+- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so the move needs a Rust port of `@codama/upgrade` for the 1.x IDLs people import and programs publish. Until then, keep diffing `1.x`.
 - Anchor v00 `kind: "programId"` seeds. The runtime encoder writes a `programIdValueNode` as the raw 32-byte derivation program id. `codama-nodes-from-anchor`'s v00 converter still drops the whole PDA when it sees that seed, so a converted legacy IDL will not derive it.
 - `accountFieldValueNode` as an *argument default* while building a transaction. Display can decode a preloaded account. The encoder still returns an error (`account field requires fetched account data`) and will not put fetched data into the signed instruction.
 - Anchor v01 PDA seeds whose `path` contains a dot (`a.b`). The converter skips that account's default instead of emitting a nested read.
@@ -214,6 +214,8 @@ The display carries three things the TypeScript one does not, for a reader that 
 **Dates and durations do not use `chrono`.** Instants are UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`. Years outside 0..=9999, a zero `ticksPerSecond`, or a non-integer fall back to the raw number and do not mark the sentence degraded. Durations are `HH:MM:SS` (hours may exceed 24). A negative duration falls back to the raw number. Amount scaling is integer-only; a fractional number, or more than 80 decimals, is degraded.
 
 **Odd-length base16 is an error.** Kit encodes `abc` as `[0xab, 0x0c]`, guessing where the missing digit goes. `decode_bytes` refuses it, so a wallet does not sign a guess.
+
+**A sentinel holds at least one byte.** An empty one is refused when the codec is built: it ends every value before its first byte.
 
 **A remainder collection needs items that consume bytes.** A zero-size item is rejected when the codec is built, as in Kit. Kit does not catch a variable-size item that consumes nothing, and would loop on it; here the decode fails.
 

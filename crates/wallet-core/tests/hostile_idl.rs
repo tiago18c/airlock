@@ -207,6 +207,21 @@ fn a_list_of_empty_items_is_left_unread() {
 }
 
 /// `levels` lists of one, around a byte.
+/// A string that ends at `sentinel`, a base16 constant.
+fn sentinel(sentinel: &str) -> String {
+    format!(
+        r#"{{"kind":"sentinelTypeNode","type":{{"kind":"stringTypeNode","encoding":"utf8"}},
+          "sentinel":{{"kind":"constantValueNode","type":{{"kind":"bytesTypeNode"}},
+            "value":{{"kind":"bytesValueNode","data":"{sentinel}","encoding":"base16"}}}}}}"#
+    )
+}
+
+#[test]
+fn a_sentinel_of_no_bytes_is_left_unread() {
+    assert!(reads_argument(&[], &sentinel("00"), &[b'a', 0]));
+    assert!(!reads_argument(&[], &sentinel(""), &[b'a', 0]));
+}
+
 fn nested_lists(levels: usize) -> String {
     (0..levels).fold(U8.to_owned(), |inner, _| list(&inner, &fixed(1)))
 }

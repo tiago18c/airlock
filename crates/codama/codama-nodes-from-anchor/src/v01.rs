@@ -663,7 +663,22 @@ fn parse_constant_value(declared: TypeNode, raw: &str) -> (TypeNode, ValueNode) 
             _ => string_fallback(),
         },
         TypeNode::PublicKey(_) => (declared, PublicKeyValueNode::new(raw).into()),
+        ty if is_string(ty) => {
+            // Anchor stores the `Debug` output of the value, quotes included.
+            // One with a Rust escape JSON lacks, such as `\0`, stays as written.
+            let text = serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_owned());
+            (declared, StringValueNode::new(text).into())
+        }
         _ => (declared, StringValueNode::new(raw).into()),
+    }
+}
+
+/// A string, with or without the size in front of it.
+fn is_string(ty: &TypeNode) -> bool {
+    match ty {
+        TypeNode::String(_) => true,
+        TypeNode::SizePrefix(node) => matches!(node.r#type.as_ref(), TypeNode::String(_)),
+        _ => false,
     }
 }
 
@@ -753,6 +768,13 @@ fn object_type_node(idl_type: &Value, generics: &Generics) -> Result<TypeNode> {
             idl_type
                 .get("value")
                 .ok_or_else(|| AnchorIdlError::MissingField("value".into()))?,
+            generics,
+        ),
+        // `pub type Amount = u64;`, as Anchor 0.30 writes it.
+        Some("type") => type_node_from_anchor(
+            idl_type
+                .get("alias")
+                .ok_or_else(|| AnchorIdlError::MissingField("alias".into()))?,
             generics,
         ),
         _ => Err(AnchorIdlError::UnrecognizedType(idl_type.to_string())),

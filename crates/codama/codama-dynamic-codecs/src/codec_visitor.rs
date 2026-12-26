@@ -297,6 +297,11 @@ impl Visitor<Box<dyn Codec>> for CodecVisitor<'_> {
     ) -> CodamaResult<Box<dyn Codec>> {
         let inner = node.r#type.accept(self)?;
         let sentinel = self.constant_bytes(&node.sentinel)?;
+        if sentinel.is_empty() {
+            return Err(CodamaError::InvalidBytesEncoding(
+                "a sentinel holds no bytes".into(),
+            ));
+        }
         Ok(Box::new(SentinelCodec { inner, sentinel }))
     }
 
