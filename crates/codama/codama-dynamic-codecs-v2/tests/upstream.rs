@@ -9,10 +9,10 @@
 
 mod plain;
 
-use codama_dynamic_codecs_v2::{get_node_codec, NumberValue, Value};
+use codama_dynamic_codecs_v2::{get_node_codec, Value};
 use codama_dynamic_core::{get_linkables_from_node, NodePath};
 use codama_nodes::{Node, NodeRef};
-use plain::to_json;
+use plain::{from_json, to_json};
 use serde_json::Value as Json;
 use std::rc::Rc;
 
@@ -27,52 +27,6 @@ const DIFFERENT: [&str; 5] = [
     // Both read a set that holds an item twice, and neither writes one.
     "it keeps duplicate items when decoding",
 ];
-
-/// `None` for no value.
-fn from_json(json: &Json) -> Option<Value> {
-    let list = |items: &[Json]| items.iter().filter_map(from_json).collect::<Vec<_>>();
-    Some(match json {
-        Json::Null => Value::Option(None),
-        Json::Bool(b) => Value::Bool(*b),
-        Json::String(text) => Value::String(text.clone()),
-        Json::Array(items) => Value::Array(list(items)),
-        Json::Number(_) => unreachable!("a number is written as an object"),
-        Json::Object(fields) => {
-            let text = |name: &str| fields.get(name).and_then(Json::as_str);
-            if fields.contains_key("$u") {
-                return None;
-            } else if let Some(n) = text("$n") {
-                match n.parse() {
-                    Ok(n) => Value::Number(NumberValue::Unsigned(n)),
-                    Err(_) => Value::Number(NumberValue::Signed(n.parse().unwrap())),
-                }
-            } else if let Some(n) = text("$f") {
-                n.replace("Infinity", "inf").parse::<f64>().unwrap().into()
-            } else if let Some(bytes) = text("$b") {
-                Value::Bytes(hex::decode(bytes).unwrap())
-            } else if let Some(entries) = fields.get("$map").and_then(Json::as_array) {
-                let at = |entry: &Json, index: usize| from_json(&entry[index]);
-                let entries = entries.iter().filter_map(|e| Some((at(e, 0)?, at(e, 1)?)));
-                Value::Map(entries.collect())
-            } else if let Some(option) = text("__option") {
-                let value = fields.get("value").and_then(from_json);
-                assert_eq!(option == "Some", fields.contains_key("value"));
-                Value::Option(value.map(Box::new))
-            } else if let Some(variant) = text("__kind") {
-                Value::Enum {
-                    variant: variant.into(),
-                    data: fields.get("data").and_then(from_json).map(Box::new),
-                }
-            } else {
-                Value::struct_from(
-                    fields
-                        .iter()
-                        .filter_map(|(name, value)| Some((name.clone(), from_json(value)?))),
-                )
-            }
-        }
-    })
-}
 
 /// The path through the tree of its first node, as each node of it was written
 /// out on its own.

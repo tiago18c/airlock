@@ -18,6 +18,7 @@ Runtime Rust port of the TypeScript `@codama/dynamic-*` packages. Given a Codama
 | `codama-dynamic-core` | `@codama/visitors-core` 2.0 | What replaces `codama-visitors-core` in the crates that move to spec 2.0. Nothing uses it yet: see [Walking spec 2.0](#walking-spec-20) |
 | `codama-dynamic-codecs-v2` | `@codama/dynamic-codecs` 2.0 | What replaces `codama-dynamic-codecs`. Nothing uses it yet: see [Reading and writing with spec 2.0](#reading-and-writing-with-spec-20) |
 | `codama-dynamic-parsers-v2` | `@codama/dynamic-parsers` 2.0 | What replaces `codama-dynamic-parsers`. Nothing uses it yet: see [Identifying with spec 2.0](#identifying-with-spec-20) |
+| `codama-dynamic-resolution-v2` | `@codama/dynamic-address-resolution` 2.0 | What replaces `codama-dynamic-resolution`. Nothing uses it yet: see [Resolving with spec 2.0](#resolving-with-spec-20) |
 | `codama-upgrade` | `@codama/upgrade` | Codama IDL JSON of spec 1.x into spec 2.0. Nothing uses it yet: see [Upgrading to spec 2.0](#upgrading-to-spec-20) |
 
 Dependency direction: parsers and resolution depend on codecs; instructions depend on parsers, resolution, and codecs; the client depends on all of them. `nodes-from-anchor` depends only on `codama-nodes` at build time. Its dev-dependency on the client is for fixture tests. `codama-upgrade` depends on none of them, and `codama-dynamic-core` only on `codama-upgrade`, for its tests. `codama-dynamic-codecs-v2` depends on `codama-dynamic-core`; and `codama-dynamic-parsers-v2` on both; their tests also take `codama-upgrade` and the 1.x crate each replaces, to compare the two.
@@ -29,7 +30,7 @@ Node types and the error enum come from crates.io, not from this tree:
 - `codama-nodes-derive` 1.0.0
 - `codama-syn-helpers` 1.0.0
 
-`codama-dynamic-core`, `codama-dynamic-codecs-v2` and `codama-dynamic-parsers-v2` are on spec 2.0: `codama-nodes`, `codama-errors` and `codama-visitors-core`, all 2.0.0-rc.0. The tests of `codama-upgrade` also take that `codama-nodes`, to check that it reads what the upgrade writes.
+`codama-dynamic-core` and the crates whose name ends in `-v2` are on spec 2.0: `codama-nodes`, `codama-errors` and `codama-visitors-core`, all 2.0.0-rc.0. The tests of `codama-upgrade` also take that `codama-nodes`, to check that it reads what the upgrade writes.
 
 There is no nested Cargo workspace under `crates/codama`. Members are listed in the root `Cargo.toml`.
 
@@ -55,7 +56,7 @@ Packages this port tracks:
 - `packages/visitors-core`
 - `packages/nodes-from-anchor`
 
-`main` is Codama spec 2.0 and is not the baseline. Do not diff `main` into this tree until the "Future work" note on spec 2.0 is in scope. `codama-upgrade`, `codama-dynamic-codecs-v2` and `codama-dynamic-parsers-v2` are the exceptions: they follow `packages/upgrade`, `packages/dynamic-codecs` and `packages/dynamic-parsers` on `main`, at **`a63fcda694fd736f1b152f1aab6927829ba622e0`** (14 December 2026).
+`main` is Codama spec 2.0 and is not the baseline. Do not diff `main` into this tree until the "Future work" note on spec 2.0 is in scope. `codama-upgrade` and the crates whose name ends in `-v2` are the exceptions: they follow `packages/upgrade`, `packages/dynamic-codecs`, `packages/dynamic-parsers` and `packages/dynamic-address-resolution` on `main`, at **`a63fcda694fd736f1b152f1aab6927829ba622e0`** (14 December 2026).
 
 ```bash
 git diff 2b8b0e4cc4f5bce442f8977853d17d12c2453e0b..origin/1.x -- \
@@ -172,7 +173,7 @@ cargo test -p codama-dynamic-client -p codama-dynamic-instructions -p codama-nod
 let v2 = codama_upgrade::upgrade_from_json(v1_json)?;
 ```
 
-It is the first part of the move to spec 2.0. All the crates here but `codama-dynamic-core` and the two whose name ends in `-v2` still read spec 1.x, and nothing in the app calls it.
+It is the first part of the move to spec 2.0. All the crates here but `codama-dynamic-core` and those whose name ends in `-v2` still read spec 1.x, and nothing in the app calls it.
 
 It writes what upstream writes, except where noted here:
 
@@ -208,7 +209,7 @@ Two differences to know when moving a crate:
 
 `codama-dynamic-codecs-v2` turns bytes into values and back with the types of spec 2.0. It has its name because a workspace cannot hold two packages of one name: it takes the name of `codama-dynamic-codecs` once the last crate that uses that one has moved.
 
-`get_node_codec` makes the codec of the node at the end of a path, `get_value` the value of a value node, and `get_constant_bytes` the bytes of a constant. `Constants` gives the bytes of many, all within the limit on one. What changes for a crate that moves:
+`get_node_codec` makes the codec of the node at the end of a path, `get_value` the value of a value node, and `get_constant_bytes` the bytes of a constant. `Constants` gives the bytes of many, all within the limit on one, and `Evaluator` does so for a caller that goes through an IDL on its own. `get_node_codec_with_defaults` is given the defaults that no codec can work out. What changes for a crate that moves:
 
 - **A codec borrows the tree**, as a path does, and is given the `LinkableDictionary` rather than making one each time.
 - **An enum value has its data as it is** (`Value::Enum { variant, data }`), not in a struct, and the variant's name as the IDL has it, not in Pascal case.
@@ -244,6 +245,28 @@ One identification takes no more work, over all the discriminators it tries, tha
 
 `tests/fixtures/upstream-cases.json` holds the calls upstream's own tests make, with what they find. `tests/shipped.rs` compares this crate with `codama-dynamic-parsers` on every IDL that ships.
 
+## Resolving with spec 2.0
+
+`codama-dynamic-resolution-v2` works out the addresses of an instruction's accounts. A `Resolver` is made for the instruction at the end of a path and given what somebody provides: `resolve_accounts` is upstream's `resolveInstructionAccountAddress` for each account, `resolve_defaults` is `resolveInstructionDataDefaultValues`, and `reads_account_data` and `resolve_standalone_pda` are the functions of those names. What changes for a crate that moves:
+
+- **An optional account is left out only when asked.** One without a default that is neither provided nor `left_out` is an error. The 1.x crate leaves it out by itself.
+- **No strategy means `programId`**, as for the parsers.
+- **A condition without a value asks whether something is there.** `false` and 0 are. The 1.x crate takes them to be nothing, and takes an account that cannot be resolved for one that is not there, where this is an error.
+- **A link leads where it says.** A PDA belongs to the program that defines it, and `programLinkNode` is the address of that program. The 1.x crate uses the main program's for both.
+- **A `programId` seed is written with its type**, like any other, so that has to be one that takes an address.
+- **There are no resolvers and no injected map.** Spec 2.0 has no resolver nodes: the caller works such an address out and provides it. Injected values come from the instruction's `provides`.
+- **A default can read what another account holds.** Nothing is fetched here: `AccountDataNotLoaded` has the address that is needed. Give what it holds with `account_data` and ask again. It is read as the account the IDL links to, as upstream does, without a look at its owner or its discriminator. Those are for the caller to check before anybody signs what comes of it.
+
+It finds what upstream does, except where noted here:
+
+- **A bump can be a default.** `accountBumpValueNode` is the bump of a derived account, and an error when the account is provided at another address. Upstream does not support it.
+- **An option that holds nothing is not there** for a condition, wherever it comes from. Upstream takes a default of `noneValueNode` for something.
+- **What is not used is not an error.** Upstream refuses a default in which any injection is not provided, a branch that is not taken included.
+- **Seeds that no address can have are an error**: more than 15, or one over 32 bytes. The 1.x crate panics at them.
+- **An IDL cannot make it run away.** One call takes no more work than making one codec may, shares `MAX_DEPTH` with the codecs it uses, and works each account out once.
+
+`tests/fixtures/upstream-cases.json` holds the calls upstream's own tests make, with what they find. `tests/shipped.rs` compares this crate with `codama-dynamic-resolution` on every IDL that ships.
+
 ## What this port does not include
 
 Left on the TypeScript side on purpose:
@@ -261,7 +284,7 @@ The display carries three things the TypeScript one does not, for a reader that 
 
 ## Future work
 
-- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so 1.x IDLs that people import and programs publish go through `codama-upgrade` first. The codecs and the parsers are done, as `codama-dynamic-codecs-v2` and `codama-dynamic-parsers-v2`. What is left is to move the three other dynamic crates and the Anchor converter, and to convert the IDLs that ship. Until then, keep diffing `1.x`.
+- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so 1.x IDLs that people import and programs publish go through `codama-upgrade` first. The codecs, the parsers and the resolution of addresses are done, as the crates whose name ends in `-v2`. What is left is to move the two other dynamic crates and the Anchor converter, and to convert the IDLs that ship. Until then, keep diffing `1.x`.
 - Anchor v00 `kind: "programId"` seeds. The runtime encoder writes a `programIdValueNode` as the raw 32-byte derivation program id. `codama-nodes-from-anchor`'s v00 converter still drops the whole PDA when it sees that seed, so a converted legacy IDL will not derive it.
 - `accountFieldValueNode` as an *argument default* while building a transaction. Display can decode a preloaded account. The encoder still returns an error (`account field requires fetched account data`) and will not put fetched data into the signed instruction.
 - Anchor v01 PDA seeds whose `path` contains a dot (`a.b`). The converter skips that account's default instead of emitting a nested read.
