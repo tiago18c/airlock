@@ -6,8 +6,8 @@
 //! instruction back. A different name refuses the instruction.
 
 use codama_dynamic_client::{
-    encode_constant_seed, encode_seed_literal, get_type_codec, DynamicError, NumberValue,
-    ProgramClient, Value,
+    encode_constant_seed, encode_seed_literal, find_pda_address, get_type_codec, DynamicError,
+    NumberValue, ProgramClient, Value,
 };
 use codama_nodes::{
     ConstantPdaSeedValue, DefaultValueStrategy, DefinedTypeLinkNode, HasKind,

@@ -26,5 +26,7 @@ pub use codama_dynamic_instructions::{
 pub use codama_dynamic_parsers::{
     DataFilter, ParsableKind, ParsedData, ParsedInstruction, ParsedInstructionAccount,
 };
-pub use codama_dynamic_resolution::{encode_constant_seed, encode_seed_literal, value_to_pubkey};
+pub use codama_dynamic_resolution::{
+    encode_constant_seed, encode_seed_literal, find_pda_address, value_to_pubkey,
+};
 pub use solana_pubkey::Pubkey;

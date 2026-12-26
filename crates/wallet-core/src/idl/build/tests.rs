@@ -362,6 +362,65 @@ fn every_seed_kind_derives_the_address_the_build_uses() {
     assert_eq!(ix.accounts[0].pubkey, expected);
 }
 
+/// A text typed into an argument that is a seed may be longer than a seed can
+/// be. The form then asks for the address, and the build says why.
+#[test]
+fn a_typed_seed_that_is_too_long_asks_for_the_address() {
+    use codama_nodes::{ArgumentValueNode, SizePrefixTypeNode, StringTypeNode, U32};
+
+    let program = pk(6);
+    let pda = PdaNode::new(
+        "namePda",
+        vec![VariablePdaSeedNode::new("name", StringTypeNode::utf8()).into()],
+    );
+    let value = PdaValueNode::new(
+        PdaValuePda::Pda(pda),
+        vec![PdaSeedValueNode::new(
+            "name",
+            ArgumentValueNode::new("name"),
+        )],
+    );
+    let mut record = InstructionAccountNode::new("record", false, false);
+    record.default_value = Box::new(Some(value.into()));
+    let text = SizePrefixTypeNode::<codama_nodes::TypeNode>::new(
+        StringTypeNode::utf8(),
+        NumberTypeNode::le(U32),
+    );
+    let register = with_disc(
+        InstructionNode {
+            name: "register".into(),
+            accounts: vec![record],
+            arguments: vec![disc(6), InstructionArgumentNode::new("name", text)],
+            ..Default::default()
+        },
+        "discriminator",
+    );
+    let root =
+        RootNode::new(ProgramNode::new("names", program.to_string()).add_instruction(register));
+    let client = ProgramClient::from_root(root).unwrap();
+    let typed = |length: usize, record: Option<Pubkey>| IdlBuildInput {
+        accounts: vec![("record".into(), record)],
+        arguments: vec![("name".into(), "x".repeat(length))],
+    };
+
+    let form = idl_instruction_form(&client, "register", &typed(32, None)).unwrap();
+    let (expected, _) = Pubkey::find_program_address(&[&[b'x'; 32]], &program);
+    assert_eq!(form.accounts[0].address, Some(expected));
+
+    let form = idl_instruction_form(&client, "register", &typed(33, None)).unwrap();
+    let field = &form.accounts[0];
+    assert_eq!(field.source, IdlAccountSource::Fill);
+    assert_eq!(field.address, None);
+    assert!(field.reason.contains("33 bytes"), "{}", field.reason);
+    let err = build_idl_instruction(&client, "register", &typed(33, None)).unwrap_err();
+    assert!(
+        matches!(err, IdlBuildFailure::FillAddress { ref account, .. } if account == "record"),
+        "{err}"
+    );
+    let ix = build_idl_instruction(&client, "register", &typed(33, Some(pk(5)))).unwrap();
+    assert_eq!(ix.accounts[0].pubkey, pk(5));
+}
+
 /// OtterSec's `update` takes one struct argument, `params`, holding a list of
 /// strings. Build asks for each field of the struct, reads the list as JSON,
 /// encodes the struct as the program reads it, and an instruction read back
