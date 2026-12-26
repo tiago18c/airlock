@@ -1,0 +1,23 @@
+[package]
+name = "codama-dynamic-codecs-v2"
+description = "Runtime codec generation from the type nodes of Codama spec 2.0"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+codama-dynamic-core = { path = "../codama-dynamic-core" }
+codama-errors = "=2.0.0-rc.0"
+codama-nodes = "=2.0.0-rc.0"
+indexmap = "2"
+bs58 = "0.5"
+base64 = "0.23"
+hex = "0.4"
+
+[dev-dependencies]
+codama-dynamic-codecs = { path = "../codama-dynamic-codecs" }
+codama-nodes-v1 = { package = "codama-nodes", version = "1" }
+codama-visitors-core-v1 = { package = "codama-visitors-core", path = "../codama-visitors-core" }
+codama-upgrade = { path = "../codama-upgrade" }
+serde_json = "1"

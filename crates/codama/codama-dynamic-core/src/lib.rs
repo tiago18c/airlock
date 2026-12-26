@@ -28,5 +28,5 @@ pub use codama_visitors_core::{
 };
 pub use error::{DynamicError, DynamicResult};
 pub use limits::{OpenType, TypeLimits, MAX_TYPE_DEPTH, MAX_TYPE_NODES};
-pub use provided::{ProvidedScope, MAX_RESOLVED_DEPTH, MAX_RESOLVED_NODES};
+pub use provided::{Provided, ProvidedScope, MAX_RESOLVED_DEPTH, MAX_RESOLVED_NODES};
 pub use type_path::resolve_type_path;

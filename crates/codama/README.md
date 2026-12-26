@@ -16,9 +16,10 @@ Runtime Rust port of the TypeScript `@codama/dynamic-*` packages. Given a Codama
 | `codama-dynamic-client` | `@codama/dynamic-client` | `ProgramClient` facade. Start here |
 | `codama-nodes-from-anchor` | `@codama/nodes-from-anchor` | Anchor IDL JSON (legacy and 0.30+) into a `RootNode` |
 | `codama-dynamic-core` | `@codama/visitors-core` 2.0 | What replaces `codama-visitors-core` in the crates that move to spec 2.0. Nothing uses it yet: see [Walking spec 2.0](#walking-spec-20) |
+| `codama-dynamic-codecs-v2` | `@codama/dynamic-codecs` 2.0 | What replaces `codama-dynamic-codecs`. Nothing uses it yet: see [Reading and writing with spec 2.0](#reading-and-writing-with-spec-20) |
 | `codama-upgrade` | `@codama/upgrade` | Codama IDL JSON of spec 1.x into spec 2.0. Nothing uses it yet: see [Upgrading to spec 2.0](#upgrading-to-spec-20) |
 
-Dependency direction: parsers and resolution depend on codecs; instructions depend on parsers, resolution, and codecs; the client depends on all of them. `nodes-from-anchor` depends only on `codama-nodes` at build time. Its dev-dependency on the client is for fixture tests. `codama-upgrade` depends on none of them, and `codama-dynamic-core` only on `codama-upgrade`, for its tests.
+Dependency direction: parsers and resolution depend on codecs; instructions depend on parsers, resolution, and codecs; the client depends on all of them. `nodes-from-anchor` depends only on `codama-nodes` at build time. Its dev-dependency on the client is for fixture tests. `codama-upgrade` depends on none of them, and `codama-dynamic-core` only on `codama-upgrade`, for its tests. `codama-dynamic-codecs-v2` depends on `codama-dynamic-core`; its tests also take `codama-upgrade` and the 1.x codecs, to compare the two.
 
 Node types and the error enum come from crates.io, not from this tree:
 
@@ -27,7 +28,7 @@ Node types and the error enum come from crates.io, not from this tree:
 - `codama-nodes-derive` 1.0.0
 - `codama-syn-helpers` 1.0.0
 
-`codama-dynamic-core` is on spec 2.0: `codama-nodes`, `codama-errors` and `codama-visitors-core`, all 2.0.0-rc.0. The tests of `codama-upgrade` also take that `codama-nodes`, to check that it reads what the upgrade writes.
+`codama-dynamic-core` and `codama-dynamic-codecs-v2` are on spec 2.0: `codama-nodes`, `codama-errors` and `codama-visitors-core`, all 2.0.0-rc.0. The tests of `codama-upgrade` also take that `codama-nodes`, to check that it reads what the upgrade writes.
 
 There is no nested Cargo workspace under `crates/codama`. Members are listed in the root `Cargo.toml`.
 
@@ -53,7 +54,7 @@ Packages this port tracks:
 - `packages/visitors-core`
 - `packages/nodes-from-anchor`
 
-`main` is Codama spec 2.0 and is not the baseline. Do not diff `main` into this tree until the "Future work" note on spec 2.0 is in scope. `codama-upgrade` is the exception: it follows `packages/upgrade` on `main`, at **`a63fcda694fd736f1b152f1aab6927829ba622e0`** (14 December 2026).
+`main` is Codama spec 2.0 and is not the baseline. Do not diff `main` into this tree until the "Future work" note on spec 2.0 is in scope. `codama-upgrade` and `codama-dynamic-codecs-v2` are the exceptions: they follow `packages/upgrade` and `packages/dynamic-codecs` on `main`, at **`a63fcda694fd736f1b152f1aab6927829ba622e0`** (14 December 2026).
 
 ```bash
 git diff 2b8b0e4cc4f5bce442f8977853d17d12c2453e0b..origin/1.x -- \
@@ -170,7 +171,7 @@ cargo test -p codama-dynamic-client -p codama-dynamic-instructions -p codama-nod
 let v2 = codama_upgrade::upgrade_from_json(v1_json)?;
 ```
 
-It is the first part of the move to spec 2.0. All the crates here but `codama-dynamic-core` still read spec 1.x, and nothing in the app calls it.
+It is the first part of the move to spec 2.0. All the crates here but `codama-dynamic-core` and `codama-dynamic-codecs-v2` still read spec 1.x, and nothing in the app calls it.
 
 It writes what upstream writes, except where noted here:
 
@@ -202,6 +203,30 @@ Two differences to know when moving a crate:
 - **A path borrows the tree.** `NodePath<'a>` holds references, where the one here holds copies, so what keeps a path keeps the root alive too.
 - **Programs of one name are one program** to upstream's `LinkableDictionary`, as in TypeScript. The one here takes the last of them.
 
+## Reading and writing with spec 2.0
+
+`codama-dynamic-codecs-v2` turns bytes into values and back with the types of spec 2.0. It has its name because a workspace cannot hold two packages of one name: it takes the name of `codama-dynamic-codecs` once the last crate that uses that one has moved.
+
+`get_node_codec` makes the codec of the node at the end of a path, `get_value` the value of a value node, and `get_constant_bytes` the bytes of a constant. What changes for a crate that moves:
+
+- **A codec borrows the tree**, as a path does, and is given the `LinkableDictionary` rather than making one each time.
+- **An enum value has its data as it is** (`Value::Enum { variant, data }`), not in a struct, and the variant's name as the IDL has it, not in Pascal case.
+- **A field that is `omitted` always writes its default**, whatever value it is given. The 1.x crate writes the value.
+- **A hidden constant is checked** when it is read, as in Kit. The 1.x crate reads past it, whatever is there.
+- **A type may hold itself.** The bytes then decide how deep a value goes, up to `MAX_DEPTH`.
+- **An instruction without data** reads as a struct without fields.
+
+It reads and writes what upstream does, except where noted here. The gotchas below on odd base16, integers, sentinels and remainder collections hold for it too.
+
+- **Values only.** Upstream can also return each value with the node it was read with, and format it. That is left for the crates that explain an instruction.
+- **What would be lost is an error.** A value longer than its fixed size is not cut to it. Text that is not UTF-8 is refused, and NULs are taken off only at the end of a text of fixed size. A list or a value that holds the sentinel that ends it is refused, and so are an item that takes no bytes in a list without a count, a set with an item twice and a map with a key twice.
+- **Bytes that are cut short are an error**, where Kit reads a list or an option with nothing left as empty. A `shortU16` longer than its value needs is refused.
+- **Any flag but 0 is true.** Kit takes only 1.
+- **A type without end gets a codec**, which can neither read nor write. Upstream refuses to make one.
+- **An IDL, or bytes, cannot make it run away.** Beside the limits of `codama-dynamic-core`, one read, one write or the making of one codec goes at most `MAX_DEPTH` calls deep, counts its work, and writes at most `MAX_ENCODED_BYTES`.
+
+`tests/fixtures/upstream-cases.json` holds every codec upstream's own tests make, with what they read and write. `tests/shipped.rs` upgrades every IDL that ships and compares this crate with `codama-dynamic-codecs` on each account, instruction, event and type. `tests/hostile.rs` runs what could run away on a stack of 1 MiB.
+
 ## What this port does not include
 
 Left on the TypeScript side on purpose:
@@ -219,7 +244,7 @@ The display carries three things the TypeScript one does not, for a reader that 
 
 ## Future work
 
-- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so 1.x IDLs that people import and programs publish go through `codama-upgrade` first. What is left is to move the five dynamic crates and the Anchor converter onto `codama-dynamic-core`, and to convert the IDLs that ship. Until then, keep diffing `1.x`.
+- Spec 2.0, once an IDL we need is `version: "2.0.0"`. `codama-nodes` 2.0.0-rc.0 on crates.io speaks that schema and reads no 1.x file, so 1.x IDLs that people import and programs publish go through `codama-upgrade` first. The codecs are done, as `codama-dynamic-codecs-v2`. What is left is to move the four other dynamic crates and the Anchor converter, and to convert the IDLs that ship. Until then, keep diffing `1.x`.
 - Anchor v00 `kind: "programId"` seeds. The runtime encoder writes a `programIdValueNode` as the raw 32-byte derivation program id. `codama-nodes-from-anchor`'s v00 converter still drops the whole PDA when it sees that seed, so a converted legacy IDL will not derive it.
 - `accountFieldValueNode` as an *argument default* while building a transaction. Display can decode a preloaded account. The encoder still returns an error (`account field requires fetched account data`) and will not put fetched data into the signed instruction.
 - Anchor v01 PDA seeds whose `path` contains a dot (`a.b`). The converter skips that account's default instead of emitting a nested read.

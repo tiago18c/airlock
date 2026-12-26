@@ -29,6 +29,19 @@ pub struct ProvidedScope<'a> {
     scope: UpstreamScope<'a>,
 }
 
+/// What an injection stands for, and where the injections inside it resolve from.
+#[derive(Debug)]
+pub struct Provided<'a> {
+    pub node: NodeRef<'a>,
+    pub scope: ProvidedScope<'a>,
+}
+
+impl Clone for ProvidedScope<'_> {
+    fn clone(&self) -> Self {
+        Self::new(self.frames.borrow().iter().copied())
+    }
+}
+
 impl<'a> ProvidedScope<'a> {
     pub fn new(frames: impl IntoIterator<Item = &'a [ProvidedNode]>) -> Self {
         let frames: Vec<_> = frames.into_iter().collect();
@@ -62,6 +75,24 @@ impl<'a> ProvidedScope<'a> {
     /// What is provided under `key`, its own injections not resolved.
     pub fn get(&self, key: &Identifier) -> Option<&'a ProvidedNode> {
         self.scope.get(key)
+    }
+
+    /// The node `injected` stands for, not copied and its own injections left as
+    /// they are: a reader that goes on into it resolves them from the scope that
+    /// comes with it. `None` when nothing is provided and there is no fallback.
+    ///
+    /// That reader has to limit itself, as [`Self::resolve`] does.
+    pub fn find(&self, injected: &'a InjectedValueNode) -> DynamicResult<Option<Provided<'a>>> {
+        let frames = self.frames.borrow();
+        let measure = Measure {
+            frames: &frames,
+            nodes: Cell::new(0),
+        };
+        let found = measure.lookup(injected, frames.len(), 0)?;
+        Ok(found.map(|(node, around, _)| Provided {
+            node,
+            scope: Self::new(frames[..around].iter().copied()),
+        }))
     }
 
     /// `node` with every injection in it filled in, itself included. `None` when
