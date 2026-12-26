@@ -29,6 +29,13 @@ fn err(msg: impl Into<String>) -> CodamaError {
     CodamaError::InvalidBytesEncoding(msg.into())
 }
 
+/// A decoded length, count or enum index. One no input can have is refused:
+/// cut to size, 2^64 would read as 0, and a shorter one on a 32-bit device.
+fn index_or_length(n: NumberValue) -> CodamaResult<usize> {
+    n.to_integer()
+        .ok_or_else(|| err("a length or index is out of range"))
+}
+
 /// Reads `n` bytes off the front of `input`, advancing it.
 fn take<'a>(input: &mut &'a [u8], n: usize) -> CodamaResult<&'a [u8]> {
     if input.len() < n {
@@ -63,11 +70,25 @@ impl NumberCodec {
             ShortU16 => return None,
         })
     }
+
+    /// `n` as the integer this format writes. One it cannot hold is refused:
+    /// cut to size, it would be another number.
+    fn integer<T: TryFrom<u128> + TryFrom<i128>>(&self, n: NumberValue) -> CodamaResult<T> {
+        n.to_integer().ok_or_else(|| {
+            let number = match n {
+                NumberValue::Unsigned(n) => n.to_string(),
+                NumberValue::Signed(n) => n.to_string(),
+                NumberValue::Float(n) => n.to_string(),
+            };
+            let format = format!("{:?}", self.format).to_lowercase();
+            err(format!("{number} does not fit in {format}"))
+        })
+    }
 }
 
 macro_rules! write_int {
-    ($out:expr, $endian:expr, $val:expr, $t:ty) => {{
-        let v = $val as $t;
+    ($out:expr, $endian:expr, $val:expr) => {{
+        let v = $val;
         match $endian {
             Endianness::Le => $out.extend_from_slice(&v.to_le_bytes()),
             Endianness::Be => $out.extend_from_slice(&v.to_be_bytes()),
@@ -93,19 +114,19 @@ impl Codec for NumberCodec {
             other => return Err(err(format!("expected a number, got {other:?}"))),
         };
         match self.format {
-            U8 => out.push(n.as_u128() as u8),
-            U16 => write_int!(out, self.endian, n.as_u128(), u16),
-            U32 => write_int!(out, self.endian, n.as_u128(), u32),
-            U64 => write_int!(out, self.endian, n.as_u128(), u64),
-            U128 => write_int!(out, self.endian, n.as_u128(), u128),
-            I8 => out.push(n.as_i128() as u8),
-            I16 => write_int!(out, self.endian, n.as_i128(), i16),
-            I32 => write_int!(out, self.endian, n.as_i128(), i32),
-            I64 => write_int!(out, self.endian, n.as_i128(), i64),
-            I128 => write_int!(out, self.endian, n.as_i128(), i128),
-            F32 => write_int!(out, self.endian, n.as_f64() as f32, f32),
-            F64 => write_int!(out, self.endian, n.as_f64(), f64),
-            ShortU16 => encode_short_u16(n.as_u128() as u16, out),
+            U8 => write_int!(out, self.endian, self.integer::<u8>(n)?),
+            U16 => write_int!(out, self.endian, self.integer::<u16>(n)?),
+            U32 => write_int!(out, self.endian, self.integer::<u32>(n)?),
+            U64 => write_int!(out, self.endian, self.integer::<u64>(n)?),
+            U128 => write_int!(out, self.endian, self.integer::<u128>(n)?),
+            I8 => write_int!(out, self.endian, self.integer::<i8>(n)?),
+            I16 => write_int!(out, self.endian, self.integer::<i16>(n)?),
+            I32 => write_int!(out, self.endian, self.integer::<i32>(n)?),
+            I64 => write_int!(out, self.endian, self.integer::<i64>(n)?),
+            I128 => write_int!(out, self.endian, self.integer::<i128>(n)?),
+            F32 => write_int!(out, self.endian, n.as_f64() as f32),
+            F64 => write_int!(out, self.endian, n.as_f64()),
+            ShortU16 => encode_short_u16(self.integer(n)?, out),
         }
         Ok(())
     }
@@ -190,10 +211,10 @@ impl Codec for BoolCodec {
 
     fn decode(&self, input: &mut &[u8]) -> CodamaResult<Value> {
         let n = match self.size.decode(input)? {
-            Value::Number(n) => n.as_u128(),
+            Value::Number(n) => n,
             _ => return Err(err("boolean prefix did not decode to a number")),
         };
-        Ok(Value::Bool(n != 0))
+        Ok(Value::Bool(!n.is_zero()))
     }
 
     fn fixed_size(&self) -> Option<usize> {
@@ -413,7 +434,7 @@ impl Codec for ArrayCodec {
             }
             CodecCount::Prefixed(prefix) => {
                 let len = match prefix.decode(input)? {
-                    Value::Number(n) => n.as_u128() as usize,
+                    Value::Number(n) => index_or_length(n)?,
                     _ => return Err(err("array prefix did not decode to a number")),
                 };
                 for _ in 0..len {
@@ -562,7 +583,7 @@ impl Codec for OptionCodec {
 
     fn decode(&self, input: &mut &[u8]) -> CodamaResult<Value> {
         let present = match self.prefix.decode(input)? {
-            Value::Number(n) => n.as_u128() != 0,
+            Value::Number(n) => !n.is_zero(),
             _ => return Err(err("option prefix did not decode to a number")),
         };
         if present {
@@ -652,7 +673,7 @@ impl Codec for SizePrefixCodec {
 
     fn decode(&self, input: &mut &[u8]) -> CodamaResult<Value> {
         let len = match self.prefix.decode(input)? {
-            Value::Number(n) => n.as_u128() as usize,
+            Value::Number(n) => index_or_length(n)?,
             _ => return Err(err("size prefix did not decode to a number")),
         };
         let frame = take(input, len)?;
@@ -678,7 +699,7 @@ impl Codec for ScalarEnumCodec {
                 .iter()
                 .position(|v| v == variant)
                 .ok_or_else(|| err(format!("unknown enum variant `{variant}`")))?,
-            Value::Number(n) => n.as_u128() as usize,
+            Value::Number(n) => index_or_length(*n)?,
             other => return Err(err(format!("expected an enum variant, got {other:?}"))),
         };
         self.size
@@ -687,7 +708,7 @@ impl Codec for ScalarEnumCodec {
 
     fn decode(&self, input: &mut &[u8]) -> CodamaResult<Value> {
         let index = match self.size.decode(input)? {
-            Value::Number(n) => n.as_u128() as usize,
+            Value::Number(n) => index_or_length(n)?,
             _ => return Err(err("enum discriminator did not decode to a number")),
         };
         let variant = self
@@ -731,7 +752,7 @@ impl Codec for DataEnumCodec {
 
     fn decode(&self, input: &mut &[u8]) -> CodamaResult<Value> {
         let index = match self.size.decode(input)? {
-            Value::Number(n) => n.as_u128() as usize,
+            Value::Number(n) => index_or_length(n)?,
             _ => return Err(err("enum discriminator did not decode to a number")),
         };
         let (name, codec) = self
@@ -1100,7 +1121,7 @@ impl Codec for MapCodec {
             }
             CodecCount::Prefixed(prefix) => {
                 let len = match prefix.decode(input)? {
-                    Value::Number(n) => n.as_u128() as usize,
+                    Value::Number(n) => index_or_length(n)?,
                     _ => return Err(err("map prefix did not decode to a number")),
                 };
                 for _ in 0..len {
@@ -1205,6 +1226,93 @@ mod tests {
         check(&*c, 127u16.into(), &[127], 127u16.into());
         check(&*c, 128u16.into(), &[0x80, 0x01], 128u16.into());
         check(&*c, 16384u16.into(), &[0x80, 0x80, 0x01], 16384u16.into());
+    }
+
+    #[test]
+    fn an_integer_its_format_cannot_hold_is_refused() {
+        let encode = |format, value: Value| num(format, Endianness::Le).encode_to_vec(&value);
+        let refused: Vec<(NumberFormat, Value)> = vec![
+            (U8, 256u16.into()),
+            (U8, (-1i8).into()),
+            (U16, 65_536u32.into()),
+            (U32, (1u64 << 32).into()),
+            (U64, (1u128 << 64).into()),
+            (U128, (-1i8).into()),
+            (I8, 128u8.into()),
+            (I8, (-129i16).into()),
+            (I16, 32_768u16.into()),
+            (I32, (1u64 << 31).into()),
+            (I64, (1u64 << 63).into()),
+            (I128, (1u128 << 127).into()),
+            (ShortU16, 65_536u32.into()),
+            // A float holds an integer only when it is whole and in range.
+            (U8, 1.5f64.into()),
+            (U8, 256f64.into()),
+            (U64, (-1f64).into()),
+            (U64, f64::NAN.into()),
+            (U128, f64::INFINITY.into()),
+            (U128, 2f64.powi(128).into()),
+            (I128, 2f64.powi(127).into()),
+        ];
+        for (format, value) in refused {
+            let written = encode(format, value.clone());
+            assert!(written.is_err(), "{value:?} as {format:?}: {written:02x?}");
+        }
+        let written: Vec<(NumberFormat, Value, Vec<u8>)> = vec![
+            (U8, u8::MAX.into(), vec![0xff]),
+            (U8, 7i64.into(), vec![7]),
+            (U8, 7f64.into(), vec![7]),
+            (I8, i8::MIN.into(), vec![0x80]),
+            (I8, (-7f64).into(), vec![0xf9]),
+            (U128, u128::MAX.into(), vec![0xff; 16]),
+            (I128, i128::MAX.into(), i128::MAX.to_le_bytes().to_vec()),
+            (I128, i128::MIN.into(), i128::MIN.to_le_bytes().to_vec()),
+        ];
+        for (format, value, bytes) in written {
+            assert_eq!(encode(format, value).unwrap(), bytes);
+        }
+    }
+
+    /// A length or a count its prefix cannot hold is refused, in place of a
+    /// smaller one that leaves the rest to be read as something else.
+    #[test]
+    fn a_length_its_prefix_cannot_hold_is_refused() {
+        let text = SizePrefixCodec {
+            inner: Box::new(BytesCodec),
+            prefix: u8c(),
+        };
+        let list = ArrayCodec {
+            item: u8c(),
+            as_set: false,
+            count: CodecCount::Prefixed(u8c()),
+        };
+        let map = MapCodec {
+            key: num(U16, Endianness::Le),
+            value: u8c(),
+            count: CodecCount::Prefixed(u8c()),
+        };
+        let bytes = |len: usize| Value::Bytes(vec![1; len]);
+        let items = |len: usize| Value::Array(vec![1u8.into(); len]);
+        let pairs = |len: u16| Value::Map((0..len).map(|at| (at.into(), 1u8.into())).collect());
+        assert_eq!(text.encode_to_vec(&bytes(255)).unwrap().len(), 256);
+        assert_eq!(list.encode_to_vec(&items(255)).unwrap().len(), 256);
+        assert_eq!(map.encode_to_vec(&pairs(255)).unwrap().len(), 1 + 255 * 3);
+        assert!(text.encode_to_vec(&bytes(256)).is_err());
+        assert!(list.encode_to_vec(&items(256)).is_err());
+        assert!(map.encode_to_vec(&pairs(256)).is_err());
+    }
+
+    /// 2^64 is not read as 0, nor -1 as a length.
+    #[test]
+    fn a_length_no_input_can_have_is_refused() {
+        let list = |format| ArrayCodec {
+            item: u8c(),
+            as_set: false,
+            count: CodecCount::Prefixed(num(format, Endianness::Le)),
+        };
+        let big = (1u128 << 64).to_le_bytes();
+        assert!(list(U128).decode(&mut &big[..]).is_err());
+        assert!(list(I8).decode(&mut &[0xff, 1, 2][..]).is_err());
     }
 
     #[test]

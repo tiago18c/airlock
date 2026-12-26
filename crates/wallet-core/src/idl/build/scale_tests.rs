@@ -527,3 +527,28 @@ fn an_argument_folds_while_it_is_left_to_its_default() {
     draft.set_argument("lamports", "  ".into());
     assert!(draft.left_to_default(lamports));
 }
+
+/// Token's `batch` puts a one-byte length before each instruction's data.
+/// Longer data used to be written with its length cut to a byte, and the
+/// program would have read the rest of it as the next instruction.
+#[test]
+fn data_longer_than_its_length_can_say_is_not_built() {
+    let client = core_client("token");
+    let build = |len: usize| {
+        let data = hex::encode(vec![0u8; len]);
+        let mut draft =
+            IdlDraft::for_instruction(client.program_address(), "token", &client, Some("batch"));
+        draft.set_argument(
+            "data",
+            format!(r#"[{{"numberOfAccounts": 0, "instructionData": "{data}"}}]"#),
+        );
+        draft.build(&client)
+    };
+    let built = build(255).unwrap();
+    assert_eq!(built.data[..3], [255, 0, 255]);
+    assert_eq!(built.data.len(), 3 + 255);
+    let IdlBuildFailure::Message(refused) = build(300).unwrap_err() else {
+        panic!("not a message");
+    };
+    assert!(refused.contains("300 does not fit in u8"), "{refused}");
+}

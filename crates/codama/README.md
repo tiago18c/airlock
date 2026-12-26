@@ -215,6 +215,8 @@ The display carries three things the TypeScript one does not, for a reader that 
 
 **Odd-length base16 is an error.** Kit encodes `abc` as `[0xab, 0x0c]`, guessing where the missing digit goes. `decode_bytes` refuses it, so a wallet does not sign a guess.
 
+**An integer its format cannot hold is an error.** That covers the lengths and counts written before a value, and a length, count or enum index read that no input can have. A float is written as an integer only when it is whole; Kit truncates it in the formats up to 32 bits.
+
 **A sentinel holds at least one byte.** An empty one is refused when the codec is built: it ends every value before its first byte.
 
 **A remainder collection needs items that consume bytes.** A zero-size item is rejected when the codec is built, as in Kit. Kit does not catch a variable-size item that consumes nothing, and would loop on it; here the decode fails.
