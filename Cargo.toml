@@ -83,7 +83,7 @@ sha2 = "0.11"
 solana-account = "4.3"
 solana-hash = { version = "4.4", default-features = false, features = ["std"] }
 solana-instruction = { version = "4", default-features = false }
-solana-message = { version = "4.2.3", default-features = false, features = ["std", "wincode"] }
+solana-message = { version = "5.0.0", default-features = false, features = ["std", "wincode"] }
 solana-nonce = { version = "3.3", default-features = false, features = ["serde", "wincode"] }
 solana-pubkey = { version = "4.2", default-features = false, features = ["std"] }
 solana-signature = { version = "3.6", default-features = false, features = ["std"] }
